@@ -956,26 +956,17 @@ const styles = StyleSheet.create({
     },
     commentsModalRoot: {
         flex: 1,
-        justifyContent: 'flex-end',
-        zIndex: 9999,
-        elevation: 9999,
+        backgroundColor: 'transparent',
     },
     commentsModalBackdrop: {
-        // Explicit rather than `...StyleSheet.absoluteFill`: that property is absent
-        // from this RN version's StyleSheet type, and `absoluteFill` is a registered style ID
-        // that cannot be spread inside StyleSheet.create.
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        top: 0,
-        bottom: 0,
-        backgroundColor: 'rgba(0,0,0,0.55)',
+        flex: 35,
+        backgroundColor: 'transparent',
     },
     commentsModalSheet: {
-        height: '78%',
-        backgroundColor: '#FFFFFF',
-        borderTopLeftRadius: 16,
-        borderTopRightRadius: 16,
+        flex: 65,
+        backgroundColor: '#16112B',
+        borderTopLeftRadius: 18,
+        borderTopRightRadius: 18,
         overflow: 'hidden',
     },
 });

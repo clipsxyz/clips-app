@@ -9,7 +9,6 @@ import {
     Image,
     ActivityIndicator,
     TextInput,
-    Dimensions,
     Keyboard,
     Modal,
     Platform,
@@ -23,8 +22,7 @@ import {
     BottomSheetTextInput,
     type BottomSheetFlatListMethods,
 } from '@gorhom/bottom-sheet';
-import { TouchableOpacity as GestureTouchableOpacity } from 'react-native-gesture-handler';
-import PassportSheetCanvas from './PassportSheetCanvas.native';
+import Icon from 'react-native-vector-icons/Ionicons';
 import {
     UCL_CANVAS_NAVY,
     UCL_TEXT_PLACEHOLDER,
@@ -65,19 +63,22 @@ const COMMENT_EMOJIS = [
     '👍', '👏', '❤️', '🧡', '💛', '💚', '💙', '💜', '🔥', '✨', '🙌', '🙏',
 ];
 const HANDLE_REGEX = /\b[A-Za-z0-9._-]+@[A-Za-z0-9_-]+\b/g;
-const SHEET_HEIGHT = Math.min(Dimensions.get('window').height * 0.58, 520);
+const SHEET_BG = '#16112B';
+const SHEET_INK = '#1E1344';
+const SHEET_LAVENDER = '#D8B4FE';
+const SHEET_CREAM = '#F5F3FF';
 const BRAND_600 = UCL_TEXT_PRIMARY;
 const COMMENT_LIKE_ACTIVE = UCL_TEXT_PRIMARY;
 const MENTION_COLOR = UCL_TEXT_PRIMARY;
 /** High-contrast type on the navy canvas. */
 const P = {
-    text: UCL_TEXT_PRIMARY,
-    muted: UCL_TEXT_SECONDARY,
-    placeholder: UCL_TEXT_PLACEHOLDER,
-    border: 'rgba(255,255,255,0.12)',
-    chipBg: 'rgba(15, 36, 48, 0.72)',
-    inputBg: 'rgba(6, 13, 22, 0.72)',
-    handle: 'rgba(255,255,255,0.28)',
+    text: SHEET_CREAM,
+    muted: 'rgba(245, 243, 255, 0.62)',
+    placeholder: 'rgba(245, 243, 255, 0.42)',
+    border: '#FFFFFF',
+    chipBg: 'rgba(30, 19, 68, 0.72)',
+    inputBg: 'rgba(30, 19, 68, 0.9)',
+    handle: 'rgba(216, 180, 254, 0.35)',
 };
 
 type Props = {
@@ -95,14 +96,25 @@ type Props = {
 };
 
 function formatTime(timestamp: number): string {
-    const diff = Date.now() - timestamp;
+    const diff = Math.max(0, Date.now() - timestamp);
     const minutes = Math.floor(diff / 60000);
     const hours = Math.floor(diff / 3600000);
     const days = Math.floor(diff / 86400000);
     if (minutes < 1) return 'now';
-    if (minutes < 60) return `${minutes}m`;
-    if (hours < 24) return `${hours}h`;
-    return `${days}d`;
+    if (minutes < 60) return `${minutes}m ago`;
+    if (hours < 24) return `${hours}h ago`;
+    if (days < 7) return `${days}d ago`;
+    if (days < 365) return `${Math.floor(days / 7)}w ago`;
+    return `${Math.floor(days / 365)}y ago`;
+}
+
+function atHandle(handle?: string): string {
+    const clean = String(handle || '').replace(/^@/, '').trim();
+    return clean ? `@${clean}` : '@user';
+}
+
+function commentLooksLong(text: string): boolean {
+    return text.length > 140 || text.split('\n').length > 3;
 }
 
 function formatPostRelative(timestamp: number): string {
@@ -183,21 +195,24 @@ function CommentAvatarRing({
 function CommenterName({
     name,
     isCreator,
+    timeLabel,
     style,
 }: {
     name: string;
     isCreator: boolean;
+    timeLabel: string;
     style: TextStyle;
 }) {
     return (
-        <Text style={style}>
-            {name}
+        <Text style={style} numberOfLines={1}>
+            {atHandle(name)}
             {isCreator ? (
                 <Text style={styles.creatorDot}>
                     {' · '}
                     <Text style={styles.creatorLabel}>Creator</Text>
                 </Text>
             ) : null}
+            <Text style={styles.commentTime}> · {timeLabel}</Text>
         </Text>
     );
 }
@@ -239,73 +254,99 @@ function CommentItem({
     const replyCount = Math.max(comment.replyCount || 0, visibleReplies.length);
     const hasReplies = replyCount > 0;
     const [showReplies, setShowReplies] = useState(false);
+    const [expanded, setExpanded] = useState(false);
+    const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
 
     const avatarSrc =
         comment.userHandle === user?.handle
             ? user?.avatarUrl || getAvatarForHandle(comment.userHandle)
             : getAvatarForHandle(comment.userHandle);
 
+    const openActions = (target: Comment, isReply: boolean) => {
+        const author =
+            String(target.userHandle || '').trim().toLowerCase() === normalizedViewer;
+        const buttons: { text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }[] = [];
+        if (isPostOwner) {
+            buttons.push({
+                text: target.moderationState === 'hidden_by_filter' ? 'Unhide' : 'Hide',
+                onPress: () => {
+                    void onModerateComment(
+                        target.id,
+                        target.moderationState === 'hidden_by_filter' ? 'unhide' : 'hide',
+                    );
+                },
+            });
+        }
+        if (author || isPostOwner) {
+            buttons.push({
+                text: 'Delete',
+                style: 'destructive',
+                onPress: () => {
+                    void onModerateComment(target.id, 'delete');
+                },
+            });
+        }
+        if (!author) {
+            buttons.push({
+                text: 'Report',
+                onPress: () => {
+                    gazetteerAlert('Reported', 'Thanks. We will review this comment.');
+                },
+            });
+        }
+        buttons.push({ text: 'Cancel', style: 'cancel' });
+        gazetteerAlert(isReply ? 'Reply' : 'Comment', undefined, buttons);
+    };
+
+    const body = comment.text || '';
+    const showReadMore = !isHiddenForViewer && !expanded && commentLooksLong(body);
+
     return (
         <View style={styles.commentItem}>
-            <CommentAvatarRing size="sm">
+            <View style={styles.avatarCol}>
                 <Avatar
                     src={avatarSrc}
                     name={comment.userHandle?.split('@')[0] || 'User'}
-                    size="sm"
+                    size={32}
                 />
-            </CommentAvatarRing>
+                {hasReplies ? <View style={styles.threadStem} /> : null}
+            </View>
             <View style={styles.commentContent}>
                 <View style={styles.commentHeaderRow}>
-                    <CommenterName
-                        name={comment.userHandle}
-                        isCreator={commentWrittenByPostAuthor(comment, postAuthorHandle)}
-                        style={styles.commentUser}
-                    />
-                    <Text style={styles.commentTime}>{formatTime(comment.createdAt)}</Text>
+                    <View style={styles.commentNameWrap}>
+                        <CommenterName
+                            name={comment.userHandle}
+                            isCreator={commentWrittenByPostAuthor(comment, postAuthorHandle)}
+                            timeLabel={formatTime(comment.createdAt)}
+                            style={styles.commentUser}
+                        />
+                    </View>
+                    <TouchableOpacity
+                        onPress={() => openActions(comment, false)}
+                        hitSlop={8}
+                        accessibilityLabel="Comment actions"
+                    >
+                        <Icon name="ellipsis-horizontal" size={18} color={P.muted} />
+                    </TouchableOpacity>
                 </View>
                 {isHiddenForViewer ? (
                     <Text style={styles.commentText}>Comment hidden for safety.</Text>
                 ) : (
-                    renderTextWithMentions(comment.text || '', onMentionPress, styles.commentText)
+                    <>
+                        <Text style={styles.commentText} numberOfLines={expanded ? undefined : 3}>
+                            {renderTextWithMentions(body, onMentionPress, styles.commentText)}
+                        </Text>
+                        {showReadMore ? (
+                            <TouchableOpacity onPress={() => setExpanded(true)} hitSlop={6}>
+                                <Text style={styles.readMore}>Read more</Text>
+                            </TouchableOpacity>
+                        ) : null}
+                    </>
                 )}
                 {comment.moderationState === 'hidden_by_filter' && isCommentAuthor ? (
                     <Text style={styles.hiddenFromOthersNote}>Hidden from others by safety filter</Text>
                 ) : null}
-                {isPostOwner ? (
-                    <View style={styles.moderationActionsRow}>
-                        <TouchableOpacity
-                            onPress={() =>
-                                onModerateComment(
-                                    comment.id,
-                                    comment.moderationState === 'hidden_by_filter' ? 'unhide' : 'hide',
-                                )
-                            }
-                        >
-                            <Text style={styles.moderationActionText}>
-                                {comment.moderationState === 'hidden_by_filter' ? 'Unhide' : 'Hide'}
-                            </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={() => onModerateComment(comment.id, 'delete')}>
-                            <Text style={[styles.moderationDeleteText, styles.moderationDeleteSpacing]}>
-                                Delete
-                            </Text>
-                        </TouchableOpacity>
-                    </View>
-                ) : null}
                 <View style={styles.commentActionsRow}>
-                    <TouchableOpacity
-                        disabled={isHiddenForViewer}
-                        onPress={() => onStartReply(comment.id, comment.userHandle || '')}
-                    >
-                        <Text
-                            style={[
-                                styles.commentReplyText,
-                                isReplyingTo && styles.commentReplyTextActive,
-                            ]}
-                        >
-                            {isReplyingTo ? 'Replying…' : 'Reply'}
-                        </Text>
-                    </TouchableOpacity>
                     <TouchableOpacity
                         disabled={busy || isHiddenForViewer}
                         style={styles.commentLikeRow}
@@ -318,74 +359,110 @@ function CommentItem({
                         <FeedLikeThumbsIcon
                             size={16}
                             filled={Boolean(comment.userLiked)}
-                            color={comment.userLiked ? COMMENT_LIKE_ACTIVE : P.muted}
+                            color="#FFFFFF"
                         />
                         <Text style={styles.commentLikeCount}>{comment.likes ?? 0}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        disabled={isHiddenForViewer}
+                        style={styles.replyIconButton}
+                        onPress={() => onStartReply(comment.id, comment.userHandle || '')}
+                        accessibilityLabel={isReplyingTo ? 'Replying' : 'Reply'}
+                    >
+                        <Icon
+                            name="chatbubble-outline"
+                            size={15}
+                            color={isReplyingTo ? SHEET_LAVENDER : P.muted}
+                        />
                     </TouchableOpacity>
                 </View>
 
                 {hasReplies ? (
-                    <View style={styles.repliesToggleWrap}>
+                    <View style={styles.threadToggleRow}>
+                        <View style={styles.threadElbow} />
                         <TouchableOpacity
                             style={styles.repliesToggleButton}
                             onPress={() => setShowReplies((v) => !v)}
                         >
-                            <FeedChevronIcon direction={showReplies ? 'up' : 'down'} size={14} color={P.text} />
                             <Text style={styles.repliesToggleText}>
                                 {showReplies
-                                    ? `Hide replies (${replyCount})`
-                                    : `View replies (${replyCount})`}
+                                    ? 'Hide replies'
+                                    : `${replyCount} ${replyCount === 1 ? 'reply' : 'replies'}`}
                             </Text>
+                            <Icon
+                                name={showReplies ? 'chevron-down' : 'chevron-forward'}
+                                size={14}
+                                color="#FFFFFF"
+                            />
                         </TouchableOpacity>
-                        {showReplies && visibleReplies.length > 0 ? (
-                            <View style={styles.replyList}>
-                                {visibleReplies.map((reply) => {
-                                    const replyAvatarSrc =
-                                        reply.userHandle === user?.handle
-                                            ? user?.avatarUrl || getAvatarForHandle(reply.userHandle)
-                                            : getAvatarForHandle(reply.userHandle);
-                                    return (
-                                        <View key={reply.id} style={styles.replyItem}>
-                                            <CommentAvatarRing size={24} gap={12}>
-                                                <Avatar
-                                                    src={replyAvatarSrc}
-                                                    name={reply.userHandle?.split('@')[0] || 'User'}
-                                                    size={24}
+                    </View>
+                ) : null}
+                {hasReplies && showReplies && visibleReplies.length > 0 ? (
+                    <View style={styles.replyList}>
+                        {visibleReplies.map((reply) => {
+                            const replyAvatarSrc =
+                                reply.userHandle === user?.handle
+                                    ? user?.avatarUrl || getAvatarForHandle(reply.userHandle)
+                                    : getAvatarForHandle(reply.userHandle);
+                            const replyBody = reply.text || '';
+                            const replyOpen = Boolean(expandedReplies[reply.id]);
+                            const replyLong = !replyOpen && commentLooksLong(replyBody);
+                            return (
+                                <View key={reply.id} style={styles.replyItem}>
+                                    <Avatar
+                                        src={replyAvatarSrc}
+                                        name={reply.userHandle?.split('@')[0] || 'User'}
+                                        size={24}
+                                    />
+                                    <View style={styles.replyContent}>
+                                        <View style={styles.replyHeaderRow}>
+                                            <View style={styles.commentNameWrap}>
+                                                <CommenterName
+                                                    name={reply.userHandle}
+                                                    isCreator={commentWrittenByPostAuthor(reply, postAuthorHandle)}
+                                                    timeLabel={formatTime(reply.createdAt)}
+                                                    style={styles.replyUser}
                                                 />
-                                            </CommentAvatarRing>
-                                            <View style={styles.replyContent}>
-                                                <View style={styles.replyHeaderRow}>
-                                                    <CommenterName
-                                                        name={reply.userHandle}
-                                                        isCreator={commentWrittenByPostAuthor(reply, postAuthorHandle)}
-                                                        style={styles.replyUser}
-                                                    />
-                                                    <Text style={styles.replyTime}>
-                                                        {formatTime(reply.createdAt)}
-                                                    </Text>
-                                                </View>
-                                                {renderTextWithMentions(
-                                                    reply.text || '',
-                                                    onMentionPress,
-                                                    styles.replyText,
-                                                )}
-                                                <TouchableOpacity
-                                                    style={styles.replyLikeRow}
-                                                    onPress={() => onLikeReply(comment.id, reply.id)}
-                                                >
-                                                    <FeedLikeThumbsIcon
-                                                        size={14}
-                                                        filled={Boolean(reply.userLiked)}
-                                                        color={reply.userLiked ? COMMENT_LIKE_ACTIVE : P.muted}
-                                                    />
-                                                    <Text style={styles.replyLikeCount}>{reply.likes ?? 0}</Text>
-                                                </TouchableOpacity>
                                             </View>
+                                            <TouchableOpacity
+                                                onPress={() => openActions(reply, true)}
+                                                hitSlop={8}
+                                                accessibilityLabel="Reply actions"
+                                            >
+                                                <Icon name="ellipsis-horizontal" size={16} color={P.muted} />
+                                            </TouchableOpacity>
                                         </View>
-                                    );
-                                })}
-                            </View>
-                        ) : null}
+                                        <Text
+                                            style={styles.replyText}
+                                            numberOfLines={replyOpen ? undefined : 3}
+                                        >
+                                            {renderTextWithMentions(replyBody, onMentionPress, styles.replyText)}
+                                        </Text>
+                                        {replyLong ? (
+                                            <TouchableOpacity
+                                                onPress={() =>
+                                                    setExpandedReplies((prev) => ({ ...prev, [reply.id]: true }))
+                                                }
+                                                hitSlop={6}
+                                            >
+                                                <Text style={styles.readMore}>Read more</Text>
+                                            </TouchableOpacity>
+                                        ) : null}
+                                        <TouchableOpacity
+                                            style={styles.replyLikeRow}
+                                            onPress={() => onLikeReply(comment.id, reply.id)}
+                                        >
+                                            <FeedLikeThumbsIcon
+                                                size={14}
+                                                filled={Boolean(reply.userLiked)}
+                                                color="#FFFFFF"
+                                            />
+                                            <Text style={styles.replyLikeCount}>{reply.likes ?? 0}</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </View>
+                            );
+                        })}
                     </View>
                 ) : null}
             </View>
@@ -472,16 +549,15 @@ function CommentInput({
                 <View style={styles.emojiPickerWrap}>
                     <View style={styles.emojiPickerGrid}>
                         {COMMENT_EMOJIS.map((emoji) => (
-                            <GestureTouchableOpacity
+                            <Pressable
                                 key={emoji}
                                 style={styles.emojiButton}
                                 onPress={() => {
                                     applyDraft(draftRef.current + emoji);
-                                    inputRef.current?.focus();
                                 }}
                             >
                                 <Text style={styles.emojiButtonText}>{emoji}</Text>
-                            </GestureTouchableOpacity>
+                            </Pressable>
                         ))}
                     </View>
                 </View>
@@ -490,18 +566,18 @@ function CommentInput({
                 <CommentAvatarRing size="sm" gap={12}>
                     <Avatar src={user?.avatarUrl} name={user?.name || 'User'} size="sm" />
                 </CommentAvatarRing>
-                <GestureTouchableOpacity
+                <Pressable
                     style={[styles.emojiToggle, showEmojiPicker && styles.emojiToggleActive]}
-                    onPress={() => {
-                        setShowEmojiPicker((v) => !v);
-                        inputRef.current?.focus();
-                    }}
+                    onPress={() => setShowEmojiPicker((open) => !open)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Emoji"
                 >
                     <FeedSmileIcon
                         size={20}
-                        color={showEmojiPicker ? P.text : P.muted}
+                        color={showEmojiPicker ? '#FFFFFF' : P.muted}
                     />
-                </GestureTouchableOpacity>
+                </Pressable>
                 <View style={styles.commentInputGradientWrap}>
                     <InputComponent
                         ref={inputRef as any}
@@ -567,7 +643,8 @@ export default function PostCommentsSheet({
     const [loading, setLoading] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [followBusy, setFollowBusy] = useState(false);
-    const [sortMode, setSortMode] = useState<'top' | 'newest'>('newest');
+    const [sortMode, setSortMode] = useState<'top' | 'newest'>('top');
+    const [showCommunityNote, setShowCommunityNote] = useState(false);
     const [replyingTo, setReplyingTo] = useState<{ id: string; handle: string } | null>(null);
     const [submittingReply, setSubmittingReply] = useState(false);
 
@@ -696,7 +773,8 @@ export default function PostCommentsSheet({
 
     useEffect(() => {
         if (!isOpen) {
-            setSortMode('newest');
+            setSortMode('top');
+            setShowCommunityNote(false);
             return;
         }
         if (!postIdStr || !canLoadComments) {
@@ -782,8 +860,10 @@ export default function PostCommentsSheet({
             return next;
         }
         next.sort((a, b) => {
-            const likesDelta = (b.likes || 0) - (a.likes || 0);
-            if (likesDelta !== 0) return likesDelta;
+            const score = (row: Comment) =>
+                (row.likes || 0) + Math.max(row.replyCount || 0, row.replies?.length || 0);
+            const delta = score(b) - score(a);
+            if (delta !== 0) return delta;
             return (b.createdAt || 0) - (a.createdAt || 0);
         });
         return next;
@@ -1058,7 +1138,7 @@ export default function PostCommentsSheet({
     };
 
     const handleModerateComment = async (commentId: string, action: 'hide' | 'unhide' | 'delete') => {
-        if (!isPostOwner) return;
+        if (action !== 'delete' && !isPostOwner) return;
         if (action === 'delete') {
             const ok = await deleteCommentById(commentId);
             if (!ok) return;
@@ -1234,44 +1314,41 @@ export default function PostCommentsSheet({
     );
 
     const sheetTitleBar = (
-        <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>
-                {comments.length} {comments.length === 1 ? 'comment' : 'comments'}
-            </Text>
-            <View style={styles.modalHeaderRight}>
-                <View style={styles.commentSortToggle}>
+        <View style={styles.modalHeaderBlock}>
+            <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Comments</Text>
+                <View style={styles.modalHeaderRight}>
                     <TouchableOpacity
-                        onPress={() => setSortMode('top')}
-                        style={[styles.commentSortButton, sortMode === 'top' && styles.commentSortButtonActive]}
+                        onPress={() => setShowCommunityNote((open) => !open)}
+                        style={styles.headerIconButton}
+                        accessibilityLabel="Community note"
                     >
-                        <Text
-                            style={[
-                                styles.commentSortButtonText,
-                                sortMode === 'top' && styles.commentSortButtonTextActive,
-                            ]}
-                        >
-                            Top
-                        </Text>
+                        <Icon name="information-circle-outline" size={22} color={SHEET_CREAM} />
                     </TouchableOpacity>
-                    <TouchableOpacity
-                        onPress={() => setSortMode('newest')}
-                        style={[
-                            styles.commentSortButton,
-                            sortMode === 'newest' && styles.commentSortButtonActive,
-                        ]}
-                    >
-                        <Text
-                            style={[
-                                styles.commentSortButtonText,
-                                sortMode === 'newest' && styles.commentSortButtonTextActive,
-                            ]}
-                        >
-                            Newest
-                        </Text>
+                    <TouchableOpacity onPress={handleClose} style={styles.headerIconButton} accessibilityLabel="Close comments">
+                        <FeedCloseIcon size={20} color={SHEET_CREAM} />
                     </TouchableOpacity>
                 </View>
-                <TouchableOpacity onPress={handleClose} style={styles.closeButton}>
-                    <FeedCloseIcon size={20} color={P.text} />
+            </View>
+            {showCommunityNote ? (
+                <Text style={styles.communityNote}>Keep comments respectful.</Text>
+            ) : null}
+            <View style={styles.filterRow}>
+                <TouchableOpacity
+                    onPress={() => setSortMode('top')}
+                    style={[styles.filterChip, sortMode === 'top' && styles.filterChipActive]}
+                >
+                    <Text style={[styles.filterChipText, sortMode === 'top' && styles.filterChipTextActive]}>
+                        Top
+                    </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                    onPress={() => setSortMode('newest')}
+                    style={[styles.filterChip, sortMode === 'newest' && styles.filterChipActive]}
+                >
+                    <Text style={[styles.filterChipText, sortMode === 'newest' && styles.filterChipTextActive]}>
+                        Newest
+                    </Text>
                 </TouchableOpacity>
             </View>
         </View>
@@ -1357,7 +1434,7 @@ export default function PostCommentsSheet({
         data: sortedComments,
         keyExtractor: (item: Comment) => item.id,
         renderItem: renderComment,
-        ListHeaderComponent: sheetChromeHeader,
+        ListHeaderComponent: null,
         ListEmptyComponent: (
             <View style={styles.emptyState}>
                 <FeedMessageSquareIcon size={48} color={P.muted} opacity={0.5} />
@@ -1395,17 +1472,15 @@ export default function PostCommentsSheet({
     };
 
     const sheetBody = (
-        <PassportSheetCanvas tone="ucl" style={[styles.sheetCanvas, styles.sheetBodyFill]} contentStyle={styles.sheetBodyFill}>
+        <View style={[styles.sheetCanvas, styles.sheetBodyFill]}>
             <View style={[styles.sheet, styles.sheetBodyFill]}>
-                {/* Pin chrome outside FlatList so Android Modal height quirks can't blank the sheet. */}
-                {sheetMediaPreview}
                 {sheetTitleBar}
                 {loading ? (
                     <View style={styles.loadingWrap}>
-                        <ActivityIndicator size="large" color={BRAND_600} />
+                        <ActivityIndicator size="large" color={SHEET_LAVENDER} />
                     </View>
                 ) : (
-                    <FlatList {...commentsListProps} ListHeaderComponent={listHeader} />
+                    <FlatList {...commentsListProps} />
                 )}
                 <View
                     ref={footerRef}
@@ -1414,7 +1489,7 @@ export default function PostCommentsSheet({
                 >
                     {commentAccess.canComment ? (
                         <CommentInput
-                            placeholder={replyingTo ? 'Write a reply...' : 'Join the conversation...'}
+                            placeholder={replyingTo ? 'Write a reply...' : 'Add a comment...'}
                             onSubmit={(text) => {
                                 void handleComposerSubmit(text);
                             }}
@@ -1438,7 +1513,7 @@ export default function PostCommentsSheet({
                     )}
                 </View>
             </View>
-        </PassportSheetCanvas>
+        </View>
     );
 
     const embedBody = <View style={styles.scenesEmbedRoot}>{sheetBody}</View>;
@@ -1472,33 +1547,27 @@ export default function PostCommentsSheet({
 const styles = StyleSheet.create({
     overlayRoot: {
         flex: 1,
-        justifyContent: 'flex-end',
-        zIndex: 9999,
-        elevation: 9999,
+        backgroundColor: 'transparent',
     },
     overlayBackdrop: {
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        top: 0,
-        bottom: 0,
-        backgroundColor: 'rgba(0,0,0,0.55)',
+        flex: 35,
+        backgroundColor: 'transparent',
     },
     overlaySheet: {
-        height: '78%',
-        zIndex: 9999,
-        elevation: 9999,
+        flex: 65,
         overflow: 'hidden',
-        borderTopLeftRadius: 16,
-        borderTopRightRadius: 16,
+        borderTopLeftRadius: 18,
+        borderTopRightRadius: 18,
+        backgroundColor: SHEET_BG,
     },
     scenesEmbedRoot: {
         flex: 1,
     },
     sheetCanvas: {
         flex: 1,
-        borderTopLeftRadius: 16,
-        borderTopRightRadius: 16,
+        borderTopLeftRadius: 18,
+        borderTopRightRadius: 18,
+        backgroundColor: SHEET_BG,
     },
     sheetCanvasContent: {
         flex: 1,
@@ -1525,10 +1594,8 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     footerSolid: {
-        // Keep composer on a stable strip so keyboard resize doesn't remount the ambient canvas.
-        backgroundColor: 'rgba(6, 13, 22, 0.92)',
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: P.border,
+        backgroundColor: SHEET_BG,
+        paddingBottom: 8,
     },
     modalOverlay: {
         flex: 1,
@@ -1539,9 +1606,9 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0, 0, 0, 0.5)',
     },
     sheet: {
-        backgroundColor: 'transparent',
-        borderTopLeftRadius: 16,
-        borderTopRightRadius: 16,
+        backgroundColor: SHEET_BG,
+        borderTopLeftRadius: 18,
+        borderTopRightRadius: 18,
         overflow: 'hidden',
     },
     sheetBodyFill: {
@@ -1598,23 +1665,66 @@ const styles = StyleSheet.create({
         borderRadius: 999,
         backgroundColor: P.handle,
     },
+    modalHeaderBlock: {
+        paddingTop: 8,
+        paddingBottom: 8,
+    },
     modalHeader: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
         paddingHorizontal: 16,
-        paddingVertical: 12,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: P.border,
+        paddingVertical: 8,
     },
     modalHeaderRight: {
         flexDirection: 'row',
         alignItems: 'center',
     },
+    headerIconButton: {
+        width: 36,
+        height: 36,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     modalTitle: {
-        fontSize: 16,
+        fontSize: 20,
+        fontWeight: '700',
+        color: SHEET_CREAM,
+    },
+    communityNote: {
+        marginHorizontal: 16,
+        marginBottom: 8,
+        fontSize: 13,
+        lineHeight: 18,
+        color: P.muted,
+    },
+    filterRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        paddingTop: 4,
+        paddingBottom: 8,
+    },
+    filterChip: {
+        paddingHorizontal: 14,
+        paddingVertical: 7,
+        borderRadius: 999,
+        marginRight: 8,
+        backgroundColor: 'rgba(30, 19, 68, 0.72)',
+        borderWidth: 1,
+        borderColor: '#FFFFFF',
+    },
+    filterChipActive: {
+        backgroundColor: '#FFFFFF',
+        borderColor: '#FFFFFF',
+    },
+    filterChipText: {
+        fontSize: 13,
         fontWeight: '600',
-        color: P.text,
+        color: '#FFFFFF',
+    },
+    filterChipTextActive: {
+        color: SHEET_INK,
     },
     commentSortToggle: {
         flexDirection: 'row',
@@ -1663,7 +1773,30 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     avatarCol: {
-        flexShrink: 0,
+        width: 32,
+        alignItems: 'center',
+        alignSelf: 'stretch',
+    },
+    threadStem: {
+        width: 1,
+        flex: 1,
+        marginTop: 6,
+        backgroundColor: '#FFFFFF',
+    },
+    threadToggleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginTop: 8,
+        marginLeft: -26,
+    },
+    threadElbow: {
+        width: 16,
+        height: 14,
+        marginRight: 6,
+        borderLeftWidth: 1,
+        borderBottomWidth: 1,
+        borderColor: '#FFFFFF',
+        borderBottomLeftRadius: 8,
     },
     authorRow: {
         flexDirection: 'row',
@@ -1751,39 +1884,51 @@ const styles = StyleSheet.create({
     commentItem: {
         flexDirection: 'row',
         alignItems: 'flex-start',
-        marginBottom: 16,
+        marginBottom: 18,
     },
     commentContent: {
         flex: 1,
         minWidth: 0,
+        marginLeft: 10,
     },
     commentHeaderRow: {
         flexDirection: 'row',
-        alignItems: 'baseline',
+        alignItems: 'center',
         marginBottom: 2,
     },
-    commentUser: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: P.text,
+    commentNameWrap: {
+        flex: 1,
+        minWidth: 0,
         marginRight: 8,
+    },
+    commentUser: {
+        fontSize: 13,
+        fontWeight: '700',
+        color: SHEET_CREAM,
     },
     creatorDot: {
         color: P.muted,
         fontWeight: '400',
     },
     creatorLabel: {
-        color: '#FF4D9A',
+        color: SHEET_LAVENDER,
         fontWeight: '600',
     },
     commentTime: {
-        fontSize: 12,
+        fontSize: 13,
+        fontWeight: '400',
         color: P.muted,
     },
     commentText: {
         fontSize: 14,
-        color: P.text,
-        marginBottom: 8,
+        lineHeight: 20,
+        color: SHEET_CREAM,
+    },
+    readMore: {
+        marginTop: 2,
+        fontSize: 14,
+        fontWeight: '700',
+        color: SHEET_LAVENDER,
     },
     hiddenFromOthersNote: {
         fontSize: 11,
@@ -1811,7 +1956,11 @@ const styles = StyleSheet.create({
     commentActionsRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
+        marginTop: 8,
+    },
+    replyIconButton: {
+        marginLeft: 16,
+        padding: 2,
     },
     commentReplyText: {
         fontSize: 12,
@@ -1843,7 +1992,7 @@ const styles = StyleSheet.create({
     },
     commentLikeCount: {
         fontSize: 12,
-        color: P.muted,
+        color: '#FFFFFF',
         marginLeft: 4,
     },
     inlineReplyContainer: {
@@ -1873,19 +2022,13 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     repliesToggleText: {
-        fontSize: 12,
-        color: P.muted,
-        marginLeft: 4,
+        fontSize: 13,
+        fontWeight: '600',
+        color: '#FFFFFF',
+        marginRight: 2,
     },
     replyList: {
-        marginTop: 8,
-        paddingLeft: 16,
-        borderLeftWidth: 2,
-        borderLeftColor: P.border,
-        backgroundColor: 'rgba(15, 36, 48, 0.45)',
-        borderTopRightRadius: 6,
-        borderBottomRightRadius: 6,
-        paddingVertical: 8,
+        marginTop: 10,
     },
     replyItem: {
         flexDirection: 'row',
@@ -1895,6 +2038,7 @@ const styles = StyleSheet.create({
     replyContent: {
         flex: 1,
         minWidth: 0,
+        marginLeft: 8,
     },
     replyHeaderRow: {
         flexDirection: 'row',
@@ -1903,9 +2047,8 @@ const styles = StyleSheet.create({
     },
     replyUser: {
         fontSize: 12,
-        fontWeight: '600',
-        color: P.text,
-        marginRight: 6,
+        fontWeight: '700',
+        color: SHEET_CREAM,
     },
     replyTime: {
         fontSize: 12,
@@ -1922,18 +2065,17 @@ const styles = StyleSheet.create({
     },
     replyLikeCount: {
         fontSize: 12,
-        color: P.muted,
+        color: '#FFFFFF',
         marginLeft: 4,
     },
     commentInputShell: {
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: P.border,
-        backgroundColor: 'rgba(6, 13, 22, 0.55)',
+        backgroundColor: SHEET_BG,
+        paddingBottom: 4,
     },
     emojiPickerWrap: {
-        maxHeight: 96,
+        maxHeight: 148,
         borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: P.border,
+        borderBottomColor: '#FFFFFF',
         paddingHorizontal: 8,
         paddingVertical: 8,
     },
@@ -1968,16 +2110,16 @@ const styles = StyleSheet.create({
     },
     commentInputGradientWrap: {
         flex: 1,
-        borderRadius: 8,
+        borderRadius: 999,
+        backgroundColor: 'rgba(30, 19, 68, 0.95)',
         borderWidth: 1,
-        borderColor: P.border,
-        backgroundColor: P.inputBg,
+        borderColor: '#FFFFFF',
         marginRight: 8,
     },
     commentInput: {
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        color: P.text,
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        color: SHEET_CREAM,
         fontSize: 14,
     },
     sendButton: {

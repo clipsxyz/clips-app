@@ -93,7 +93,7 @@ import {
 /** Match web ScenesModal: post shrinks to the top 40%, comments fill the rest. */
 const COMMENTS_MEDIA_MS = 640;
 const COMMENTS_MEDIA_EASE = Easing.bezier(0.16, 1, 0.3, 1);
-const COMMENTS_PREVIEW_RATIO = 0.4;
+const COMMENTS_PREVIEW_RATIO = 0.35;
 const COMMENTS_MEDIA_RADIUS = 20;
 
 type MetadataItem = { label: string; type: 'feed' | 'location' | 'venue' | 'timestamp' };
@@ -1361,8 +1361,8 @@ const styles = StyleSheet.create({
         flex: 1,
         minHeight: 0,
         backgroundColor: 'transparent',
-        borderTopLeftRadius: 16,
-        borderTopRightRadius: 16,
+        borderTopLeftRadius: 18,
+        borderTopRightRadius: 18,
         overflow: 'hidden',
     },
     fxLayer: {

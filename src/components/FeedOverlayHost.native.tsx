@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { gazetteerAlert } from '../utils/gazetteerAlertNative';
 import {
-    Dimensions,
     Modal,
     Pressable,
     StyleSheet,
@@ -195,7 +194,7 @@ function FeedOverlayHost({
             >
                 <View style={styles.fullscreenOverlayRoot}>
                     <Pressable
-                        style={styles.fullscreenOverlayBackdrop}
+                        style={styles.commentsPreviewTap}
                         onPress={closeCommentsSheet}
                         accessibilityLabel="Dismiss comments"
                     />
@@ -270,19 +269,16 @@ function FeedOverlayHost({
 const styles = StyleSheet.create({
     fullscreenOverlayRoot: {
         flex: 1,
-        justifyContent: 'flex-end',
-        zIndex: 9999,
-        elevation: 9999,
+        backgroundColor: 'transparent',
     },
-    fullscreenOverlayBackdrop: {
-        ...StyleSheet.absoluteFill,
-        backgroundColor: 'rgba(0,0,0,0.45)',
+    commentsPreviewTap: {
+        flex: 35,
     },
     fullscreenCommentsSheet: {
-        height: Math.round(Dimensions.get('window').height * 0.78),
-        backgroundColor: 'transparent',
-        borderTopLeftRadius: 16,
-        borderTopRightRadius: 16,
+        flex: 65,
+        backgroundColor: '#16112B',
+        borderTopLeftRadius: 18,
+        borderTopRightRadius: 18,
         overflow: 'hidden',
     },
 });
