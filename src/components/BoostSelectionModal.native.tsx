@@ -2,7 +2,10 @@ import React from 'react';
 import { gazetteerAlert } from '../utils/gazetteerAlertNative';
 import {
     ActivityIndicator,
+    Animated,
     DeviceEventEmitter,
+    Dimensions,
+    Easing,
     Modal,
     Platform,
     Pressable,
@@ -24,6 +27,7 @@ import { boostQuoteCents, BOOST_UNIT_PRICE_EUR, STRIPE_MIN_CHARGE_CENTS } from '
 import { BOOST_ACTIVATED_EVENT } from './BoostActivatedModal.native';
 import { BOOST_STATUS_REFRESH_EVENT } from '../navigation/linking';
 import Icon from 'react-native-vector-icons/Ionicons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import BoostWizardBottomSheet from './BoostWizardBottomSheet.native';
 
 export type BoostFeedType = 'local' | 'regional' | 'national';
@@ -104,6 +108,7 @@ export default function BoostSelectionModal({
     onSelect,
 }: BoostSelectionModalProps) {
     const { user } = useAuth();
+    const insets = useSafeAreaInsets();
     const [activeStep, setActiveStep] = React.useState<1 | 2 | 3>(1);
     const [selectedDuration, setSelectedDuration] = React.useState<BoostDuration>(6);
     const [selectedGoal, setSelectedGoal] = React.useState<BoostGoal>(initialGoal ?? 'views');
@@ -120,6 +125,13 @@ export default function BoostSelectionModal({
     const [debouncedRadiusKm, setDebouncedRadiusKm] = React.useState<number>(2);
     const [sliderRadiusKm, setSliderRadiusKm] = React.useState<number>(2);
     const [isSliderDragging, setIsSliderDragging] = React.useState(false);
+    const [incomingStep, setIncomingStep] = React.useState<1 | 2 | 3 | null>(null);
+    const [slideDir, setSlideDir] = React.useState(1);
+    const [stageWidth, setStageWidth] = React.useState(() => Dimensions.get('window').width);
+    const [lockedBodyHeight, setLockedBodyHeight] = React.useState<number | null>(null);
+    const trackX = React.useRef(new Animated.Value(0)).current;
+    const stageWidthRef = React.useRef(Dimensions.get('window').width);
+    const bodyHeightRef = React.useRef(0);
 
     React.useEffect(() => {
         if (!isOpen) return;
@@ -195,7 +207,6 @@ export default function BoostSelectionModal({
 
     React.useEffect(() => {
         if (!isOpen) return;
-        setActiveStep(1);
         const hasCustomBoundaries =
             Math.abs(effectiveLocalBoundary - DEFAULT_LOCAL_BOUNDARY_KM) > 0.001 ||
             Math.abs(effectiveRegionalBoundary - DEFAULT_REGIONAL_BOUNDARY_KM) > 0.001;
@@ -286,6 +297,45 @@ export default function BoostSelectionModal({
         };
     }, [debouncedRadiusKm, debouncedSelectedOption, selectedDuration, user?.id]);
 
+    const finishSlide = React.useCallback((next: 1 | 2 | 3) => {
+        trackX.stopAnimation();
+        trackX.setValue(0);
+        setActiveStep(next);
+        setIncomingStep(null);
+        setLockedBodyHeight(null);
+    }, [trackX]);
+
+    React.useEffect(() => {
+        if (incomingStep == null) return;
+        const width = Math.max(1, stageWidthRef.current);
+        const forward = slideDir >= 0;
+        trackX.setValue(forward ? 0 : -width);
+        const anim = Animated.timing(trackX, {
+            toValue: forward ? -width : 0,
+            duration: 240,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+        });
+        let stopped = false;
+        let finishedOk = false;
+        anim.start(({ finished }) => {
+            if (!finished || stopped) return;
+            finishedOk = true;
+            finishSlide(incomingStep);
+        });
+        return () => {
+            stopped = true;
+            if (!finishedOk) anim.stop();
+        };
+    }, [finishSlide, incomingStep, slideDir, trackX]);
+
+    React.useEffect(() => {
+        if (isOpen) return;
+        setIncomingStep(null);
+        setLockedBodyHeight(null);
+        trackX.setValue(0);
+    }, [isOpen, trackX]);
+
     const commitSliderRadius = React.useCallback((value?: number) => {
         setIsSliderDragging(false);
         const source = typeof value === 'number' ? value : sliderRadiusKm;
@@ -353,18 +403,46 @@ export default function BoostSelectionModal({
     };
 
     const goBack = () => {
+        if (incomingStep != null) return;
         if (activeStep === 1) {
             onClose();
             return;
         }
-        setActiveStep((step) => (step > 1 ? ((step - 1) as 1 | 2 | 3) : step));
+        transitionTo((activeStep - 1) as 1 | 2 | 3);
     };
+
+    const goForward = () => {
+        if (incomingStep != null || activeStep >= 3) return;
+        transitionTo((activeStep + 1) as 1 | 2 | 3);
+    };
+
+    const transitionTo = (next: 1 | 2 | 3) => {
+        if (incomingStep != null || next === activeStep) return;
+        const forward = next > activeStep;
+        const width = Math.max(1, stageWidthRef.current);
+        trackX.setValue(forward ? 0 : -width);
+        setSlideDir(forward ? 1 : -1);
+        const measured = bodyHeightRef.current;
+        setLockedBodyHeight(measured > 0 ? measured : null);
+        setIncomingStep(next);
+    };
+
+    const pageWidth = Math.max(1, stageWidth);
+    const sliding = incomingStep != null;
+    const pages: Array<1 | 2 | 3> = !sliding || incomingStep == null
+        ? [activeStep]
+        : slideDir >= 0
+            ? [activeStep, incomingStep]
+            : [incomingStep, activeStep];
+    const StageView = sliding ? Animated.View : View;
+    const checkoutLayout = activeStep === 3 || incomingStep === 3;
+    const shownStep = incomingStep ?? activeStep;
 
     return (
         <Modal visible={isOpen} transparent animationType="fade" onRequestClose={onClose}>
             <View style={styles.backdrop}>
                 <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-                <View style={[styles.sheet, activeStep === 3 && styles.sheetCheckout]}>
+                <View style={[styles.sheet, checkoutLayout && styles.sheetCheckout]}>
                     <View style={styles.header}>
                         <View style={styles.headerTop}>
                             <Pressable
@@ -379,7 +457,7 @@ export default function BoostSelectionModal({
                             <View style={styles.headerBack} />
                         </View>
                         <BoostWizardBottomSheet selectedPost={activePost} />
-                        <Text style={styles.stepText}>Step {activeStep} of 3</Text>
+                        <Text style={styles.stepText}>Step {shownStep} of 3</Text>
                         <View style={styles.chips}>
                             <Text style={styles.chip}>Radius: {radiusKm} km</Text>
                             <Text style={styles.chip}>Tier: {derivedAudienceLabel}</Text>
@@ -387,12 +465,54 @@ export default function BoostSelectionModal({
                         </View>
                     </View>
 
-                    <ScrollView
-                        style={[styles.body, activeStep === 3 && styles.bodyStepThree]}
-                        contentContainerStyle={[styles.bodyContent, activeStep === 3 && styles.bodyContentCompact]}
-                        showsVerticalScrollIndicator={activeStep !== 3}
+                    <View
+                        collapsable={false}
+                        style={[
+                            styles.bodyStage,
+                            styles.bodyStageFill,
+                            lockedBodyHeight != null && { height: lockedBodyHeight },
+                        ]}
+                        onLayout={(event) => {
+                            const { width, height } = event.nativeEvent.layout;
+                            if (width > 0) {
+                                stageWidthRef.current = width;
+                                setStageWidth((prev) => (Math.abs(prev - width) < 1 ? prev : width));
+                            }
+                            if (incomingStep == null && height > 0) bodyHeightRef.current = height;
+                        }}
                     >
-                        {activeStep === 1 && (
+                        <StageView
+                            collapsable={false}
+                            style={sliding
+                                ? [
+                                    styles.stepTrack,
+                                    {
+                                        width: pageWidth * pages.length,
+                                        height: lockedBodyHeight ?? '100%',
+                                        transform: [{ translateX: trackX }],
+                                    },
+                                ]
+                                : styles.settledPage}
+                        >
+                        {pages.map((step) => {
+                            return (
+                                <View
+                                    key={step}
+                                    collapsable={false}
+                                    style={sliding
+                                        ? [styles.stepPage, { width: pageWidth, height: lockedBodyHeight ?? '100%' }]
+                                        : styles.settledPage}
+                                >
+                                    <ScrollView
+                                        style={styles.stepScrollFill}
+                                        contentContainerStyle={[
+                                            styles.bodyContent,
+                                            step === 3 && styles.bodyContentCompact,
+                                        ]}
+                                        showsVerticalScrollIndicator={step !== 3}
+                                        keyboardShouldPersistTaps="handled"
+                                    >
+                        {step === 1 && (
                             <View style={styles.card}>
                                 <Text style={styles.sectionTitle}>Boost overview</Text>
                                 <Text style={styles.sectionMuted}>Choose what this boost is for, then set the radius and duration.</Text>
@@ -419,7 +539,7 @@ export default function BoostSelectionModal({
                             </View>
                         )}
 
-                        {activeStep === 2 && (
+                        {step === 2 && (
                             <>
                                 <View style={styles.card}>
                                     <Text style={styles.sectionTitle}>Select audience radius</Text>
@@ -494,7 +614,7 @@ export default function BoostSelectionModal({
                             </>
                         )}
 
-                        {activeStep === 3 && (
+                        {step === 3 && (
                             <ScrollView
                                 style={styles.stepThreeScroll}
                                 contentContainerStyle={styles.stepThreeContent}
@@ -553,9 +673,14 @@ export default function BoostSelectionModal({
                                 </View>
                             </ScrollView>
                         )}
-                    </ScrollView>
+                                    </ScrollView>
+                                </View>
+                            );
+                        })}
+                        </StageView>
+                    </View>
 
-                    <View style={styles.footer}>
+                    <View style={[styles.footer, { paddingBottom: Math.max(14, insets.bottom + 10) }]}>
                         <Text style={styles.footerLine}>Audience: {estimatedReach}</Text>
                         <Text style={styles.footerLine}>Duration: {selectedDurationMeta.hours}h</Text>
                         <Text style={styles.footerLine}>
@@ -588,7 +713,7 @@ export default function BoostSelectionModal({
                                 </View>
                             </Pressable>
                             {activeStep < 3 ? (
-                                <Pressable style={styles.nextBtn} onPress={() => setActiveStep((s) => (s < 3 ? ((s + 1) as 1 | 2 | 3) : s))}>
+                                <Pressable style={styles.nextBtn} onPress={goForward}>
                                     <View style={styles.nextBtnFill} collapsable={false}>
                                         <Text style={styles.nextBtnText}>Next</Text>
                                     </View>
@@ -633,7 +758,7 @@ const styles = StyleSheet.create({
         justifyContent: 'flex-end',
     },
     sheet: {
-        maxHeight: '92%',
+        height: '92%',
         backgroundColor: 'rgba(13,12,18,0.98)',
         borderTopLeftRadius: 24,
         borderTopRightRadius: 24,
@@ -643,6 +768,7 @@ const styles = StyleSheet.create({
     },
     sheetCheckout: { height: '92%' },
     header: {
+        flexShrink: 0,
         paddingHorizontal: 16,
         paddingTop: 14,
         paddingBottom: 10,
@@ -675,8 +801,21 @@ const styles = StyleSheet.create({
         borderColor: 'rgba(255,255,255,0.55)',
         backgroundColor: 'rgba(255,255,255,0.16)',
     },
-    body: { flexGrow: 0 },
-    bodyStepThree: { flexGrow: 1, flexShrink: 1 },
+    bodyStage: {
+        overflow: 'hidden',
+        position: 'relative',
+        backgroundColor: 'rgba(13,12,18,0.98)',
+    },
+    bodyStageFill: { flex: 1, minHeight: 0 },
+    stepTrack: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        flexDirection: 'row',
+    },
+    stepPage: { height: '100%' },
+    settledPage: { flex: 1, minHeight: 0 },
+    stepScrollFill: { flex: 1 },
     bodyContent: { padding: 14, gap: 10 },
     bodyContentCompact: { padding: 8, gap: 0, flexGrow: 1 },
     stepThreeScroll: { flexGrow: 1 },
@@ -778,6 +917,7 @@ const styles = StyleSheet.create({
     durationBtnText: { color: '#D1D5DB', fontWeight: '600' },
     durationBtnTextActive: { color: '#FFFFFF' },
     footer: {
+        flexShrink: 0,
         paddingHorizontal: 16,
         paddingTop: 10,
         paddingBottom: 14,
