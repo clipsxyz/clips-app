@@ -228,6 +228,15 @@ export default function AddToStorySheet({ visible, onDismiss }: Props) {
                     transfer.items.add(file);
                     void ingestStoryFiles(transfer.files);
                 }}
+                onFallbackCapture={() => {
+                    const mode = cameraMode ?? 'photo';
+                    try {
+                        (mode === 'video' ? videoRef.current : photoRef.current)?.click();
+                    } catch {
+                        /* ignore */
+                    }
+                    setCameraMode(null);
+                }}
             />
             <input
                 ref={libraryRef}

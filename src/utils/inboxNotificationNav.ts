@@ -184,6 +184,13 @@ export function resolveInboxNotificationRoute(item: InboxNotificationNavInput): 
         return { dest: 'profile', handle, sourcePostId: postId };
     }
 
+    if (kind === 'location_alert') {
+        if (postId) {
+            return { dest: 'post', postId };
+        }
+        return { dest: 'none' };
+    }
+
     if (kind === 'sticker' || kind === 'reply' || kind === 'dm' || kind === 'unknown') {
         return { dest: 'messages', handle };
     }

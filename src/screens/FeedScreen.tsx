@@ -229,6 +229,7 @@ import ActiveBoostStatusCard from '../components/ActiveBoostStatusCard.native';
 import BoostSelectionModal from '../components/BoostSelectionModal.native';
 import { subscribeStoriesRefresh } from '../utils/storiesRefreshNative';
 import { getActiveBoost, getAllActiveBoostLabels } from '../api/boost';
+import { checkLocationAlert, toggleLocationAlert } from '../api/locationAlerts';
 import { BOOST_STATUS_REFRESH_EVENT } from '../navigation/linking';
 import { withActiveBoost } from '../utils/boostFeedTracking';
 import { handlePostPress, useBoostedPostViewability } from '../components/FeedList';
@@ -357,6 +358,7 @@ import SuggestedPlacesFeedSection from '../components/SuggestedPlacesFeedSection
 import LocalBusinessSuggestionCard from '../components/LocalBusinessSuggestionCard.native';
 import FeedAdCard from '../components/FeedAdCard.native';
 import FeedPostSkeleton from '../components/FeedPostSkeleton.native';
+import FeedLocationScanningLoader from '../components/FeedLocationScanningLoader.native';
 import { getActiveAds, trackAdImpression, trackAdClick } from '../api/ads';
 import type { Ad } from '../types';
 import { buildFlatWithSuggested, type FeedStreamRow } from '../utils/feedStreamInjection';
@@ -398,6 +400,9 @@ import { ox } from '../constants/nativeOpticalScale';
  * final card (and its action row) tappable above the bar.
  */
 const TAB_BAR_CLEARANCE = FEED_TAB_BAR_CLEARANCE;
+
+/** Place-scan radar always plays at least this long, even when the API returns instantly. */
+const PLACE_SCAN_MIN_MS = 3000;
 
 /** View stories card after the 8th post, then every 10 posts. The rail stays at the top. */
 const VIEW_STORIES_FIRST_AFTER_POSTS = 8;
@@ -2147,7 +2152,13 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const [customLocationLabel, setCustomLocationLabel] = useState<string | null>(null);
     const [customLocationPlaceId, setCustomLocationPlaceId] = useState<string | null>(null);
     const [customFilterType, setCustomFilterType] = useState<'location' | 'venue' | 'landmark' | null>(null);
+    const [customParentFilter, setCustomParentFilter] = useState<string | null>(null);
     const [customFeedScope, setCustomFeedScope] = useState<'local' | 'regional' | 'national' | null>(null);
+    const [locationAlertOn, setLocationAlertOn] = useState(false);
+    const [locationAlertBusy, setLocationAlertBusy] = useState(false);
+    /** Keeps the place-scan radar up for PLACE_SCAN_MIN_MS after each place open. */
+    const [placeScanHold, setPlaceScanHold] = useState(false);
+    const placeScanTokenRef = useRef(0);
     const [imageFullscreenPost, setImageFullscreenPost] = useState<Post | null>(null);
     const [imageFullscreenStartIndex, setImageFullscreenStartIndex] = useState(0);
     /**
@@ -2307,6 +2318,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         userLocal: 'Finglas',
         userRegional: 'Dublin',
         userNational: 'Ireland',
+        parentFilter: null as string | null,
     });
     const reloadFeedFromStartRef = useRef<(opts?: { quiet?: boolean }) => Promise<void>>(
         async () => {},
@@ -3052,8 +3064,17 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             userLocal: user?.local || 'Finglas',
             userRegional: user?.regional || 'Dublin',
             userNational: user?.national || 'Ireland',
+            parentFilter: customParentFilter,
         };
-    }, [feedFetchFilter, userId, user?.handle, user?.local, user?.regional, user?.national]);
+    }, [
+        feedFetchFilter,
+        userId,
+        user?.handle,
+        user?.local,
+        user?.regional,
+        user?.national,
+        customParentFilter,
+    ]);
 
     // Reset to the top when the feed scope changes (e.g. Following -> Ireland).
     //
@@ -3150,6 +3171,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             userLocal: ctx.userLocal,
             userRegional: ctx.userRegional,
             userNational: ctx.userNational,
+            parentFilter: ctx.parentFilter,
             prefs: feedContentPrefsRef.current,
         };
     }, []);
@@ -3723,39 +3745,54 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         const requestedLabel = route?.params?.locationLabel;
         const requestedPlaceId = route?.params?.placeId;
         const requestedFilterType = route?.params?.filterType as 'location' | 'venue' | 'landmark' | undefined;
+        const requestedParentFilter = route?.params?.parentFilter;
         const requestedScope = route?.params?.locationScope;
         const feedScope =
             requestedScope === 'local' || requestedScope === 'regional' || requestedScope === 'national'
                 ? requestedScope
                 : null;
         if (!requestedLocation || typeof requestedLocation !== 'string') return;
-        const next = requestedLocation.trim();
+        // Discover / push may pass `landmark:Name` while filterType is also set —
+        // keep customLocation bare so currentFilter does not become landmark:landmark:Name.
+        let next = requestedLocation.trim();
+        let inferredFilterType = requestedFilterType;
+        const prefixed = next.match(/^(venue|landmark):(.*)$/i);
+        if (prefixed) {
+            inferredFilterType = prefixed[1].toLowerCase() as 'venue' | 'landmark';
+            next = (prefixed[2] || '').trim();
+        }
         if (!next) return;
-        const label =
+        const labelRaw =
             typeof requestedLabel === 'string' && requestedLabel.trim()
                 ? requestedLabel.trim()
                 : feedHeaderLabelFromSuggestion({
                       name: next,
                       type:
-                          requestedFilterType === 'venue'
+                          inferredFilterType === 'venue'
                               ? 'venue'
-                              : requestedFilterType === 'landmark'
+                              : inferredFilterType === 'landmark'
                                 ? 'landmark'
                                 : 'location',
                   } as LocationSuggestion);
+        const label = String(labelRaw || next).replace(/^(venue:|landmark:)/i, '').trim() || next;
         const placeId =
             typeof requestedPlaceId === 'string' && requestedPlaceId.trim()
                 ? requestedPlaceId.trim()
+                : null;
+        const parentFilter =
+            typeof requestedParentFilter === 'string' && requestedParentFilter.trim()
+                ? requestedParentFilter.trim()
                 : null;
         setShowFollowingFeed(false);
         setCustomFeedScope(feedScope);
         setCustomLocation(next);
         setCustomLocationLabel(label);
         setCustomLocationPlaceId(placeId);
+        setCustomParentFilter(parentFilter);
         setCustomFilterType(
-            requestedFilterType === 'venue'
+            inferredFilterType === 'venue'
                 ? 'venue'
-                : requestedFilterType === 'landmark'
+                : inferredFilterType === 'landmark'
                     ? 'landmark'
                     : 'location'
         );
@@ -4096,7 +4133,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             setInitialLoading(true);
         }
         setError(null);
-        const timeoutMs = Platform.OS === 'web' ? 12000 : 15000;
+        // Laravel feed returns SQLite immediately; keep headroom above client fetch (20s)
+        // so place switches are not aborted while the request is still in flight.
+        const timeoutMs = Platform.OS === 'web' ? 20000 : 25000;
 
         const makeLoadTimeout = () => {
             let loadTimeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -4322,6 +4361,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             setCustomLocationPlaceId(null);
             setCustomFilterType(null);
             setCustomFeedScope(null);
+            setCustomParentFilter(null);
             setActive(tab);
         }
         try {
@@ -4331,6 +4371,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 locationScope: undefined,
                 filterType: undefined,
                 placeId: undefined,
+                parentFilter: undefined,
             });
         } catch {
             // ignore
@@ -4340,12 +4381,17 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     const applyCustomLocationFeed = useCallback(
         (selection: PlaceFeedSelection, filterType: 'location' | 'venue' | 'landmark') => {
+            const resolvedType =
+                selection.filterType === 'venue' || selection.filterType === 'landmark'
+                    ? selection.filterType
+                    : filterType;
             setShowFollowingFeed(false);
             setCustomFeedScope(selection.scope);
             setCustomLocation(selection.filter);
             setCustomLocationLabel(selection.label);
             setCustomLocationPlaceId(selection.placeId?.trim() || null);
-            setCustomFilterType(filterType);
+            setCustomFilterType(resolvedType);
+            setCustomParentFilter(selection.parentFilter?.trim() || null);
             setError(null);
             setPages([]);
             setCursor(0);
@@ -4356,8 +4402,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                     location: selection.filter,
                     locationLabel: selection.label,
                     locationScope: selection.scope,
-                    filterType,
+                    filterType: resolvedType,
                     placeId: selection.placeId || undefined,
+                    parentFilter: selection.parentFilter || undefined,
                 });
             } catch {
                 // ignore
@@ -4428,6 +4475,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                         fullName: pending.filter,
                         scope,
                         placeId: pending.placeId ?? null,
+                        filterType: pending.filterType,
+                        parentFilter: pending.parentFilter ?? null,
                     },
                     pending.filterType
                 );
@@ -4446,6 +4495,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         setCustomLocationLabel(null);
         setCustomLocationPlaceId(null);
         setCustomFilterType(null);
+        setCustomParentFilter(null);
         setCustomFeedScope(null);
         setPages([]);
         setCursor(0);
@@ -4459,6 +4509,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 locationScope: undefined,
                 filterType: undefined,
                 placeId: undefined,
+                parentFilter: undefined,
                 resetHomeFeedAt: undefined,
             });
         } catch {
@@ -5042,6 +5093,102 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             // Share sheet dismissed.
         }
     }, [user?.handle]);
+
+    const emptyFeedAlertKey = useMemo(() => {
+        if (!customLocation) return '';
+        return String(currentFilter || customLocation).trim();
+    }, [customLocation, currentFilter]);
+
+    useEffect(() => {
+        let cancelled = false;
+        if (!emptyFeedAlertKey || isLocalFeed) {
+            setLocationAlertOn(false);
+            return;
+        }
+        void checkLocationAlert(emptyFeedAlertKey)
+            .then((res) => {
+                if (!cancelled) setLocationAlertOn(Boolean(res.subscribed));
+            })
+            .catch(() => {
+                if (!cancelled) setLocationAlertOn(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [emptyFeedAlertKey, isLocalFeed]);
+
+    const toggleEmptyFeedLocationAlert = useCallback(async () => {
+        if (!emptyFeedAlertKey || locationAlertBusy) return;
+        setLocationAlertBusy(true);
+        const nextEnabled = !locationAlertOn;
+        try {
+            const res = await toggleLocationAlert({
+                locationKey: emptyFeedAlertKey,
+                locationLabel: emptyFeedPlaceLabel,
+                city: customParentFilter,
+                enabled: nextEnabled,
+            });
+            setLocationAlertOn(Boolean(res.subscribed));
+            if (res.subscribed) {
+                setFeedGazetteerAlert({
+                    title: 'Notifications on',
+                    message: 'Gazetteer will send you a notification when posts appear here.',
+                    icon: 'success',
+                });
+            }
+        } catch (err) {
+            console.warn('location alert toggle failed', err);
+            setFeedGazetteerAlert({
+                title: 'Could not update alerts',
+                message: 'Check your connection and try again.',
+                icon: 'alert',
+            });
+        } finally {
+            setLocationAlertBusy(false);
+        }
+    }, [
+        customParentFilter,
+        emptyFeedAlertKey,
+        emptyFeedPlaceLabel,
+        locationAlertBusy,
+        locationAlertOn,
+    ]);
+
+    const renderEmptyFeedNotifyPill = () => (
+        <TouchableOpacity
+            activeOpacity={0.88}
+            disabled={locationAlertBusy}
+            onPress={() => {
+                void toggleEmptyFeedLocationAlert();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={
+                locationAlertOn
+                    ? 'Notifications on'
+                    : 'Notify me when posts start to appear here'
+            }
+            style={styles.emptyNotifyBtnWrap}
+        >
+            {locationAlertOn ? (
+                <View style={[styles.emptyFeedNotifyBtn, styles.emptyFeedNotifyBtnActive]}>
+                    <Icon name="notifications" size={ox(16)} color="#FFFFFF" />
+                    <Text style={styles.emptyFeedNotifyBtnTextActive}>Notifications on ✓</Text>
+                </View>
+            ) : (
+                <LinearGradient
+                    colors={[...FEED_EMPTY_NOTIFY_GRADIENT]}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={styles.emptyFeedNotifyBtn}
+                >
+                    <Icon name="notifications-outline" size={ox(16)} color="#F8FAFC" />
+                    <Text style={styles.emptyFeedNotifyBtnText}>
+                        Notify me when posts start to appear here
+                    </Text>
+                </LinearGradient>
+            )}
+        </TouchableOpacity>
+    );
 
     const scrollToFeedPost = React.useCallback(
         (postId: string) => {
@@ -5935,10 +6082,45 @@ onVisitProfile={() =>
         ]
     );
 
-    // Sibling overlay (not ListEmptyComponent) so the first loading commit paints
-    // skeleton cards immediately — VirtualizedList can leave one empty layout frame
-    // before ListEmptyComponent mounts.
-    const showFeedSkeleton = initialLoading && flatForRender.length === 0 && !error;
+    // Any location-scoped feed (home local/regional/national, venue, landmark, city
+    // search) — not Following. Scan runs on every feedFetchFilter change.
+    const isLocationFeedScope = useMemo(() => {
+        const f = String(feedFetchFilter || '')
+            .trim()
+            .toLowerCase();
+        if (!f || f === 'discover' || f === 'following') return false;
+        return true;
+    }, [feedFetchFilter]);
+
+    // Always let the radar finish a short run — fast place feeds used to flash and vanish.
+    useEffect(() => {
+        if (!isLocationFeedScope) {
+            placeScanTokenRef.current += 1;
+            setPlaceScanHold(false);
+            return;
+        }
+        const token = ++placeScanTokenRef.current;
+        setPlaceScanHold(true);
+        const timer = setTimeout(() => {
+            if (placeScanTokenRef.current === token) {
+                setPlaceScanHold(false);
+            }
+        }, PLACE_SCAN_MIN_MS);
+        return () => clearTimeout(timer);
+    }, [isLocationFeedScope, feedFetchFilter]);
+
+    // Hold until the min radar run finishes AND the first page has settled —
+    // posts stay hidden for the whole run, then appear together when it ends.
+    const showPlaceScanningLoader =
+        isLocationFeedScope &&
+        !error &&
+        (placeScanHold || (initialLoading && feedPostCount === 0));
+    const showFeedSkeleton =
+        initialLoading && !error && feedPostCount === 0 && !showPlaceScanningLoader;
+    // Keep the list empty while scanning so cards cannot paint under / before the radar.
+    const placeScanListData = showPlaceScanningLoader ? [] : flatForRender || [];
+    const placeScanLabel =
+        customLocationLabel || customLocation || active || feedFetchFilter || 'this place';
 
     return (
         <View style={styles.container}>
@@ -5991,7 +6173,7 @@ onVisitProfile={() =>
                 key={feedScopeListKey}
                 ref={flatListRef}
                 style={styles.feedList}
-                data={flatForRender || []}
+                data={placeScanListData}
                 renderItem={renderItem}
                 keyExtractor={(item) => {
                     if (item.kind === 'post') return `post:${item.post.id}`;
@@ -6239,22 +6421,25 @@ onVisitProfile={() =>
                                                 </LinearGradient>
                                             </TouchableOpacity>
                                         ) : (
-                                            <TouchableOpacity
-                                                activeOpacity={0.85}
-                                                onPress={() => { void shareEmptyFeed(); }}
-                                                accessibilityLabel="Share Gazetteer"
-                                            >
-                                                <LinearGradient
-                                                    colors={[...FEED_EMPTY_CREATE_GRADIENT]}
-                                                    start={{ x: 0, y: 0.5 }}
-                                                    end={{ x: 1, y: 0.5 }}
-                                                    style={FEED_EMPTY_GRADIENT_BTN}
+                                            <View style={styles.emptyCustomActions}>
+                                                <TouchableOpacity
+                                                    activeOpacity={0.85}
+                                                    onPress={() => { void shareEmptyFeed(); }}
+                                                    accessibilityLabel="Share Gazetteer"
                                                 >
-                                                    <Text style={FEED_EMPTY_GRADIENT_BTN_TEXT}>
-                                                        Share Gazetteer
-                                                    </Text>
-                                                </LinearGradient>
-                                            </TouchableOpacity>
+                                                    <LinearGradient
+                                                        colors={[...FEED_EMPTY_CREATE_GRADIENT]}
+                                                        start={{ x: 0, y: 0.5 }}
+                                                        end={{ x: 1, y: 0.5 }}
+                                                        style={FEED_EMPTY_GRADIENT_BTN}
+                                                    >
+                                                        <Text style={FEED_EMPTY_GRADIENT_BTN_TEXT}>
+                                                            Share Gazetteer
+                                                        </Text>
+                                                    </LinearGradient>
+                                                </TouchableOpacity>
+                                                {renderEmptyFeedNotifyPill()}
+                                            </View>
                                         )}
                                     </View>
                                 )}
@@ -6271,7 +6456,7 @@ onVisitProfile={() =>
                                 <Text style={styles.emptyFeedSecondaryBtnText}>Try again</Text>
                             </TouchableOpacity>
                         </View>
-                    ) : showFeedSkeleton ? null : flatForRender.length === 0 && !end ? (
+                    ) : showPlaceScanningLoader || showFeedSkeleton ? null : flatForRender.length === 0 && !end ? (
                         <FeedPostSkeleton count={3} />
                     ) : end && flatForRender.length === 0 ? (
                         <View style={styles.emptyContainer}>
@@ -6325,6 +6510,7 @@ onVisitProfile={() =>
                                                         </Text>
                                                     </LinearGradient>
                                                 </TouchableOpacity>
+                                                {renderEmptyFeedNotifyPill()}
                                                 <TouchableOpacity
                                                     style={styles.emptyFeedSecondaryBtn}
                                                     onPress={clearCustomLocation}
@@ -6401,6 +6587,18 @@ onVisitProfile={() =>
             ) : null}
             </View>
             </FeedPageLayout>
+
+            <Modal
+                visible={showPlaceScanningLoader}
+                transparent
+                animationType="fade"
+                statusBarTranslucent
+                onRequestClose={() => {}}
+            >
+                <View style={styles.feedPlaceScanModal} pointerEvents="none">
+                    <FeedLocationScanningLoader placeLabel={placeScanLabel} />
+                </View>
+            </Modal>
 
             <AddToStorySheet
                 visible={addToStoryOpen}
@@ -6931,6 +7129,13 @@ const styles = StyleSheet.create({
         zIndex: 2,
         backgroundColor: 'transparent',
     },
+    feedPlaceScanModal: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(3, 7, 18, 0.9)',
+    },
+
     feedList: {
         flex: 1,
         // Transparent so the root FeedAmbientCanvas (FeedPageLayout backdrop) shows
@@ -7336,15 +7541,29 @@ feedSwitchPillBorder: {
         fontSize: ox(14),
         fontWeight: '600',
     },
-    emptyFeedNotifyBtnActive: {
-        backgroundColor: '#16A34A',
+    emptyFeedNotifyBtn: {
         width: '100%',
+        borderRadius: ox(999),
+        paddingHorizontal: ox(18),
+        paddingVertical: ox(12),
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: ox(8),
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(233, 213, 255, 0.45)',
+        backgroundColor: 'rgba(139, 92, 246, 0.28)',
+    },
+    emptyFeedNotifyBtnActive: {
+        backgroundColor: 'rgba(22, 163, 74, 0.92)',
+        borderColor: 'rgba(187, 247, 208, 0.55)',
     },
     emptyFeedNotifyBtnText: {
-        color: '#FFFFFF',
-        fontSize: ox(14),
+        color: '#F8FAFC',
+        fontSize: ox(13),
         fontWeight: '700',
         textAlign: 'center',
+        flexShrink: 1,
     },
     emptyFeedNotifyBtnTextActive: {
         color: '#FFFFFF',

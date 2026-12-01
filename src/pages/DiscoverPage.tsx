@@ -1,8 +1,8 @@
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-    IoAdd,
     IoArrowForward,
+    IoSearchOutline,
     IoBusinessOutline,
     IoClose,
     IoCompassOutline,
@@ -21,12 +21,19 @@ import Avatar from '../components/Avatar';
 import { getPlaceFeedPickerOptions, resolvePlaceFeedSelection, type PlaceFeedSelection } from '../utils/pickPlaceFeedScope';
 import { parsedPlaceFeedFromSuggestion } from '../utils/placeFeedLevels';
 import { connectSocket, joinLocationFeed, leaveLocationFeed } from '../services/socketio';
+import type { FeedCountRow } from '../api/client';
 import {
+    buildDiscoverDestinations,
     buildDiscoverPrompts,
     discoverDisplayName,
     discoverGreeting,
+    discoverPromptCountId,
+    discoverRegionalPillLabel,
     DISCOVER_GREETINGS,
+    formatDiscoverDestinationCue,
+    formatDiscoverFeedBadge,
     loadDiscoverActivePlaces,
+    loadDiscoverPromptCounts,
     type DiscoverActivePlaces,
     type DiscoverPromptIcon,
 } from '../utils/discoverHomeRotation';
@@ -35,11 +42,6 @@ const POPULAR = [
     'Dublin', 'Cork', 'London', 'Paris', 'Berlin', 'New York', 'Tokyo', 'Sydney',
 ];
 
-const ROTATING_CITIES = [
-    'Paris', 'London', 'Rome', 'Madrid', 'Berlin', 'Tokyo',
-    'Dublin', 'New York', 'Sydney', 'Toronto', 'Singapore', 'Amsterdam',
-];
-const PLACEHOLDER_ROTATE_MS = 2800;
 const KEYBOARD_OPEN_THRESHOLD_PX = 100;
 
 const PROMPT_ICONS: Record<DiscoverPromptIcon, typeof IoCompassOutline> = {
@@ -64,15 +66,25 @@ export default function DiscoverPage() {
     const [activeIndex, setActiveIndex] = React.useState(-1);
     const [scopePicker, setScopePicker] = React.useState<LocationSuggestion | null>(null);
     const [hideSuggestions, setHideSuggestions] = React.useState(false);
-    const [placeholderCityIndex, setPlaceholderCityIndex] = React.useState(0);
     const [keyboardOpen, setKeyboardOpen] = React.useState(false);
     const [liveDropCount, setLiveDropCount] = React.useState(0);
     const [greetingIndex, setGreetingIndex] = React.useState(() => Math.floor(Math.random() * DISCOVER_GREETINGS.length));
     const [promptTick, setPromptTick] = React.useState(() => Math.floor(Math.random() * DISCOVER_GREETINGS.length));
-    const [activePlaces, setActivePlaces] = React.useState<DiscoverActivePlaces>({ cities: [], streets: [], neighborhoods: [] });
+    const [activePlaces, setActivePlaces] = React.useState<DiscoverActivePlaces>({
+        cities: [],
+        streets: [],
+        neighborhoods: [],
+        sampleCounts: {},
+    });
+    const [promptCounts, setPromptCounts] = React.useState<Record<string, FeedCountRow>>({});
+    const [promptCountsLoading, setPromptCountsLoading] = React.useState(false);
+    const [destinationCounts, setDestinationCounts] = React.useState<Record<string, FeedCountRow>>({});
+    const [destinationIndex, setDestinationIndex] = React.useState(0);
+    const [searchModalOpen, setSearchModalOpen] = React.useState(false);
     const greetingIndexRef = React.useRef(greetingIndex);
     const promptTickRef = React.useRef(promptTick);
     const hasOpenedDiscover = React.useRef(false);
+    const destinationScrollRef = React.useRef<HTMLDivElement>(null);
     const [visibleViewport, setVisibleViewport] = React.useState(() => ({
         top: 0,
         height: typeof window !== 'undefined' ? window.innerHeight : 800,
@@ -85,19 +97,58 @@ export default function DiscoverPage() {
     );
 
     const hasSearchQuery = query.trim().length > 0;
-    const showSuggestionsPanel = query.trim().length >= 2 && !scopePicker && !hideSuggestions;
+    const showSuggestionsPanel =
+        searchModalOpen && query.trim().length >= 2 && !scopePicker && !hideSuggestions;
     const displayName = discoverDisplayName(user?.handle, user?.name);
     const greetingLine = discoverGreeting(greetingIndex, displayName);
     const promptSuggestions = React.useMemo(
         () => buildDiscoverPrompts(activePlaces, promptTick),
         [activePlaces, promptTick],
     );
-    const pillCities = React.useMemo(() => {
-        const blocked = new Set(promptSuggestions.map((item) => item.city.toLowerCase()));
-        const open = ROTATING_CITIES.filter((city) => !blocked.has(city.toLowerCase()));
-        return open.length > 0 ? open : ROTATING_CITIES;
-    }, [promptSuggestions]);
-    const placeholderCity = pillCities[placeholderCityIndex % pillCities.length];
+    const destinations = React.useMemo(
+        () => buildDiscoverDestinations(activePlaces, 6),
+        [activePlaces],
+    );
+    const activeDestination =
+        destinations[Math.min(destinationIndex, Math.max(destinations.length - 1, 0))]
+        || destinations[0]
+        || null;
+
+    React.useEffect(() => {
+        let cancelled = false;
+        setPromptCountsLoading(true);
+        void loadDiscoverPromptCounts(promptSuggestions, activePlaces.sampleCounts).then((counts) => {
+            if (cancelled) return;
+            setPromptCounts(counts);
+            setPromptCountsLoading(false);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [promptSuggestions, activePlaces.sampleCounts]);
+
+    React.useEffect(() => {
+        let cancelled = false;
+        void loadDiscoverPromptCounts(
+            destinations.map((item) => ({
+                city: item.city,
+                label: item.city,
+                icon: 'compass-outline' as const,
+            })),
+            activePlaces.sampleCounts,
+        ).then((counts) => {
+            if (!cancelled) setDestinationCounts(counts);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [destinations, activePlaces.sampleCounts]);
+
+    React.useEffect(() => {
+        setDestinationIndex(0);
+        if (destinationScrollRef.current) destinationScrollRef.current.scrollLeft = 0;
+    }, [destinations]);
+
     const avatarName = (user?.handle || user?.name || 'User').split('@')[0];
     const avatarSrc = user?.avatarUrl ? rewriteMediaUrlForClient(user.avatarUrl) : undefined;
 
@@ -124,14 +175,6 @@ export default function DiscoverPage() {
             cancelled = true;
         };
     }, [routeLocation.key]);
-
-    React.useEffect(() => {
-        if (hasSearchQuery || pillCities.length === 0) return;
-        const id = window.setInterval(() => {
-            setPlaceholderCityIndex((i) => (i + 1) % pillCities.length);
-        }, PLACEHOLDER_ROTATE_MS);
-        return () => window.clearInterval(id);
-    }, [hasSearchQuery, pillCities.length]);
 
     React.useEffect(() => {
         const vv = window.visualViewport;
@@ -214,10 +257,20 @@ export default function DiscoverPage() {
     }, [user?.handle, user?.local, user?.regional, user?.national]);
 
     function applyFeedSelection(selection: PlaceFeedSelection) {
+        const filterType =
+            selection.filterType === 'venue' || selection.filterType === 'landmark'
+                ? selection.filterType
+                : 'location';
         try {
             sessionStorage.setItem('pendingLocation', selection.filter);
             sessionStorage.setItem('pendingLocationLabel', selection.label);
             sessionStorage.setItem('pendingLocationScope', selection.scope);
+            sessionStorage.setItem('pendingFilterType', filterType);
+            if (selection.parentFilter) {
+                sessionStorage.setItem('pendingParentFilter', selection.parentFilter);
+            } else {
+                sessionStorage.removeItem('pendingParentFilter');
+            }
             if (selection.placeId) {
                 sessionStorage.setItem('pendingLocationPlaceId', selection.placeId);
             } else {
@@ -230,6 +283,8 @@ export default function DiscoverPage() {
                         locationLabel: selection.label,
                         locationScope: selection.scope,
                         placeId: selection.placeId ?? null,
+                        filterType,
+                        parentFilter: selection.parentFilter ?? null,
                     },
                 }),
             );
@@ -242,6 +297,8 @@ export default function DiscoverPage() {
             scope: selection.scope,
         });
         if (selection.placeId) params.set('place_id', selection.placeId);
+        if (filterType !== 'location') params.set('type', filterType);
+        if (selection.parentFilter) params.set('parent', selection.parentFilter);
         navigate(`/feed?${params.toString()}`);
     }
 
@@ -255,6 +312,7 @@ export default function DiscoverPage() {
             sessionStorage.removeItem('pendingLocationScope');
             sessionStorage.removeItem('pendingLocationPlaceId');
             sessionStorage.removeItem('pendingFilterType');
+            sessionStorage.removeItem('pendingParentFilter');
         } catch {
             /* ignore */
         }
@@ -280,7 +338,13 @@ export default function DiscoverPage() {
     const nationalPlace = (user?.national || '').trim();
     const scopePills = [
         { key: 'nearby', label: 'Nearby', place: nearbyPlace, scope: 'local' as const, Icon: IoLocateOutline },
-        { key: 'regional', label: regionalPlace || 'Regional', place: regionalPlace, scope: 'regional' as const, Icon: IoBusinessOutline },
+        {
+            key: 'regional',
+            label: discoverRegionalPillLabel(regionalPlace),
+            place: regionalPlace,
+            scope: 'regional' as const,
+            Icon: IoBusinessOutline,
+        },
         { key: 'national', label: nationalPlace || 'National', place: nationalPlace, scope: 'national' as const, Icon: IoGlobeOutline },
     ];
 
@@ -321,15 +385,42 @@ export default function DiscoverPage() {
         searchInputRef.current?.blur();
     }
 
+    function openSearchModal() {
+        setSearchModalOpen(true);
+        setHideSuggestions(false);
+        window.setTimeout(() => searchInputRef.current?.focus(), 80);
+    }
+
+    function closeSearchModal() {
+        clearSearch();
+        setSearchModalOpen(false);
+    }
+
     function chooseFromQuery() {
         const trimmed = query.trim();
         if (!trimmed) return;
         if (suggestions.length > 0) {
             const chosen = activeIndex >= 0 ? suggestions[activeIndex] : suggestions[0];
             if (chosen) onSuggestionSelected(chosen);
+            setSearchModalOpen(false);
+            clearSearch();
             return;
         }
         selectPopularCity(trimmed);
+        setSearchModalOpen(false);
+        clearSearch();
+    }
+
+    function openActiveDestination() {
+        if (!activeDestination) return;
+        selectPopularCity(activeDestination.city);
+    }
+
+    function onDestinationScroll(event: React.UIEvent<HTMLDivElement>) {
+        const el = event.currentTarget;
+        const width = el.clientWidth || 1;
+        const next = Math.round(el.scrollLeft / width);
+        setDestinationIndex(Math.max(0, Math.min(destinations.length - 1, next)));
     }
 
     const shellStyle: React.CSSProperties = keyboardOpen
@@ -338,6 +429,15 @@ export default function DiscoverPage() {
 
     return (
         <div className="relative flex h-full min-h-0 flex-col overflow-hidden" style={shellStyle}>
+            <style>{`
+                @keyframes discover-pulse-dot {
+                    0%, 100% { opacity: 0.35; }
+                    50% { opacity: 1; }
+                }
+                .discover-pulse-dot {
+                    animation: discover-pulse-dot 1.8s ease-in-out infinite;
+                }
+            `}</style>
             <div
                 className={`flex min-h-0 flex-1 flex-col px-5 ${keyboardOpen ? 'justify-start' : 'justify-between'}`}
                 style={{ paddingBottom: 'max(22px, calc(env(safe-area-inset-bottom) + 10px))' }}
@@ -378,60 +478,14 @@ export default function DiscoverPage() {
                 )}
 
                 <div className="mx-auto w-full max-w-[480px] shrink-0 pb-2">
-                    {showSuggestionsPanel ? (
-                        <div
-                            className={`mb-2.5 overflow-y-auto rounded-2xl border border-white/10 bg-[rgba(8,18,16,0.88)] ${
-                                keyboardOpen ? 'max-h-[180px]' : 'max-h-64'
-                            }`}
-                        >
-                            {loading && suggestions.length === 0 && popularResults.length === 0 ? (
-                                <p className="px-4 py-3 text-sm text-[#94A3B8]">Searching…</p>
-                            ) : null}
-                            {showEmpty ? (
-                                <p className="px-4 py-3 text-sm text-[#94A3B8]">No places found. Try another spelling.</p>
-                            ) : null}
-                            {showApiRows
-                                ? suggestions.slice(0, 8).map((s, idx) => {
-                                      const primary = s.display_name || s.name.split(',')[0];
-                                      return (
-                                          <button
-                                              key={`api-${s.type}-${s.place_id || s.name}-${idx}`}
-                                              type="button"
-                                              onMouseDown={(e) => e.preventDefault()}
-                                              onClick={() => onSuggestionSelected(s)}
-                                              className={`flex w-full items-center gap-2.5 border-t border-white/[0.06] px-4 py-3 text-left first:border-t-0 ${
-                                                  activeIndex === idx ? 'bg-white/10' : ''
-                                              }`}
-                                          >
-                                              <IoLocationOutline size={16} className="shrink-0 text-white" />
-                                              <span className="min-w-0 flex-1">
-                                                  <span className="block text-sm font-semibold text-white">{primary}</span>
-                                                  <span className="mt-0.5 block text-[11px] text-[#D1E4FF]">{s.name}</span>
-                                              </span>
-                                          </button>
-                                      );
-                                  })
-                                : null}
-                            {showPopularFallback
-                                ? popularResults.slice(0, 6).map((name, idx) => (
-                                      <button
-                                          key={name}
-                                          type="button"
-                                          onMouseDown={(e) => e.preventDefault()}
-                                          onClick={() => selectPopularCity(name)}
-                                          className={`flex w-full items-center gap-2.5 border-t border-white/[0.06] px-4 py-3 text-left first:border-t-0 ${
-                                              activeIndex === idx ? 'bg-white/10' : ''
-                                          }`}
-                                      >
-                                          <IoLocationOutline size={16} className="shrink-0 text-white" />
-                                          <span className="text-sm font-semibold text-white">{name}</span>
-                                      </button>
-                                  ))
-                                : null}
-                        </div>
-                    ) : (
-                        <div className="mb-[22px] flex flex-col gap-[22px] px-1">
-                            {promptSuggestions.map((item) => (
+                    <div className="mb-[22px] flex flex-col gap-5 px-0.5">
+                        {promptSuggestions.map((item) => {
+                            const countId = discoverPromptCountId(item);
+                            const badge =
+                                promptCountsLoading
+                                    ? null
+                                    : formatDiscoverFeedBadge(promptCounts[countId]);
+                            return (
                                 <button
                                     key={item.city}
                                     type="button"
@@ -442,16 +496,29 @@ export default function DiscoverPage() {
                                         }
                                         selectPopularCity(item.city);
                                     }}
-                                    className="flex items-center gap-3.5 py-0.5 text-left"
-                                    aria-label={item.label}
+                                    className="flex items-center gap-2.5 py-0.5 text-left"
+                                    aria-label={badge ? `${item.label}. ${badge}` : item.label}
                                 >
                                     <IoReturnDownForwardOutline size={18} className="shrink-0 text-[#C4C7C5]" />
                                     {React.createElement(PROMPT_ICONS[item.icon], { size: 18, className: 'shrink-0 text-[#C4C7C5]' })}
-                                    <span className="text-[15px] font-normal leading-[21px] text-[#C4C7C5]">{item.label}</span>
+                                    <span className="min-w-0 flex-1 truncate text-[15px] font-normal leading-[21px] text-[#C4C7C5]">
+                                        {item.label}
+                                    </span>
+                                    {badge ? (
+                                        <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-full border border-white/55 bg-white/[0.08] px-2 py-0.5">
+                                            <span
+                                                className="discover-pulse-dot h-1.5 w-1.5 rounded-full bg-white"
+                                                aria-hidden
+                                            />
+                                            <span className="text-xs font-bold tracking-wide text-white">
+                                                {badge}
+                                            </span>
+                                        </span>
+                                    ) : null}
                                 </button>
-                            ))}
-                        </div>
-                    )}
+                            );
+                        })}
+                    </div>
 
                     {liveDropCount > 0 ? (
                         <button
@@ -468,60 +535,209 @@ export default function DiscoverPage() {
                         </button>
                     ) : null}
 
-                    <div className="flex min-h-[60px] w-full min-w-0 items-center rounded-[30px] border border-[rgba(216,180,254,0.12)] bg-[rgba(139,92,246,0.08)] pl-[18px] pr-2">
-                        <IoAdd size={22} className="mr-3.5 shrink-0 text-white" aria-hidden />
-                        <span className="mr-2 shrink-0 whitespace-nowrap text-base font-normal text-[#94A3B8]">Discover ·</span>
-                        <input
-                            ref={searchInputRef}
-                            value={query}
-                            onChange={(e) => {
-                                setQuery(e.target.value);
-                                setActiveIndex(-1);
-                                setHideSuggestions(false);
-                            }}
-                            onKeyDown={(e) => {
-                                const total = Math.min(8, suggestions.length) || Math.min(6, popularResults.length);
-                                if (e.key === 'ArrowDown') {
-                                    e.preventDefault();
-                                    if (total > 0) setActiveIndex((i) => (i + 1) % total);
-                                } else if (e.key === 'ArrowUp') {
-                                    e.preventDefault();
-                                    if (total > 0) setActiveIndex((i) => (i - 1 + total) % total);
-                                } else if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    chooseFromQuery();
-                                }
-                            }}
-                            placeholder={hasSearchQuery ? '' : placeholderCity}
-                            aria-label="Discover locations"
-                            autoCorrect="off"
-                            autoCapitalize="none"
-                            className="search-field mr-3 min-w-0 flex-1 truncate border-0 bg-transparent py-0 text-base font-semibold text-white placeholder:font-normal placeholder:text-[#94A3B8] outline-none focus:outline-none focus:ring-0"
-                        />
-                        {hasSearchQuery ? (
-                            <button
-                                type="button"
-                                onClick={clearSearch}
-                                className="mr-1 flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.08] text-[#94A3B8]"
-                                aria-label="Clear search"
-                            >
-                                <IoClose size={16} />
-                            </button>
-                        ) : null}
-                        {loading ? (
-                            <span className="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-[#00F2FF] border-t-transparent" aria-hidden />
-                        ) : null}
+                    <div className="flex min-h-[64px] w-full min-w-0 items-center rounded-[30px] border border-[rgba(216,180,254,0.12)] bg-[rgba(139,92,246,0.08)] pl-2.5 pr-2">
                         <button
                             type="button"
-                            onClick={chooseFromQuery}
+                            onClick={openSearchModal}
+                            className="mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/[0.08] text-white"
+                            aria-label="Search places worldwide"
+                        >
+                            <IoSearchOutline size={20} />
+                        </button>
+                        <div className="relative min-w-0 flex-1">
+                            <div
+                                ref={destinationScrollRef}
+                                onScroll={onDestinationScroll}
+                                className="flex snap-x snap-mandatory overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                            >
+                                {destinations.map((destination) => {
+                                    const countId = `place:${destination.city.toLowerCase()}`;
+                                    const cue = formatDiscoverDestinationCue(
+                                        destination,
+                                        destinationCounts[countId],
+                                    );
+                                    return (
+                                        <button
+                                            key={destination.city}
+                                            type="button"
+                                            onClick={() => selectPopularCity(destination.city)}
+                                            className="w-full shrink-0 snap-start py-1 pr-2 text-left"
+                                            aria-label={`${destination.city}. ${cue}`}
+                                        >
+                                            <span className="block truncate text-base font-bold leading-5 text-white">
+                                                {destination.city}
+                                            </span>
+                                            <span className="mt-0.5 block truncate text-xs font-medium leading-[15px] text-[#94A3B8]">
+                                                {cue}
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            {destinations.length > 1 ? (
+                                <div className="pointer-events-none absolute bottom-0.5 right-1 flex items-center gap-1">
+                                    {destinations.map((destination, index) => (
+                                        <span
+                                            key={`dot-${destination.city}`}
+                                            className={`h-1.5 rounded-full ${
+                                                index === destinationIndex
+                                                    ? 'w-2 bg-white/85'
+                                                    : 'w-1.5 bg-white/20'
+                                            }`}
+                                        />
+                                    ))}
+                                </div>
+                            ) : null}
+                        </div>
+                        <button
+                            type="button"
+                            onClick={openActiveDestination}
                             className="ml-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[rgba(139,92,246,0.24)] text-[#D8B4FE]"
-                            aria-label="Search places"
+                            aria-label={
+                                activeDestination
+                                    ? `Open ${activeDestination.city} feed`
+                                    : 'Open destination feed'
+                            }
                         >
                             <IoArrowForward size={18} />
                         </button>
                     </div>
                 </div>
             </div>
+
+            {searchModalOpen ? (
+                <div
+                    className="fixed inset-0 z-[55] flex items-end justify-center"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="discover-search-title"
+                >
+                    <button
+                        type="button"
+                        aria-label="Close search"
+                        className="absolute inset-0 bg-black/72"
+                        onClick={closeSearchModal}
+                    />
+                    <div
+                        className="relative z-[1] w-full max-w-[480px] overflow-hidden rounded-t-[22px] border border-[rgba(216,180,254,0.16)] bg-[#0B0718] px-4 pb-5 pt-3.5"
+                        style={{ maxHeight: '78vh' }}
+                    >
+                        <div className="mb-3 flex items-center justify-between">
+                            <h2 id="discover-search-title" className="text-[17px] font-bold text-white">
+                                Search places
+                            </h2>
+                            <button type="button" onClick={closeSearchModal} aria-label="Close" className="text-[#C4C7C5]">
+                                <IoClose size={22} />
+                            </button>
+                        </div>
+                        <div className="mb-2.5 flex min-h-12 items-center gap-2.5 rounded-2xl border border-[rgba(216,180,254,0.18)] bg-[rgba(139,92,246,0.10)] px-3">
+                            <IoLocateOutline size={18} className="shrink-0 text-[#94A3B8]" />
+                            <input
+                                ref={searchInputRef}
+                                value={query}
+                                onChange={(e) => {
+                                    setQuery(e.target.value);
+                                    setActiveIndex(-1);
+                                    setHideSuggestions(false);
+                                }}
+                                onKeyDown={(e) => {
+                                    const total = Math.min(8, suggestions.length) || Math.min(6, popularResults.length);
+                                    if (e.key === 'ArrowDown') {
+                                        e.preventDefault();
+                                        if (total > 0) setActiveIndex((i) => (i + 1) % total);
+                                    } else if (e.key === 'ArrowUp') {
+                                        e.preventDefault();
+                                        if (total > 0) setActiveIndex((i) => (i - 1 + total) % total);
+                                    } else if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        chooseFromQuery();
+                                    } else if (e.key === 'Escape') {
+                                        e.preventDefault();
+                                        closeSearchModal();
+                                    }
+                                }}
+                                placeholder="City, street, or venue"
+                                aria-label="Discover locations"
+                                autoCorrect="off"
+                                autoCapitalize="none"
+                                className="search-field min-w-0 flex-1 border-0 bg-transparent py-0 text-base font-semibold text-white placeholder:font-normal placeholder:text-[#94A3B8] outline-none focus:outline-none focus:ring-0"
+                            />
+                            {hasSearchQuery ? (
+                                <button
+                                    type="button"
+                                    onClick={clearSearch}
+                                    className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.08] text-[#94A3B8]"
+                                    aria-label="Clear search"
+                                >
+                                    <IoClose size={16} />
+                                </button>
+                            ) : null}
+                            {loading ? (
+                                <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#00F2FF] border-t-transparent" aria-hidden />
+                            ) : null}
+                        </div>
+                        <div className="max-h-[360px] overflow-y-auto">
+                            {loading && suggestions.length === 0 && popularResults.length === 0 ? (
+                                <p className="px-1 py-3 text-sm text-[#94A3B8]">Searching…</p>
+                            ) : null}
+                            {showSuggestionsPanel && showEmpty ? (
+                                <p className="px-1 py-3 text-sm text-[#94A3B8]">No places found. Try another spelling.</p>
+                            ) : null}
+                            {showSuggestionsPanel && showApiRows
+                                ? suggestions.slice(0, 8).map((s, idx) => {
+                                      const primary = s.display_name || s.name.split(',')[0];
+                                      return (
+                                          <button
+                                              key={`api-${s.type}-${s.place_id || s.name}-${idx}`}
+                                              type="button"
+                                              onMouseDown={(e) => e.preventDefault()}
+                                              onClick={() => {
+                                                  onSuggestionSelected(s);
+                                                  setSearchModalOpen(false);
+                                                  clearSearch();
+                                              }}
+                                              className={`flex w-full items-center gap-2.5 border-t border-white/[0.06] px-1 py-3 text-left first:border-t-0 ${
+                                                  activeIndex === idx ? 'bg-white/10' : ''
+                                              }`}
+                                          >
+                                              <IoLocationOutline size={16} className="shrink-0 text-white" />
+                                              <span className="min-w-0 flex-1">
+                                                  <span className="block text-sm font-semibold text-white">{primary}</span>
+                                                  <span className="mt-0.5 block text-[11px] text-[#D1E4FF]">{s.name}</span>
+                                              </span>
+                                          </button>
+                                      );
+                                  })
+                                : null}
+                            {showSuggestionsPanel && showPopularFallback
+                                ? popularResults.slice(0, 6).map((name, idx) => (
+                                      <button
+                                          key={name}
+                                          type="button"
+                                          onMouseDown={(e) => e.preventDefault()}
+                                          onClick={() => {
+                                              selectPopularCity(name);
+                                              setSearchModalOpen(false);
+                                              clearSearch();
+                                          }}
+                                          className={`flex w-full items-center gap-2.5 border-t border-white/[0.06] px-1 py-3 text-left first:border-t-0 ${
+                                              activeIndex === idx ? 'bg-white/10' : ''
+                                          }`}
+                                      >
+                                          <IoLocationOutline size={16} className="shrink-0 text-white" />
+                                          <span className="text-sm font-semibold text-white">{name}</span>
+                                      </button>
+                                  ))
+                                : null}
+                            {!hasSearchQuery ? (
+                                <p className="px-1 py-3 text-sm text-[#94A3B8]">
+                                    Search any city, town, or venue worldwide.
+                                </p>
+                            ) : null}
+                        </div>
+                    </div>
+                </div>
+            ) : null}
 
             {scopePicker ? (
                 <div

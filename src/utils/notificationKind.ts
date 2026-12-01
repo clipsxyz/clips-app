@@ -21,6 +21,7 @@ export type ResolvedNotificationKind =
     | 'group_invite'
     | 'dm'
     | 'sticker'
+    | 'location_alert'
     | 'unknown';
 
 function notificationBodyText(item: NotificationKindInput): string {
@@ -52,6 +53,7 @@ export function resolveNotificationKind(item: NotificationKindInput): ResolvedNo
         'group_invite',
         'dm',
         'sticker',
+        'location_alert',
     ];
     const typed = known.includes(type as ResolvedNotificationKind)
         ? (type as ResolvedNotificationKind)
@@ -60,6 +62,8 @@ export function resolveNotificationKind(item: NotificationKindInput): ResolvedNo
     if (typed === 'dm' || typed === 'unknown') {
         const inferred = inferNotificationKindFromText(notificationBodyText(item));
         if (inferred) return inferred;
+        const hay = notificationBodyText(item);
+        if (hay.includes('new posts are appearing in')) return 'location_alert';
     }
 
     return typed;
@@ -88,6 +92,8 @@ export function notificationKindLabel(item: NotificationKindInput): string {
             return item.chatGroupId ? 'Group' : 'DM';
         case 'sticker':
             return 'DM';
+        case 'location_alert':
+            return 'Place';
         default:
             if (item.chatGroupId) return 'Group';
             return 'DM';
@@ -122,6 +128,8 @@ export function notificationKindIonicon(item: NotificationKindInput | string | n
             return 'happy';
         case 'dm':
             return 'chatbubble';
+        case 'location_alert':
+            return 'location';
         default:
             return 'notifications';
     }

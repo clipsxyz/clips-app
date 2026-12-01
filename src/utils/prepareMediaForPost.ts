@@ -59,8 +59,13 @@ async function urlToFile(mediaUrl: string, mediaType: 'image' | 'video'): Promis
     throw new Error(`Failed to fetch media: ${response.status} ${response.statusText}`);
   }
   const blob = await response.blob();
-  const mime = blob.type || (mediaType === 'video' ? 'video/webm' : 'image/jpeg');
-  const ext = extensionForMime(mime, mediaType === 'video' ? 'webm' : 'jpg');
+  // Some browsers leave blob.type empty for gallery mp4/heic — Laravel rejects unknown
+  // extensions, so prefer a stable media mime instead of falling through to webm/jpg only.
+  let mime = (blob.type || '').toLowerCase();
+  if (!mime || mime === 'application/octet-stream') {
+    mime = mediaType === 'video' ? 'video/mp4' : 'image/jpeg';
+  }
+  const ext = extensionForMime(mime, mediaType === 'video' ? 'mp4' : 'jpg');
   return new File([blob], `${mediaType}-${Date.now()}.${ext}`, { type: mime });
 }
 

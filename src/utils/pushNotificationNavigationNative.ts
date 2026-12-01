@@ -61,7 +61,38 @@ export function navigateFromPushNotificationData(nav: NavLike, data: PushNotific
     const senderId = pickString(data, 'sender_id', 'senderId');
     const route = String(pickString(data, 'route', 'screen') || '').trim().toLowerCase();
 
-    if (route === 'feed' || route === 'home') {
+    if (route === 'feed' || route === 'home' || type === 'location_alert') {
+        const rawLocation = pickString(data, 'location', 'location_key', 'locationKey');
+        const locationLabel = pickString(data, 'locationLabel', 'location_label');
+        const filterTypeRaw = String(pickString(data, 'filterType', 'filter_type') || 'location')
+            .trim()
+            .toLowerCase();
+        // Push payloads may ship `landmark:Square Garden` while Feed also prefixes
+        // from filterType — strip once here so we never open landmark:landmark:….
+        let filterType: 'location' | 'venue' | 'landmark' =
+            filterTypeRaw === 'venue' || filterTypeRaw === 'landmark' ? filterTypeRaw : 'location';
+        let location = rawLocation || '';
+        const prefixed = location.match(/^(venue|landmark):(.*)$/i);
+        if (prefixed) {
+            filterType = prefixed[1].toLowerCase() as 'venue' | 'landmark';
+            location = (prefixed[2] || '').trim();
+        }
+        if (location) {
+            const bareLabel = (locationLabel || location)
+                .replace(/^(venue|landmark):/i, '')
+                .trim();
+            navigateMainTab(nav, 'Home', {
+                screen: 'Feed',
+                params: {
+                    location,
+                    locationLabel: bareLabel || location,
+                    filterType,
+                    resetHomeFeedAt: null,
+                    ...(postId ? { postId } : {}),
+                },
+            });
+            return true;
+        }
         navigateMainTab(nav, 'Home', postId ? { postId } : undefined);
         return true;
     }

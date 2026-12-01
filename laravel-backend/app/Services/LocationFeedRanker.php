@@ -23,6 +23,11 @@ class LocationFeedRanker
     /** Active boosts stay ahead of an otherwise equal local post. */
     public const BOOST_MULTIPLIER = 2.0;
 
+    /** Keep a creator's brand-new posts near the top of their own location feed. */
+    public const OWN_RECENT_MULTIPLIER = 3.0;
+
+    public const OWN_RECENT_HOURS = 36;
+
     public const CURATED_BASE_MULTIPLIER = 0.32;
 
     public const RANK_SCALE = 1000000;
@@ -37,8 +42,14 @@ class LocationFeedRanker
         'minimal-charcoal',
     ];
 
-    public function rankKey(Post $post, bool $seen, bool $followed, ?int $at = null, int $organicPostCount = 0): int
-    {
+    public function rankKey(
+        Post $post,
+        bool $seen,
+        bool $followed,
+        ?int $at = null,
+        int $organicPostCount = 0,
+        bool $isOwn = false,
+    ): int {
         $likes = (int) ($post->likes_count ?? 0);
         $comments = (int) ($post->comments_count ?? 0);
         $saves = (int) ($post->saves_rel_count ?? 0);
@@ -59,6 +70,9 @@ class LocationFeedRanker
         }
         if ($this->isActivelyBoosted($post, $at)) {
             $multiplier *= self::BOOST_MULTIPLIER;
+        }
+        if ($isOwn && $hours <= self::OWN_RECENT_HOURS) {
+            $multiplier *= self::OWN_RECENT_MULTIPLIER;
         }
         if ($this->isCurated($post)) {
             $multiplier *= $this->curatedVisibilityMultiplier($organicPostCount);

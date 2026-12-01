@@ -1,6 +1,9 @@
 package com.clipsapp
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
@@ -12,6 +15,10 @@ import com.clipsapp.leave.UserLeaveHintPackage
 import com.reactnativecompressor.CompressorPackage
 
 class MainApplication : Application(), ReactApplication {
+
+  companion object {
+    const val ALERTS_CHANNEL_ID = "gazetteer_alerts"
+  }
 
   override val reactHost: ReactHost by lazy {
     getDefaultReactHost(
@@ -38,6 +45,30 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    ensureAlertNotificationChannel()
     loadReactNative(this)
+  }
+
+  /**
+   * Oppo/ColorOS was routing FCM into `fcm_fallback_notification_channel` with
+   * banners off / muted. Use an explicit HIGH channel so place alerts surface.
+   */
+  private fun ensureAlertNotificationChannel() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val manager = getSystemService(NotificationManager::class.java) ?: return
+    val existing = manager.getNotificationChannel(ALERTS_CHANNEL_ID)
+    if (existing != null && existing.importance >= NotificationManager.IMPORTANCE_HIGH) {
+      return
+    }
+    val channel = NotificationChannel(
+      ALERTS_CHANNEL_ID,
+      "Gazetteer alerts",
+      NotificationManager.IMPORTANCE_HIGH,
+    ).apply {
+      description = "Place watches, likes, comments, and other Gazetteer alerts"
+      enableVibration(true)
+      setShowBadge(true)
+    }
+    manager.createNotificationChannel(channel)
   }
 }

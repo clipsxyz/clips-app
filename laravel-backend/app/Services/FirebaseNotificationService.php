@@ -118,6 +118,12 @@ class FirebaseNotificationService
                     'data' => $stringData,
                     'android' => [
                         'priority' => 'HIGH',
+                        'notification' => [
+                            // Must match MainApplication ALERTS_CHANNEL_ID.
+                            'channel_id' => 'gazetteer_alerts',
+                            'sound' => 'default',
+                            'default_vibrate_timings' => true,
+                        ],
                     ],
                     'apns' => [
                         'headers' => [

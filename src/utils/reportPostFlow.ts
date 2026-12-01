@@ -104,7 +104,7 @@ const FOLLOW_UPS: Record<ReportPostReason, ReportFollowUp[]> = {
     other: [
         {
             id: 'other_kind',
-            question: 'What is wrong with this post?',
+            question: 'What is the issue?',
             choices: [
                 { id: 'intellectual_property', label: 'Intellectual property' },
                 { id: 'self_harm', label: 'Suicide or self-injury' },

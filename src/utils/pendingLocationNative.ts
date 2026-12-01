@@ -6,6 +6,7 @@ export type PendingLocationFeed = {
     scope?: string;
     placeId?: string | null;
     filterType: 'location' | 'venue' | 'landmark';
+    parentFilter?: string | null;
 };
 
 const KEYS = {
@@ -14,6 +15,7 @@ const KEYS = {
     scope: 'pendingLocationScope',
     placeId: 'pendingLocationPlaceId',
     filterType: 'pendingFilterType',
+    parentFilter: 'pendingParentFilter',
 } as const;
 
 /** Read pending feed target written by Search/Discover (mirrors web sessionStorage). */
@@ -28,8 +30,9 @@ export async function readPendingLocationFeed(): Promise<PendingLocationFeed | n
         const rawType = (await AsyncStorage.getItem(KEYS.filterType))?.trim();
         const filterType: PendingLocationFeed['filterType'] =
             rawType === 'venue' || rawType === 'landmark' ? rawType : 'location';
+        const parentFilter = (await AsyncStorage.getItem(KEYS.parentFilter))?.trim() || null;
 
-        return { filter, label, scope, placeId, filterType };
+        return { filter, label, scope, placeId, filterType, parentFilter };
     } catch {
         return null;
     }
@@ -49,6 +52,7 @@ export async function writePendingLocationFeed(payload: PendingLocationFeed): Pr
                 : 'location';
         const placeId = payload.placeId?.trim() || null;
 
+        const parentFilter = payload.parentFilter?.trim() || null;
         await AsyncStorage.setItem(KEYS.location, filter);
         await AsyncStorage.setItem(KEYS.label, label);
         await AsyncStorage.setItem(KEYS.scope, scope);
@@ -57,6 +61,11 @@ export async function writePendingLocationFeed(payload: PendingLocationFeed): Pr
             await AsyncStorage.setItem(KEYS.placeId, placeId);
         } else {
             await AsyncStorage.removeItem(KEYS.placeId);
+        }
+        if (parentFilter) {
+            await AsyncStorage.setItem(KEYS.parentFilter, parentFilter);
+        } else {
+            await AsyncStorage.removeItem(KEYS.parentFilter);
         }
     } catch {
         // ignore storage errors; caller still navigates

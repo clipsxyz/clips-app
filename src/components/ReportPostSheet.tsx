@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { getReportReasonOptions, reportPost, type ReportPostReason } from '../api/reports';
+import { getReportReasonOptions, reportComment, reportPost, type ReportPostReason } from '../api/reports';
 import {
     closeReportPost,
+    reportTargetKind,
     subscribeReportPost,
     type ReportPostRequest,
 } from '../utils/reportPostSession';
@@ -47,6 +48,8 @@ function ReportPostSheet({
     const follow = currentFollowUp(draft);
     const safety = reportSafetyNote(draft);
     const author = reportAuthorLabel(request.authorHandle);
+    const kind = reportTargetKind(request);
+    const noun = kind === 'comment' ? 'comment' : 'post';
     const showBack = draft.phase === 'follow' || draft.phase === 'summary';
 
     const submit = async () => {
@@ -54,7 +57,12 @@ function ReportPostSheet({
         setSubmitting(true);
         setError(null);
         try {
-            await reportPost(request.postId, draft.reason, reportDetailsText(draft.answers, note), draft.answers);
+            const details = reportDetailsText(draft.answers, note);
+            if (kind === 'comment' && request.commentId) {
+                await reportComment(request.commentId, draft.reason, details, draft.answers);
+            } else {
+                await reportPost(request.postId, draft.reason, details, draft.answers);
+            }
             setDraft((prev) => ({ ...prev, phase: 'done' }));
         } catch {
             setError('Could not send the report. Try again.');
@@ -102,7 +110,7 @@ function ReportPostSheet({
                         <span className="h-9 w-9" />
                     )}
                     <h2 className="flex-1 text-center text-lg font-semibold text-white">
-                        {draft.phase === 'done' ? 'Report sent' : 'Report post'}
+                        {draft.phase === 'done' ? 'Report sent' : `Report ${noun}`}
                     </h2>
                     <button
                         type="button"
@@ -116,7 +124,9 @@ function ReportPostSheet({
                 <div className="overflow-y-auto px-4 pb-6">
                     {draft.phase === 'reason' ? (
                         <>
-                            <p className="mb-2 text-base font-semibold text-white">Why are you reporting this post?</p>
+                            <p className="mb-2 text-base font-semibold text-white">
+                                Why are you reporting this {noun}?
+                            </p>
                             {getReportReasonOptions().map((option) => (
                                 <ChoiceButton
                                     key={option.id}
@@ -176,15 +186,26 @@ function ReportPostSheet({
                     {draft.phase === 'done' ? (
                         <>
                             <p className="mb-4 text-[15px] leading-6 text-slate-200">
-                                Thanks for reporting. We will review this post. {author} is not told who reported it.
+                                Thanks for reporting. We will review this {noun}. {author} is not told who reported
+                                it.
                             </p>
                             {safety ? <p className="mb-3 text-sm text-amber-200">{safety}</p> : null}
                             <p className="mb-1 text-base font-semibold text-white">
-                                While you wait, you can hide it from your feed.
+                                {kind === 'comment'
+                                    ? 'While you wait, you can mute or block this account.'
+                                    : 'While you wait, you can hide it from your feed.'}
                             </p>
                             {request.onHide ? (
                                 <ChoiceButton
-                                    label={doneActions.includes('hide') ? 'Post hidden' : 'Hide post'}
+                                    label={
+                                        doneActions.includes('hide')
+                                            ? kind === 'comment'
+                                                ? 'Comment hidden'
+                                                : 'Post hidden'
+                                            : kind === 'comment'
+                                              ? 'Hide comment'
+                                              : 'Hide post'
+                                    }
                                     onClick={() => void runAction('hide')}
                                 />
                             ) : null}

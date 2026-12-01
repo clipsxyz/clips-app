@@ -81,14 +81,20 @@ export default function InstantCreatePage() {
     const openDeviceFileInput = (input: HTMLInputElement | null) => {
         if (!input) return;
         try {
+            // Prefer click() — showPicker() is stricter about user activation and
+            // silently fails after sheet dismiss / rAF, which looked like “upload broken”.
+            input.click();
+            return;
+        } catch {
+            /* ignore */
+        }
+        try {
             if (typeof input.showPicker === 'function') {
                 void input.showPicker();
-                return;
             }
         } catch {
-            /* fall through to click() */
+            /* ignore */
         }
-        input.click();
     };
 
     /** After Proceed, opens the same picker as Gallery on the orbit (photos/videos). */
@@ -166,10 +172,10 @@ export default function InstantCreatePage() {
     const confirmUploadExplainer = () => {
         pendingSocialUploadRef.current = null;
         fromSavedGalleryRef.current = true;
+        // Open the picker in the same click turn — deferred openDeviceFileInput /
+        // showPicker calls are blocked after the sheet closes (lost user gesture).
+        openDeviceFileInput(cameraRollInputRef.current);
         setUploadExplainerOpen(false);
-        requestAnimationFrame(() => {
-            requestAnimationFrame(() => openDeviceFileInput(uploadFilesInputRef.current));
-        });
     };
     const [recordingTime, setRecordingTime] = React.useState(MAX_VIDEO_SECONDS);
     const recordingTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
@@ -2009,6 +2015,26 @@ export default function InstantCreatePage() {
                                 if (target === 'story') void ingestStoryFiles(transfer.files);
                                 else void ingestGalleryFiles(transfer.files);
                             }}
+                            onFallbackCapture={() => {
+                                const target = cameraSheet?.target;
+                                const mode = cameraSheet?.mode ?? 'photo';
+                                // Open the capture input before closing the sheet so the
+                                // picker stays tied to this click (unmount can cancel it).
+                                if (target === 'story') {
+                                    openDeviceFileInput(
+                                        mode === 'video'
+                                            ? storyVideoInputRef.current
+                                            : storyPhotoInputRef.current,
+                                    );
+                                } else {
+                                    openDeviceFileInput(
+                                        mode === 'video'
+                                            ? videoCaptureInputRef.current
+                                            : photoCaptureInputRef.current,
+                                    );
+                                }
+                                setCameraSheet(null);
+                            }}
                         />
                         <CommunityGroupOnboardingSheet
                             visible={communityOnboardingOpen}
@@ -2850,12 +2876,13 @@ export default function InstantCreatePage() {
                 }}
             />
 
-            {/* Upload pill: saved files only. No capture attribute, and no image/video MIME,
-                so Android Chrome does not add Camera or Camcorder to this chooser. */}
+            {/* Upload pill: saved photos/videos only (no capture= so Chrome does not
+                inject Camera/Camcorder shortcuts). Must accept image/* and video/* —
+                application/octet-stream hides normal gallery files on desktop + Android. */}
             <input
                 ref={uploadFilesInputRef}
                 type="file"
-                accept="application/octet-stream"
+                accept="image/*,video/*,.mp4,.mov,.m4v,.webm,.jpg,.jpeg,.png,.gif,.webp,.heic,.heif"
                 multiple
                 className="hidden"
                 onChange={(e) => {
@@ -2866,7 +2893,7 @@ export default function InstantCreatePage() {
             <input
                 ref={cameraRollInputRef}
                 type="file"
-                accept="image/*,video/*"
+                accept="image/*,video/*,.mp4,.mov,.m4v,.webm,.jpg,.jpeg,.png,.gif,.webp,.heic,.heif"
                 multiple
                 className="hidden"
                 onChange={(e) => {

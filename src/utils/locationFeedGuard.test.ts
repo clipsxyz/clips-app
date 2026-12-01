@@ -112,6 +112,21 @@ describe('location core: postMatchesLocationTab', () => {
         expect(postMatchesLocationTab(withVenue as Post, 'venue:park')).toBe(true);
     });
 
+    it('matches Madison Square Garden posts on a truncated Square Garden landmark feed', () => {
+        const byLandmark = post({
+            id: 'msg-landmark',
+            landmark: 'Madison Square Garden',
+            venue: 'NY, USA',
+        } as Partial<Post> & { id: string; landmark?: string; venue?: string });
+        const byVenue = post({
+            id: 'msg-venue',
+            venue: 'Madison square Gardens',
+        } as Partial<Post> & { id: string; venue?: string });
+        expect(postMatchesLocationTab(byLandmark as Post, 'landmark:Square Garden')).toBe(true);
+        expect(postMatchesLocationTab(byVenue as Post, 'landmark:Square Garden')).toBe(true);
+        expect(postMatchesLocationTab(byLandmark as Post, 'landmark:Madison Square Garden')).toBe(true);
+    });
+
     it('uses author home city and ignores a foreign post tag', () => {
         const dublinAuthorGalwayTag = post({
             id: 'dublin-author-galway-tag',

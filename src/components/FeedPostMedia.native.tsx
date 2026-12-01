@@ -469,7 +469,8 @@ const FeedPostMedia = React.memo(
     const endFadeStartedRef = useRef(false);
     const endFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const endFadeLoopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const END_FADE_MS = 350;
+    /** Visible lead before loop / two-play hold — short clips still get at least ~200ms. */
+    const END_FADE_MS = 550;
     const mediaRevealRef = useRef<Animated.CompositeAnimation | null>(null);
     /**
      * Every poster bitmap that has already painted, by URI. A per-URI SET (not a single
@@ -640,25 +641,40 @@ const FeedPostMedia = React.memo(
         endFadeAnimRef.current = null;
     }, []);
 
-    /** Lead time so short clips still get a visible fade (at least ~120ms). */
+    /** Lead time so short clips still get a visible fade (at least ~200ms). */
     const endFadeLeadMs = useCallback((durationSec: number) => {
         if (!(durationSec > 0)) return END_FADE_MS;
-        return Math.min(END_FADE_MS, Math.max(120, Math.round(durationSec * 1000 * 0.35)));
+        // ~18% of the clip, capped — long enough to read as a fade, not a hard cut.
+        return Math.min(END_FADE_MS, Math.max(200, Math.round(durationSec * 1000 * 0.18)));
     }, []);
+
+    const videoSurfaceReadyRef = useRef(videoSurfaceReady);
+    videoSurfaceReadyRef.current = videoSurfaceReady;
 
     const fadeVideoToBlack = useCallback(
         (durationMs: number = END_FADE_MS) => {
             if (endFadeStartedRef.current) return;
             endFadeStartedRef.current = true;
             stopEndFadeAnim();
-            endFadeAnimRef.current = Animated.timing(endFadeOpacity, {
-                toValue: 1,
-                duration: Math.max(80, durationMs),
-                useNativeDriver: true,
-            });
+            mediaRevealRef.current?.stop();
+            mediaRevealRef.current = null;
+            // Black overlay + dim the video wrapper. TextureView can occasionally paint
+            // above a sibling; dimming the video layer keeps the outro readable either way.
+            endFadeAnimRef.current = Animated.parallel([
+                Animated.timing(endFadeOpacity, {
+                    toValue: 1,
+                    duration: Math.max(120, durationMs),
+                    useNativeDriver: true,
+                }),
+                Animated.timing(videoOpacity, {
+                    toValue: 0,
+                    duration: Math.max(120, durationMs),
+                    useNativeDriver: true,
+                }),
+            ]);
             endFadeAnimRef.current.start();
         },
-        [endFadeOpacity, stopEndFadeAnim],
+        [endFadeOpacity, stopEndFadeAnim, videoOpacity],
     );
 
     const resetEndFade = useCallback(
@@ -666,18 +682,27 @@ const FeedPostMedia = React.memo(
             clearEndFadeTimer();
             stopEndFadeAnim();
             endFadeStartedRef.current = false;
+            const revealTo = videoSurfaceReadyRef.current ? 1 : 0;
             if (!animate) {
                 endFadeOpacity.setValue(0);
+                videoOpacity.setValue(revealTo);
                 return;
             }
-            endFadeAnimRef.current = Animated.timing(endFadeOpacity, {
-                toValue: 0,
-                duration: 220,
-                useNativeDriver: true,
-            });
+            endFadeAnimRef.current = Animated.parallel([
+                Animated.timing(endFadeOpacity, {
+                    toValue: 0,
+                    duration: 280,
+                    useNativeDriver: true,
+                }),
+                Animated.timing(videoOpacity, {
+                    toValue: revealTo,
+                    duration: 280,
+                    useNativeDriver: true,
+                }),
+            ]);
             endFadeAnimRef.current.start();
         },
-        [clearEndFadeTimer, endFadeOpacity, stopEndFadeAnim],
+        [clearEndFadeTimer, endFadeOpacity, stopEndFadeAnim, videoOpacity],
     );
 
     /** Schedule fade from known duration (onLoad) so we do not miss a narrow progress window. */
@@ -716,22 +741,22 @@ const FeedPostMedia = React.memo(
         const leadMs = endFadeLeadMs(feedDurationRef.current);
         const alreadyFading = endFadeStartedRef.current;
         // Guarantee black is showing even if progress ticks skipped the lead window.
-        fadeVideoToBlack(alreadyFading ? 80 : leadMs);
+        fadeVideoToBlack(alreadyFading ? 140 : leadMs);
         if (next < 2) {
-            // Hold black through the fade, then clear and loop from 0.
+            // Hold full black briefly after the fade, then clear and loop from 0.
             if (endFadeLoopTimerRef.current != null) {
                 clearTimeout(endFadeLoopTimerRef.current);
             }
-            const holdMs = alreadyFading ? 120 : leadMs;
+            const holdMs = (alreadyFading ? 140 : leadMs) + 160;
             endFadeLoopTimerRef.current = setTimeout(() => {
                 endFadeLoopTimerRef.current = null;
-                resetEndFade(true);
                 try {
                     player?.seek(0);
                     player?.resume?.();
                 } catch {
                     /* player may already be released */
                 }
+                resetEndFade(true);
                 if (feedDurationRef.current > 0) {
                     scheduleEndFade(feedDurationRef.current, 0);
                 }
@@ -1867,6 +1892,10 @@ const FeedPostMedia = React.memo(
                     style={[styles.endFadeOverlay, { opacity: endFadeOpacity }]}
                     pointerEvents="none"
                     collapsable={false}
+                    // Keep the black layer in the Android draw tree while opacity is 0 so
+                    // the first frames of the outro fade are not skipped.
+                    needsOffscreenAlphaCompositing
+                    renderToHardwareTextureAndroid
                 />
             ) : null}
             {showMediaPendingOverlay ? (

@@ -145,6 +145,35 @@ describe('navigateFromPushNotificationData route', () => {
         });
     });
 
+    it('strips landmark:/venue: so location alerts do not double-prefix the feed', () => {
+        const navigate = vi.fn();
+        const ok = navigateFromPushNotificationData(
+            { isReady: () => true, navigate },
+            {
+                type: 'location_alert',
+                route: 'feed',
+                location: 'landmark:Square Garden',
+                locationLabel: 'Square Garden',
+                filterType: 'landmark',
+                postId: 'post-msg-1',
+            },
+        );
+        expect(ok).toBe(true);
+        expect(navigate).toHaveBeenCalledWith('MainTabs', {
+            screen: 'Home',
+            params: {
+                screen: 'Feed',
+                params: {
+                    location: 'Square Garden',
+                    locationLabel: 'Square Garden',
+                    filterType: 'landmark',
+                    resetHomeFeedAt: null,
+                    postId: 'post-msg-1',
+                },
+            },
+        });
+    });
+
     it('opens PostDetail from route and postId', () => {
         const navigate = vi.fn();
         navigateFromPushNotificationData(

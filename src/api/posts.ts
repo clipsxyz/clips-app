@@ -165,15 +165,10 @@ function toLocationLabelCase(value?: string): string {
   if (lower === 'uk' || lower === 'gb') return 'United Kingdom';
   if (lower === 'usa' || lower === 'us' || lower === 'united states') return 'United States';
   if (lower === 'ca' || lower === 'canada') return 'Canada';
-  const region = canonicalRegionKey(trimmed);
-  if (region === 'new york') return 'New York';
-  if (region === 'county dublin') return 'County Dublin';
-  if (region) {
-    return region
-      .split(/\s+/)
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
-      .join(' ');
-  }
+  // Keep this self-contained: module init maps seed posts before REGION_CITIES exists,
+  // so calling canonicalRegionKey() here throws a TDZ ReferenceError and blanks the web app.
+  if (lower === 'new york' || lower === 'new york state') return 'New York';
+  if (lower === 'county dublin' || lower === 'co dublin') return 'County Dublin';
   return trimmed
     .split(/\s+/)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
@@ -578,6 +573,32 @@ export function consumePendingCreatedPost(): Post | null {
   } catch {
     return null;
   }
+}
+
+/** Read without clearing — feed cache loads must not race-consume the pending create. */
+export function peekPendingCreatedPost(): Post | null {
+  try {
+    const raw = localStorage.getItem(PENDING_CREATED_POST_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed as Post;
+  } catch {
+    return null;
+  }
+}
+
+/** Epoch ms for age gates — accepts number or ISO string (Number(iso) is NaN). */
+export function postCreatedAtMs(post: { createdAt?: number | string } | null | undefined): number {
+  const raw = post?.createdAt;
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    const asNum = Number(raw);
+    if (Number.isFinite(asNum) && asNum > 1e11) return asNum;
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
 }
 
 // Create a persistent posts array that won't be reset
@@ -2327,15 +2348,23 @@ export function postMatchesLocationTab(p: Post, tab: string): boolean {
     return s === q || s.includes(q) || q.includes(s);
   };
 
+  // Match Laravel venue:/landmark: feeds: check both tag columns so a venue-tagged
+  // Madison Square Garden post still appears on a landmark:… empty-alert deep link.
   const isVenueFeed = t.startsWith('venue:');
   const venueQuery = isVenueFeed ? t.slice('venue:'.length).trim() : '';
   if (isVenueFeed) {
-    return placeTagMatches((p as { venue?: string }).venue, venueQuery);
+    return (
+      placeTagMatches((p as { venue?: string }).venue, venueQuery) ||
+      placeTagMatches((p as { landmark?: string }).landmark, venueQuery)
+    );
   }
   const isLandmarkFeed = t.startsWith('landmark:');
   const landmarkQuery = isLandmarkFeed ? t.slice('landmark:'.length).trim() : '';
   if (isLandmarkFeed) {
-    return placeTagMatches((p as { landmark?: string }).landmark, landmarkQuery);
+    return (
+      placeTagMatches((p as { landmark?: string }).landmark, landmarkQuery) ||
+      placeTagMatches((p as { venue?: string }).venue, landmarkQuery)
+    );
   }
   if (t === 'discover') return false;
   const query = t.trim().toLowerCase();
@@ -2349,7 +2378,17 @@ export function postMatchesLocationTab(p: Post, tab: string): boolean {
   return authorCityMatchesQuery(p, query);
 }
 
-export async function fetchPostsPage(tab: string, cursor: string | number | null, limit = 5, userId = 'me', _userLocal = '', _userRegional = '', _userNational = '', _currentUserHandle = ''): Promise<Page> {
+export async function fetchPostsPage(
+  tab: string,
+  cursor: string | number | null,
+  limit = 5,
+  userId = 'me',
+  _userLocal = '',
+  _userRegional = '',
+  _userNational = '',
+  _currentUserHandle = '',
+  parentFilter: string | null = null,
+): Promise<Page> {
   const t = tab.toLowerCase();
   const isVenueFeed = t.startsWith('venue:');
   const isLandmarkFeed = t.startsWith('landmark:');
@@ -2372,6 +2411,7 @@ export async function fetchPostsPage(tab: string, cursor: string | number | null
     useLaravelAPI,
     cursor,
     limit,
+    parentFilter,
     userId,
   });
 
@@ -2390,12 +2430,13 @@ export async function fetchPostsPage(tab: string, cursor: string | number | null
       } else if (t === 'ireland') {
         filter = 'Ireland';
       } else {
-        // Custom location - use as-is (Laravel will handle it via byLocation scope)
-        filter = tab.charAt(0).toUpperCase() + tab.slice(1).toLowerCase();
+        // Preserve casing ("Wembley Park") — do not force title-case that mangled multi-word places.
+        filter = tab;
       }
 
       console.log('[fetchPostsPage/posts] calling live Laravel feed via apiClient.fetchPostsPage', {
         filter,
+        parentFilter,
         apiCursor: cursor ?? 0,
         limit,
       });
@@ -2405,17 +2446,27 @@ export async function fetchPostsPage(tab: string, cursor: string | number | null
       // Only send userId if it looks like a UUID (backend requires uuid|exists:users,id)
       const uuidLike = typeof userId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId);
       const feedTypeApi = tabToBoostFeedType(t);
-      // Fetch boosted IDs in parallel with posts so "Sponsored" label shows on first page too
-      const boostedPromise = feedTypeApi
-        ? getActiveBoostedPostIds(feedTypeApi).then((ids) => new Set(ids))
-        : t === 'discover'
-          ? Promise.all([getActiveBoostedPostIds('local'), getActiveBoostedPostIds('regional'), getActiveBoostedPostIds('national')]).then(([a, b, c]) => new Set([...a, ...b, ...c]))
-          : Promise.resolve(new Set<string>());
+      // Venue/landmark loads should not wait on boost IDs — posts alone are enough for first paint.
+      const boostedPromise =
+        isVenueFeed || isLandmarkFeed
+          ? Promise.resolve(new Set<string>())
+          : feedTypeApi
+            ? getActiveBoostedPostIds(feedTypeApi).then((ids) => new Set(ids))
+            : t === 'discover'
+              ? Promise.all([getActiveBoostedPostIds('local'), getActiveBoostedPostIds('regional'), getActiveBoostedPostIds('national')]).then(([a, b, c]) => new Set([...a, ...b, ...c]))
+              : Promise.resolve(new Set<string>());
       const [boostedSetApi, response] = await Promise.all([
         boostedPromise,
-        apiClient.fetchPostsPage(apiCursor, limit, filter, uuidLike ? userId : undefined) as Promise<{
+        apiClient.fetchPostsPage(
+          apiCursor,
+          limit,
+          filter,
+          uuidLike ? userId : undefined,
+          parentFilter,
+        ) as Promise<{
           items?: any[];
           nextCursor?: string | number | null;
+          fallback_filter?: string;
         }>,
       ]);
 
@@ -2438,6 +2489,14 @@ export async function fetchPostsPage(tab: string, cursor: string | number | null
       // Break consecutive identical text-only templates on the client too.
       transformedItems = diversifyTextOnlyCardStyles(transformedItems);
 
+      // When Laravel falls back to the parent city for an empty venue, match that city —
+      // not the venue: tag — or the client would discard the whole page and walk cursors.
+      const fallbackFilter = String(response?.fallback_filter || '').trim();
+      const guardTab =
+        (isVenueFeed || isLandmarkFeed) && fallbackFilter
+          ? fallbackFilter
+          : tab;
+
       // Guard location / venue / landmark feeds from server over-broad matches.
       if (
         t === 'finglas' ||
@@ -2447,7 +2506,7 @@ export async function fetchPostsPage(tab: string, cursor: string | number | null
         isVenueFeed ||
         isLandmarkFeed
       ) {
-        transformedItems = transformedItems.filter((p) => postMatchesLocationTab(p, t));
+        transformedItems = transformedItems.filter((p) => postMatchesLocationTab(p, guardTab));
       }
 
       // Live mode: the server list is the feed. A copy kept in this browser must not
@@ -2459,7 +2518,8 @@ export async function fetchPostsPage(tab: string, cursor: string | number | null
       const isFirstPage = cursor == null || cursor === 0 || cursor === '0' || cursor === '';
       const storedLocal = getPostsFromStorage();
       const serverIds = new Set(transformedItems.map((p) => String(p.id)));
-      const belongsOnTab = (p: Post) => (t === 'discover' ? true : postMatchesLocationTab(p, t));
+      const belongsOnTab = (p: Post) =>
+        t === 'discover' ? true : postMatchesLocationTab(p, guardTab);
       const isUserPost = (p: Post) => {
         if (isDeletedPostId(p.id) || isMockPostId(p.id) || isDevMockFeedVideoPost(p)) return false;
         if (!uuidRe.test(String(p.id))) return false;
@@ -2467,40 +2527,37 @@ export async function fetchPostsPage(tab: string, cursor: string | number | null
         return h !== 'sarah@artane' && h !== 'bob@ireland' && h !== 'ava@galway' && h !== 'alice@cork';
       };
 
-      let survivingLocal = storedLocal;
-      if (isFirstPage) {
-        let oldestServer = 0;
-        for (const p of transformedItems) {
-          const createdAt = Number(p.createdAt) || 0;
-          if (createdAt > 0 && (oldestServer === 0 || createdAt < oldestServer)) oldestServer = createdAt;
-        }
-        const serverFull = rawItems.length >= limit;
-        const dropIds = new Set<string>();
-        for (const p of storedLocal) {
-          if (!isUserPost(p) || !belongsOnTab(p) || serverIds.has(String(p.id))) continue;
-          const createdAt = Number(p.createdAt) || 0;
-          const slidOffFirstPage =
-            serverFull && createdAt > 0 && oldestServer > 0 && createdAt < oldestServer;
-          if (!slidOffFirstPage) dropIds.add(String(p.id));
-        }
-        if (dropIds.size > 0) {
-          posts = posts.filter((p) => !dropIds.has(String(p.id)));
-          survivingLocal = storedLocal.filter((p) => !dropIds.has(String(p.id)));
-          savePostsToStorage(survivingLocal);
-        }
-      }
+      // Ranked location feeds are NOT chronological. A post missing from page 1 is often
+      // still live (just scored below the cut) — especially the viewer's own "seen" posts.
+      // Do not purge local copies just because this page omitted them.
+      const survivingLocal = storedLocal;
 
-      // Keep a just-created local post only while it is still saved here and younger
-      // than two minutes. Anything the first page proved was gone has already been dropped.
+      // Pin the viewer's own recent posts that belong on this tab but missed the ranked
+      // first page (profile grid shows them; other users still see them as unseen).
       const now = Date.now();
+      const myHandle = String(_currentUserHandle || '')
+        .trim()
+        .replace(/^@+/, '')
+        .toLowerCase();
+      const OWN_PIN_MS = 48 * 60 * 60 * 1000;
       const recentLocal = survivingLocal.filter((p) => {
-        if (!isUserPost(p) || !belongsOnTab(p) || serverIds.has(String(p.id))) return false;
-        const createdAt = Number(p.createdAt) || 0;
+        if (!isUserPost(p) || serverIds.has(String(p.id))) return false;
+        const createdAt = postCreatedAtMs(p);
         const ageMs = now - createdAt;
-        return createdAt > 0 && ageMs >= 0 && ageMs < 120_000;
+        if (!(createdAt > 0 && ageMs >= 0 && ageMs < OWN_PIN_MS)) return false;
+        const postHandle = String(p.userHandle || '')
+          .trim()
+          .replace(/^@+/, '')
+          .toLowerCase();
+        const isOwn = !!myHandle && postHandle === myHandle;
+        if (isOwn) return belongsOnTab(p) || ageMs < 120_000;
+        if (!belongsOnTab(p)) return false;
+        return ageMs < 120_000;
       });
       const apiIds = new Set(items.map((p) => String(p.id)));
-      const dedupedLocal = recentLocal.filter((p) => !apiIds.has(String(p.id)));
+      const dedupedLocal = recentLocal
+        .filter((p) => !apiIds.has(String(p.id)))
+        .sort((a, b) => postCreatedAtMs(b) - postCreatedAtMs(a));
       items = [...dedupedLocal, ...items];
 
       // Mark ANY actively boosted post as Sponsored (legal disclosure) — not only the current tab's boost tier.
@@ -3037,7 +3094,13 @@ export async function toggleFollowForPost(
 
     if (isLaravelApiEnabled()) {
       try {
-        const result = await apiClient.toggleFollow(handle);
+        // If local state lost a pending request but the server still has one,
+        // the first toggle cancels it (unfollowed). Retry once so "Follow" still
+        // means send/re-send a request instead of silently clearing the server row.
+        let result = await apiClient.toggleFollow(handle);
+        if (result?.status === 'unfollowed' || (result?.following === false && result?.status !== 'pending')) {
+          result = await apiClient.toggleFollow(handle);
+        }
         if (result?.status === 'pending') {
           setProfilePrivacy(handle, true);
           if (viewer) createFollowRequest(viewer, handle);
@@ -3131,7 +3194,12 @@ export async function toggleFollowForPost(
   // and other devices agree with the feed. Mirrors followOrRequest() semantics.
   if (isLaravelApiEnabled()) {
     try {
-      const result = await apiClient.toggleFollow(handle);
+      let result = await apiClient.toggleFollow(handle);
+      // Intending to follow: if the server still had a row, the first toggle
+      // removes it. Retry once so the pill ends on Following / Requested.
+      if (nextFollowing && (result?.status === 'unfollowed' || result?.following === false) && result?.status !== 'pending') {
+        result = await apiClient.toggleFollow(handle);
+      }
       if (result?.status === 'pending') {
         setProfilePrivacy(handle, true);
         if (viewer) createFollowRequest(viewer, handle);
@@ -4506,6 +4574,9 @@ export async function createPost(
       } catch (e) {
         console.warn('Failed to cache created post locally:', e);
       }
+      // Feed opens after create often race a full refresh — keep a pending copy so
+      // /feed can inject the card even when localPostCreated fired off the feed route.
+      markPendingCreatedPost(transformed);
 
       void import('../utils/profilePostNotifyPrefs').then(({ notifySubscribersOfCreatorPost }) =>
         notifySubscribersOfCreatorPost(userHandle, transformed.id),

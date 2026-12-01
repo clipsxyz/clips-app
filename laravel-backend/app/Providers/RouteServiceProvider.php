@@ -27,9 +27,11 @@ class RouteServiceProvider extends ServiceProvider
         RateLimiter::for('api', function (Request $request) {
             // Keep a strict ceiling in production, but give local/dev plenty of headroom so
             // normal app usage (feed + stories + boost on focus) can't trip a 429.
-            $perMinute = $this->app->environment('production') ? 120 : 1000;
+            // Local was still hitting Laravel's default "Too Many Attempts." during create
+            // retries + Discover feed-counts polling from the webapp.
+            $perMinute = $this->app->environment('production') ? 120 : 5000;
 
-            return Limit::perMinute($perMinute)->by($request->ip());
+            return Limit::perMinute($perMinute)->by($request->user()?->id ?: $request->ip());
         });
 
         $this->routes(function () {

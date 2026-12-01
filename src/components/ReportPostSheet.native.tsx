@@ -1,15 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
+    KeyboardAvoidingView,
+    Modal,
+    Platform,
     Pressable,
+    ScrollView,
     StyleSheet,
     Text,
+    TextInput,
     View,
 } from 'react-native';
-import { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
-import { getReportReasonOptions, reportPost, type ReportPostReason } from '../api/reports';
-import GazetteerBottomSheetModal, { GAZETTEER_SHEET_INBOX } from './GazetteerBottomSheetModal.native';
+import { getReportReasonOptions, reportComment, reportPost, type ReportPostReason } from '../api/reports';
 import {
     UCL_CANVAS_NAVY,
     UCL_TEXT_PLACEHOLDER,
@@ -17,6 +21,7 @@ import {
 } from '../theme/gazetteerAmbientNative';
 import {
     closeReportPost,
+    reportTargetKind,
     subscribeReportPost,
     type ReportPostRequest,
 } from '../utils/reportPostSession';
@@ -35,6 +40,10 @@ import {
 
 type ActionKey = 'hide' | 'mute' | 'block';
 
+/**
+ * RN Modal (not gorhom) so report always stacks above other sheets/modals —
+ * comments use an RN Modal, and gorhom mounts under that window.
+ */
 function ReportPostSheet({
     request,
     onClose,
@@ -42,6 +51,7 @@ function ReportPostSheet({
     request: ReportPostRequest;
     onClose: () => void;
 }) {
+    const insets = useSafeAreaInsets();
     const [draft, setDraft] = useState<ReportDraft>(initialReportDraft);
     const [note, setNote] = useState('');
     const [submitting, setSubmitting] = useState(false);
@@ -61,6 +71,8 @@ function ReportPostSheet({
     const follow = currentFollowUp(draft);
     const safety = reportSafetyNote(draft);
     const author = reportAuthorLabel(request.authorHandle);
+    const kind = reportTargetKind(request);
+    const noun = kind === 'comment' ? 'comment' : 'post';
     const showBack = draft.phase === 'follow' || draft.phase === 'summary';
 
     const submit = async () => {
@@ -68,7 +80,12 @@ function ReportPostSheet({
         setSubmitting(true);
         setError(null);
         try {
-            await reportPost(request.postId, draft.reason, reportDetailsText(draft.answers, note), draft.answers);
+            const details = reportDetailsText(draft.answers, note);
+            if (kind === 'comment' && request.commentId) {
+                await reportComment(request.commentId, draft.reason, details, draft.answers);
+            } else {
+                await reportPost(request.postId, draft.reason, details, draft.answers);
+            }
             setDraft((prev) => ({ ...prev, phase: 'done' }));
         } catch {
             setError('Could not send the report. Try again.');
@@ -91,140 +108,182 @@ function ReportPostSheet({
     };
 
     return (
-        <GazetteerBottomSheetModal
+        <Modal
             visible
-            onDismiss={onClose}
-            snapPoints={['78%']}
-            horizontalInset={0}
-            backgroundStyle={GAZETTEER_SHEET_INBOX.background}
-            handleIndicatorStyle={GAZETTEER_SHEET_INBOX.handle}
-            backdropOpacity={0.6}
-            keyboardBehavior="interactive"
-            keyboardBlurBehavior="restore"
-            android_keyboardInputMode="adjustResize"
+            transparent
+            animationType="slide"
+            statusBarTranslucent
+            presentationStyle="overFullScreen"
+            hardwareAccelerated
+            onRequestClose={onClose}
         >
-            <BottomSheetScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-                <View style={styles.header}>
-                    {showBack ? (
-                        <Pressable
-                            style={styles.iconBtn}
-                            onPress={() => setDraft((prev) => goBackInReport(prev))}
-                            accessibilityRole="button"
-                            accessibilityLabel="Back"
-                        >
-                            <Icon name="chevron-back" size={22} color={UCL_TEXT_PRIMARY} />
-                        </Pressable>
-                    ) : (
-                        <View style={styles.iconBtn} />
-                    )}
-                    <Text style={styles.title} numberOfLines={1}>
-                        {draft.phase === 'done' ? 'Report sent' : 'Report post'}
-                    </Text>
-                    <Pressable
-                        style={styles.iconBtn}
-                        onPress={onClose}
-                        accessibilityRole="button"
-                        accessibilityLabel="Close"
+            <View style={styles.overlay}>
+                <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Dismiss report" />
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                    style={styles.sheetWrap}
+                >
+                    <View
+                        style={[
+                            styles.sheet,
+                            { paddingBottom: Math.max(insets.bottom, 16) },
+                        ]}
                     >
-                        <Icon name="close" size={22} color={UCL_TEXT_PRIMARY} />
-                    </Pressable>
-                </View>
-
-                {draft.phase === 'reason' ? (
-                    <>
-                        <Text style={styles.question}>Why are you reporting this post?</Text>
-                        {getReportReasonOptions().map((option) => (
-                            <ChoiceRow
-                                key={option.id}
-                                label={option.label}
-                                onPress={() => setDraft(pickReportReason(option.id as ReportPostReason))}
-                            />
-                        ))}
-                    </>
-                ) : null}
-
-                {draft.phase === 'follow' && follow ? (
-                    <>
-                        <Text style={styles.question}>{follow.question}</Text>
-                        {follow.choices.map((choice) => (
-                            <ChoiceRow
-                                key={choice.id}
-                                label={choice.label}
-                                onPress={() => setDraft((prev) => pickReportChoice(prev, choice))}
-                            />
-                        ))}
-                    </>
-                ) : null}
-
-                {draft.phase === 'summary' ? (
-                    <>
-                        <Text style={styles.question}>Review your report</Text>
-                        {reportSummaryRows(draft).map((line) => (
-                            <Text key={line} style={styles.summaryLine}>
-                                {line}
-                            </Text>
-                        ))}
-                        {safety ? <Text style={styles.safety}>{safety}</Text> : null}
-                        <Text style={styles.noteLabel}>Add a note</Text>
-                        <BottomSheetTextInput
-                            style={styles.note}
-                            value={note}
-                            onChangeText={setNote}
-                            placeholder="Optional"
-                            placeholderTextColor={UCL_TEXT_PLACEHOLDER}
-                            maxLength={300}
-                            multiline
-                            editable={!submitting}
-                        />
-                        {error ? <Text style={styles.error}>{error}</Text> : null}
-                        <Pressable
-                            style={[styles.submit, submitting && styles.submitDisabled]}
-                            onPress={() => void submit()}
-                            disabled={submitting}
-                        >
-                            {submitting ? (
-                                <ActivityIndicator color="#000000" />
+                        <View style={styles.handleWrap}>
+                            <View style={styles.handle} />
+                        </View>
+                        <View style={styles.header}>
+                            {showBack ? (
+                                <Pressable
+                                    style={styles.iconBtn}
+                                    onPress={() => setDraft((prev) => goBackInReport(prev))}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Back"
+                                >
+                                    <Icon name="chevron-back" size={22} color={UCL_TEXT_PRIMARY} />
+                                </Pressable>
                             ) : (
-                                <Text style={styles.submitText}>Submit</Text>
+                                <View style={styles.iconBtn} />
                             )}
-                        </Pressable>
-                    </>
-                ) : null}
+                            <Text style={styles.title} numberOfLines={1}>
+                                {draft.phase === 'done' ? 'Report sent' : `Report ${noun}`}
+                            </Text>
+                            <Pressable
+                                style={styles.iconBtn}
+                                onPress={onClose}
+                                accessibilityRole="button"
+                                accessibilityLabel="Close"
+                            >
+                                <Icon name="close" size={22} color={UCL_TEXT_PRIMARY} />
+                            </Pressable>
+                        </View>
 
-                {draft.phase === 'done' ? (
-                    <>
-                        <Text style={styles.thanks}>
-                            Thanks for reporting. We will review this post. {author} is not told who reported it.
-                        </Text>
-                        {safety ? <Text style={styles.safety}>{safety}</Text> : null}
-                        <Text style={styles.question}>While you wait, you can hide it from your feed.</Text>
-                        {request.onHide ? (
-                            <ChoiceRow
-                                label={doneActions.includes('hide') ? 'Post hidden' : 'Hide post'}
-                                onPress={() => void runAction('hide')}
-                            />
-                        ) : null}
-                        {request.onMute ? (
-                            <ChoiceRow
-                                label={doneActions.includes('mute') ? `Muted ${author}` : `Mute ${author}`}
-                                onPress={() => void runAction('mute')}
-                            />
-                        ) : null}
-                        {request.onBlock ? (
-                            <ChoiceRow
-                                label={doneActions.includes('block') ? `Blocked ${author}` : `Block ${author}`}
-                                danger
-                                onPress={() => void runAction('block')}
-                            />
-                        ) : null}
-                        {actionError ? <Text style={styles.error}>{actionError}</Text> : null}
-                        <Pressable style={styles.submit} onPress={onClose}>
-                            <Text style={styles.submitText}>Done</Text>
-                        </Pressable>
-                    </>
-                ) : null}
-            </BottomSheetScrollView>
-        </GazetteerBottomSheetModal>
+                        <ScrollView
+                            contentContainerStyle={styles.scroll}
+                            keyboardShouldPersistTaps="handled"
+                            bounces={false}
+                        >
+                            {draft.phase === 'reason' ? (
+                                <>
+                                    <Text style={styles.question}>Why are you reporting this {noun}?</Text>
+                                    {getReportReasonOptions().map((option) => (
+                                        <ChoiceRow
+                                            key={option.id}
+                                            label={option.label}
+                                            onPress={() =>
+                                                setDraft(pickReportReason(option.id as ReportPostReason))
+                                            }
+                                        />
+                                    ))}
+                                </>
+                            ) : null}
+
+                            {draft.phase === 'follow' && follow ? (
+                                <>
+                                    <Text style={styles.question}>{follow.question}</Text>
+                                    {follow.choices.map((choice) => (
+                                        <ChoiceRow
+                                            key={choice.id}
+                                            label={choice.label}
+                                            onPress={() => setDraft((prev) => pickReportChoice(prev, choice))}
+                                        />
+                                    ))}
+                                </>
+                            ) : null}
+
+                            {draft.phase === 'summary' ? (
+                                <>
+                                    <Text style={styles.question}>Review your report</Text>
+                                    {reportSummaryRows(draft).map((line) => (
+                                        <Text key={line} style={styles.summaryLine}>
+                                            {line}
+                                        </Text>
+                                    ))}
+                                    {safety ? <Text style={styles.safety}>{safety}</Text> : null}
+                                    <Text style={styles.noteLabel}>Add a note</Text>
+                                    <TextInput
+                                        style={styles.note}
+                                        value={note}
+                                        onChangeText={setNote}
+                                        placeholder="Optional"
+                                        placeholderTextColor={UCL_TEXT_PLACEHOLDER}
+                                        maxLength={300}
+                                        multiline
+                                        editable={!submitting}
+                                    />
+                                    {error ? <Text style={styles.error}>{error}</Text> : null}
+                                    <Pressable
+                                        style={[styles.submit, submitting && styles.submitDisabled]}
+                                        onPress={() => void submit()}
+                                        disabled={submitting}
+                                    >
+                                        {submitting ? (
+                                            <ActivityIndicator color="#000000" />
+                                        ) : (
+                                            <Text style={styles.submitText}>Submit</Text>
+                                        )}
+                                    </Pressable>
+                                </>
+                            ) : null}
+
+                            {draft.phase === 'done' ? (
+                                <>
+                                    <Text style={styles.thanks}>
+                                        Thanks for reporting. We will review this {noun}. {author} is not told
+                                        who reported it.
+                                    </Text>
+                                    {safety ? <Text style={styles.safety}>{safety}</Text> : null}
+                                    <Text style={styles.question}>
+                                        {kind === 'comment'
+                                            ? 'While you wait, you can mute or block this account.'
+                                            : 'While you wait, you can hide it from your feed.'}
+                                    </Text>
+                                    {request.onHide ? (
+                                        <ChoiceRow
+                                            label={
+                                                doneActions.includes('hide')
+                                                    ? kind === 'comment'
+                                                        ? 'Comment hidden'
+                                                        : 'Post hidden'
+                                                    : kind === 'comment'
+                                                      ? 'Hide comment'
+                                                      : 'Hide post'
+                                            }
+                                            onPress={() => void runAction('hide')}
+                                        />
+                                    ) : null}
+                                    {request.onMute ? (
+                                        <ChoiceRow
+                                            label={
+                                                doneActions.includes('mute')
+                                                    ? `Muted ${author}`
+                                                    : `Mute ${author}`
+                                            }
+                                            onPress={() => void runAction('mute')}
+                                        />
+                                    ) : null}
+                                    {request.onBlock ? (
+                                        <ChoiceRow
+                                            label={
+                                                doneActions.includes('block')
+                                                    ? `Blocked ${author}`
+                                                    : `Block ${author}`
+                                            }
+                                            danger
+                                            onPress={() => void runAction('block')}
+                                        />
+                                    ) : null}
+                                    {actionError ? <Text style={styles.error}>{actionError}</Text> : null}
+                                    <Pressable style={styles.submit} onPress={onClose}>
+                                        <Text style={styles.submitText}>Done</Text>
+                                    </Pressable>
+                                </>
+                            ) : null}
+                        </ScrollView>
+                    </View>
+                </KeyboardAvoidingView>
+            </View>
+        </Modal>
     );
 }
 
@@ -264,16 +323,47 @@ export default function ReportPostSheetHost() {
 }
 
 const styles = StyleSheet.create({
+    overlay: {
+        flex: 1,
+        justifyContent: 'flex-end',
+    },
+    backdrop: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: 'rgba(0,0,0,0.6)',
+    },
+    sheetWrap: {
+        maxHeight: '88%',
+    },
+    sheet: {
+        backgroundColor: UCL_CANVAS_NAVY,
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        borderWidth: 1,
+        borderBottomWidth: 0,
+        borderColor: 'rgba(255,255,255,0.08)',
+        maxHeight: '100%',
+    },
+    handleWrap: {
+        alignItems: 'center',
+        paddingTop: 10,
+        paddingBottom: 4,
+    },
+    handle: {
+        width: 40,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: 'rgba(255,255,255,0.3)',
+    },
     scroll: {
         paddingHorizontal: 16,
-        paddingBottom: 28,
+        paddingBottom: 12,
     },
     header: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-        paddingTop: 4,
-        paddingBottom: 12,
+        paddingHorizontal: 8,
+        paddingBottom: 8,
     },
     iconBtn: {
         width: 36,

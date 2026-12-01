@@ -219,6 +219,7 @@ function CommenterName({
 
 function CommentItem({
     comment,
+    postId,
     viewerHandle,
     postAuthorHandle,
     isPostOwner,
@@ -226,10 +227,13 @@ function CommentItem({
     onLikeReply,
     onStartReply,
     onModerateComment,
+    onHideComment,
+    onCloseSheet,
     onMentionPress,
     isReplyingTo,
 }: {
     comment: Comment;
+    postId: string;
     viewerHandle: string;
     postAuthorHandle: string;
     isPostOwner: boolean;
@@ -237,6 +241,9 @@ function CommentItem({
     onLikeReply: (parentCommentId: string, replyId: string) => Promise<void>;
     onStartReply: (commentId: string, handle: string) => void;
     onModerateComment: (commentId: string, action: 'hide' | 'unhide' | 'delete') => Promise<void>;
+    onHideComment: (commentId: string) => void;
+    /** Dismiss comments before report so the report Modal is not trapped under this sheet. */
+    onCloseSheet: () => void;
     onMentionPress: (handle: string) => void;
     isReplyingTo?: boolean;
 }) {
@@ -290,7 +297,32 @@ function CommentItem({
             buttons.push({
                 text: 'Report',
                 onPress: () => {
-                    gazetteerAlert('Reported', 'Thanks. We will review this comment.');
+                    void (async () => {
+                        const { openReportComment } = await import('../utils/reportPostSession');
+                        const handle = String(target.userHandle || '').trim();
+                        const commentId = target.id;
+                        // Close comments first — report uses its own Modal and should own the screen.
+                        onCloseSheet();
+                        await new Promise((resolve) => setTimeout(resolve, 220));
+                        openReportComment({
+                            commentId,
+                            postId,
+                            authorHandle: handle,
+                            onHide: () => onHideComment(commentId),
+                            onMute: async () => {
+                                if (!user?.id || !handle) return;
+                                const { muteFeedAuthorMobile } = await import('../utils/feedContentPrefsMobile');
+                                await muteFeedAuthorMobile(String(user.id), handle);
+                            },
+                            onBlock: async () => {
+                                if (!user?.handle || !handle) return;
+                                const { blockUser } = await import('../api/messages');
+                                const { blockFeedAuthorMobile } = await import('../utils/feedContentPrefsMobile');
+                                await blockUser(user.handle, handle);
+                                if (user.id) await blockFeedAuthorMobile(String(user.id), handle);
+                            },
+                        });
+                    })();
                 },
             });
         }
@@ -1135,20 +1167,24 @@ export default function PostCommentsSheet({
         }
     };
 
+    const hideReportedComment = useCallback((commentId: string) => {
+        setComments((prev) =>
+            prev
+                .filter((comment) => comment.id !== commentId)
+                .map((comment) => ({
+                    ...comment,
+                    replies: (comment.replies || []).filter((reply) => reply.id !== commentId),
+                    replyCount: (comment.replies || []).filter((reply) => reply.id !== commentId).length,
+                })),
+        );
+    }, []);
+
     const handleModerateComment = async (commentId: string, action: 'hide' | 'unhide' | 'delete') => {
         if (action !== 'delete' && !isPostOwner) return;
         if (action === 'delete') {
             const ok = await deleteCommentById(commentId);
             if (!ok) return;
-            setComments((prev) =>
-                prev
-                    .filter((comment) => comment.id !== commentId)
-                    .map((comment) => ({
-                        ...comment,
-                        replies: (comment.replies || []).filter((reply) => reply.id !== commentId),
-                        replyCount: (comment.replies || []).filter((reply) => reply.id !== commentId).length,
-                    })),
-            );
+            hideReportedComment(commentId);
             return;
         }
         const nextState = action === 'hide' ? 'hidden_by_filter' : 'visible';
@@ -1258,6 +1294,7 @@ export default function PostCommentsSheet({
     const renderComment: ListRenderItem<Comment> = ({ item }) => (
         <CommentItem
             comment={item}
+            postId={postIdStr}
             viewerHandle={viewerHandle}
             postAuthorHandle={authorHandle}
             isPostOwner={isPostOwner}
@@ -1265,6 +1302,8 @@ export default function PostCommentsSheet({
             onLikeReply={handleLikeReply}
             onStartReply={startReply}
             onModerateComment={handleModerateComment}
+            onHideComment={hideReportedComment}
+            onCloseSheet={handleClose}
             onMentionPress={onMentionPress}
             isReplyingTo={replyingTo?.id === item.id}
         />

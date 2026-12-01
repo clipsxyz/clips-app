@@ -151,10 +151,11 @@ function CommentItem({
     onLikeReply,
     onStartReply,
     onModerateComment,
+    onHideComment,
     isPostOwner,
     isReplyingTo,
-    userId: _userId,
-    postId: _postId
+    userId,
+    postId,
 }: {
     comment: Comment;
     postAuthorHandle: string;
@@ -162,6 +163,7 @@ function CommentItem({
     onLikeReply: (parentCommentId: string, replyId: string) => Promise<void>;
     onStartReply: (commentId: string, handle: string) => void;
     onModerateComment: (commentId: string, action: 'hide' | 'unhide' | 'delete') => Promise<void>;
+    onHideComment: (commentId: string) => void;
     isPostOwner: boolean;
     isReplyingTo?: boolean;
     userId: string;
@@ -173,6 +175,30 @@ function CommentItem({
     const [likes, setLikes] = React.useState(comment.likes);
     const [busy, setBusy] = React.useState(false);
     const [showReplies, setShowReplies] = React.useState(false);
+
+    const openReport = (target: Comment) => {
+        void import('../utils/reportPostSession').then(({ openReportComment }) => {
+            const handle = String(target.userHandle || '').trim();
+            openReportComment({
+                commentId: target.id,
+                postId,
+                authorHandle: handle,
+                onHide: () => onHideComment(target.id),
+                onMute: async () => {
+                    if (!userId || !handle) return;
+                    const { muteFeedAuthorWeb } = await import('../utils/feedContentPrefsWeb');
+                    await muteFeedAuthorWeb(String(userId), handle);
+                },
+                onBlock: async () => {
+                    if (!user?.handle || !handle) return;
+                    const { blockUser } = await import('../api/messages');
+                    const { blockFeedAuthorWeb } = await import('../utils/feedContentPrefsWeb');
+                    await blockUser(user.handle, handle);
+                    if (userId) await blockFeedAuthorWeb(String(userId), handle);
+                },
+            });
+        });
+    };
 
     // Sync with comment data changes
     React.useEffect(() => {
@@ -220,22 +246,40 @@ function CommentItem({
                 {comment.moderationState === 'hidden_by_filter' && String(comment.userHandle || '').trim().toLowerCase() === String(user?.handle || '').trim().toLowerCase() && (
                     <p className="mb-2 text-[11px] text-amber-700">Hidden from others by safety filter</p>
                 )}
-                {isPostOwner && (
+                {(isPostOwner || !isCommentAuthor) && (
                     <div className="mb-2 flex items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={() => onModerateComment(comment.id, comment.moderationState === 'hidden_by_filter' ? 'unhide' : 'hide')}
-                            className="text-[11px] font-medium text-[#D1E4FF] hover:text-white"
-                        >
-                            {comment.moderationState === 'hidden_by_filter' ? 'Unhide' : 'Hide'}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => onModerateComment(comment.id, 'delete')}
-                            className="text-[11px] font-medium text-red-600 hover:text-red-700"
-                        >
-                            Delete
-                        </button>
+                        {isPostOwner ? (
+                            <>
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        onModerateComment(
+                                            comment.id,
+                                            comment.moderationState === 'hidden_by_filter' ? 'unhide' : 'hide',
+                                        )
+                                    }
+                                    className="text-[11px] font-medium text-[#D1E4FF] hover:text-white"
+                                >
+                                    {comment.moderationState === 'hidden_by_filter' ? 'Unhide' : 'Hide'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => onModerateComment(comment.id, 'delete')}
+                                    className="text-[11px] font-medium text-red-600 hover:text-red-700"
+                                >
+                                    Delete
+                                </button>
+                            </>
+                        ) : null}
+                        {!isCommentAuthor ? (
+                            <button
+                                type="button"
+                                onClick={() => openReport(comment)}
+                                className="text-[11px] font-medium text-[#D1E4FF] hover:text-white"
+                            >
+                                Report
+                            </button>
+                        ) : null}
                     </div>
                 )}
 
@@ -317,13 +361,25 @@ function CommentItem({
                                             <p className="text-xs text-white mb-1">
                                                 {renderTextWithMentions(reply.text, (handle) => navigate(`/user/${encodeURIComponent(handle)}`))}
                                             </p>
-                                            <button
-                                                onClick={() => onLikeReply(comment.id, reply.id)}
-                                                className="flex items-center gap-1 text-xs text-[#D1E4FF]"
-                                            >
-                                                <FiThumbsUp className={`w-3.5 h-3.5 ${reply.userLiked ? 'text-white' : ''}`} />
-                                                <span className="text-xs">{reply.likes ?? 0}</span>
-                                            </button>
+                                            <div className="flex items-center gap-3">
+                                                <button
+                                                    onClick={() => onLikeReply(comment.id, reply.id)}
+                                                    className="flex items-center gap-1 text-xs text-[#D1E4FF]"
+                                                >
+                                                    <FiThumbsUp className={`w-3.5 h-3.5 ${reply.userLiked ? 'text-white' : ''}`} />
+                                                    <span className="text-xs">{reply.likes ?? 0}</span>
+                                                </button>
+                                                {String(reply.userHandle || '').trim().toLowerCase() !==
+                                                String(user?.handle || '').trim().toLowerCase() ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => openReport(reply)}
+                                                        className="text-[11px] font-medium text-[#D1E4FF] hover:text-white"
+                                                    >
+                                                        Report
+                                                    </button>
+                                                ) : null}
+                                            </div>
                                         </div>
                                     </div>
                                 ))}
@@ -835,6 +891,21 @@ export default function CommentsModal({
         }
     };
 
+    const hideReportedComment = (commentId: string) => {
+        setComments((prev) =>
+            prev
+                .filter((comment) => comment.id !== commentId)
+                .map((comment) => ({
+                    ...comment,
+                    replies: (comment.replies || []).filter((reply) => reply.id !== commentId),
+                    replyCount: Math.max(
+                        0,
+                        (comment.replies || []).filter((reply) => reply.id !== commentId).length,
+                    ),
+                })),
+        );
+    };
+
     const handleModerateComment = async (commentId: string, action: 'hide' | 'unhide' | 'delete') => {
         if (!post || !user?.handle) return;
         const isOwner = String(post.userHandle || '').trim().toLowerCase() === String(user.handle || '').trim().toLowerCase();
@@ -843,15 +914,7 @@ export default function CommentsModal({
         if (action === 'delete') {
             const ok = await deleteCommentById(commentId);
             if (!ok) return;
-            setComments((prev) =>
-                prev
-                    .filter((comment) => comment.id !== commentId)
-                    .map((comment) => ({
-                        ...comment,
-                        replies: (comment.replies || []).filter((reply) => reply.id !== commentId),
-                        replyCount: Math.max(0, ((comment.replies || []).filter((reply) => reply.id !== commentId)).length),
-                    }))
-            );
+            hideReportedComment(commentId);
             return;
         }
 
@@ -1019,6 +1082,7 @@ export default function CommentsModal({
                                                 onLikeReply={handleLikeReply}
                                                 onStartReply={(id, handle) => setReplyingTo({ id, handle })}
                                                 onModerateComment={handleModerateComment}
+                                                onHideComment={hideReportedComment}
                                                 isPostOwner={isPostOwner}
                                                 isReplyingTo={replyingTo?.id === comment.id}
                                                 userId={user?.id || ''}

@@ -82,6 +82,8 @@ export default defineConfig({
       'Expires': '0',
       'Last-Modified': new Date().toUTCString(),
       'ETag': '', // Disable ETag caching
+      // Explicitly allow camera/mic for Create — some embeds inherit a locked policy.
+      'Permissions-Policy': 'camera=(self), microphone=(self), display-capture=(self)',
     },
     // Don't force HMR to localhost — that blanks/breaks phone tabs on the LAN IP.
     // Vite will use the page hostname (e.g. 192.168.1.12) when opened from Oppo.

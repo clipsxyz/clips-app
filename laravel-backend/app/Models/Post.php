@@ -37,6 +37,35 @@ class Post extends Model
                 $model->public_share_token = Str::random(48);
             }
         });
+
+        // User posts + RSS ingestion both create via Eloquent — one hook covers both.
+        static::created(function (Post $model) {
+            static::dispatchLocationAlertsIfPublished($model);
+        });
+
+        // Scheduled → published uses update(), not create().
+        static::updated(function (Post $model) {
+            if (! $model->wasChanged('status')) {
+                return;
+            }
+            static::dispatchLocationAlertsIfPublished($model);
+        });
+    }
+
+    private static function dispatchLocationAlertsIfPublished(Post $model): void
+    {
+        $status = strtolower(trim((string) ($model->status ?? 'published')));
+        if ($status !== '' && $status !== 'published') {
+            return;
+        }
+        try {
+            app(\App\Services\LocationAlertPushService::class)->notifyWatchersForPost($model);
+        } catch (\Throwable $e) {
+            \Log::warning('location_alert notify failed', [
+                'post_id' => $model->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     protected $fillable = [
@@ -369,16 +398,48 @@ class Post extends Model
                 });
         };
 
+        $applyCachedRadius = function ($q, string $placeLabel) {
+            try {
+                $maps = app(\App\Services\GoogleMapsLocationService::class);
+                $centroid = $maps->centroidByLabel($placeLabel);
+                if (! is_array($centroid)) {
+                    return;
+                }
+                $lat = isset($centroid['latitude']) ? (float) $centroid['latitude'] : null;
+                $lng = isset($centroid['longitude']) ? (float) $centroid['longitude'] : null;
+                if ($lat === null || $lng === null) {
+                    return;
+                }
+                // ~12km bounding box — cache-only, no live Google call on the feed path.
+                $latDelta = 0.11;
+                $lngDelta = 0.11 / max(0.2, cos(deg2rad($lat)));
+                $q->orWhere(function ($geo) use ($lat, $lng, $latDelta, $lngDelta) {
+                    $geo->whereNotNull('latitude')
+                        ->whereNotNull('longitude')
+                        ->whereBetween('latitude', [$lat - $latDelta, $lat + $latDelta])
+                        ->whereBetween('longitude', [$lng - $lngDelta, $lng + $lngDelta]);
+                });
+            } catch (\Throwable $e) {
+                // Feed must stay fast even if centroid lookup fails.
+            }
+        };
+
+        // Venue / landmark feeds: keep the SQLite match tight (tag columns only).
+        // Parent-city / author-profile expansion is handled as an explicit fallback in
+        // PostController so the client location-guard does not discard whole pages and
+        // walk the cursor for ~12s on empty venues.
         if (str_starts_with(strtolower($raw), 'venue:')) {
             $needle = $this->primaryPlaceTag(trim(substr($raw, 6)));
             if ($needle === '') {
                 return $query;
             }
 
-            return $query->where(function ($q) use ($needle, $curatedMatch) {
+            return $query->where(function ($q) use ($needle, $applyCachedRadius) {
                 $q->where('venue', 'LIKE', "%{$needle}%")
                     ->orWhereRaw('LOWER(TRIM(venue)) = ?', [strtolower($needle)])
-                    ->orWhere($curatedMatch);
+                    ->orWhere('landmark', 'LIKE', "%{$needle}%")
+                    ->orWhere('location_label', 'LIKE', "%{$needle}%");
+                $applyCachedRadius($q, $needle);
             });
         }
 
@@ -388,16 +449,17 @@ class Post extends Model
                 return $query;
             }
 
-            return $query->where(function ($q) use ($needle, $curatedMatch) {
+            return $query->where(function ($q) use ($needle, $applyCachedRadius) {
                 $q->where('landmark', 'LIKE', "%{$needle}%")
                     ->orWhereRaw('LOWER(TRIM(landmark)) = ?', [strtolower($needle)])
-                    ->orWhere($curatedMatch);
+                    ->orWhere('venue', 'LIKE', "%{$needle}%")
+                    ->orWhere('location_label', 'LIKE', "%{$needle}%");
+                $applyCachedRadius($q, $needle);
             });
         }
 
-        // Discover / Switch Feed: author signup profile only. Post venue / landmark /
-        // location_label stay reserved for Search (`venue:` / `landmark:` above, and
-        // SearchController). A Galway author tagged in Madrid must not enter Spain.
+        // Discover / Switch Feed: author signup location + post place tags for
+        // neighborhoods/venues that arrive without a venue:/landmark: prefix.
         $needle = $raw;
 
         if (LocationHierarchy::isCountry($needle) || LocationHierarchy::isRegion($needle)) {
@@ -417,16 +479,32 @@ class Post extends Model
             });
         }
 
-        return $query->where(function ($outer) use ($needle, $curatedMatch, $applyLocationNeedles) {
-            $outer->whereHas('user', function ($uq) use ($needle, $applyLocationNeedles) {
-                $uq->where(function ($profile) use ($needle, $applyLocationNeedles) {
-                    $applyLocationNeedles($profile, [$needle], [
+        $needles = LocationHierarchy::needlesForLocationFilter($needle);
+        if ($needles === []) {
+            $needles = [$needle];
+        }
+
+        return $query->where(function ($outer) use ($needle, $needles, $curatedMatch, $applyLocationNeedles, $applyCachedRadius) {
+            $outer->whereHas('user', function ($uq) use ($needles, $applyLocationNeedles) {
+                $uq->where(function ($profile) use ($needles, $applyLocationNeedles) {
+                    $applyLocationNeedles($profile, $needles, [
                         'location_local',
                         'location_regional',
                         'location_iso2',
                     ]);
                 });
-            })->orWhere($curatedMatch);
+            })
+                ->orWhere(function ($postPlace) use ($needles, $applyLocationNeedles) {
+                    $applyLocationNeedles($postPlace, $needles, [
+                        'location_local',
+                        'location_regional',
+                        'location_label',
+                        'venue',
+                        'landmark',
+                    ]);
+                })
+                ->orWhere($curatedMatch);
+            $applyCachedRadius($outer, $needle);
         });
     }
 

@@ -2,21 +2,13 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { FiMapPin } from 'react-icons/fi';
 import { searchLocations, type LocationSuggestion, type SignupLocationLevel } from '../api/locations';
+import { composerFieldLabelFromSuggestion } from '../utils/composerPlaceFields';
 import {
-    feedHeaderLabelFromSuggestion,
     formatFeedLevelsLine,
     parsedPlaceFeedFromSuggestion,
 } from '../utils/placeFeedLevels';
 
-export type PlaceFieldMode = 'location' | 'venue' | 'landmark';
-
-function labelForPostField(s: LocationSuggestion, mode: PlaceFieldMode): string {
-    const parsed = parsedPlaceFeedFromSuggestion(s);
-    if (mode === 'location') {
-        return parsed.local || parsed.regional || parsed.national || feedHeaderLabelFromSuggestion(s, parsed);
-    }
-    return feedHeaderLabelFromSuggestion(s, parsed) || s.display_name || s.name.split(',')[0].trim();
-}
+export type PlaceFieldMode = 'location' | 'venue' | 'landmark' | 'all';
 
 type Props = {
     value: string;
@@ -34,6 +26,11 @@ type Props = {
     disabled?: boolean;
     /** Show Local / Regional / National under each suggestion (signup home area). */
     showFeedLevels?: boolean;
+    /**
+     * When true (default for Create/Post), match Discover search: mode=all, limit=20,
+     * no address-only type. Signup flows pass signupLevel and keep field mode filters.
+     */
+    discoverParity?: boolean;
 };
 
 const MENU_MAX_HEIGHT = 192;
@@ -53,6 +50,7 @@ export default function PlaceAutocompleteField({
     parentRegion = '',
     disabled = false,
     showFeedLevels = false,
+    discoverParity = true,
 }: Props) {
     const [suggestions, setSuggestions] = React.useState<LocationSuggestion[]>([]);
     const [loading, setLoading] = React.useState(false);
@@ -64,8 +62,22 @@ export default function PlaceAutocompleteField({
     const menuRef = React.useRef<HTMLUListElement>(null);
     /** After a tap on a suggestion, ignore the follow-up search for that filled-in value. */
     const pickedRef = React.useRef(false);
+    /** Blocks blur-close while a pointer/touch selection is in flight. */
+    const pickingRef = React.useRef(false);
+    const blurCloseTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const apiMode = mode === 'venue' ? 'venue' : mode === 'landmark' ? 'landmark' : 'location';
+    // Signup keeps level/mode filters; Create/Post matches Discover (mode=all).
+    const useDiscoverSearch = discoverParity && !signupLevel;
+    const apiMode = useDiscoverSearch
+        ? 'all'
+        : mode === 'venue'
+          ? 'venue'
+          : mode === 'landmark'
+            ? 'landmark'
+            : mode === 'all'
+              ? 'all'
+              : 'location';
+    const searchLimit = useDiscoverSearch ? 20 : 12;
 
     const updateMenuPosition = React.useCallback(() => {
         const el = inputRef.current;
@@ -123,11 +135,19 @@ export default function PlaceAutocompleteField({
         const id = setTimeout(async () => {
             try {
                 setLoading(true);
-                const res = await searchLocations(q, 12, apiMode, ctrl.signal, {
-                    level: signupLevel,
-                    country: parentCountry,
-                    region: parentRegion,
-                });
+                const res = await searchLocations(
+                    q,
+                    searchLimit,
+                    apiMode,
+                    ctrl.signal,
+                    useDiscoverSearch
+                        ? undefined
+                        : {
+                              level: signupLevel,
+                              country: parentCountry,
+                              region: parentRegion,
+                          },
+                );
                 if (!ctrl.signal.aborted && !pickedRef.current) {
                     setSuggestions(res);
                     setOpen(true);
@@ -139,12 +159,21 @@ export default function PlaceAutocompleteField({
             } finally {
                 if (!ctrl.signal.aborted) setLoading(false);
             }
-        }, 200);
+        }, useDiscoverSearch ? 120 : 200);
         return () => {
             clearTimeout(id);
             ctrl.abort();
         };
-    }, [value, apiMode, signupLevel, parentCountry, parentRegion, disabled]);
+    }, [
+        value,
+        apiMode,
+        searchLimit,
+        useDiscoverSearch,
+        signupLevel,
+        parentCountry,
+        parentRegion,
+        disabled,
+    ]);
 
     const showList = open && value.trim().length >= 2;
 
@@ -171,18 +200,33 @@ export default function PlaceAutocompleteField({
         return () => document.removeEventListener('mousedown', onDocDown);
     }, []);
 
+    const clearBlurCloseTimer = React.useCallback(() => {
+        if (blurCloseTimerRef.current) {
+            clearTimeout(blurCloseTimerRef.current);
+            blurCloseTimerRef.current = null;
+        }
+    }, []);
+
+    React.useEffect(() => () => clearBlurCloseTimer(), [clearBlurCloseTimer]);
+
     const pick = (s: LocationSuggestion) => {
+        if (pickingRef.current) return;
+        pickingRef.current = true;
+        pickedRef.current = true;
+        clearBlurCloseTimer();
         const parsed = parsedPlaceFeedFromSuggestion(s);
         const label = showFeedLevels
             ? parsed.fullName || s.name
-            : labelForPostField(s, mode);
-        pickedRef.current = true;
+            : composerFieldLabelFromSuggestion(s, mode) || s.display_name || s.name;
         setOpen(false);
         setSuggestions([]);
         setLoading(false);
         onChange(label);
         onSelectSuggestion?.(s);
-        inputRef.current?.blur();
+        requestAnimationFrame(() => {
+            inputRef.current?.blur();
+            pickingRef.current = false;
+        });
     };
 
     const menu = showList ? (
@@ -201,11 +245,22 @@ export default function PlaceAutocompleteField({
                 <li className="px-3 py-2.5 text-sm text-gray-500 dark:text-gray-400">No places found</li>
             )}
             {suggestions.slice(0, 8).map((s, idx) => (
-                <li key={`${s.type}-${s.name}-${idx}`} role="option">
+                <li key={`${s.place_id || s.type}-${s.name}-${idx}`} role="option">
                     <button
                         type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => pick(s)}
+                        onMouseDown={(e) => {
+                            // Prevent input blur from unmounting the menu before click/tap.
+                            e.preventDefault();
+                            pick(s);
+                        }}
+                        onPointerDown={(e) => {
+                            e.preventDefault();
+                            pick(s);
+                        }}
+                        onClick={(e) => {
+                            e.preventDefault();
+                            pick(s);
+                        }}
                         className="flex w-full flex-col px-3 py-2.5 text-left hover:bg-gray-100 dark:hover:bg-white/5"
                     >
                         <span className="text-sm text-gray-900 dark:text-gray-100">
@@ -236,14 +291,24 @@ export default function PlaceAutocompleteField({
                 disabled={disabled}
                 onChange={(e) => {
                     pickedRef.current = false;
+                    pickingRef.current = false;
+                    clearBlurCloseTimer();
                     onChange(e.target.value);
                     setOpen(true);
                 }}
                 onFocus={() => {
+                    clearBlurCloseTimer();
                     if (pickedRef.current) return;
                     const minLen = signupLevel === 'country' ? 2 : 1;
                     if (value.trim().length >= minLen) setOpen(true);
                     requestAnimationFrame(updateMenuPosition);
+                }}
+                onBlur={() => {
+                    clearBlurCloseTimer();
+                    blurCloseTimerRef.current = setTimeout(() => {
+                        if (pickingRef.current) return;
+                        setOpen(false);
+                    }, 220);
                 }}
                 placeholder={placeholder}
                 autoComplete="off"

@@ -508,6 +508,7 @@ class PostController extends Controller
             'cursor' => 'nullable|string',
             'limit' => 'integer|min:1|max:50',
             'filter' => 'nullable|string|max:200',
+            'parent' => 'nullable|string|max:200',
             'userId' => 'nullable|string',
         ]);
 
@@ -521,6 +522,7 @@ class PostController extends Controller
             // Clients sometimes send filter=null / empty; never pass null into ranking.
             $rawFilter = $request->get('filter', 'Dublin');
             $filter = is_string($rawFilter) && trim($rawFilter) !== '' ? trim($rawFilter) : 'Dublin';
+            $parentFilter = trim((string) $request->get('parent', ''));
             $userId = $request->get('userId');
             if ($userId === null && Auth::check()) {
                 $userId = Auth::id();
@@ -551,9 +553,39 @@ class PostController extends Controller
                 $kind['kind'] = 'fresh';
             }
             if ($kind['kind'] === 'fresh') {
+                // Never block the HTTP response on RSS / Gemini — seed after the feed returns.
                 $this->maybeSeedCuratedLocationFeed((string) $filter);
             }
+
+            $isPlaceTagFeed = $this->isVenueOrLandmarkFilter($filter);
+            $cacheKey = null;
+            if ($kind['kind'] === 'fresh' && $isPlaceTagFeed) {
+                $cacheKey = 'feed:place:'.md5(strtolower($filter).'|'.strtolower($parentFilter).'|'.$limit.'|'.($userId ?: 'guest'));
+                $cached = Cache::get($cacheKey);
+                if (is_array($cached)) {
+                    return response()->json($cached);
+                }
+            }
+
             $response = $this->buildBalancedFeedResponse($kind, $limit, $filter, $userId);
+
+            // Empty first-time venue/landmark → one fast parent-city SQLite fallback (no geocode).
+            if (
+                $kind['kind'] === 'fresh'
+                && $isPlaceTagFeed
+                && $parentFilter !== ''
+                && empty($response['items'])
+            ) {
+                $fallback = $this->buildBalancedFeedResponse($kind, $limit, $parentFilter, $userId);
+                if (! empty($fallback['items'])) {
+                    $fallback['fallback_filter'] = $parentFilter;
+                    $response = $fallback;
+                }
+            }
+
+            if ($cacheKey !== null) {
+                Cache::put($cacheKey, $response, now()->addSeconds(45));
+            }
 
             return response()->json($response);
         } catch (\Throwable $e) {
@@ -565,6 +597,102 @@ class PostController extends Controller
                 'hasMore' => false,
             ]);
         }
+    }
+
+    /**
+     * Lightweight post counts for Gazetteer One launcher rows.
+     *
+     * Accepts up to 8 scopes as JSON body or query:
+     *   { "scopes": [ { "id": "city", "filter": "Dublin" }, { "id": "following", "filter": "Following" } ] }
+     *
+     * Returns count + new_count (48h) without hydrating posts or engagement.
+     */
+    public function feedCounts(Request $request): JsonResponse
+    {
+        $payload = $request->isMethod('post')
+            ? (array) $request->input('scopes', [])
+            : (array) $request->query('scopes', []);
+
+        if ($payload === [] && $request->filled('filters')) {
+            $filters = (array) $request->input('filters', []);
+            $ids = (array) $request->input('ids', []);
+            foreach (array_values($filters) as $i => $filter) {
+                $payload[] = [
+                    'id' => (string) ($ids[$i] ?? "scope_{$i}"),
+                    'filter' => $filter,
+                ];
+            }
+        }
+
+        $scopes = [];
+        foreach ($payload as $row) {
+            if (! is_array($row) || count($scopes) >= 8) {
+                continue;
+            }
+            $id = isset($row['id']) ? trim((string) $row['id']) : '';
+            $filter = isset($row['filter']) ? trim((string) $row['filter']) : '';
+            if ($id === '' || $filter === '') {
+                continue;
+            }
+            $scopes[] = ['id' => substr($id, 0, 64), 'filter' => substr($filter, 0, 200)];
+        }
+
+        $userId = null;
+        if (Auth::check()) {
+            $userId = (string) Auth::id();
+        } elseif ($request->bearerToken()) {
+            try {
+                $token = PersonalAccessToken::findToken($request->bearerToken());
+                if ($token && $token->tokenable) {
+                    $userId = (string) $token->tokenable->id;
+                }
+            } catch (\Throwable $e) {
+                // ignore
+            }
+        }
+
+        $recentSince = now()->subDays(14);
+        $newSince = now()->subHours(48);
+        $counts = [];
+
+        foreach ($scopes as $scope) {
+            $filter = $scope['filter'];
+            $isFollowing = strcasecmp($filter, 'Following') === 0;
+
+            if ($isFollowing && ! $userId) {
+                $counts[$scope['id']] = [
+                    'count' => 0,
+                    'new_count' => 0,
+                    'filter' => $filter,
+                ];
+
+                continue;
+            }
+
+            $base = Post::query()->published();
+            if ($isFollowing) {
+                $base->following($userId);
+            } else {
+                $base->notReclipped()->byLocation($filter);
+            }
+
+            $count = (clone $base)->where('created_at', '>=', $recentSince)->count();
+            $newCount = $count > 0
+                ? (clone $base)->where('created_at', '>=', $newSince)->count()
+                : 0;
+
+            $counts[$scope['id']] = [
+                'count' => (int) $count,
+                'new_count' => (int) $newCount,
+                'filter' => $filter,
+            ];
+        }
+
+        return response()->json([
+            'counts' => $counts,
+            'window_days' => 14,
+            'new_hours' => 48,
+        ]);
     }
 
     /**
@@ -768,9 +896,19 @@ class PostController extends Controller
         }
     }
 
+    private function isVenueOrLandmarkFilter(string $filter): bool
+    {
+        $lower = strtolower(trim($filter));
+
+        return str_starts_with($lower, 'venue:') || str_starts_with($lower, 'landmark:');
+    }
+
     /**
      * If a location feed has no curated posts yet, pull a few local RSS stories
      * on demand (when ENABLE_GAZETTEER_RSS_INGESTION=true).
+     *
+     * Runs after the HTTP response so venue/neighborhood switches never wait on
+     * Google News / Gemini. Caps outbound timeouts to 3s for this path.
      */
     private function maybeSeedCuratedLocationFeed(string $filter): void
     {
@@ -782,33 +920,57 @@ class PostController extends Controller
             return;
         }
 
-        $lockKey = 'gazetteer_rss_seed:'.strtolower($filter);
+        // Venue / landmark feeds already query SQLite tags; seed the parent place name only.
+        $seedPlace = $filter;
+        $lower = strtolower($filter);
+        if (str_starts_with($lower, 'venue:') || str_starts_with($lower, 'landmark:')) {
+            $seedPlace = trim(substr($filter, strpos($filter, ':') + 1));
+        }
+        if ($seedPlace === '') {
+            return;
+        }
+
+        $lockKey = 'gazetteer_rss_seed:'.strtolower($seedPlace);
         if (! Cache::add($lockKey, 1, now()->addMinutes(20))) {
             return;
         }
 
-        try {
-            $curatedCount = Post::query()
-                ->published()
-                ->notReclipped()
-                ->byLocation($filter)
-                ->where('is_curated', true)
-                ->count();
-            if ($curatedCount > 0) {
-                return;
-            }
+        dispatch(function () use ($seedPlace) {
+            try {
+                $curatedCount = Post::query()
+                    ->published()
+                    ->notReclipped()
+                    ->byLocation($seedPlace)
+                    ->where('is_curated', true)
+                    ->count();
+                if ($curatedCount > 0) {
+                    return;
+                }
 
-            \Log::info('gazetteer rss on-demand seed', ['filter' => $filter]);
-            app(GazetteerRssIngestionService::class)->ingest([
-                'limit' => 3,
-                'places' => [$filter],
-            ]);
-        } catch (\Throwable $e) {
-            \Log::warning('gazetteer rss on-demand seed failed', [
-                'filter' => $filter,
-                'error' => $e->getMessage(),
-            ]);
-        }
+                // Cap synchronous enrichment so background work cannot hang workers.
+                config([
+                    'gazetteer_news.http.timeout_seconds' => min(
+                        3,
+                        (int) config('gazetteer_news.http.timeout_seconds', 12)
+                    ),
+                    'gazetteer_news.llm.timeout_seconds' => min(
+                        3,
+                        (int) config('gazetteer_news.llm.timeout_seconds', 20)
+                    ),
+                ]);
+
+                \Log::info('gazetteer rss on-demand seed (afterResponse)', ['filter' => $seedPlace]);
+                app(GazetteerRssIngestionService::class)->ingest([
+                    'limit' => 3,
+                    'places' => [$seedPlace],
+                ]);
+            } catch (\Throwable $e) {
+                \Log::warning('gazetteer rss on-demand seed failed', [
+                    'filter' => $seedPlace,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        })->afterResponse();
     }
 
     /**
@@ -972,15 +1134,19 @@ class PostController extends Controller
             $organicPostCount = $candidates->filter(fn (Post $post) => ! $ranker->isCurated($post))->count();
 
             $rankedPosts = $candidates
-                ->each(function (Post $post) use ($ranker, $seen, $reclipGroupSeen, $scoredAt, $organicPostCount) {
+                ->each(function (Post $post) use ($ranker, $seen, $reclipGroupSeen, $scoredAt, $organicPostCount, $userId) {
                     $followed = (int) ($post->getAttribute('is_following') ?? 0) === 1;
                     $underlying = ($post->is_reclipped && $post->original_post_id)
                         ? (string) $post->original_post_id
                         : (string) $post->id;
-                    $postSeen = isset($seen[$post->id]) || isset($reclipGroupSeen[$underlying]);
+                    // Authors open their own cards (create → profile → feed). Applying the
+                    // seen penalty to those rows buried brand-new posts off the first page
+                    // for the creator while other accounts still saw them (unseen boost).
+                    $isOwn = $userId && (string) $post->user_id === (string) $userId;
+                    $postSeen = ! $isOwn && (isset($seen[$post->id]) || isset($reclipGroupSeen[$underlying]));
                     $post->setAttribute(
                         'feed_rank_key',
-                        $ranker->rankKey($post, $postSeen, $followed, $scoredAt, $organicPostCount)
+                        $ranker->rankKey($post, $postSeen, $followed, $scoredAt, $organicPostCount, $isOwn)
                     );
                 })
                 ->sort(function (Post $a, Post $b) {

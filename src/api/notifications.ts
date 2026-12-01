@@ -14,7 +14,8 @@ export type NotificationType =
     | 'new_post'
     | 'group_invite'
     | 'share'
-    | 'reclip';
+    | 'reclip'
+    | 'location_alert';
 
 export interface Notification {
     id: string;
@@ -126,6 +127,9 @@ function normalizeNotificationChannel(notification: Pick<Notification, 'type' | 
             return 'share' as const;
         case 'reclip':
             return 'reclip' as const;
+        case 'location_alert':
+            // Place-watch alerts are product surfaces, not DMs — never hide behind DM prefs.
+            return 'follow' as const;
         default:
             return 'dm' as const;
     }

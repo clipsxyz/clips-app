@@ -20,7 +20,11 @@ import { getKnownUserHandles } from '../api/users';
 import { getGalleryPreviewMedia, clearGalleryPreviewMedia } from '../utils/galleryPreviewCache';
 import { showUploadOverlay } from '../utils/uploadOverlay';
 import { prepareMediaForPost, prepareMediaItemsForPost } from '../utils/prepareMediaForPost';
+import { isMockMode } from '../api/apiMode';
 import PlaceAutocompleteField from '../components/PlaceAutocompleteField';
+import type { LocationSuggestion } from '../api/locations';
+import { composerPlaceFieldsFromSuggestion } from '../utils/composerPlaceFields';
+import { warmPlaceGeocode } from '../utils/pickPlaceFeedScope';
 import { CAROUSEL_MAX_ITEMS as CAROUSEL_MAX } from '../constants';
 
 const FILTER_NAMES = ['None', 'B&W', 'Sepia', 'Vivid', 'Cool', 'Vignette', 'Beauty'];
@@ -615,7 +619,7 @@ export default function GalleryPreviewPage() {
             showToast('Please log in to post.');
             return;
         }
-        const useBackend = import.meta.env.VITE_USE_LARAVEL_API !== 'false' && import.meta.env.VITE_DEV_MODE !== 'true';
+        const useBackend = !isMockMode();
         if (mediaType === 'video' && !useBackend) {
             await Swal.fire(bottomSheet({
                 title: 'Cannot post video in mock mode',
@@ -654,25 +658,36 @@ export default function GalleryPreviewPage() {
                 if (!videoPosterUrl) {
                     videoPosterUrl = preparedItems.videoPosterUrl;
                 }
+                // Primary mediaUrl must be a hosted http(s) URL for Laravel createPost.
+                if (mediaItemsForPost[0]?.url) {
+                    persistentMediaUrl = mediaItemsForPost[0].url;
+                }
             }
 
-            if (mediaUrl.startsWith('blob:')) {
-                const useBackend = import.meta.env.VITE_USE_LARAVEL_API !== 'false' && import.meta.env.VITE_DEV_MODE !== 'true';
+            if (persistentMediaUrl.startsWith('blob:') || persistentMediaUrl.startsWith('data:')) {
                 const prepared = await prepareMediaForPost({
-                    mediaUrl,
+                    mediaUrl: persistentMediaUrl,
                     mediaType,
                     useBackendUpload: useBackend,
                     appOrigin: window.location.origin,
                 });
                 persistentMediaUrl = prepared.mediaUrl;
-                videoPosterUrl = prepared.videoPosterUrl;
+                videoPosterUrl = prepared.videoPosterUrl || videoPosterUrl;
             }
             const typedCaption = caption.trim();
+            // Location feeds key off the post place tag. If the composer left location
+            // blank, stamp the author's home tiers so the newsfeed (not only profile) can
+            // include the new post after refresh.
+            const fallbackLocation = [user.local, user.regional, user.national]
+                .map((part) => String(part || '').trim())
+                .filter(Boolean)
+                .join(', ');
+            const postLocation = storyLocation.trim() || fallbackLocation;
             const createdPost = await createPost(
                 user.id,
                 user.handle,
                 typedCaption || '',
-                storyLocation.trim() || '',
+                postLocation,
                 persistentMediaUrl,
                 mediaType,
                 undefined, // imageText
@@ -705,17 +720,36 @@ export default function GalleryPreviewPage() {
             };
             clearGalleryPreviewMedia();
             showToast('Post created successfully!');
-            window.dispatchEvent(new CustomEvent('localPostCreated', {
-                detail: { post: newPost }
-            }));
-            window.dispatchEvent(new CustomEvent('postCreated'));
-            // Id-only state: full image data URLs can exceed History state limits and drop the inject.
+            // Bust IndexedDB feed pages so the newsfeed cannot keep a pre-create snapshot.
+            try {
+                const { clearFeed } = await import('../utils/feedCache');
+                const tabs = Array.from(
+                    new Set(
+                        ['Ireland', 'Dublin', 'discover', user.local, user.regional, user.national]
+                            .map((t) => String(t || '').trim())
+                            .filter(Boolean),
+                    ),
+                );
+                await Promise.all(tabs.map((tab) => clearFeed(user.id, tab).catch(() => undefined)));
+            } catch {
+                /* ignore */
+            }
+            // Hosted http(s) media URLs are small enough for history state; pass the post
+            // so /feed can inject even if postsStore lookup races a refresh.
             navigate('/feed', {
                 state: {
+                    createdPost: newPost,
                     createdPostId: newPost.id,
                     forceRefreshAt: Date.now(),
                 },
             });
+            window.dispatchEvent(new CustomEvent('localPostCreated', {
+                detail: { post: newPost },
+            }));
+            // skipFeedReset: a full wipe+reload here raced the inject and hid new web posts.
+            window.dispatchEvent(new CustomEvent('postCreated', {
+                detail: { skipFeedReset: true, post: newPost },
+            }));
             if (overlay) {
                 overlay.success('Your post is now live on the feed.');
             }
@@ -1159,6 +1193,13 @@ export default function GalleryPreviewPage() {
                                             mode="location"
                                             value={storyLocation}
                                             onChange={setStoryLocation}
+                                            onSelectSuggestion={(s: LocationSuggestion) => {
+                                                warmPlaceGeocode(s);
+                                                const fields = composerPlaceFieldsFromSuggestion(s);
+                                                setStoryLocation(fields.location);
+                                                if (fields.venue) setVenue(fields.venue);
+                                                if (fields.landmark) setLandmark(fields.landmark);
+                                            }}
                                             placeholder="Add story location"
                                             inputClassName="w-full bg-transparent text-white placeholder-gray-500 focus:outline-none focus:ring-0 text-sm"
                                         />
@@ -1178,6 +1219,13 @@ export default function GalleryPreviewPage() {
                                             mode="venue"
                                             value={venue}
                                             onChange={setVenue}
+                                            onSelectSuggestion={(s: LocationSuggestion) => {
+                                                warmPlaceGeocode(s);
+                                                const fields = composerPlaceFieldsFromSuggestion(s);
+                                                if (fields.location) setStoryLocation(fields.location);
+                                                setVenue(fields.venue || fields.location);
+                                                if (fields.landmark) setLandmark(fields.landmark);
+                                            }}
                                             placeholder="Add venue"
                                             inputClassName="w-full bg-transparent text-white placeholder-gray-500 focus:outline-none focus:ring-0 text-sm"
                                         />
@@ -1197,6 +1245,13 @@ export default function GalleryPreviewPage() {
                                             mode="landmark"
                                             value={landmark}
                                             onChange={setLandmark}
+                                            onSelectSuggestion={(s: LocationSuggestion) => {
+                                                warmPlaceGeocode(s);
+                                                const fields = composerPlaceFieldsFromSuggestion(s);
+                                                if (fields.location) setStoryLocation(fields.location);
+                                                if (fields.venue) setVenue(fields.venue);
+                                                setLandmark(fields.landmark || fields.location);
+                                            }}
                                             placeholder="Add landmark (optional)"
                                             inputClassName="w-full bg-transparent text-white placeholder-gray-500 focus:outline-none focus:ring-0 text-sm"
                                         />

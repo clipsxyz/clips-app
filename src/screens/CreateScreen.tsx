@@ -67,7 +67,7 @@ import { filterValidVideoAssets } from '../utils/validateLocalVideoNative';
 import { ox } from '../constants/nativeOpticalScale';
 import PlaceAutocompleteField, { dismissPlaceSuggestions } from '../components/PlaceAutocompleteField.native';
 import type { LocationSuggestion } from '../api/locations';
-import { geoFieldsFromSuggestion } from '../api/locations';
+import { composerPlaceFieldsFromSuggestion } from '../utils/composerPlaceFields';
 import { warmPlaceGeocode } from '../utils/pickPlaceFeedScope';
 
 export default function CreateScreen({ navigation, route }: any) {
@@ -848,7 +848,7 @@ export default function CreateScreen({ navigation, route }: any) {
             <ScrollView
                 style={styles.content}
                 contentContainerStyle={styles.contentContainer}
-                keyboardShouldPersistTaps="handled"
+                keyboardShouldPersistTaps="always"
                 onScrollBeginDrag={() => {
                     Keyboard.dismiss();
                     dismissPlaceSuggestions();
@@ -1293,10 +1293,13 @@ export default function CreateScreen({ navigation, route }: any) {
                             onChange={setLocation}
                             onSelectSuggestion={(s: LocationSuggestion) => {
                                 warmPlaceGeocode(s);
-                                const geo = geoFieldsFromSuggestion(s);
-                                setPlaceId(geo.placeId);
-                                setPlaceLatitude(geo.latitude);
-                                setPlaceLongitude(geo.longitude);
+                                const fields = composerPlaceFieldsFromSuggestion(s);
+                                setLocation(fields.location);
+                                if (fields.venue) setVenue(fields.venue);
+                                if (fields.landmark) setLandmark(fields.landmark);
+                                setPlaceId(fields.placeId);
+                                setPlaceLatitude(fields.latitude);
+                                setPlaceLongitude(fields.longitude);
                             }}
                             placeholder="Add location"
                             inputStyle={styles.locationInput}
@@ -1313,12 +1316,13 @@ export default function CreateScreen({ navigation, route }: any) {
                             onChange={setVenue}
                             onSelectSuggestion={(s: LocationSuggestion) => {
                                 warmPlaceGeocode(s);
-                                if (!placeId) {
-                                    const geo = geoFieldsFromSuggestion(s);
-                                    setPlaceId(geo.placeId);
-                                    setPlaceLatitude(geo.latitude);
-                                    setPlaceLongitude(geo.longitude);
-                                }
+                                const fields = composerPlaceFieldsFromSuggestion(s);
+                                if (fields.location) setLocation(fields.location);
+                                setVenue(fields.venue || fields.location);
+                                if (fields.landmark) setLandmark(fields.landmark);
+                                setPlaceId(fields.placeId);
+                                setPlaceLatitude(fields.latitude);
+                                setPlaceLongitude(fields.longitude);
                             }}
                             placeholder="Add venue"
                             inputStyle={styles.locationInput}
@@ -1335,12 +1339,13 @@ export default function CreateScreen({ navigation, route }: any) {
                             onChange={setLandmark}
                             onSelectSuggestion={(s: LocationSuggestion) => {
                                 warmPlaceGeocode(s);
-                                if (!placeId) {
-                                    const geo = geoFieldsFromSuggestion(s);
-                                    setPlaceId(geo.placeId);
-                                    setPlaceLatitude(geo.latitude);
-                                    setPlaceLongitude(geo.longitude);
-                                }
+                                const fields = composerPlaceFieldsFromSuggestion(s);
+                                if (fields.location) setLocation(fields.location);
+                                if (fields.venue) setVenue(fields.venue);
+                                setLandmark(fields.landmark || fields.location);
+                                setPlaceId(fields.placeId);
+                                setPlaceLatitude(fields.latitude);
+                                setPlaceLongitude(fields.longitude);
                             }}
                             placeholder="Add landmark"
                             inputStyle={styles.locationInput}

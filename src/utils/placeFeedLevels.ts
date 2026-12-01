@@ -179,7 +179,9 @@ export function feedHeaderLabelFromSuggestion(
     s: LocationSuggestion,
     parsed: ParsedPlaceFeed = parsedPlaceFeedFromSuggestion(s)
 ): string {
-    const maxLen = 20;
+    // Keep enough room for common venue names ("Madison Square Garden"); older
+    // maxLen=20 + last-2-words truncation produced "Square Garden" and broke alerts.
+    const maxLen = 28;
     let base =
         cleanPart(s.display_name) ||
         (s.type === 'venue' || s.type === 'landmark' ? parsed.local : '') ||
@@ -187,13 +189,6 @@ export function feedHeaderLabelFromSuggestion(
         parsed.local;
 
     base = base.split(',')[0].trim().replace(VENUE_SUFFIX_RE, '').trim();
-
-    if (base.length > maxLen) {
-        const words = base.split(/\s+/).filter(Boolean);
-        if (words.length > 2) {
-            base = words.slice(-2).join(' ');
-        }
-    }
 
     if (base.length > maxLen) {
         return `${base.slice(0, maxLen - 1).trimEnd()}…`;

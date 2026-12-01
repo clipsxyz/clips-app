@@ -18,6 +18,7 @@ export type NativeFeedFetchParams = {
     userLocal?: string;
     userRegional?: string;
     userNational?: string;
+    parentFilter?: string | null;
     prefs: FeedContentPrefs;
 };
 
@@ -71,6 +72,7 @@ export async function fetchVisibleFeedPage(
             params.userRegional ?? '',
             params.userNational ?? '',
             params.viewerHandle ?? '',
+            params.parentFilter ?? null,
         );
         const items = await filterVisibleFeedPosts(page.items, {
             viewerUserId: params.viewerUserId,
@@ -105,8 +107,14 @@ export async function fetchInitialVisibleFeed(
         );
     }
 
+    const filter = String(params.filter || '');
+    // Venue/landmark first pages are tight SQLite lookups (+ optional parent fallback).
+    // Never walk 6 empty pages (~12s) when the location-guard filters a broad result set.
+    const isPlaceTagFeed = /^(venue|landmark):/i.test(filter);
+    const maxWalk = isPlaceTagFeed ? 1 : INITIAL_FEED_PAGE_WALK_MAX;
+
     let cursor: string | number | null = 0;
-    for (let step = 0; step < INITIAL_FEED_PAGE_WALK_MAX; step += 1) {
+    for (let step = 0; step < maxWalk; step += 1) {
         const page = await fetchVisibleFeedPage({ ...params, cursor }, archivedIds);
         if (page.items.length > 0) {
             return page;

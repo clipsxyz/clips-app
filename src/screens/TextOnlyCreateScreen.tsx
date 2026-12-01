@@ -25,6 +25,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Avatar from '../components/Avatar.native';
 import VerifiedBadge from '../components/VerifiedBadge.native';
 import PlaceAutocompleteField from '../components/PlaceAutocompleteField.native';
+import type { LocationSuggestion } from '../api/locations';
+import { composerPlaceFieldsFromSuggestion } from '../utils/composerPlaceFields';
+import { warmPlaceGeocode } from '../utils/pickPlaceFeedScope';
 import { TEXT_POST_BODY_MAX_LENGTH } from '../constants';
 import { deleteDraft, saveDraft } from '../api/drafts.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
@@ -558,7 +561,7 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
         <ScrollView
           style={styles.flex}
           contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps="always"
         >
           {isStory24 ? (
           <TemplateComposerBackground template={activeTemplate}>
@@ -859,12 +862,19 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
                 <Icon name="close" size={ox(22)} color="#FFFFFF" />
               </TouchableOpacity>
             </View>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetBody}>
+            <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={styles.sheetBody}>
               <Text style={styles.fieldLabel}>Location</Text>
               <PlaceAutocompleteField
                 mode="location"
                 value={locationText}
                 onChange={setLocationText}
+                onSelectSuggestion={(s: LocationSuggestion) => {
+                  warmPlaceGeocode(s);
+                  const fields = composerPlaceFieldsFromSuggestion(s);
+                  setLocationText(fields.location);
+                  if (fields.venue) setVenueText(fields.venue);
+                  if (fields.landmark) setLandmarkText(fields.landmark);
+                }}
                 placeholder="Add location (city, region, country)"
                 showIcon={false}
                 bare
@@ -875,6 +885,13 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
                 mode="venue"
                 value={venueText}
                 onChange={setVenueText}
+                onSelectSuggestion={(s: LocationSuggestion) => {
+                  warmPlaceGeocode(s);
+                  const fields = composerPlaceFieldsFromSuggestion(s);
+                  if (fields.location) setLocationText(fields.location);
+                  setVenueText(fields.venue || fields.location);
+                  if (fields.landmark) setLandmarkText(fields.landmark);
+                }}
                 placeholder="Add venue (e.g. café, stadium)"
                 showIcon={false}
                 bare
@@ -885,6 +902,13 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
                 mode="landmark"
                 value={landmarkText}
                 onChange={setLandmarkText}
+                onSelectSuggestion={(s: LocationSuggestion) => {
+                  warmPlaceGeocode(s);
+                  const fields = composerPlaceFieldsFromSuggestion(s);
+                  if (fields.location) setLocationText(fields.location);
+                  if (fields.venue) setVenueText(fields.venue);
+                  setLandmarkText(fields.landmark || fields.location);
+                }}
                 placeholder="Add landmark (e.g. Phoenix Park, river)"
                 showIcon={false}
                 bare

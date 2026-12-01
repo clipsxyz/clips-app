@@ -18,6 +18,9 @@ import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
 import { TEXT_POST_BODY_MAX_LENGTH } from '../constants';
 import { showUploadOverlay } from '../utils/uploadOverlay';
 import PlaceAutocompleteField from '../components/PlaceAutocompleteField';
+import type { LocationSuggestion } from '../api/locations';
+import { composerPlaceFieldsFromSuggestion } from '../utils/composerPlaceFields';
+import { warmPlaceGeocode } from '../utils/pickPlaceFeedScope';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 
 export default function TextOnlyPostPage() {
@@ -512,6 +515,13 @@ export default function TextOnlyPostPage() {
                                     mode="location"
                                     value={locationText}
                                     onChange={setLocationText}
+                                    onSelectSuggestion={(s: LocationSuggestion) => {
+                                        warmPlaceGeocode(s);
+                                        const fields = composerPlaceFieldsFromSuggestion(s);
+                                        setLocationText(fields.location);
+                                        if (fields.venue) setVenueText(fields.venue);
+                                        if (fields.landmark) setLandmarkText(fields.landmark);
+                                    }}
                                     placeholder="Add location (city, region, country)"
                                     inputClassName="w-full px-3 py-2.5 rounded-lg bg-black border border-white/15 text-white text-sm outline-none focus:ring-2 focus:ring-white/30"
                                 />
@@ -522,6 +532,13 @@ export default function TextOnlyPostPage() {
                                     mode="venue"
                                     value={venueText}
                                     onChange={setVenueText}
+                                    onSelectSuggestion={(s: LocationSuggestion) => {
+                                        warmPlaceGeocode(s);
+                                        const fields = composerPlaceFieldsFromSuggestion(s);
+                                        if (fields.location) setLocationText(fields.location);
+                                        setVenueText(fields.venue || fields.location);
+                                        if (fields.landmark) setLandmarkText(fields.landmark);
+                                    }}
                                     placeholder="Add venue (e.g. café, stadium)"
                                     inputClassName="w-full px-3 py-2.5 rounded-lg bg-black border border-white/15 text-white text-sm outline-none focus:ring-2 focus:ring-white/30"
                                 />
@@ -532,6 +549,13 @@ export default function TextOnlyPostPage() {
                                     mode="landmark"
                                     value={landmarkText}
                                     onChange={setLandmarkText}
+                                    onSelectSuggestion={(s: LocationSuggestion) => {
+                                        warmPlaceGeocode(s);
+                                        const fields = composerPlaceFieldsFromSuggestion(s);
+                                        if (fields.location) setLocationText(fields.location);
+                                        if (fields.venue) setVenueText(fields.venue);
+                                        setLandmarkText(fields.landmark || fields.location);
+                                    }}
                                     placeholder="Add landmark (e.g. Phoenix Park, river)"
                                     inputClassName="w-full px-3 py-2.5 rounded-lg bg-black border border-white/15 text-white text-sm outline-none focus:ring-2 focus:ring-white/30"
                                 />

@@ -26,6 +26,7 @@ function throwMockConnectionRefused(): never {
  */
 const LIVE_API_REQUEST_PATHS = new Set<string>([
     '/posts',
+    '/posts/feed-counts',
     '/posts/mark-seen',
     '/stories',
     '/upload/single',
@@ -53,6 +54,8 @@ const LIVE_API_REQUEST_PATHS = new Set<string>([
     '/user/phone',
     '/user/settings',
     '/boosts/create-checkout-session',
+    '/location-alerts',
+    '/location-alerts/check',
 ]);
 
 /** Prefixes for `/resource/{id}/…` routes that already exist in Laravel. */
@@ -72,6 +75,7 @@ const LIVE_API_PATH_PREFIXES = [
     '/render-jobs/',
     '/public/posts/',
     '/public/stories',
+    '/location-alerts/',
 ] as const;
 
 export function isMigratedApiRequestPath(endpoint: string): boolean {
@@ -743,17 +747,66 @@ export async function updateAuthProfile(data: {
 
 // Posts API. A 6s abort was surfacing as "Error loading feed: AbortError" and
 // the feed then replaced itself with only the newest pinned post.
+export type FeedCountScope = { id: string; filter: string };
+
+export type FeedCountRow = {
+    count: number;
+    new_count: number;
+    filter?: string;
+};
+
+/** Lightweight counts for Discover / Gazetteer One launcher rows. */
+export async function fetchFeedCounts(
+    scopes: FeedCountScope[],
+): Promise<Record<string, FeedCountRow>> {
+    if (isMockMode() || scopes.length === 0) {
+        return {};
+    }
+    const trimmed = scopes
+        .map((row) => ({
+            id: String(row.id || '').trim().slice(0, 64),
+            filter: String(row.filter || '').trim().slice(0, 200),
+        }))
+        .filter((row) => row.id && row.filter)
+        .slice(0, 8);
+    if (trimmed.length === 0) return {};
+
+    try {
+        const payload = await apiRequest('/posts/feed-counts', {
+            method: 'POST',
+            body: JSON.stringify({ scopes: trimmed }),
+            timeoutMs: 10000,
+        });
+        const counts = payload?.counts && typeof payload.counts === 'object' ? payload.counts : {};
+        const out: Record<string, FeedCountRow> = {};
+        for (const [id, row] of Object.entries(counts as Record<string, unknown>)) {
+            if (!row || typeof row !== 'object') continue;
+            const item = row as Record<string, unknown>;
+            out[id] = {
+                count: Math.max(0, Number(item.count) || 0),
+                new_count: Math.max(0, Number(item.new_count) || 0),
+                filter: typeof item.filter === 'string' ? item.filter : undefined,
+            };
+        }
+        return out;
+    } catch {
+        return {};
+    }
+}
+
 export async function fetchPostsPage(
     cursor: number | string | null = 0,
     limit: number = 10,
     filter: string = 'Dublin',
     userId?: string,
+    parentFilter?: string | null,
 ) {
     console.log('[fetchPostsPage/client] IS_MOCK=', isMockMode(), {
         EXPO_PUBLIC_USE_MOCK: getRuntimeEnv('EXPO_PUBLIC_USE_MOCK'),
         cursor,
         limit,
         filter,
+        parentFilter,
         userId,
     });
 
@@ -769,6 +822,8 @@ export async function fetchPostsPage(
         filter,
         ...(userId && { userId }),
     });
+    const parent = String(parentFilter || '').trim();
+    if (parent) params.set('parent', parent);
 
     const path = `/posts?${params}`;
     const { headers, hadToken } = await authorizedJsonHeaders();
@@ -778,7 +833,7 @@ export async function fetchPostsPage(
         const response = await fetchWithApiFallback(path, {
             method: 'GET',
             headers,
-            timeoutMs: 20000,
+            timeoutMs: 25000,
         });
         console.log('[fetchPostsPage/client] request URL=', response.url);
 

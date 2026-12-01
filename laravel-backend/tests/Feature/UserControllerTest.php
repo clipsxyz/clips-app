@@ -343,6 +343,36 @@ class UserControllerTest extends TestCase
         ]);
     }
 
+    public function test_accept_follow_request_is_idempotent_when_already_accepted(): void
+    {
+        $follower = User::factory()->create(['is_private' => false, 'handle' => 'Jojo@Dublin']);
+        $following = User::factory()->create(['is_private' => true, 'handle' => 'Gavin@CA']);
+
+        $this->actingAs($follower, 'sanctum')
+            ->postJson('/api/users/'.$following->handle.'/follow')
+            ->assertStatus(200);
+
+        $this->actingAs($following, 'sanctum')
+            ->postJson('/api/users/'.$follower->handle.'/follow/accept')
+            ->assertStatus(200)
+            ->assertJson(['status' => 'accepted']);
+
+        $this->actingAs($following, 'sanctum')
+            ->postJson('/api/users/'.$follower->handle.'/follow/accept')
+            ->assertStatus(200)
+            ->assertJson([
+                'status' => 'accepted',
+                'message' => 'Already following',
+            ]);
+
+        $this->assertEquals(1, $follower->fresh()->following_count);
+        $this->assertEquals(1, $following->fresh()->followers_count);
+        $this->assertEquals(1, \App\Models\Notification::query()
+            ->where('user_id', $follower->id)
+            ->where('type', 'follow_accepted')
+            ->count());
+    }
+
     public function test_can_deny_follow_request_for_private_user(): void
     {
         $follower = User::factory()->create(['is_private' => false]);

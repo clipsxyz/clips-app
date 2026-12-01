@@ -425,7 +425,22 @@ class UserController extends Controller
                 ->where('status', 'pending')
                 ->first();
 
-            if (!$followRequest) {
+            if (! $followRequest) {
+                $alreadyAccepted = DB::table('user_follows')
+                    ->where('follower_id', $requester->id)
+                    ->where('following_id', $user->id)
+                    ->where('status', 'accepted')
+                    ->exists();
+
+                if ($alreadyAccepted) {
+                    Notification::where('user_id', $user->id)
+                        ->where('type', 'follow_request')
+                        ->whereRaw('LOWER(from_handle) = ?', [strtolower((string) $requester->handle)])
+                        ->delete();
+
+                    return ['status' => 'accepted', 'message' => 'Already following'];
+                }
+
                 return ['error' => 'Follow request not found'];
             }
 
@@ -453,7 +468,9 @@ class UserController extends Controller
         }
 
         StoryService::forgetRailCacheForUser((string) $requester->id);
-        (new \App\Services\InteractionPushService)->notifyFollowDecision($user, $requester, true);
+        if (($result['message'] ?? '') !== 'Already following') {
+            (new \App\Services\InteractionPushService)->notifyFollowDecision($user, $requester, true);
+        }
 
         return response()->json($result);
     }

@@ -14,6 +14,10 @@ export type PlaceFeedSelection = {
     label: string;
     fullName: string;
     placeId?: string | null;
+    /** Discover / Search: venue & landmark feeds must use venue:/landmark: on the API. */
+    filterType?: 'location' | 'venue' | 'landmark';
+    /** Parent city/region for empty venue fallback (e.g. Dublin for Aviva Stadium). */
+    parentFilter?: string | null;
 };
 
 /**
@@ -44,17 +48,32 @@ export function resolvePlaceFeedSelection(
     if (suggestion.type === 'venue' || suggestion.type === 'landmark') {
         // Feed filter must match post.venue / post.landmark tags (usually a short name),
         // not the full Google "Name, City, Country" description.
+        // Never prefer feedHeaderLabelFromSuggestion here — it truncates long names
+        // (e.g. "Madison Square Garden" → "Square Garden") for the UI chrome only.
         const primary =
-            primaryPlaceTag(headerLabel) ||
             primaryPlaceTag(cleanPart(suggestion.display_name)) ||
+            primaryPlaceTag(cleanPart(suggestion.name)) ||
             primaryPlaceTag(parsed.fullName) ||
+            primaryPlaceTag(headerLabel) ||
             headerLabel;
+        const filterType = suggestion.type === 'landmark' ? 'landmark' : 'venue';
+        const parentFilter =
+            cleanPart(suggestion.city)
+            || cleanPart(suggestion.regional)
+            || cleanPart(parsed.regional)
+            || cleanPart(suggestion.national)
+            || cleanPart(parsed.national)
+            || null;
         return {
             filter: primary,
             scope: 'local',
             label: headerLabel || primary,
             fullName: parsed.fullName || primary,
             placeId,
+            filterType,
+            parentFilter: parentFilter && parentFilter.toLowerCase() !== primary.toLowerCase()
+                ? parentFilter
+                : null,
         };
     }
     const chosenScope = scope || parsed.defaultScope;
@@ -65,6 +84,7 @@ export function resolvePlaceFeedSelection(
         label: headerLabel,
         fullName: parsed.fullName,
         placeId,
+        filterType: 'location',
     };
 }
 

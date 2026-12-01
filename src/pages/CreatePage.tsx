@@ -3,6 +3,9 @@ import { useAuth } from '../context/Auth';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { createPost } from '../api/posts';
 import PlaceAutocompleteField from '../components/PlaceAutocompleteField';
+import type { LocationSuggestion } from '../api/locations';
+import { composerPlaceFieldsFromSuggestion } from '../utils/composerPlaceFields';
+import { warmPlaceGeocode } from '../utils/pickPlaceFeedScope';
 import { FiImage, FiMapPin, FiX, FiZap, FiLayers, FiSmile, FiEdit, FiLoader, FiHome, FiSliders, FiType, FiCircle, FiUser } from 'react-icons/fi';
 import Avatar from '../components/Avatar';
 import type { Post, StickerOverlay, Sticker } from '../types';
@@ -87,6 +90,9 @@ export default function CreatePage() {
     const [location, setLocation] = useState('');
     const [venue, setVenue] = useState('');
     const [landmark, setLandmark] = useState('');
+    const [placeId, setPlaceId] = useState<string | undefined>(undefined);
+    const [placeLatitude, setPlaceLatitude] = useState<number | undefined>(undefined);
+    const [placeLongitude, setPlaceLongitude] = useState<number | undefined>(undefined);
     const [selectedMedia, setSelectedMedia] = useState<string | null>(null);
     const [mediaType, setMediaType] = useState<'image' | 'video' | null>(null);
     const [imageText, setImageText] = useState(''); // Text overlay for images
@@ -753,7 +759,10 @@ export default function CreatePage() {
                 landmark.trim() || undefined, // Named landmark for carousel + landmark feeds
                 undefined, // socialFormat
                 undefined, // videoFrameMode
-                videoPosterUrl
+                videoPosterUrl,
+                placeId,
+                placeLatitude,
+                placeLongitude,
             );
 
             // Dispatch event to refresh feed with render job info if available
@@ -807,18 +816,14 @@ export default function CreatePage() {
             } else {
                 // Notify feed/profile listeners immediately so UI can render the new post
                 // even if background refresh or persistence is delayed on mobile browsers.
-                if (typeof window !== 'undefined') {
-                    window.dispatchEvent(new CustomEvent('localPostCreated', {
-                        detail: { post: newPost }
-                    }));
-                    window.dispatchEvent(new CustomEvent('postCreated'));
-                }
-
                 // Reset form
                 setText('');
                 setLocation('');
                 setVenue('');
                 setLandmark('');
+                setPlaceId(undefined);
+                setPlaceLatitude(undefined);
+                setPlaceLongitude(undefined);
                 setSelectedMedia(null);
                 setMediaType(null);
                 setImageText('');
@@ -826,13 +831,21 @@ export default function CreatePage() {
                 setStickers([]);
                 setTaggedUsers([]);
 
-                // Id-only state: full image data URLs can exceed History state limits and drop the inject.
                 navigate('/feed', {
                     state: {
+                        createdPost: newPost,
                         createdPostId: newPost.id,
                         forceRefreshAt: Date.now(),
                     },
                 });
+                if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('localPostCreated', {
+                        detail: { post: newPost },
+                    }));
+                    window.dispatchEvent(new CustomEvent('postCreated', {
+                        detail: { skipFeedReset: true, post: newPost },
+                    }));
+                }
             }
         } catch (error: any) {
             console.error('Error creating post:', error);
@@ -858,7 +871,7 @@ export default function CreatePage() {
         } finally {
             setIsUploading(false);
         }
-    }, [text, selectedMedia, user, location, venue, landmark, mediaType, imageText, stickers, bannerText, wantsToBoost, navigate, locationState, taggedUsers]);
+    }, [text, selectedMedia, user, location, venue, landmark, placeId, placeLatitude, placeLongitude, mediaType, imageText, stickers, bannerText, wantsToBoost, navigate, locationState, taggedUsers]);
 
     const removeMedia = useCallback(() => {
         // Cleanup object URL if it's a blob URL
@@ -1471,6 +1484,16 @@ export default function CreatePage() {
                                     mode="location"
                                     value={location}
                                     onChange={setLocation}
+                                    onSelectSuggestion={(s: LocationSuggestion) => {
+                                        warmPlaceGeocode(s);
+                                        const fields = composerPlaceFieldsFromSuggestion(s);
+                                        setLocation(fields.location);
+                                        if (fields.venue) setVenue(fields.venue);
+                                        if (fields.landmark) setLandmark(fields.landmark);
+                                        setPlaceId(fields.placeId);
+                                        setPlaceLatitude(fields.latitude);
+                                        setPlaceLongitude(fields.longitude);
+                                    }}
                                     placeholder="Add location (city, region, country)"
                                     inputClassName="w-full px-3 py-2.5 rounded-lg bg-gray-50 dark:bg-black border border-gray-200 dark:border-white/15 text-gray-900 dark:text-white text-sm outline-none focus:ring-2 focus:ring-white/30 dark:focus:ring-white/30"
                                 />
@@ -1481,6 +1504,16 @@ export default function CreatePage() {
                                     mode="venue"
                                     value={venue}
                                     onChange={setVenue}
+                                    onSelectSuggestion={(s: LocationSuggestion) => {
+                                        warmPlaceGeocode(s);
+                                        const fields = composerPlaceFieldsFromSuggestion(s);
+                                        if (fields.location) setLocation(fields.location);
+                                        setVenue(fields.venue || fields.location);
+                                        if (fields.landmark) setLandmark(fields.landmark);
+                                        setPlaceId(fields.placeId);
+                                        setPlaceLatitude(fields.latitude);
+                                        setPlaceLongitude(fields.longitude);
+                                    }}
                                     placeholder="Add venue (e.g. café, stadium)"
                                     inputClassName="w-full px-3 py-2.5 rounded-lg bg-gray-50 dark:bg-black border border-gray-200 dark:border-white/15 text-gray-900 dark:text-white text-sm outline-none focus:ring-2 focus:ring-white/30 dark:focus:ring-white/30"
                                 />
@@ -1491,6 +1524,16 @@ export default function CreatePage() {
                                     mode="landmark"
                                     value={landmark}
                                     onChange={setLandmark}
+                                    onSelectSuggestion={(s: LocationSuggestion) => {
+                                        warmPlaceGeocode(s);
+                                        const fields = composerPlaceFieldsFromSuggestion(s);
+                                        if (fields.location) setLocation(fields.location);
+                                        if (fields.venue) setVenue(fields.venue);
+                                        setLandmark(fields.landmark || fields.location);
+                                        setPlaceId(fields.placeId);
+                                        setPlaceLatitude(fields.latitude);
+                                        setPlaceLongitude(fields.longitude);
+                                    }}
                                     placeholder="Add landmark (e.g. Phoenix Park, river)"
                                     inputClassName="w-full px-3 py-2.5 rounded-lg bg-gray-50 dark:bg-black border border-gray-200 dark:border-white/15 text-gray-900 dark:text-white text-sm outline-none focus:ring-2 focus:ring-white/30 dark:focus:ring-white/30"
                                 />

@@ -914,26 +914,33 @@ export default function InboxScreen({ navigation, route }: any) {
 
     const handleAcceptFollowRequest = async (notif: Notification) => {
         if (!user?.handle) return;
+        const requesterHandle = String(notif.fromHandle || '').trim();
+        if (!requesterHandle) {
+            setInboxAlert({
+                title: 'Could not accept',
+                message: 'This follow request is missing a user handle.',
+                icon: 'alert',
+                confirmButtonText: 'OK',
+            });
+            return;
+        }
         try {
+            // Must hit Laravel — local-only accept used to show success while the
+            // follow stayed pending, so the requester's feed snapped back to Follow.
+            await acceptFollowRequestApi(requesterHandle);
             try {
-                await acceptFollowRequestApi(notif.fromHandle);
-            } catch (apiError: any) {
-                const isConnectionError =
-                    apiError?.message === 'CONNECTION_REFUSED' ||
-                    apiError?.name === 'ConnectionRefused' ||
-                    apiError?.message?.includes('Failed to fetch');
-                if (isConnectionError) {
-                    const { acceptFollowRequest: acceptFollowRequestLocal } = await import('../api/privacy');
-                    acceptFollowRequestLocal(notif.fromHandle, user.handle);
-                } else {
-                    throw apiError;
-                }
+                // Same-device account switches share this store — drop the local
+                // pending row so the requester does not keep a stale "Requested".
+                const { removeFollowRequest } = await import('../api/privacy');
+                removeFollowRequest(requesterHandle, user.handle);
+            } catch {
+                // Local mirror is best-effort.
             }
             await deleteNotification(notif.id, user.handle);
             await loadData();
             setInboxAlert({
                 title: 'Follow request accepted',
-                message: `${(notif.fromDisplayName || notif.fromHandle || 'They').trim()} is now following you.`,
+                message: `${(notif.fromDisplayName || requesterHandle || 'They').trim()} is now following you.`,
                 icon: 'success',
                 confirmButtonText: 'OK',
             });
@@ -941,7 +948,7 @@ export default function InboxScreen({ navigation, route }: any) {
             console.error('Failed to accept follow request:', error);
             setInboxAlert({
                 title: 'Could not accept',
-                message: 'Failed to accept follow request.',
+                message: describeFetchError(error) || 'Failed to accept follow request.',
                 icon: 'alert',
                 confirmButtonText: 'OK',
             });
@@ -1067,20 +1074,23 @@ export default function InboxScreen({ navigation, route }: any) {
 
     const handleDenyFollowRequest = async (notif: Notification) => {
         if (!user?.handle) return;
+        const requesterHandle = String(notif.fromHandle || '').trim();
+        if (!requesterHandle) {
+            setInboxAlert({
+                title: 'Could not deny',
+                message: 'This follow request is missing a user handle.',
+                icon: 'alert',
+                confirmButtonText: 'OK',
+            });
+            return;
+        }
         try {
+            await denyFollowRequestApi(requesterHandle);
             try {
-                await denyFollowRequestApi(notif.fromHandle);
-            } catch (apiError: any) {
-                const isConnectionError =
-                    apiError?.message === 'CONNECTION_REFUSED' ||
-                    apiError?.name === 'ConnectionRefused' ||
-                    apiError?.message?.includes('Failed to fetch');
-                if (isConnectionError) {
-                    const { denyFollowRequest: denyFollowRequestLocal } = await import('../api/privacy');
-                    denyFollowRequestLocal(notif.fromHandle, user.handle);
-                } else {
-                    throw apiError;
-                }
+                const { denyFollowRequest: denyFollowRequestLocal } = await import('../api/privacy');
+                denyFollowRequestLocal(requesterHandle, user.handle);
+            } catch {
+                // Local mirror is best-effort.
             }
             await deleteNotification(notif.id, user.handle);
             await loadData();
@@ -1088,7 +1098,7 @@ export default function InboxScreen({ navigation, route }: any) {
             console.error('Failed to deny follow request:', error);
             setInboxAlert({
                 title: 'Could not deny',
-                message: 'Failed to deny follow request.',
+                message: describeFetchError(error) || 'Failed to deny follow request.',
                 icon: 'alert',
                 confirmButtonText: 'OK',
             });
@@ -1180,6 +1190,8 @@ export default function InboxScreen({ navigation, route }: any) {
                 return notif.message || 'reclipped your post';
             case 'follow':
                 return notif.message || 'started following you';
+            case 'location_alert':
+                return notif.message || 'New posts are appearing in a place you follow';
             default:
                 return notif.message || '';
         }

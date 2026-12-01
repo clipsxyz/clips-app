@@ -11,6 +11,12 @@ import {
     Platform,
     KeyboardAvoidingView,
     DeviceEventEmitter,
+    Animated,
+    Easing,
+    Modal,
+    type LayoutChangeEvent,
+    type NativeScrollEvent,
+    type NativeSyntheticEvent,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useFocusEffect } from '@react-navigation/native';
@@ -31,30 +37,56 @@ import { navigateMainTab, navigatePassport } from '../navigation/mainTabs';
 import { clearPendingLocationFeed, writePendingLocationFeed } from '../utils/pendingLocationNative';
 import { ox } from '../constants/nativeOpticalScale';
 import { connectSocket, joinLocationFeed, leaveLocationFeed } from '../services/socketio';
+import type { FeedCountRow } from '../api/client';
 import {
+    buildDiscoverDestinations,
     buildDiscoverPrompts,
     discoverDisplayName,
     discoverGreeting,
+    discoverPromptCountId,
+    discoverRegionalPillLabel,
     DISCOVER_GREETINGS,
+    formatDiscoverDestinationCue,
+    formatDiscoverFeedBadge,
     loadDiscoverActivePlaces,
+    loadDiscoverPromptCounts,
     type DiscoverActivePlaces,
 } from '../utils/discoverHomeRotation';
 
 const POPULAR = [
     'Dublin', 'Cork', 'London', 'Paris', 'Berlin', 'New York', 'Tokyo', 'Sydney',
 ];
-
-const ROTATING_CITIES = [
-    'Paris', 'London', 'Rome', 'Madrid', 'Berlin', 'Tokyo',
-    'Dublin', 'New York', 'Sydney', 'Toronto', 'Singapore', 'Amsterdam',
-];
-const PLACEHOLDER_ROTATE_MS = 2800;
 /** Pitch black through the hero; deep violet glow only in the bottom third. */
 const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
 const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 
 const AVATAR = ox(68);
 const AVATAR_RING_COLOR = 'rgba(255, 255, 255, 0.22)';
+
+function DiscoverPulseDot() {
+    const opacity = useRef(new Animated.Value(0.45)).current;
+    useEffect(() => {
+        const loop = Animated.loop(
+            Animated.sequence([
+                Animated.timing(opacity, {
+                    toValue: 1,
+                    duration: 900,
+                    easing: Easing.inOut(Easing.quad),
+                    useNativeDriver: true,
+                }),
+                Animated.timing(opacity, {
+                    toValue: 0.35,
+                    duration: 900,
+                    easing: Easing.inOut(Easing.quad),
+                    useNativeDriver: true,
+                }),
+            ]),
+        );
+        loop.start();
+        return () => loop.stop();
+    }, [opacity]);
+    return <Animated.View style={[styles.promptPulseDot, { opacity }]} />;
+}
 
 export default function DiscoverScreen({ navigation }: any) {
     const { user } = useAuth();
@@ -65,16 +97,27 @@ export default function DiscoverScreen({ navigation }: any) {
     const [activeIndex, setActiveIndex] = useState(-1);
     const [scopePicker, setScopePicker] = useState<LocationSuggestion | null>(null);
     const [hideSuggestions, setHideSuggestions] = useState(false);
-    const [placeholderCityIndex, setPlaceholderCityIndex] = useState(0);
     const [greetingIndex, setGreetingIndex] = useState(() => Math.floor(Math.random() * DISCOVER_GREETINGS.length));
     const [promptTick, setPromptTick] = useState(() => Math.floor(Math.random() * DISCOVER_GREETINGS.length));
-    const [activePlaces, setActivePlaces] = useState<DiscoverActivePlaces>({ cities: [], streets: [], neighborhoods: [] });
+    const [activePlaces, setActivePlaces] = useState<DiscoverActivePlaces>({
+        cities: [],
+        streets: [],
+        neighborhoods: [],
+        sampleCounts: {},
+    });
+    const [promptCounts, setPromptCounts] = useState<Record<string, FeedCountRow>>({});
+    const [promptCountsLoading, setPromptCountsLoading] = useState(false);
+    const [destinationCounts, setDestinationCounts] = useState<Record<string, FeedCountRow>>({});
+    const [destinationIndex, setDestinationIndex] = useState(0);
+    const [launcherTrackWidth, setLauncherTrackWidth] = useState(0);
+    const [searchModalOpen, setSearchModalOpen] = useState(false);
     const greetingIndexRef = useRef(greetingIndex);
     const promptTickRef = useRef(promptTick);
     const hasFocusedDiscover = useRef(false);
     const [keyboardOpen, setKeyboardOpen] = useState(false);
     const [liveDropCount, setLiveDropCount] = useState(0);
     const inputRef = useRef<TextInput>(null);
+    const destinationScrollRef = useRef<ScrollView>(null);
 
     const popularResults = useMemo(
         () => POPULAR.filter((name) => name.toLowerCase().includes(query.toLowerCase())),
@@ -82,7 +125,8 @@ export default function DiscoverScreen({ navigation }: any) {
     );
 
     const hasSearchQuery = query.trim().length > 0;
-    const showSuggestionsPanel = query.trim().length >= 2 && !scopePicker && !hideSuggestions;
+    const showSuggestionsPanel =
+        searchModalOpen && query.trim().length >= 2 && !scopePicker && !hideSuggestions;
     const keyboardLayout = keyboardOpen;
 
     const displayName = discoverDisplayName(user?.handle, user?.name);
@@ -91,12 +135,55 @@ export default function DiscoverScreen({ navigation }: any) {
         () => buildDiscoverPrompts(activePlaces, promptTick),
         [activePlaces, promptTick],
     );
-    const pillCities = useMemo(() => {
-        const blocked = new Set(promptSuggestions.map((item) => item.city.toLowerCase()));
-        const open = ROTATING_CITIES.filter((city) => !blocked.has(city.toLowerCase()));
-        return open.length > 0 ? open : ROTATING_CITIES;
-    }, [promptSuggestions]);
-    const placeholderCity = pillCities[placeholderCityIndex % pillCities.length];
+    const destinations = useMemo(
+        () => buildDiscoverDestinations(activePlaces, 6),
+        [activePlaces],
+    );
+    const activeDestination =
+        destinations[Math.min(destinationIndex, Math.max(destinations.length - 1, 0))]
+        || destinations[0]
+        || null;
+
+    useEffect(() => {
+        let cancelled = false;
+        setPromptCountsLoading(true);
+        void loadDiscoverPromptCounts(promptSuggestions, activePlaces.sampleCounts).then((counts) => {
+            if (cancelled) return;
+            setPromptCounts(counts);
+            setPromptCountsLoading(false);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [promptSuggestions, activePlaces.sampleCounts]);
+
+    useEffect(() => {
+        let cancelled = false;
+        const scopes = destinations.map((item) => ({
+            id: `place:${item.city.toLowerCase()}`,
+            filter: item.city,
+        }));
+        void loadDiscoverPromptCounts(
+            scopes.map((scope) => ({
+                city: scope.filter,
+                label: scope.filter,
+                icon: 'compass-outline' as const,
+            })),
+            activePlaces.sampleCounts,
+        ).then((counts) => {
+            if (!cancelled) setDestinationCounts(counts);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [destinations, activePlaces.sampleCounts]);
+
+    useEffect(() => {
+        setDestinationIndex(0);
+        if (launcherTrackWidth > 0) {
+            destinationScrollRef.current?.scrollTo({ x: 0, animated: false });
+        }
+    }, [destinations, launcherTrackWidth]);
 
     useFocusEffect(
         React.useCallback(() => {
@@ -119,14 +206,6 @@ export default function DiscoverScreen({ navigation }: any) {
             };
         }, []),
     );
-
-    useEffect(() => {
-        if (hasSearchQuery || pillCities.length === 0) return;
-        const id = setInterval(() => {
-            setPlaceholderCityIndex((i) => (i + 1) % pillCities.length);
-        }, PLACEHOLDER_ROTATE_MS);
-        return () => clearInterval(id);
-    }, [hasSearchQuery, pillCities.length]);
 
     useEffect(() => {
         const showSub = Keyboard.addListener(
@@ -204,13 +283,18 @@ export default function DiscoverScreen({ navigation }: any) {
     }, [user?.handle, user?.local, user?.regional, user?.national]);
 
     const openFeedSelection = (selection: PlaceFeedSelection) => {
+        const filterType =
+            selection.filterType === 'venue' || selection.filterType === 'landmark'
+                ? selection.filterType
+                : 'location';
         if (typeof writePendingLocationFeed === 'function') {
             void writePendingLocationFeed({
                 filter: selection.filter,
                 label: selection.label,
                 scope: selection.scope,
                 placeId: selection.placeId || null,
-                filterType: 'location',
+                filterType,
+                parentFilter: selection.parentFilter || null,
             });
         } else {
             console.warn('writePendingLocationFeed is not defined');
@@ -224,8 +308,9 @@ export default function DiscoverScreen({ navigation }: any) {
                 location: selection.filter,
                 locationLabel: selection.label,
                 locationScope: selection.scope,
-                filterType: 'location',
+                filterType,
                 placeId: selection.placeId || undefined,
+                parentFilter: selection.parentFilter || undefined,
                 resetHomeFeedAt: null,
             },
         });
@@ -268,6 +353,33 @@ export default function DiscoverScreen({ navigation }: any) {
         setHideSuggestions(false);
         inputRef.current?.blur();
         Keyboard.dismiss();
+    };
+
+    const openSearchModal = () => {
+        setSearchModalOpen(true);
+        setHideSuggestions(false);
+        setTimeout(() => inputRef.current?.focus(), 180);
+    };
+
+    const closeSearchModal = () => {
+        clearSearch();
+        setSearchModalOpen(false);
+    };
+
+    const onLauncherLayout = (event: LayoutChangeEvent) => {
+        const width = Math.round(event.nativeEvent.layout.width);
+        if (width > 0 && width !== launcherTrackWidth) setLauncherTrackWidth(width);
+    };
+
+    const onLauncherScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+        if (launcherTrackWidth <= 0 || destinations.length === 0) return;
+        const next = Math.round(event.nativeEvent.contentOffset.x / launcherTrackWidth);
+        setDestinationIndex(Math.max(0, Math.min(destinations.length - 1, next)));
+    };
+
+    const openActiveDestination = () => {
+        if (!activeDestination) return;
+        selectPopularCity(activeDestination.city);
     };
 
     const chooseFromQuery = () => {
@@ -325,7 +437,13 @@ export default function DiscoverScreen({ navigation }: any) {
     const nationalPlace = (user?.national || '').trim();
     const scopePills = [
         { key: 'nearby', label: 'Nearby', place: nearbyPlace, scope: 'local' as const, icon: 'locate-outline' },
-        { key: 'regional', label: regionalPlace || 'Regional', place: regionalPlace, scope: 'regional' as const, icon: 'business-outline' },
+        {
+            key: 'regional',
+            label: discoverRegionalPillLabel(regionalPlace),
+            place: regionalPlace,
+            scope: 'regional' as const,
+            icon: 'business-outline',
+        },
         { key: 'national', label: nationalPlace || 'National', place: nationalPlace, scope: 'national' as const, icon: 'globe-outline' },
     ];
 
@@ -369,57 +487,14 @@ export default function DiscoverScreen({ navigation }: any) {
             )}
 
             <View style={styles.searchDock}>
-                {showSuggestionsPanel ? (
-                    <View
-                        style={[
-                            styles.resultsPanel,
-                            keyboardLayout ? styles.resultsPanelKeyboard : styles.resultsPanelOpen,
-                        ]}
-                    >
-                        <ScrollView keyboardShouldPersistTaps="always" nestedScrollEnabled bounces={false}>
-                            {loading && suggestions.length === 0 && popularResults.length === 0 ? (
-                                <Text style={styles.suggestionEmpty}>Searching…</Text>
-                            ) : null}
-                            {showEmpty ? (
-                                <Text style={styles.suggestionEmpty}>
-                                    No places found. Try another spelling.
-                                </Text>
-                            ) : null}
-                            {showApiRows
-                                ? suggestions.slice(0, 8).map((s, idx) => {
-                                      const primary = s.display_name || s.name.split(',')[0];
-                                      return (
-                                          <TouchableOpacity
-                                              key={`api-${s.type}-${s.place_id || s.name}-${idx}`}
-                                              onPress={() => onSuggestionSelected(s)}
-                                              style={styles.resultRow}
-                                          >
-                                              <Icon name="location-outline" size={ox(16)} color={UCL_TEXT_PRIMARY} style={styles.listIcon} />
-                                              <View style={styles.resultCopy}>
-                                                  <Text style={styles.resultPrimary}>{primary}</Text>
-                                                  <Text style={styles.resultSecondary}>{s.name}</Text>
-                                              </View>
-                                          </TouchableOpacity>
-                                      );
-                                  })
-                                : null}
-                            {showPopularFallback
-                                ? popularResults.slice(0, 6).map((name) => (
-                                      <TouchableOpacity
-                                          key={name}
-                                          onPress={() => selectPopularCity(name)}
-                                          style={styles.resultRow}
-                                      >
-                                          <Icon name="location-outline" size={ox(16)} color={UCL_TEXT_PRIMARY} style={styles.listIcon} />
-                                          <Text style={styles.resultPrimary}>{name}</Text>
-                                      </TouchableOpacity>
-                                  ))
-                                : null}
-                        </ScrollView>
-                    </View>
-                ) : (
-                    <View style={styles.promptList}>
-                        {promptSuggestions.map((item) => (
+                <View style={styles.promptList}>
+                    {promptSuggestions.map((item) => {
+                        const countId = discoverPromptCountId(item);
+                        const badge =
+                            promptCountsLoading
+                                ? null
+                                : formatDiscoverFeedBadge(promptCounts[countId]);
+                        return (
                             <TouchableOpacity
                                 key={item.city}
                                 onPress={() => {
@@ -430,15 +505,25 @@ export default function DiscoverScreen({ navigation }: any) {
                                     selectPopularCity(item.city);
                                 }}
                                 style={styles.promptRow}
-                                accessibilityLabel={item.label}
+                                accessibilityLabel={
+                                    badge ? `${item.label}. ${badge}` : item.label
+                                }
                             >
                                 <Icon name="return-down-forward-outline" size={ox(18)} color="#C4C7C5" />
                                 <Icon name={item.icon} size={ox(18)} color="#C4C7C5" style={styles.listIcon} />
-                                <Text style={styles.promptText}>{item.label}</Text>
+                                <Text style={styles.promptText} numberOfLines={1}>
+                                    {item.label}
+                                </Text>
+                                {badge ? (
+                                    <View style={styles.promptBadge} pointerEvents="none">
+                                        <DiscoverPulseDot />
+                                        <Text style={styles.promptBadgeText}>{badge}</Text>
+                                    </View>
+                                ) : null}
                             </TouchableOpacity>
-                        ))}
-                    </View>
-                )}
+                        );
+                    })}
+                </View>
 
                 {liveDropCount > 0 ? (
                     <TouchableOpacity
@@ -459,40 +544,73 @@ export default function DiscoverScreen({ navigation }: any) {
                     </TouchableOpacity>
                 ) : null}
                 <View style={styles.searchPill}>
-                    <Icon name="add" size={ox(22)} color={UCL_TEXT_PRIMARY} style={styles.searchIcon} />
-                    <Text style={styles.searchPrefix} numberOfLines={1} ellipsizeMode="tail">
-                        Discover ·
-                    </Text>
-                    <TextInput
-                        ref={inputRef}
-                        value={query}
-                        onChangeText={(text) => {
-                            setQuery(text);
-                            setActiveIndex(-1);
-                            setHideSuggestions(false);
-                        }}
-                        placeholder={hasSearchQuery ? '' : placeholderCity}
-                        placeholderTextColor={UCL_TEXT_PLACEHOLDER}
-                        style={styles.searchInput}
-                        selectionColor={UCL_TEXT_ACTIVE}
-                        onSubmitEditing={chooseFromQuery}
-                        returnKeyType="search"
-                        autoCorrect={false}
-                        autoCapitalize="none"
-                        numberOfLines={1}
-                        ellipsizeMode="tail"
-                        underlineColorAndroid="transparent"
-                    />
-                    {hasSearchQuery ? (
-                        <TouchableOpacity onPress={clearSearch} style={styles.clearBtn}>
-                            <Icon name="close" size={ox(16)} color={UCL_TEXT_PLACEHOLDER} />
-                        </TouchableOpacity>
-                    ) : null}
-                    {loading ? <ActivityIndicator size="small" color={UCL_TEXT_ACTIVE} /> : null}
                     <TouchableOpacity
-                        onPress={chooseFromQuery}
+                        onPress={openSearchModal}
+                        style={styles.searchAddBtn}
+                        accessibilityLabel="Search places worldwide"
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                        <Icon name="search-outline" size={ox(20)} color={UCL_TEXT_PRIMARY} />
+                    </TouchableOpacity>
+                    <View style={styles.launcherTrack} onLayout={onLauncherLayout}>
+                        {launcherTrackWidth > 0 ? (
+                            <ScrollView
+                                ref={destinationScrollRef}
+                                horizontal
+                                pagingEnabled
+                                showsHorizontalScrollIndicator={false}
+                                decelerationRate="fast"
+                                keyboardShouldPersistTaps="handled"
+                                onMomentumScrollEnd={onLauncherScrollEnd}
+                                onScrollEndDrag={onLauncherScrollEnd}
+                            >
+                                {destinations.map((destination) => {
+                                    const countId = `place:${destination.city.toLowerCase()}`;
+                                    const cue = formatDiscoverDestinationCue(
+                                        destination,
+                                        destinationCounts[countId],
+                                    );
+                                    return (
+                                        <TouchableOpacity
+                                            key={destination.city}
+                                            activeOpacity={0.88}
+                                            onPress={() => selectPopularCity(destination.city)}
+                                            style={[styles.launcherPage, { width: launcherTrackWidth }]}
+                                            accessibilityLabel={`${destination.city}. ${cue}`}
+                                        >
+                                            <Text style={styles.launcherCity} numberOfLines={1}>
+                                                {destination.city}
+                                            </Text>
+                                            <Text style={styles.launcherCue} numberOfLines={1}>
+                                                {cue}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </ScrollView>
+                        ) : null}
+                        {destinations.length > 1 ? (
+                            <View style={styles.launcherDots} pointerEvents="none">
+                                {destinations.map((destination, index) => (
+                                    <View
+                                        key={`dot-${destination.city}`}
+                                        style={[
+                                            styles.launcherDot,
+                                            index === destinationIndex ? styles.launcherDotActive : null,
+                                        ]}
+                                    />
+                                ))}
+                            </View>
+                        ) : null}
+                    </View>
+                    <TouchableOpacity
+                        onPress={openActiveDestination}
                         style={styles.goBtn}
-                        accessibilityLabel="Search places"
+                        accessibilityLabel={
+                            activeDestination
+                                ? `Open ${activeDestination.city} feed`
+                                : 'Open destination feed'
+                        }
                     >
                         <Icon name="arrow-forward" size={ox(18)} color="#D8B4FE" />
                     </TouchableOpacity>
@@ -534,6 +652,131 @@ export default function DiscoverScreen({ navigation }: any) {
                     {ui}
                 </KeyboardAvoidingView>
             </LinearGradient>
+
+            <Modal
+                visible={searchModalOpen}
+                animationType="slide"
+                transparent
+                onRequestClose={closeSearchModal}
+            >
+                <KeyboardAvoidingView
+                    style={styles.searchModalRoot}
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                >
+                    <TouchableOpacity
+                        style={styles.searchModalBackdrop}
+                        activeOpacity={1}
+                        onPress={closeSearchModal}
+                        accessibilityLabel="Close search"
+                    />
+                    <View style={styles.searchModalSheet}>
+                        <View style={styles.searchModalHeader}>
+                            <Text style={styles.searchModalTitle}>Search places</Text>
+                            <TouchableOpacity onPress={closeSearchModal} accessibilityLabel="Close">
+                                <Icon name="close" size={ox(22)} color="#C4C7C5" />
+                            </TouchableOpacity>
+                        </View>
+                        <View style={styles.searchModalField}>
+                            <Icon name="search-outline" size={ox(18)} color="#94A3B8" />
+                            <TextInput
+                                ref={inputRef}
+                                value={query}
+                                onChangeText={(text) => {
+                                    setQuery(text);
+                                    setActiveIndex(-1);
+                                    setHideSuggestions(false);
+                                }}
+                                placeholder="City, street, or venue"
+                                placeholderTextColor={UCL_TEXT_PLACEHOLDER}
+                                style={styles.searchModalInput}
+                                selectionColor={UCL_TEXT_ACTIVE}
+                                onSubmitEditing={() => {
+                                    chooseFromQuery();
+                                    setSearchModalOpen(false);
+                                    clearSearch();
+                                }}
+                                returnKeyType="search"
+                                autoCorrect={false}
+                                autoCapitalize="none"
+                                underlineColorAndroid="transparent"
+                            />
+                            {hasSearchQuery ? (
+                                <TouchableOpacity onPress={clearSearch} style={styles.clearBtn}>
+                                    <Icon name="close" size={ox(16)} color={UCL_TEXT_PLACEHOLDER} />
+                                </TouchableOpacity>
+                            ) : null}
+                            {loading ? <ActivityIndicator size="small" color={UCL_TEXT_ACTIVE} /> : null}
+                        </View>
+                        <ScrollView
+                            keyboardShouldPersistTaps="always"
+                            style={styles.searchModalResults}
+                            contentContainerStyle={styles.searchModalResultsContent}
+                        >
+                            {loading && suggestions.length === 0 && popularResults.length === 0 ? (
+                                <Text style={styles.suggestionEmpty}>Searching…</Text>
+                            ) : null}
+                            {showSuggestionsPanel && showEmpty ? (
+                                <Text style={styles.suggestionEmpty}>
+                                    No places found. Try another spelling.
+                                </Text>
+                            ) : null}
+                            {showSuggestionsPanel && showApiRows
+                                ? suggestions.slice(0, 8).map((s, idx) => {
+                                      const primary = s.display_name || s.name.split(',')[0];
+                                      return (
+                                          <TouchableOpacity
+                                              key={`api-${s.type}-${s.place_id || s.name}-${idx}`}
+                                              onPress={() => {
+                                                  onSuggestionSelected(s);
+                                                  setSearchModalOpen(false);
+                                                  clearSearch();
+                                              }}
+                                              style={styles.resultRow}
+                                          >
+                                              <Icon
+                                                  name="location-outline"
+                                                  size={ox(16)}
+                                                  color={UCL_TEXT_PRIMARY}
+                                                  style={styles.listIcon}
+                                              />
+                                              <View style={styles.resultCopy}>
+                                                  <Text style={styles.resultPrimary}>{primary}</Text>
+                                                  <Text style={styles.resultSecondary}>{s.name}</Text>
+                                              </View>
+                                          </TouchableOpacity>
+                                      );
+                                  })
+                                : null}
+                            {showSuggestionsPanel && showPopularFallback
+                                ? popularResults.slice(0, 6).map((name) => (
+                                      <TouchableOpacity
+                                          key={name}
+                                          onPress={() => {
+                                              selectPopularCity(name);
+                                              setSearchModalOpen(false);
+                                              clearSearch();
+                                          }}
+                                          style={styles.resultRow}
+                                      >
+                                          <Icon
+                                              name="location-outline"
+                                              size={ox(16)}
+                                              color={UCL_TEXT_PRIMARY}
+                                              style={styles.listIcon}
+                                          />
+                                          <Text style={styles.resultPrimary}>{name}</Text>
+                                      </TouchableOpacity>
+                                  ))
+                                : null}
+                            {!hasSearchQuery ? (
+                                <Text style={styles.suggestionEmpty}>
+                                    Search any city, town, or venue worldwide.
+                                </Text>
+                            ) : null}
+                        </ScrollView>
+                    </View>
+                </KeyboardAvoidingView>
+            </Modal>
 
             <PlaceFeedScopePickerModal
                 visible={!!scopePicker}
@@ -629,21 +872,47 @@ const styles = StyleSheet.create({
     },
     promptList: {
         marginBottom: ox(22),
-        paddingHorizontal: ox(4),
-        gap: ox(22),
+        paddingHorizontal: ox(2),
+        gap: ox(20),
     },
     promptRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: ox(14),
+        gap: ox(10),
         paddingVertical: ox(2),
     },
     promptText: {
         flex: 1,
+        minWidth: 0,
         color: '#C4C7C5',
         fontSize: ox(15),
         lineHeight: ox(21),
         fontWeight: '400',
+        includeFontPadding: false,
+    },
+    promptBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(5),
+        marginLeft: ox(4),
+        paddingHorizontal: ox(7),
+        paddingVertical: ox(3),
+        borderRadius: ox(999),
+        backgroundColor: 'rgba(255, 255, 255, 0.08)',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255, 255, 255, 0.55)',
+    },
+    promptPulseDot: {
+        width: ox(7),
+        height: ox(7),
+        borderRadius: ox(4),
+        backgroundColor: '#FFFFFF',
+    },
+    promptBadgeText: {
+        color: '#FFFFFF',
+        fontSize: ox(12),
+        fontWeight: '700',
+        letterSpacing: 0.2,
         includeFontPadding: false,
     },
     resultsPanel: {
@@ -700,31 +969,64 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(139, 92, 246, 0.08)',
         borderWidth: 1,
         borderColor: 'rgba(216, 180, 254, 0.12)',
-        paddingLeft: ox(18),
+        paddingLeft: ox(10),
         paddingRight: ox(8),
-        minHeight: ox(60),
+        minHeight: ox(64),
     },
-    searchIcon: { marginRight: ox(14) },
-    searchPrefix: {
-        flexShrink: 0,
-        color: UCL_TEXT_PLACEHOLDER,
-        fontSize: ox(16),
-        lineHeight: ox(22),
-        fontWeight: '400',
-        marginRight: ox(8),
-        includeFontPadding: false,
+    searchAddBtn: {
+        width: ox(36),
+        height: ox(36),
+        borderRadius: ox(18),
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: ox(4),
+        backgroundColor: 'rgba(255,255,255,0.08)',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255,255,255,0.18)',
     },
-    searchInput: {
+    launcherTrack: {
         flex: 1,
         minWidth: 0,
+        height: ox(52),
+        justifyContent: 'center',
+    },
+    launcherPage: {
+        justifyContent: 'center',
+        paddingRight: ox(8),
+        paddingVertical: ox(2),
+    },
+    launcherCity: {
         color: '#FFFFFF',
         fontSize: ox(16),
-        fontWeight: '600',
-        paddingVertical: 0,
-        marginRight: ox(12),
-        backgroundColor: 'transparent',
+        lineHeight: ox(20),
+        fontWeight: '700',
         includeFontPadding: false,
-        ...(Platform.OS === 'android' ? { textAlignVertical: 'center' as const } : null),
+    },
+    launcherCue: {
+        marginTop: ox(2),
+        color: '#94A3B8',
+        fontSize: ox(12),
+        lineHeight: ox(15),
+        fontWeight: '500',
+        includeFontPadding: false,
+    },
+    launcherDots: {
+        position: 'absolute',
+        right: ox(4),
+        bottom: ox(2),
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(4),
+    },
+    launcherDot: {
+        width: ox(5),
+        height: ox(5),
+        borderRadius: ox(3),
+        backgroundColor: 'rgba(255,255,255,0.22)',
+    },
+    launcherDotActive: {
+        backgroundColor: 'rgba(255,255,255,0.85)',
+        width: ox(7),
     },
     clearBtn: {
         width: ox(28),
@@ -743,5 +1045,63 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         marginLeft: ox(6),
         backgroundColor: 'rgba(139, 92, 246, 0.24)',
+    },
+    searchModalRoot: {
+        flex: 1,
+        justifyContent: 'flex-end',
+    },
+    searchModalBackdrop: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: 'rgba(0,0,0,0.72)',
+    },
+    searchModalSheet: {
+        borderTopLeftRadius: ox(22),
+        borderTopRightRadius: ox(22),
+        borderWidth: 1,
+        borderColor: 'rgba(216,180,254,0.16)',
+        backgroundColor: '#0B0718',
+        paddingHorizontal: ox(16),
+        paddingTop: ox(14),
+        paddingBottom: ox(22),
+        maxHeight: '78%',
+    },
+    searchModalHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: ox(12),
+    },
+    searchModalTitle: {
+        color: '#FFFFFF',
+        fontSize: ox(17),
+        fontWeight: '700',
+    },
+    searchModalField: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(10),
+        minHeight: ox(48),
+        borderRadius: ox(16),
+        borderWidth: 1,
+        borderColor: 'rgba(216,180,254,0.18)',
+        backgroundColor: 'rgba(139, 92, 246, 0.10)',
+        paddingHorizontal: ox(12),
+        marginBottom: ox(10),
+    },
+    searchModalInput: {
+        flex: 1,
+        minWidth: 0,
+        color: '#FFFFFF',
+        fontSize: ox(16),
+        fontWeight: '600',
+        paddingVertical: 0,
+        includeFontPadding: false,
+        ...(Platform.OS === 'android' ? { textAlignVertical: 'center' as const } : null),
+    },
+    searchModalResults: {
+        maxHeight: ox(360),
+    },
+    searchModalResultsContent: {
+        paddingBottom: ox(12),
     },
 });

@@ -9,6 +9,7 @@ use App\Models\Post;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\PostController;
 use App\Http\Controllers\Api\CommentController;
+use App\Http\Controllers\Api\CommentReportController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\LocationController;
@@ -28,6 +29,7 @@ use App\Http\Controllers\Api\SuggestedPlacesController;
 use App\Http\Controllers\Api\FeedContentPreferenceController;
 use App\Http\Controllers\Api\PostReportController;
 use App\Http\Controllers\Api\LinkPreviewController;
+use App\Http\Controllers\Api\LocationAlertController;
 
 /*
 |--------------------------------------------------------------------------
@@ -215,7 +217,11 @@ Route::get('/dev/ava-follows-barry', function () {
 // Public posts routes (allow viewing posts without auth)
 Route::prefix('posts')->group(function () {
     Route::get('/', [PostController::class, 'index']); // Public - anyone can view feed
-    // Must be registered before /{id} so "scheduled" is not parsed as a post id.
+    // Must be registered before /{id} so "feed-counts" / "scheduled" are not parsed as post ids.
+    // Discover home fires several scopes at once — 60/min trips "Too Many Attempts" in local
+    // when the webapp is refreshed/retried during create debugging.
+    Route::match(['get', 'post'], '/feed-counts', [PostController::class, 'feedCounts'])
+        ->middleware('throttle:'.(app()->environment('production') ? '60,1' : '300,1'));
     Route::get('/scheduled', [PostController::class, 'scheduled'])->middleware('auth:sanctum');
     // Must be registered before /{id} so "suggested-by-places" is not parsed as a UUID
     Route::match(['get', 'post'], '/suggested-by-places', [SuggestedPlacesController::class, 'index'])
@@ -316,6 +322,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\TrackLastActive::class])
         Route::post('/post/{postId}', [CommentController::class, 'store']);
         Route::post('/reply/{parentId}', [CommentController::class, 'reply']);
         Route::post('/{id}/like', [CommentController::class, 'toggleLike']);
+        Route::post('/{id}/report', [CommentReportController::class, 'store']);
     });
 
     // Users routes
@@ -336,6 +343,10 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\TrackLastActive::class])
 
     // Client alias used by the mobile FCM service (`POST /api/fcm-token`).
     Route::post('/fcm-token', [NotificationController::class, 'saveFCMToken']);
+
+    // Empty-feed "Notify me when posts appear" watches.
+    Route::get('/location-alerts/check', [LocationAlertController::class, 'check']);
+    Route::post('/location-alerts', [LocationAlertController::class, 'toggle']);
 
     // Notifications routes
     Route::prefix('notifications')->group(function () {

@@ -54,7 +54,7 @@ import { inboxBadgeFromEventPayload, inboxBadgeTotal, loadInboxUnreadParts } fro
 import { getStoryInsightsForUser } from './api/stories';
 import { searchLocations, type LocationSuggestion } from './api/locations';
 import { resolvePlaceFeedSelection } from './utils/pickPlaceFeedScope';
-import { fetchPostsPage, fetchPostsByUser, toggleFollowForPost, toggleLike, addComment, incrementViews, markPostsSeen, incrementShares, reclipPost, decorateForUser, unifyLoadedFeedFollow, getState, setFollowState, setReclipState, getFollowState, hasExplicitFollowState, deletePost, getAvaNormalPost, isDevMockFeedVideoPost, isLocallyCachedPost, postMatchesLocationTab, posts as postsStore, consumePendingCreatedPost } from './api/posts';
+import { fetchPostsPage, fetchPostsByUser, toggleFollowForPost, toggleLike, addComment, incrementViews, markPostsSeen, incrementShares, reclipPost, decorateForUser, unifyLoadedFeedFollow, getState, setFollowState, setReclipState, getFollowState, hasExplicitFollowState, deletePost, getAvaNormalPost, isDevMockFeedVideoPost, isLocallyCachedPost, postMatchesLocationTab, posts as postsStore, consumePendingCreatedPost, peekPendingCreatedPost, postCreatedAtMs } from './api/posts';
 import { emitFollowStatusChanged, onFollowStatusChanged, useFollowState } from './hooks/useFollowState';
 import { fetchPostLikers, toggleFollowFromLikesSheet, type PostLiker } from './api/postLikers';
 import { updatePost, checkFollowsMe, updateAuthProfile } from './api/client';
@@ -6621,13 +6621,14 @@ function FeedPageWrapper() {
   const applyCustomLocationFromHeader = React.useCallback((
     location: string,
     filterType: 'location' | 'venue' | 'landmark' = 'location',
-    meta?: { label?: string; placeId?: string | null; scope?: string }
+    meta?: { label?: string; placeId?: string | null; scope?: string; parentFilter?: string | null }
   ) => {
     const filter = location.trim();
     if (!filter) return;
     const label = (meta?.label ?? filter).trim() || filter;
     const placeId = meta?.placeId?.trim() || null;
     const scope = meta?.scope?.trim() || '';
+    const parentFilter = meta?.parentFilter?.trim() || null;
 
     setShowFollowingFeed(false);
     // Leaving `active === 'Following'` used to force discover via currentFilter; exit Following tab for UX + consistency.
@@ -6636,6 +6637,7 @@ function FeedPageWrapper() {
     setCustomLocationLabel(label);
     setCustomLocationPlaceId(placeId);
     setCustomFilterType(filterType);
+    setCustomParentFilter(parentFilter);
     setPages([]);
     setCursor(0);
     setEnd(false);
@@ -6649,6 +6651,7 @@ function FeedPageWrapper() {
       sessionStorage.removeItem('pendingLocationScope');
       sessionStorage.removeItem('pendingLocationPlaceId');
       sessionStorage.removeItem('pendingFilterType');
+      sessionStorage.removeItem('pendingParentFilter');
       window.dispatchEvent(
         new CustomEvent('locationChange', {
           detail: {
@@ -6657,6 +6660,7 @@ function FeedPageWrapper() {
             locationScope: scope || undefined,
             placeId,
             filterType,
+            parentFilter,
           },
         })
       );
@@ -6670,18 +6674,20 @@ function FeedPageWrapper() {
       params.set('type', filterType);
     }
     if (placeId) params.set('place_id', placeId);
+    if (parentFilter) params.set('parent', parentFilter);
     navigate(`/feed?${params.toString()}`, { replace: true });
   }, [user?.national, defaultNational, navigate]);
 
   const clearCustomLocationFromHeader = React.useCallback(() => {
     try {
       const params = new URLSearchParams(routerLocation.search);
-      if (params.has('location') || params.has('type') || params.has('label') || params.has('scope') || params.has('place_id')) {
+      if (params.has('location') || params.has('type') || params.has('label') || params.has('scope') || params.has('place_id') || params.has('parent')) {
         params.delete('location');
         params.delete('label');
         params.delete('scope');
         params.delete('type');
         params.delete('place_id');
+        params.delete('parent');
         const nextSearch = params.toString();
         navigate(nextSearch ? `/feed?${nextSearch}` : '/feed', { replace: true });
       }
@@ -6692,6 +6698,7 @@ function FeedPageWrapper() {
     setCustomLocationLabel(null);
     setCustomLocationPlaceId(null);
     setCustomFilterType(null);
+    setCustomParentFilter(null);
     setPages([]);
     setCursor(0);
     setEnd(false);
@@ -6706,6 +6713,7 @@ function FeedPageWrapper() {
     setCustomLocationLabel(null);
     setCustomLocationPlaceId(null);
     setCustomFilterType(null);
+    setCustomParentFilter(null);
     setPages([]);
     setCursor(0);
     setEnd(false);
@@ -6719,17 +6727,19 @@ function FeedPageWrapper() {
       sessionStorage.removeItem('pendingLocationScope');
       sessionStorage.removeItem('pendingLocationPlaceId');
       sessionStorage.removeItem('pendingFilterType');
+      sessionStorage.removeItem('pendingParentFilter');
     } catch {
       /* ignore */
     }
     try {
       const params = new URLSearchParams(routerLocation.search);
-      if (params.has('location') || params.has('type') || params.has('label') || params.has('scope') || params.has('place_id')) {
+      if (params.has('location') || params.has('type') || params.has('label') || params.has('scope') || params.has('place_id') || params.has('parent')) {
         params.delete('location');
         params.delete('label');
         params.delete('place_id');
         params.delete('scope');
         params.delete('type');
+        params.delete('parent');
         const nextSearch = params.toString();
         navigate(nextSearch ? `/feed?${nextSearch}` : '/feed', { replace: true });
       }
@@ -6767,6 +6777,7 @@ function FeedPageWrapper() {
   const [customLocationLabel, setCustomLocationLabel] = React.useState<string | null>(null);
   const [customLocationPlaceId, setCustomLocationPlaceId] = React.useState<string | null>(null);
   const [customFilterType, setCustomFilterType] = React.useState<'location' | 'venue' | 'landmark' | null>(null);
+  const [customParentFilter, setCustomParentFilter] = React.useState<string | null>(null);
   const [pages, setPages] = React.useState<Post[][]>([]);
   const feedContentPrefsRef = React.useRef<FeedContentPrefs>({
     mutedHandles: new Set(),
@@ -7255,6 +7266,7 @@ function FeedPageWrapper() {
       setCustomLocation(null);
       setCustomLocationLabel(null);
       setCustomFilterType(null);
+      setCustomParentFilter(null);
       setPages([]);
       setCursor(0);
       setEnd(false);
@@ -7264,11 +7276,12 @@ function FeedPageWrapper() {
       requestTokenRef.current++;
       try {
         const params = new URLSearchParams(routerLocation.search);
-        if (params.has('location') || params.has('type') || params.has('label') || params.has('scope')) {
+        if (params.has('location') || params.has('type') || params.has('label') || params.has('scope') || params.has('parent')) {
           params.delete('location');
           params.delete('label');
           params.delete('scope');
           params.delete('type');
+          params.delete('parent');
           const qs = params.toString();
           navigate(qs ? `/feed?${qs}` : '/feed', { replace: true });
         }
@@ -7323,6 +7336,7 @@ function FeedPageWrapper() {
       setShowFollowingFeed(true);
       setCustomLocation(null);
       setCustomFilterType(null);
+      setCustomParentFilter(null);
       setPages([]);
       setCursor(0);
       setEnd(false);
@@ -7443,6 +7457,7 @@ function FeedPageWrapper() {
         setCustomLocationLabel(null);
         setCustomLocationPlaceId(null);
         setCustomFilterType(null);
+        setCustomParentFilter(null);
         setPages([]);
         setCursor(0);
         setEnd(false);
@@ -7465,6 +7480,7 @@ function FeedPageWrapper() {
       setCustomLocationLabel(null);
       setCustomLocationPlaceId(null);
       setCustomFilterType(null);
+      setCustomParentFilter(null);
       setPages([]);
       setCursor(0);
       setEnd(false);
@@ -7475,6 +7491,7 @@ function FeedPageWrapper() {
       params.delete('scope');
       params.delete('type');
       params.delete('place_id');
+      params.delete('parent');
       const next = params.toString();
       navigate(next ? `/feed?${next}` : '/feed', { replace: true });
       return;
@@ -7482,6 +7499,7 @@ function FeedPageWrapper() {
 
     if (q) {
       const placeIdParam = params.get('place_id');
+      const parentParam = params.get('parent');
       console.log('URL provided location:', q, 'setting customLocation...');
       console.log('About to call setCustomLocation, will update from:', customLocation, 'to:', q);
       setShowFollowingFeed(false);
@@ -7489,6 +7507,7 @@ function FeedPageWrapper() {
       setCustomLocation(q);
       setCustomLocationLabel(label?.trim() || q);
       setCustomLocationPlaceId(placeIdParam?.trim() || null);
+      setCustomParentFilter(parentParam?.trim() || null);
       setCustomFilterType(
         type === 'venue' ? 'venue' : type === 'landmark' ? 'landmark' : 'location'
       );
@@ -7505,6 +7524,7 @@ function FeedPageWrapper() {
       setCustomLocationLabel(null);
       setCustomLocationPlaceId(null);
       setCustomFilterType(null);
+      setCustomParentFilter(null);
       setPages([]);
       setCursor(0);
       setEnd(false);
@@ -7540,10 +7560,17 @@ function FeedPageWrapper() {
       try {
         // In mock mode, skip cache and always fetch fresh so new posts appear immediately
         const useMock = (import.meta as any).env?.VITE_USE_LARAVEL_API === 'false';
-        if (useMock) {
+        const pendingCreated = peekPendingCreatedPost();
+        // A just-created post must not be buried under a stale IndexedDB page — that made
+        // profile show the post while the newsfeed kept the previous cache.
+        if (useMock || pendingCreated) {
           await clearFeed(userId, currentFilter).catch(() => {});
         }
-        const cached = useMock ? null : await loadFeed(userId, currentFilter);
+        if (pendingCreated && !cancelled) {
+          pagesLoadedForFilterRef.current = currentFilter;
+          setPages([[decorateForUser(userId, pendingCreated)]]);
+        }
+        const cached = useMock || pendingCreated ? null : await loadFeed(userId, currentFilter);
         if (cancelled) return;
         const hasCache = cached && cached.length > 0;
         if (hasCache) {
@@ -7567,6 +7594,8 @@ function FeedPageWrapper() {
       const locationLabel = event.detail.locationLabel || location;
       const filterType = event.detail.filterType as 'location' | 'venue' | 'landmark' | undefined;
       const placeId = typeof event.detail.placeId === 'string' ? event.detail.placeId : null;
+      const parentFilter =
+        typeof event.detail.parentFilter === 'string' ? event.detail.parentFilter.trim() : null;
       console.log('Feed received location change:', location);
       setShowFollowingFeed(false);
       setActive((prev) => (prev === 'Following' ? (user?.national || defaultNational) : prev));
@@ -7574,6 +7603,7 @@ function FeedPageWrapper() {
       setCustomLocationLabel(locationLabel);
       setCustomLocationPlaceId(placeId?.trim() || null);
       setCustomFilterType(filterType || 'location');
+      setCustomParentFilter(parentFilter || null);
       setPages([]);
       setCursor(0);
       setEnd(false);
@@ -7594,6 +7624,7 @@ function FeedPageWrapper() {
     const pendingLocationLabel = sessionStorage.getItem('pendingLocationLabel');
     const pendingLocationPlaceId = sessionStorage.getItem('pendingLocationPlaceId');
     const pendingFilterType = sessionStorage.getItem('pendingFilterType') as 'location' | 'venue' | 'landmark' | null;
+    const pendingParentFilter = sessionStorage.getItem('pendingParentFilter');
     console.log('Checking for pending location, found:', pendingLocation);
     if (pendingLocation) {
       console.log('Feed found pending location:', pendingLocation, 'setting customLocation...');
@@ -7602,6 +7633,7 @@ function FeedPageWrapper() {
       sessionStorage.removeItem('pendingLocationScope');
       sessionStorage.removeItem('pendingLocationPlaceId');
       sessionStorage.removeItem('pendingFilterType');
+      sessionStorage.removeItem('pendingParentFilter');
       pendingTimer = window.setTimeout(() => {
         console.log('Actually setting customLocation to:', pendingLocation);
         setShowFollowingFeed(false);
@@ -7610,6 +7642,7 @@ function FeedPageWrapper() {
         setCustomLocationLabel(pendingLocationLabel || pendingLocation);
         setCustomLocationPlaceId(pendingLocationPlaceId?.trim() || null);
         setCustomFilterType(pendingFilterType || 'location');
+        setCustomParentFilter(pendingParentFilter?.trim() || null);
         setPages([]);
         setCursor(0);
         setEnd(false);
@@ -7660,12 +7693,15 @@ function FeedPageWrapper() {
       const page = await fetchPostsPage(
         filterForRequest,
         cursorForRequest,
-        5,
+        // Web used to request 5; ranked Ireland pages buried the author's own
+        // just-seen creates past that cut while profile still listed them.
+        isFirstPageCursor ? 12 : 8,
         userId,
         user?.local || '',
         user?.regional || '',
         user?.national || '',
         user?.handle || '',
+        customParentFilter,
       );
       // After await, `currentFilter` in this closure is stale; use the ref updated every render.
       if (filterForRequest !== currentFilterRef.current) {
@@ -7686,15 +7722,29 @@ function FeedPageWrapper() {
         // but only when they belong on THIS location feed (never leak Finglas → Rome/Berlin).
         const recentInjected = isFirstPageCursor
           ? prev.flat().filter((p) => {
-              const ageMs = Date.now() - (Number(p.createdAt) || 0);
-              if (!(ageMs >= 0 && ageMs < 120_000 && !dedupedChunk.some((x) => String(x.id) === String(p.id)))) {
+              const createdAt = postCreatedAtMs(p);
+              const ageMs = Date.now() - createdAt;
+              if (!(createdAt > 0 && ageMs >= 0 && ageMs < 120_000 && !dedupedChunk.some((x) => String(x.id) === String(p.id)))) {
                 return false;
               }
               // A post only stays if this browser still has the copy it just created.
               // The indexed feed cache is not that copy, so a delete on the phone drops it.
               if (!isLocallyCachedPost(p.id)) return false;
               const tab = String(filterForRequest || currentFilterRef.current || '').trim();
-              if (!tab || tab.toLowerCase() === 'discover') return true;
+              if (!tab || tab.toLowerCase() === 'discover' || tab.toLowerCase() === 'following') {
+                return true;
+              }
+              const myHandle = String(user?.handle || '')
+                .trim()
+                .replace(/^@+/, '')
+                .toLowerCase();
+              const postHandle = String(p.userHandle || '')
+                .trim()
+                .replace(/^@+/, '')
+                .toLowerCase();
+              // Keep the viewer's own just-created card even when the open place tab
+              // would otherwise filter it out (untagged posts still show on profile).
+              if (myHandle && postHandle && myHandle === postHandle) return true;
               return postMatchesLocationTab(p, tab);
             })
           : [];
@@ -7736,7 +7786,22 @@ function FeedPageWrapper() {
 
   // Listen for new posts and refresh feed
   React.useEffect(() => {
-    const handlePostCreated = () => {
+    const handlePostCreated = (event: Event) => {
+      const detail = (event as CustomEvent<{ skipFeedReset?: boolean; post?: Post }>).detail;
+      // Create flows that already inject via localPostCreated / navigate state must not
+      // wipe the feed first — that race made brand-new web posts disappear.
+      if (detail?.skipFeedReset || detail?.post) {
+        // Drop the stale IndexedDB page so the next load merges the new post from API/pending.
+        void clearFeed(userId, currentFilter).catch(() => {});
+        if (detail.post) {
+          pagesLoadedForFilterRef.current = currentFilter;
+          setPages((prev) => {
+            const flattened = prev.flat().filter((p) => String(p.id) !== String(detail.post!.id));
+            return [[decorateForUser(userId, detail.post!), ...flattened]];
+          });
+        }
+        return;
+      }
       // Reset feed state and force the initial-load effect to re-run even when cursor is already 0.
       setPages([]);
       setCursor(0);
@@ -7750,7 +7815,7 @@ function FeedPageWrapper() {
 
     window.addEventListener('postCreated', handlePostCreated);
     return () => window.removeEventListener('postCreated', handlePostCreated);
-  }, []);
+  }, [userId, currentFilter]);
 
   // One follow flag per author. A tap, a profile change, or a feed refresh updates every
   // card for that person, including cards that were off screen.
@@ -7838,7 +7903,7 @@ function FeedPageWrapper() {
 
       try {
         // Fetch first page to check for new posts
-        const page = await fetchPostsPage(currentFilter, 0, 5, userId, user?.local || '', user?.regional || '', user?.national || '', user?.handle || '');
+        const page = await fetchPostsPage(currentFilter, 0, 5, userId, user?.local || '', user?.regional || '', user?.national || '', user?.handle || '', customParentFilter);
 
         if (page.items.length > 0) {
           const newestPostId = page.items[0].id;
@@ -7860,7 +7925,7 @@ function FeedPageWrapper() {
 
             // Load fresh data using the same pattern as loadMore
             const filterForRequest = currentFilter;
-            const pageFresh = await fetchPostsPage(filterForRequest, 0, 5, userId, user?.local || '', user?.regional || '', user?.national || '', user?.handle || '');
+            const pageFresh = await fetchPostsPage(filterForRequest, 0, 5, userId, user?.local || '', user?.regional || '', user?.national || '', user?.handle || '', customParentFilter);
             const next = [pageFresh.items];
             setPages(next);
             setCursor(pageFresh.nextCursor);
@@ -7894,7 +7959,7 @@ function FeedPageWrapper() {
     }, getFeedNewPostsPollMs());
 
     return () => clearInterval(pollInterval);
-  }, [pages.length, loading, end, currentFilter, userId, user?.local, user?.regional, user?.national]);
+  }, [pages.length, loading, end, currentFilter, customParentFilter, userId, user?.local, user?.regional, user?.national]);
 
 
   // Easing function for smooth animation (ease-out cubic)
@@ -8073,20 +8138,15 @@ function FeedPageWrapper() {
       state?.createdPost ||
       (state?.createdPostId
         ? postsStore.find((p) => String(p.id) === String(state.createdPostId))
-        : undefined);
+        : undefined) ||
+      (state?.createdPostId || state?.createdPost ? consumePendingCreatedPost() : null);
     if (!createdPost) return;
     if (!postsStore.some((p) => String(p.id) === String(createdPost.id))) {
       postsStore.unshift(createdPost);
     }
-    // Only pin onto the feed when the author location matches the open tab.
-    if (
-      currentFilter &&
-      String(currentFilter).toLowerCase() !== 'discover' &&
-      !postMatchesLocationTab(createdPost, currentFilter)
-    ) {
-      navigate('/feed', { replace: true, state: {} });
-      return;
-    }
+    // Always pin the viewer's own just-created post on the open tab. Location feeds
+    // omit untagged posts from the API, which made profile show the post while the
+    // newsfeed stayed empty after create.
     const decorated = decorateForUser(userId, createdPost);
     pagesLoadedForFilterRef.current = currentFilter;
     setPages((prev) => {
@@ -8109,15 +8169,7 @@ function FeedPageWrapper() {
         postsStore.unshift(createdPost);
       }
 
-      // If we're currently on feed, inject at top immediately — only for matching location.
       if (routerLocation.pathname === '/feed') {
-        if (
-          currentFilter &&
-          String(currentFilter).toLowerCase() !== 'discover' &&
-          !postMatchesLocationTab(createdPost, currentFilter)
-        ) {
-          return;
-        }
         const decorated = decorateForUser(userId, createdPost);
         // Mark this filter as loaded so the flat memo does not hide injected posts.
         pagesLoadedForFilterRef.current = currentFilter;
@@ -8140,13 +8192,6 @@ function FeedPageWrapper() {
     if (!pending) return;
     if (!postsStore.some((p) => String(p.id) === String(pending.id))) {
       postsStore.unshift(pending);
-    }
-    if (
-      currentFilter &&
-      String(currentFilter).toLowerCase() !== 'discover' &&
-      !postMatchesLocationTab(pending, currentFilter)
-    ) {
-      return;
     }
     const decorated = decorateForUser(userId, pending);
     pagesLoadedForFilterRef.current = currentFilter;

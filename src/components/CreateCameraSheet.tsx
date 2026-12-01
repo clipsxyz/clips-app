@@ -15,6 +15,11 @@ type Props = {
     maxVideoSeconds?: number;
     /** Show time left (90, 89, …) instead of time elapsed. */
     countdown?: boolean;
+    /**
+     * When live getUserMedia is blocked (HTTP LAN, denied permission, embedded browser),
+     * open the platform capture / file input instead of leaving a dead sheet.
+     */
+    onFallbackCapture?: () => void;
 };
 
 function formatTimer(totalSeconds: number) {
@@ -91,6 +96,17 @@ function preferredRecorderType() {
     return candidates.find((type) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(type)) ?? '';
 }
 
+function isBrowserSecureForCamera(): boolean {
+    try {
+        if (typeof window === 'undefined') return false;
+        if (window.isSecureContext) return true;
+        const host = window.location?.hostname || '';
+        return host === 'localhost' || host === '127.0.0.1';
+    } catch {
+        return false;
+    }
+}
+
 export default function CreateCameraSheet({
     visible,
     mode,
@@ -100,6 +116,7 @@ export default function CreateCameraSheet({
     onModeChange,
     maxVideoSeconds = MAX_VIDEO_SECONDS,
     countdown = false,
+    onFallbackCapture,
 }: Props) {
     const videoRef = React.useRef<HTMLVideoElement | null>(null);
     const streamRef = React.useRef<MediaStream | null>(null);
@@ -107,6 +124,7 @@ export default function CreateCameraSheet({
     const chunksRef = React.useRef<Blob[]>([]);
     const discardRef = React.useRef(false);
     const onCaptureRef = React.useRef(onCapture);
+    const onFallbackCaptureRef = React.useRef(onFallbackCapture);
     const [facing, setFacing] = React.useState<'environment' | 'user'>('environment');
     const [error, setError] = React.useState<string | null>(null);
     const [ready, setReady] = React.useState(false);
@@ -115,6 +133,7 @@ export default function CreateCameraSheet({
     const [elapsed, setElapsed] = React.useState(0);
 
     onCaptureRef.current = onCapture;
+    onFallbackCaptureRef.current = onFallbackCapture;
     const modeRef = React.useRef(mode);
     modeRef.current = mode;
 
@@ -150,8 +169,20 @@ export default function CreateCameraSheet({
         setReady(false);
         const start = async () => {
             stopStream();
+            const secure = isBrowserSecureForCamera();
+            const getUserMedia = navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);
+            if (!secure || !getUserMedia) {
+                if (!cancelled) {
+                    setError(
+                        secure
+                            ? 'Camera is not available in this browser.'
+                            : 'Camera needs HTTPS or localhost. Open Gazetteer at localhost, or use your device camera below.',
+                    );
+                }
+                return;
+            }
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({
+                const stream = await getUserMedia({
                     audio: modeRef.current === 'video' || canSwitchMode,
                     video: { facingMode: { ideal: facing } },
                 });
@@ -165,12 +196,15 @@ export default function CreateCameraSheet({
                     await videoRef.current.play().catch(() => undefined);
                 }
                 setReady(true);
-            } catch {
+            } catch (err: unknown) {
                 if (!cancelled) {
+                    const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: string }).name) : '';
                     setError(
-                        modeRef.current === 'video' || canSwitchMode
-                            ? 'Allow the camera and microphone in the browser so you can record here.'
-                            : 'Allow the camera in the browser so you can take a photo here.',
+                        name === 'NotAllowedError'
+                            ? 'Camera permission was blocked. Allow it in the browser, or use your device camera below.'
+                            : modeRef.current === 'video' || canSwitchMode
+                              ? 'Could not open the camera and microphone. Try your device camera below.'
+                              : 'Could not open the camera. Try your device camera below.',
                     );
                 }
             }
@@ -308,7 +342,20 @@ export default function CreateCameraSheet({
                     </div>
                 ) : null}
                 {error ? (
-                    <p className="absolute left-4 right-4 top-16 text-center text-sm font-semibold text-red-100">{error}</p>
+                    <div className="absolute left-4 right-4 top-16 z-10 flex flex-col items-center gap-3">
+                        <p className="text-center text-sm font-semibold text-red-100">{error}</p>
+                        {onFallbackCapture ? (
+                            <button
+                                type="button"
+                                className="rounded-full bg-white px-5 py-2.5 text-sm font-bold text-black"
+                                onClick={() => {
+                                    onFallbackCaptureRef.current?.();
+                                }}
+                            >
+                                {mode === 'video' ? 'Use device camera' : 'Take photo with device'}
+                            </button>
+                        ) : null}
+                    </div>
                 ) : null}
                 <div className="absolute bottom-0 left-0 right-0 flex flex-col items-center pb-[max(18px,env(safe-area-inset-bottom))]">
                     {canSwitchMode ? (
@@ -376,7 +423,7 @@ export default function CreateCameraSheet({
                             if (recording) return;
                             setFacing((current) => (current === 'environment' ? 'user' : 'environment'));
                         }}
-                        disabled={recording}
+                        disabled={recording || !ready}
                         aria-label="Flip camera"
                         className="flex h-14 w-14 items-center justify-center rounded-full bg-black/45 text-white disabled:opacity-40"
                     >

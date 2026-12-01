@@ -7,12 +7,14 @@ import {
     Text,
     TextInput,
     TouchableOpacity,
-    Pressable,
     View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import PlaceAutocompleteField, { dismissPlaceSuggestions } from '../PlaceAutocompleteField.native';
+import type { LocationSuggestion } from '../../api/locations';
+import { composerPlaceFieldsFromSuggestion } from '../../utils/composerPlaceFields';
+import { warmPlaceGeocode } from '../../utils/pickPlaceFeedScope';
 import CarouselSlideThumb from '../CarouselSlideThumb.native';
 import type { LocalCarouselItem } from '../../utils/prepareCarouselMediaForPostNative';
 import { TEXT_POST_BODY_MAX_LENGTH, CAROUSEL_MAX_ITEMS as CAROUSEL_MAX } from '../../constants';
@@ -234,7 +236,7 @@ export default function GalleryPreviewComposerPanel({
                 <ScrollView
                     style={styles.body}
                     contentContainerStyle={styles.bodyContent}
-                    keyboardShouldPersistTaps="handled"
+                    keyboardShouldPersistTaps="always"
                     nestedScrollEnabled
                     onScrollBeginDrag={dismissPlaceSuggestions}
                 >
@@ -279,7 +281,7 @@ export default function GalleryPreviewComposerPanel({
                     ) : null}
 
                     {cardTab === 'location' ? (
-                        <Pressable style={styles.section} onPress={dismissPlaceSuggestions}>
+                        <View style={styles.section}>
                             <GradientField colors={['#3b82f6', '#a855f7']} label="STORY LOCATION">
                                 <PlaceAutocompleteField
                                     bare
@@ -287,6 +289,13 @@ export default function GalleryPreviewComposerPanel({
                                     mode="location"
                                     value={location}
                                     onChange={onLocationChange}
+                                    onSelectSuggestion={(s: LocationSuggestion) => {
+                                        warmPlaceGeocode(s);
+                                        const fields = composerPlaceFieldsFromSuggestion(s);
+                                        onLocationChange(fields.location);
+                                        if (fields.venue) onVenueChange(fields.venue);
+                                        if (fields.landmark) onLandmarkChange(fields.landmark);
+                                    }}
                                     placeholder="Add story location"
                                 />
                             </GradientField>
@@ -297,6 +306,13 @@ export default function GalleryPreviewComposerPanel({
                                     mode="venue"
                                     value={venue}
                                     onChange={onVenueChange}
+                                    onSelectSuggestion={(s: LocationSuggestion) => {
+                                        warmPlaceGeocode(s);
+                                        const fields = composerPlaceFieldsFromSuggestion(s);
+                                        if (fields.location) onLocationChange(fields.location);
+                                        onVenueChange(fields.venue || fields.location);
+                                        if (fields.landmark) onLandmarkChange(fields.landmark);
+                                    }}
                                     placeholder="Add venue"
                                 />
                             </GradientField>
@@ -307,11 +323,24 @@ export default function GalleryPreviewComposerPanel({
                                     mode="landmark"
                                     value={landmark}
                                     onChange={onLandmarkChange}
+                                    onSelectSuggestion={(s: LocationSuggestion) => {
+                                        warmPlaceGeocode(s);
+                                        const fields = composerPlaceFieldsFromSuggestion(s);
+                                        if (fields.location) onLocationChange(fields.location);
+                                        if (fields.venue) onVenueChange(fields.venue);
+                                        onLandmarkChange(fields.landmark || fields.location);
+                                    }}
                                     placeholder="Add landmark (optional)"
                                 />
                             </GradientField>
                             <GradientField colors={['#3b82f6', '#a855f7']} label="TAG USER">
-                                <TouchableOpacity style={styles.tagUserBtn} onPress={onOpenTagModal}>
+                                <TouchableOpacity
+                                    style={styles.tagUserBtn}
+                                    onPress={() => {
+                                        dismissPlaceSuggestions();
+                                        onOpenTagModal();
+                                    }}
+                                >
                                     <View style={styles.tagUserIcon}>
                                         <Icon name="person-outline" size={14} color="#FFFFFF" />
                                     </View>
@@ -328,7 +357,7 @@ export default function GalleryPreviewComposerPanel({
                                     </Text>
                                 </TouchableOpacity>
                             </GradientField>
-                        </Pressable>
+                        </View>
                     ) : null}
 
                     {cardTab === 'carousel' ? (
