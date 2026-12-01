@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Post;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 
 /**
  * Scores a location-scoped candidate. Seen memory is the existing post_views
@@ -22,9 +23,21 @@ class LocationFeedRanker
     /** Active boosts stay ahead of an otherwise equal local post. */
     public const BOOST_MULTIPLIER = 2.0;
 
+    public const CURATED_BASE_MULTIPLIER = 0.32;
+
     public const RANK_SCALE = 1000000;
 
-    public function rankKey(Post $post, bool $seen, bool $followed, ?int $at = null): int
+    /** @var list<string> */
+    public const TEXT_CARD_STYLES = [
+        'solid-black',
+        'gradient-sunset',
+        'gradient-midnight',
+        'gradient-amber',
+        'gradient-emerald',
+        'minimal-charcoal',
+    ];
+
+    public function rankKey(Post $post, bool $seen, bool $followed, ?int $at = null, int $organicPostCount = 0): int
     {
         $likes = (int) ($post->likes_count ?? 0);
         $comments = (int) ($post->comments_count ?? 0);
@@ -47,8 +60,32 @@ class LocationFeedRanker
         if ($this->isActivelyBoosted($post, $at)) {
             $multiplier *= self::BOOST_MULTIPLIER;
         }
+        if ($this->isCurated($post)) {
+            $multiplier *= $this->curatedVisibilityMultiplier($organicPostCount);
+        }
 
         return (int) round($base * $multiplier * self::RANK_SCALE);
+    }
+
+    public function isCurated(Post $post): bool
+    {
+        return (bool) ($post->is_curated ?? false)
+            || strtolower((string) ($post->source_type ?? '')) === 'rss';
+    }
+
+    public function curatedVisibilityMultiplier(int $organicPostCount): float
+    {
+        if ($organicPostCount >= 30) {
+            return 0.12;
+        }
+        if ($organicPostCount >= 15) {
+            return 0.18;
+        }
+        if ($organicPostCount >= 6) {
+            return 0.24;
+        }
+
+        return self::CURATED_BASE_MULTIPLIER;
     }
 
     public function isActivelyBoosted(Post $post, ?int $at = null): bool
@@ -62,5 +99,130 @@ class LocationFeedRanker
             : Carbon::parse((string) $post->boosted_until);
 
         return $until->getTimestamp() > ($at ?? now()->getTimestamp());
+    }
+
+    /**
+     * Soft-reorder so video/image cards break runs of text-only posts, and assign
+     * distinct card_style variants when consecutive text-only cards share a look.
+     *
+     * @param  Collection<int, Post>  $posts
+     * @return Collection<int, Post>
+     */
+    public function diversifyFeedTemplates(Collection $posts): Collection
+    {
+        $items = $posts->values()->all();
+        $n = count($items);
+        if ($n < 2) {
+            $this->assignDistinctTextCardStyles($items);
+
+            return collect($items);
+        }
+
+        // Break streaks of 2+ text-only by swapping the next media card forward.
+        for ($i = 0; $i < $n - 1; $i++) {
+            if (! $this->isTextOnlyCard($items[$i]) || ! $this->isTextOnlyCard($items[$i + 1])) {
+                continue;
+            }
+            $swapAt = null;
+            for ($j = $i + 2; $j < min($n, $i + 6); $j++) {
+                if (! $this->isTextOnlyCard($items[$j])) {
+                    $swapAt = $j;
+                    break;
+                }
+            }
+            if ($swapAt === null) {
+                continue;
+            }
+            $media = $items[$swapAt];
+            array_splice($items, $swapAt, 1);
+            array_splice($items, $i + 1, 0, [$media]);
+        }
+
+        $this->assignDistinctTextCardStyles($items);
+
+        return collect(array_values($items));
+    }
+
+    /**
+     * @param  list<Post>  $items
+     */
+    private function assignDistinctTextCardStyles(array $items): void
+    {
+        $styles = self::TEXT_CARD_STYLES;
+        $prevStyle = null;
+        foreach ($items as $index => $post) {
+            if (! $this->isTextOnlyCard($post)) {
+                $prevStyle = null;
+                continue;
+            }
+            $current = strtolower(trim((string) ($post->card_style ?? '')));
+            if ($current === '' || ! in_array($current, $styles, true) || $current === $prevStyle) {
+                $pick = $styles[$index % count($styles)];
+                if ($pick === $prevStyle) {
+                    $pick = $styles[($index + 1) % count($styles)];
+                }
+                $post->card_style = $pick;
+                // Persist only when the row had no style yet — never wipe other fields.
+                // Use a column-only UPDATE: ranked feed rows carry ephemeral attributes
+                // (feed_rank_key, is_following, …) that must not be written to SQLite.
+                if ($current === '' && $post->exists) {
+                    Post::whereKey($post->getKey())->update(['card_style' => $pick]);
+                }
+                $current = $pick;
+            }
+            $prevStyle = $current;
+        }
+    }
+
+    public function isTextOnlyCard(Post $post): bool
+    {
+        $type = strtolower(trim((string) ($post->media_type ?? '')));
+        $url = trim((string) ($post->media_url ?? ''));
+        if ($url !== '' && in_array($type, ['image', 'video'], true)) {
+            return false;
+        }
+        if (is_array($post->media_items)) {
+            foreach ($post->media_items as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+                $itemType = strtolower(trim((string) ($item['type'] ?? '')));
+                $itemUrl = trim((string) ($item['url'] ?? ''));
+                if ($itemUrl !== '' && in_array($itemType, ['image', 'video'], true)) {
+                    return false;
+                }
+            }
+        }
+        $text = trim((string) ($post->caption ?? $post->text_content ?? ''));
+
+        return $text !== '';
+    }
+
+    public function isVideoCard(Post $post): bool
+    {
+        if ($this->isTextOnlyCard($post)) {
+            return false;
+        }
+        $type = strtolower(trim((string) ($post->media_type ?? '')));
+        if ($type === 'video') {
+            return true;
+        }
+        $url = strtolower(trim((string) ($post->media_url ?? '')));
+
+        return (bool) preg_match('/\.(mp4|m4v|mov|webm)(\?|$)/', $url);
+    }
+
+    public function isImageCard(Post $post): bool
+    {
+        if ($this->isTextOnlyCard($post) || $this->isVideoCard($post)) {
+            return false;
+        }
+        $type = strtolower(trim((string) ($post->media_type ?? '')));
+        if ($type === 'image') {
+            return true;
+        }
+        $url = strtolower(trim((string) ($post->media_url ?? '')));
+
+        return (bool) preg_match('/\.(jpe?g|png|gif|webp|avif)(\?|$)/', $url);
     }
 }

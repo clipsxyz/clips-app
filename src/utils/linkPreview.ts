@@ -17,6 +17,41 @@ export function extractFirstHttpUrl(text: string): string | undefined {
     return `https://${raw.replace(/^https?:\/\//i, '')}`;
 }
 
+/** Normalize a composer/paste link field to a public http(s) URL, or null if empty/invalid. */
+export function normalizeHttpUrl(raw?: string | null): string | null {
+    const cleaned = String(raw || '')
+        .trim()
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .replace(/\u00A0/g, ' ');
+    if (!cleaned) return null;
+
+    // Reject explicit non-http schemes before bare-host fallback (e.g. ftp://example.com).
+    const scheme = cleaned.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();
+    if (scheme && scheme !== 'http' && scheme !== 'https') return null;
+
+    // Paste often includes share text, quotes, or trailing junk — pull the first URL-like token.
+    const match = cleaned.match(
+        /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?:\/[^\s<>"']*)?)/i,
+    );
+    const candidate = (match?.[1] || cleaned)
+        .trim()
+        .replace(/^[('"<\[]+\s*/, '')
+        .replace(/[\s)('"\]>,.;!?]+$/g, '');
+    if (!candidate || candidate.includes(' ')) return null;
+
+    const withProtocol = /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
+    try {
+        // encodeURI keeps path/query unicode share links (IG/TikTok) parseable.
+        const parsed = new URL(encodeURI(withProtocol));
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+        const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+        if (!host || !/^[a-z0-9.-]+$/i.test(host) || !host.includes('.')) return null;
+        return parsed.toString();
+    } catch {
+        return null;
+    }
+}
+
 export function fallbackLinkPreview(url: string): LinkPreview {
     const host = linkAttachmentHostLabel(url);
     return {

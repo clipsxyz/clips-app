@@ -111,6 +111,14 @@ export type Post = {
   placeId?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  sourceGuid?: string;
+  sourceUrl?: string;
+  sourceType?: string;
+  sourceTitle?: string;
+  sourcePublisher?: string;
+  sourcePublishedAt?: string;
+  sourceMetadata?: Record<string, unknown>;
+  isCurated?: boolean;
   /**
    * When the user created the post via Create → Shorts / TikTok / Reels gallery flow.
    * Shown as a small label on the feed card (not the same as posting to those apps).
@@ -152,6 +160,8 @@ export type Post = {
   captionText?: string;
   /** Link card resolved from the first URL in the text (server-persisted or composer-supplied). */
   linkPreview?: LinkPreview;
+  /** Optional explicit http(s) URL shown as a bottom sticker on text-only cards. */
+  linkUrl?: string;
   createdAt: number; // Epoch timestamp in milliseconds (like Date.now())
   created_at?: string; // Backend field (ISO string)
   /** published posts are in the feed. scheduled posts stay private until scheduledAt. */

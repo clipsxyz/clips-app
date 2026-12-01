@@ -12,9 +12,9 @@ Schedule::command('posts:publish-scheduled')->everyMinute()->withoutOverlapping(
 Schedule::command('fcm:prune')->weekly();
 Schedule::command('gazetteer:prune-notifications')->daily();
 
-// Manual `php artisan gazetteer:fetch-news` still runs when this is false.
-Schedule::command('gazetteer:fetch-news')
+// Manual `php artisan gazetteer:ingest-rss` still runs when this is false.
+Schedule::command('gazetteer:ingest-rss --limit=25')
     ->everyThreeHours()
     ->withoutOverlapping()
-    ->when(fn () => (bool) config('automated_seeding.enabled'));
+    ->when(fn () => (bool) config('gazetteer_news.enabled'));
 

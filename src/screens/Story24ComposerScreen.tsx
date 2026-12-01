@@ -44,6 +44,7 @@ import { prepareMediaForPostNative } from '../utils/prepareMediaForPostNative';
 import { VideoCompressCancelled } from '../utils/compressVideoForUploadNative';
 import { showUploadOverlayNative } from '../utils/uploadOverlayNative';
 import { ox } from '../constants/nativeOpticalScale';
+import { normalizeHttpUrl } from '../utils/linkPreview';
 
 type StoryAudience = 'public' | 'close_friends' | 'only_me';
 type RailAction = 'text' | 'location' | 'link' | 'tag' | 'audience';
@@ -60,23 +61,7 @@ const CAPTION_STICKER_ID = 'story-caption';
 const DEFAULT_STICKER_Y = 50;
 
 function normalizeStoryLinkUrl(rawUrl: string): string | null {
-    const cleaned = rawUrl.trim().replace(/[\u200B-\u200D\uFEFF]/g, '');
-    if (!cleaned) return null;
-    const match = cleaned.match(
-        /(https?:\/\/[^\s]+|www\.[^\s]+|[a-z0-9.-]+\.[a-z]{2,}(?:\/[^\s]*)?)/i,
-    );
-    const candidate = (match?.[1] || cleaned)
-        .trim()
-        .replace(/^[('"[\s]+/, '')
-        .replace(/[)'"\],.;!?]+$/, '');
-    const withProtocol = /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
-    try {
-        const parsed = new URL(encodeURI(withProtocol));
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-        return parsed.toString();
-    } catch {
-        return null;
-    }
+    return normalizeHttpUrl(rawUrl);
 }
 
 function audienceLabel(audience: StoryAudience): string {

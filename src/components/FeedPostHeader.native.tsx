@@ -10,7 +10,7 @@ import { useMutualFollow } from '../hooks/useMutualFollow';
 import { useFollowState } from '../hooks/useFollowState';
 import StoryRingAvatar from './StoryRingAvatar.native';
 import VerifiedBadge from './VerifiedBadge.native';
-import { getPostSocialSourceLabel, getReclipDisplay, reclipAttributionParts } from '../utils/feedPostMeta';
+import { getCuratedPostLabel, getPostSocialSourceLabel, getReclipDisplay, reclipAttributionParts } from '../utils/feedPostMeta';
 import { FEED_UI } from '../constants/feedUiTokens';
 import { hasPendingFollowRequest, isProfilePrivate } from '../api/privacy';
 import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
@@ -69,6 +69,7 @@ export default function FeedPostHeader({
     const reclipMoreOpen = reclipMorePostId === post.id && reclipMoreNames.length > 0;
     const reclipperAvatar = post.avatarUrl || getAvatarForHandle(reclipperHandle);
     const socialSourceLabel = getPostSocialSourceLabel(post);
+    const curatedLabel = getCuratedPostLabel(post);
     const isMutualFollow = useMutualFollow(post, isCurrentUser);
     const viewer = viewerHandle ?? user?.handle;
     const isFollowingFromProps = authorFollowing;
@@ -207,21 +208,30 @@ export default function FeedPostHeader({
                     {avatarBlock}
                     {handleRow}
                 </View>
-                {socialSourceLabel ? (
-                    <View
-                        style={[
-                            styles.socialPill,
-                            isOverlaid ? styles.socialPillOverlay : styles.socialPillDefault,
-                        ]}
-                    >
-                        <Text
-                            style={[
-                                styles.socialPillText,
-                                { color: isOverlaid ? 'rgba(255,255,255,0.95)' : '#D1D5DB' },
-                            ]}
-                        >
-                            {socialSourceLabel}
-                        </Text>
+                {socialSourceLabel || curatedLabel ? (
+                    <View style={styles.metaPillsRow}>
+                        {socialSourceLabel ? (
+                            <View
+                                style={[
+                                    styles.socialPill,
+                                    isOverlaid ? styles.socialPillOverlay : styles.socialPillDefault,
+                                ]}
+                            >
+                                <Text
+                                    style={[
+                                        styles.socialPillText,
+                                        { color: isOverlaid ? 'rgba(255,255,255,0.95)' : '#D1D5DB' },
+                                    ]}
+                                >
+                                    {socialSourceLabel}
+                                </Text>
+                            </View>
+                        ) : null}
+                        {curatedLabel ? (
+                            <View style={styles.curatedPill}>
+                                <Text style={styles.curatedPillText}>{curatedLabel}</Text>
+                            </View>
+                        ) : null}
                     </View>
                 ) : null}
             </View>
@@ -460,6 +470,26 @@ const styles = StyleSheet.create({
     socialPillText: {
         fontSize: 10,
         fontWeight: '600',
+    },
+    metaPillsRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 6,
+        marginTop: 2,
+    },
+    curatedPill: {
+        alignSelf: 'flex-start',
+        borderRadius: 999,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        backgroundColor: 'rgba(30,19,68,0.72)',
+        borderWidth: 1,
+        borderColor: 'rgba(216,180,254,0.18)',
+    },
+    curatedPillText: {
+        fontSize: 10,
+        fontWeight: '600',
+        color: '#D8B4FE',
     },
     // Web: `p-2 min-w/h-[40px]`, icon `w-4 h-4`
     overflowBtn: {

@@ -139,7 +139,14 @@ export default function ShareToStoriesModal({
                     );
                     return;
                 }
-                payload = { ...payload, videoPosterUrl: generated };
+                // Persist the postcard as media_url (not only poster) so Stories
+                // validation and the rail always have a real image for text cards.
+                payload = {
+                    ...payload,
+                    mediaUrl: generated,
+                    mediaType: 'image',
+                    videoPosterUrl: generated,
+                };
             } else if (!payload.mediaUrl) {
                 const generated = await textCaptureRef.current?.capture(payload.shareText || '');
                 if (!generated) {

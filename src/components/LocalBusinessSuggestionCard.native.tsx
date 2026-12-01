@@ -9,6 +9,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 import Video, { type VideoRef } from 'react-native-video';
 import Avatar from './Avatar.native';
 import { resolveAvatarForUser } from '../api/users';
@@ -118,36 +119,130 @@ function FeaturedCover({
   const badge =
     preview && (needsVideo || (stillIsImage && !stillFailed && stillUri)) ? (
       <View style={styles.viewsBadge}>
-        <Icon name="play" size={10} color="#fff" />
+        <Icon name="play" size={11} color="#F5F3FF" />
         <Text style={styles.viewsBadgeText}>{formatViews(preview.views)}</Text>
       </View>
     ) : null;
 
+  const frame = (media: React.ReactNode) => (
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      {media}
+      <LinearGradient
+        colors={['rgba(22,17,43,0)', 'rgba(22,17,43,0.72)']}
+        style={styles.coverFade}
+        pointerEvents="none"
+      />
+      {badge}
+    </View>
+  );
+
   if (needsVideo) {
     const playable = isMockDemoVideoPath(videoUrl) ? videoUrl : resolvePublicMediaUrl(videoUrl) || videoUrl;
-    return (
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <MutedPreviewVideo url={playable} />
-        {badge}
-      </View>
-    );
+    return frame(<MutedPreviewVideo url={playable} />);
   }
   if (stillIsImage && !stillFailed && stillUri) {
-    return (
-      <>
-        <Image
-          source={{ uri: stillUri }}
-          style={styles.cover}
-          resizeMode="cover"
-          onError={() => setStillFailed(true)}
-        />
-        {badge}
-      </>
+    return frame(
+      <Image
+        source={{ uri: stillUri }}
+        style={styles.cover}
+        resizeMode="cover"
+        onError={() => setStillFailed(true)}
+      />,
     );
   }
-  return (
+  return frame(
     <View style={styles.coverFallback}>
       <Avatar src={avatarSrc} name={name} size={72} />
+    </View>,
+  );
+}
+
+function SpotlightBusinessCard({
+  card,
+  cardWidth,
+  isSponsored,
+  onOpen,
+  onHide,
+  onFollow,
+}: {
+  card: BusinessCardModel;
+  cardWidth: number;
+  isSponsored: boolean;
+  onOpen: () => void;
+  onHide?: () => void;
+  onFollow?: (post: Post) => void | Promise<void>;
+}) {
+  const [followed, setFollowed] = React.useState(Boolean(card.isFollowing));
+  const [followBusy, setFollowBusy] = React.useState(false);
+  const handleLabel = card.handle || card.name;
+  const placeLabel = isSponsored ? 'Sponsored' : card.subtitle;
+
+  const toggleFollow = async () => {
+    if (followBusy || !card.post || !onFollow) return;
+    const next = !followed;
+    setFollowed(next);
+    setFollowBusy(true);
+    try {
+      await onFollow(card.post);
+    } catch {
+      setFollowed(!next);
+    } finally {
+      setFollowBusy(false);
+    }
+  };
+
+  return (
+    <View style={[styles.card, { width: cardWidth }]}>
+      <View style={styles.coverTap}>
+        <TouchableOpacity
+          onPress={onOpen}
+          disabled={!card.canViewProfile}
+          style={StyleSheet.absoluteFill}
+          activeOpacity={0.9}
+        >
+          <FeaturedCover post={card.post} avatarSrc={card.avatarSrc} name={card.name} />
+        </TouchableOpacity>
+        {!card.isOwn && card.handle && onHide ? (
+          <TouchableOpacity
+            style={styles.dismiss}
+            onPress={onHide}
+            accessibilityLabel="Dismiss"
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Icon name="close" size={16} color="#F5F3FF" />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+      <View style={styles.identity}>
+        <TouchableOpacity
+          onPress={onOpen}
+          disabled={!card.canViewProfile}
+          style={styles.identityMain}
+          activeOpacity={0.85}
+        >
+          <Avatar src={card.avatarSrc} name={card.name} size={38} hideBorder />
+          <View style={styles.identityText}>
+            <Text style={styles.cardName} numberOfLines={1}>
+              {handleLabel}
+            </Text>
+            <Text style={styles.cardSubtitle} numberOfLines={1}>
+              {isSponsored ? placeLabel : `📍 ${placeLabel}`}
+            </Text>
+          </View>
+        </TouchableOpacity>
+        {card.post && onFollow ? (
+          <TouchableOpacity
+            onPress={() => { void toggleFollow(); }}
+            disabled={followBusy}
+            style={styles.followPill}
+            accessibilityLabel={followed ? 'Following' : 'Follow'}
+          >
+            <Text style={styles.followPillText}>
+              {followed ? 'Following' : 'Follow'}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -163,6 +258,7 @@ export default function LocalBusinessSuggestionCard({
   pinnedPaidPostId,
   viewerHandle = null,
   viewerRegional = null,
+  onFollowPost,
   onHideBusiness,
   onUnhideBusiness,
   onLikeBusiness: _onLikeBusiness,
@@ -321,20 +417,16 @@ export default function LocalBusinessSuggestionCard({
           {visibleBusinessCards.map((card) => {
             const isSponsored = Boolean(pinnedPaidPostId && card.postId && card.postId === pinnedPaidPostId);
             return (
-              <View key={card.id} style={[styles.card, { width: cardWidth }]}>
-                <View style={styles.coverTap}>
-                  <TouchableOpacity
-                    onPress={() => openCard(card)}
-                    disabled={!card.canViewProfile}
-                    style={StyleSheet.absoluteFill}
-                    activeOpacity={0.9}
-                  >
-                    <FeaturedCover post={card.post} avatarSrc={card.avatarSrc} name={card.name} />
-                  </TouchableOpacity>
-                  {!card.isOwn && card.handle && onHideBusiness ? (
-                    <TouchableOpacity
-                      style={styles.dismiss}
-                      onPress={() => {
+              <SpotlightBusinessCard
+                key={card.id}
+                card={card}
+                cardWidth={cardWidth}
+                isSponsored={isSponsored}
+                onOpen={() => openCard(card)}
+                onFollow={onFollowPost}
+                onHide={
+                  !card.isOwn && card.handle && onHideBusiness
+                    ? () => {
                         const key = normalizeHandle(card.handle);
                         if (!key) return;
                         emitSuggestedPlacesAnalytics({
@@ -345,38 +437,10 @@ export default function LocalBusinessSuggestionCard({
                         setLocallyHiddenBusinesses((prev) => new Set([...prev, key]));
                         setLastHiddenBusiness(key);
                         onHideBusiness(key);
-                      }}
-                    >
-                      <Icon name="close" size={14} color="#FFFFFF" />
-                    </TouchableOpacity>
-                  ) : null}
-                  <TouchableOpacity
-                    disabled={card.isOwn || !card.canViewProfile}
-                    onPress={() => openCard(card)}
-                    style={[styles.viewPill, (card.isOwn || !card.canViewProfile) && styles.viewPillDisabled]}
-                    accessibilityLabel={card.isOwn ? 'You' : 'View profile'}
-                  >
-                    <Text style={styles.viewPillText}>{card.isOwn ? 'You' : 'View profile'}</Text>
-                    {card.isOwn ? null : <Icon name="chevron-forward" size={18} color="#111111" />}
-                  </TouchableOpacity>
-                </View>
-                <TouchableOpacity
-                  onPress={() => openCard(card)}
-                  disabled={!card.canViewProfile}
-                  style={styles.identity}
-                  activeOpacity={0.85}
-                >
-                  <Avatar src={card.avatarSrc} name={card.name} size={40} hideBorder />
-                  <View style={styles.identityText}>
-                    <Text style={styles.cardName} numberOfLines={1}>
-                      {card.name}
-                    </Text>
-                    <Text style={styles.cardSubtitle} numberOfLines={1}>
-                      {isSponsored ? 'Sponsored' : card.subtitle}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              </View>
+                      }
+                    : undefined
+                }
+              />
             );
           })}
         </ScrollView>
@@ -448,15 +512,25 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   card: {
-    borderRadius: 12,
+    borderRadius: 18,
     overflow: 'hidden',
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.35)',
+    backgroundColor: '#16112B',
+    borderWidth: 1,
+    borderColor: 'rgba(216, 180, 254, 0.18)',
   },
   coverTap: {
     height: 320,
-    backgroundColor: '#1a1a1a',
+    backgroundColor: '#1E1344',
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    overflow: 'hidden',
+  },
+  coverFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 78,
   },
   cover: {
     ...StyleSheet.absoluteFillObject,
@@ -468,20 +542,22 @@ const styles = StyleSheet.create({
   viewsBadge: {
     position: 'absolute',
     left: 10,
-    bottom: 58,
+    bottom: 12,
     zIndex: 2,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    borderRadius: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    gap: 4,
+    backgroundColor: 'rgba(22,17,43,0.46)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.38)',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
   viewsBadgeText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#fff',
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#F5F3FF',
   },
   coverFallback: {
     ...StyleSheet.absoluteFillObject,
@@ -491,14 +567,17 @@ const styles = StyleSheet.create({
   },
   dismiss: {
     position: 'absolute',
-    top: 8,
-    right: 8,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    top: 10,
+    right: 10,
+    zIndex: 3,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.38)',
   },
   identity: {
     flexDirection: 'row',
@@ -506,6 +585,13 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 12,
     paddingVertical: 12,
+    backgroundColor: '#16112B',
+  },
+  identityMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   identityText: {
     flex: 1,
@@ -513,40 +599,27 @@ const styles = StyleSheet.create({
   cardName: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#F5F3FF',
   },
   cardSubtitle: {
     marginTop: 2,
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.7)',
+    fontSize: 12,
+    color: '#C4B5FD',
   },
-  viewPill: {
-    position: 'absolute',
-    left: 10,
-    right: 10,
-    bottom: 10,
-    zIndex: 2,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
+  followPill: {
+    minHeight: 32,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    backgroundColor: 'transparent',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingLeft: 14,
-    paddingRight: 10,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 3,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.5)',
   },
-  viewPillDisabled: {
-    backgroundColor: 'rgba(255,255,255,0.72)',
-  },
-  viewPillText: {
+  followPillText: {
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '600',
-    color: '#111111',
   },
   undoRow: {
     marginTop: 8,

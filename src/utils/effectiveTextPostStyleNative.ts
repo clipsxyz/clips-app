@@ -20,14 +20,42 @@ function hasRenderableVisualMedia(post: Partial<Post> | null | undefined): boole
     if (!post) return false;
     const mediaUrl = typeof post.mediaUrl === 'string' ? post.mediaUrl.trim() : '';
     if (mediaUrl) return true;
-    if (!Array.isArray(post.mediaItems) || post.mediaItems.length === 0) return false;
-    return post.mediaItems.some(
-        (item) =>
-            !!item &&
-            (item.type === 'image' || item.type === 'video') &&
-            typeof item.url === 'string' &&
-            item.url.trim().length > 0,
-    );
+    if (
+        Array.isArray(post.mediaItems) &&
+        post.mediaItems.some(
+            (item) =>
+                !!item &&
+                (item.type === 'image' || item.type === 'video') &&
+                typeof item.url === 'string' &&
+                item.url.trim().length > 0,
+        )
+    ) {
+        return true;
+    }
+    // Text-card templates / Learn-more sticker posts stay text-only even when a
+    // leftover thumbnail or OG image exists (those are not the card media).
+    const hasTextCardStyle =
+        typeof post.cardStyle === 'string' && post.cardStyle.trim().length > 0;
+    const hasExplicitLink =
+        (typeof post.linkUrl === 'string' && post.linkUrl.trim().length > 0) ||
+        (typeof post.sourceUrl === 'string' && post.sourceUrl.trim().length > 0);
+    if (hasTextCardStyle || hasExplicitLink) {
+        return false;
+    }
+    const thumb =
+        (typeof post.thumbnailUrl === 'string' && post.thumbnailUrl.trim()) ||
+        (typeof post.videoPosterUrl === 'string' && post.videoPosterUrl.trim()) ||
+        '';
+    if (thumb) return true;
+    const linkImage =
+        post.linkPreview &&
+        typeof (post.linkPreview as { imageUrl?: string; image_url?: string }).imageUrl === 'string'
+            ? (post.linkPreview as { imageUrl?: string }).imageUrl?.trim()
+            : post.linkPreview &&
+                typeof (post.linkPreview as { image_url?: string }).image_url === 'string'
+              ? (post.linkPreview as { image_url?: string }).image_url?.trim()
+              : '';
+    return Boolean(linkImage);
 }
 
 export function isTextOnlyPost(post: Post): boolean {

@@ -309,6 +309,12 @@ class StoryController extends Controller
                 }
             }
 
+            // Feed → Stories shares (esp. RSS) often carry long captions that mention
+            // publisher URLs. Scraping those during store can time out and fail the share.
+            if ($request->filled('shared_from_post_id')) {
+                return null;
+            }
+
             $derived = $previews->previewFromText((string) ($request->input('text') ?? ''));
 
             return $derived === null ? null : $previews->toClientPayload($derived);

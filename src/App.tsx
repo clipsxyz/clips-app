@@ -79,7 +79,7 @@ import {
 } from './utils/feedContentPrefsWeb';
 import { normalizeFeedHandle } from './utils/feedContentPrefsCore';
 import { timeAgo } from './utils/timeAgo';
-import { reclipAttributionParts } from './utils/feedPostMeta';
+import { getCuratedPostLabel, reclipAttributionParts } from './utils/feedPostMeta';
 import {
   findPlaceMatchedPosts,
   suggestedPlacesBundleKey,
@@ -1659,6 +1659,7 @@ function PostHeader({
         : post.socialFormat === 'instagram_reels'
           ? 'Instagram Reels'
           : null;
+  const curatedLabel = getCuratedPostLabel(post);
 
   // Text colors based on whether header is overlaid on media
   const textColorClass = "text-white drop-shadow-md";
@@ -1965,16 +1966,29 @@ function PostHeader({
               ) : null}
             </div>
           </div>
-          {socialSourceLabel ? (
-            <span
-              className={`mt-1 inline-flex self-start rounded-md px-1.5 py-0.5 text-[10px] font-semibold tracking-tight ${
-                isOverlaid
-                  ? 'border border-white/25 bg-white/15 text-white/95'
-                  : 'border border-gray-200/80 bg-gray-100 text-gray-700 dark:border-white/15 dark:bg-white/10 dark:text-gray-200'
-              }`}
-            >
-              {socialSourceLabel}
-            </span>
+          {socialSourceLabel || curatedLabel ? (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {socialSourceLabel ? (
+                <span
+                  className={`inline-flex self-start rounded-md px-1.5 py-0.5 text-[10px] font-semibold tracking-tight ${
+                    isOverlaid
+                      ? 'border border-white/25 bg-white/15 text-white/95'
+                      : 'border border-gray-200/80 bg-gray-100 text-gray-700 dark:border-white/15 dark:bg-white/10 dark:text-gray-200'
+                  }`}
+                >
+                  {socialSourceLabel}
+                </span>
+              ) : null}
+              {curatedLabel ? (
+                <span
+                  title={post.sourcePublisher || curatedLabel}
+                  className="inline-flex self-start rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-tight"
+                  style={{ borderColor: 'rgba(216, 180, 254, 0.18)', backgroundColor: 'rgba(30, 19, 68, 0.72)', color: '#D8B4FE' }}
+                >
+                  {curatedLabel}
+                </span>
+              ) : null}
+            </div>
           ) : null}
           {profileQuickMenu}
         </div>
@@ -2065,16 +2079,29 @@ function PostHeader({
                 </span>
               </h3>
             </button>
-            {socialSourceLabel ? (
-              <span
-                className={`inline-flex self-start text-[10px] font-semibold tracking-tight rounded-md px-1.5 py-0.5 mt-0.5 ${
-                  isOverlaid
-                    ? 'bg-white/15 text-white/95 border border-white/25'
-                    : 'bg-gray-100 dark:bg-white/10 text-gray-700 dark:text-gray-200 border border-gray-200/80 dark:border-white/15'
-                }`}
-              >
-                {socialSourceLabel}
-              </span>
+            {socialSourceLabel || curatedLabel ? (
+              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                {socialSourceLabel ? (
+                  <span
+                    className={`inline-flex self-start text-[10px] font-semibold tracking-tight rounded-md px-1.5 py-0.5 ${
+                      isOverlaid
+                        ? 'bg-white/15 text-white/95 border border-white/25'
+                        : 'bg-gray-100 dark:bg-white/10 text-gray-700 dark:text-gray-200 border border-gray-200/80 dark:border-white/15'
+                    }`}
+                  >
+                    {socialSourceLabel}
+                  </span>
+                ) : null}
+                {curatedLabel ? (
+                  <span
+                    title={post.sourcePublisher || curatedLabel}
+                    className="inline-flex self-start rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-tight"
+                    style={{ borderColor: 'rgba(216, 180, 254, 0.18)', backgroundColor: 'rgba(30, 19, 68, 0.72)', color: '#D8B4FE' }}
+                  >
+                    {curatedLabel}
+                  </span>
+                ) : null}
+              </div>
             ) : null}
           </div>
         </div>

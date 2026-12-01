@@ -928,6 +928,9 @@ export async function createPost(postData: {
     /** UTC ISO timestamp. A future value stores the post as scheduled. */
     scheduledAt?: string;
     scheduled_at?: string;
+    /** Optional explicit http(s) URL for text-only bottom link sticker. */
+    linkUrl?: string;
+    link_url?: string;
 }) {
     if (isMockMode()) {
         console.log('[createPost/client] IS_MOCK=true → skip Laravel');

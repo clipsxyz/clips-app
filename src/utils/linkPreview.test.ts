@@ -1,6 +1,28 @@
 import { describe, expect, it } from 'vitest';
 
-import { excludeLinkShareFeedPosts, isLinkShareFeedPost } from './linkPreview';
+import { excludeLinkShareFeedPosts, isLinkShareFeedPost, normalizeHttpUrl } from './linkPreview';
+
+describe('normalizeHttpUrl', () => {
+    it('normalizes bare hosts and http(s) URLs', () => {
+        expect(normalizeHttpUrl('example.com/path')).toBe('https://example.com/path');
+        expect(normalizeHttpUrl('https://example.com/a')).toBe('https://example.com/a');
+        expect(normalizeHttpUrl('  https://news.example.com  ')).toBe('https://news.example.com/');
+    });
+
+    it('extracts a URL from pasted share text and strips junk', () => {
+        expect(normalizeHttpUrl('Check this https://www.instagram.com/reel/AbC123/?igsh=xyz')).toBe(
+            'https://www.instagram.com/reel/AbC123/?igsh=xyz',
+        );
+        expect(normalizeHttpUrl('"https://example.com/path"')).toBe('https://example.com/path');
+        expect(normalizeHttpUrl('www.bbc.com/news')).toBe('https://www.bbc.com/news');
+    });
+
+    it('rejects empty or invalid values', () => {
+        expect(normalizeHttpUrl('')).toBeNull();
+        expect(normalizeHttpUrl('not a url')).toBeNull();
+        expect(normalizeHttpUrl('ftp://example.com')).toBeNull();
+    });
+});
 
 /**
  * The server now excludes these posts in SQL (Post::scopeRenderableInFeed), so a

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\FirebaseIdTokenVerifier;
 use App\Services\InteractionPushService;
+use App\Support\LocationHierarchy;
 use Laravel\Sanctum\PersonalAccessToken;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
@@ -109,9 +110,16 @@ class AuthController extends Controller
             return response()->json(['errors' => $validator->errors()], 400);
         }
 
-        $locationLocal = $this->nullableTrimmedString($request->input('locationLocal'));
-        $locationRegional = $this->nullableTrimmedString($request->input('locationRegional'));
-        $locationNational = $this->nullableTrimmedString($request->input('locationNational'));
+        $normalizedLocations = LocationHierarchy::normalizeLocation(
+            $this->nullableTrimmedString($request->input('locationLocal')),
+            $this->nullableTrimmedString($request->input('locationRegional')),
+            $this->nullableTrimmedString($request->input('locationNational')),
+            $this->nullableTrimmedString($request->input('locationIso2') ?? $request->input('location_iso2'))
+        );
+        $locationLocal = $normalizedLocations['local'];
+        $locationRegional = $normalizedLocations['regional'];
+        $locationNational = $normalizedLocations['national'];
+        $locationIso2 = $normalizedLocations['iso2'];
         $avatarUrl = $this->nullablePublicAvatarUrl(
             $request->input('avatar_url') ?? $request->input('avatarUrl')
         );
@@ -122,7 +130,7 @@ class AuthController extends Controller
 
         $businessFields = $this->businessAddressAttributes($request, $this->requestIsBusinessAccount($request));
 
-        $user = DB::transaction(function () use ($request, $locationLocal, $locationRegional, $locationNational, $avatarUrl, $inviter, $businessFields) {
+        $user = DB::transaction(function () use ($request, $locationLocal, $locationRegional, $locationNational, $locationIso2, $avatarUrl, $inviter, $businessFields) {
             $attributes = [
                 'username' => $request->username,
                 'email' => strtolower(trim((string) $request->email)),
@@ -136,6 +144,9 @@ class AuthController extends Controller
                 'avatar_url' => $avatarUrl,
                 ...$businessFields,
             ];
+            if (Schema::hasColumn('users', 'location_iso2')) {
+                $attributes['location_iso2'] = $locationIso2;
+            }
             if ($inviter && Schema::hasColumn('users', 'invited_by_user_id')) {
                 $attributes['invited_by_user_id'] = $inviter->id;
             }
@@ -381,6 +392,7 @@ class AuthController extends Controller
             'location_local' => 'sometimes|nullable|string|max:100',
             'location_regional' => 'sometimes|nullable|string|max:100',
             'location_national' => 'sometimes|nullable|string|max:100',
+            'location_iso2' => 'sometimes|nullable|string|size:2',
             'accountType' => 'sometimes|nullable|in:personal,business',
             'account_type' => 'sometimes|nullable|in:personal,business',
             'isBusiness' => 'sometimes|boolean',
@@ -405,10 +417,27 @@ class AuthController extends Controller
         $newHandle = array_key_exists('handle', $data) ? (string) $data['handle'] : $oldHandle;
         $handleChanging = $newHandle !== '' && strcasecmp($oldHandle, $newHandle) !== 0;
 
-        $fillable = ['display_name', 'bio', 'places_traveled', 'favourite_places', 'interests', 'country_flag', 'location_local', 'location_regional', 'location_national', 'social_links', 'email_digest_enabled', 'is_private'];
+        $fillable = ['display_name', 'bio', 'places_traveled', 'favourite_places', 'interests', 'country_flag', 'location_local', 'location_regional', 'location_national', 'location_iso2', 'social_links', 'email_digest_enabled', 'is_private'];
         foreach ($fillable as $field) {
             if (array_key_exists($field, $data)) {
                 $user->{$field} = $data[$field];
+            }
+        }
+        if (array_key_exists('location_local', $data)
+            || array_key_exists('location_regional', $data)
+            || array_key_exists('location_national', $data)
+            || array_key_exists('location_iso2', $data)) {
+            $normalized = LocationHierarchy::normalizeLocation(
+                $user->location_local,
+                $user->location_regional,
+                $user->location_national,
+                $user->location_iso2 ?? null
+            );
+            $user->location_local = $normalized['local'];
+            $user->location_regional = $normalized['regional'];
+            $user->location_national = $normalized['national'];
+            if (Schema::hasColumn('users', 'location_iso2')) {
+                $user->location_iso2 = $normalized['iso2'];
             }
         }
         $this->applyBusinessAddressUpdate($user, $request);

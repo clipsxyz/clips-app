@@ -56,13 +56,29 @@ export function postIsLiveOnStories(postId: string, now = Date.now()): boolean {
     return true;
 }
 
+/** Stories API caps `text` at 500 — keep room for an ellipsis when clipping. */
+export function clipShareTextForStories(
+    raw: string,
+    maxChars: number = TEXT_POST_BODY_MAX_LENGTH,
+): string {
+    const text = String(raw || '').trim();
+    if (text.length <= maxChars) return text;
+    const ellipsis = '...';
+    const budget = Math.max(0, maxChars - ellipsis.length);
+    return `${text.slice(0, budget).trimEnd()}${ellipsis}`;
+}
+
+function clipField(raw: string | undefined, maxChars: number): string | undefined {
+    const text = typeof raw === 'string' ? raw.trim() : '';
+    if (!text) return undefined;
+    return text.length <= maxChars ? text : text.slice(0, maxChars);
+}
+
 /** Build createStory args from a feed post (web ShareToStoriesModal parity). */
 export function buildSharePostToStoriesPayload(post: Post): SharePostToStoriesPayload {
     const postText = post.text || post.caption || post.imageText || '';
-    const truncatedText =
-        postText && postText.length > TEXT_POST_BODY_MAX_LENGTH
-            ? `${postText.substring(0, TEXT_POST_BODY_MAX_LENGTH)}...`
-            : postText;
+    // RSS curated captions are often longer than Stories allows; never send 500+"...".
+    const shareText = clipShareTextForStories(postText || 'Shared from feed');
 
     const carouselMedia = (post.mediaItems || []).filter(
         (m) => m?.type === 'image' || m?.type === 'video',
@@ -72,7 +88,6 @@ export function buildSharePostToStoriesPayload(post: Post): SharePostToStoriesPa
     let mediaType: 'image' | 'video' = (firstCarousel?.type || post.mediaType || 'image') as 'image' | 'video';
     const hasRealMediaItems = carouselMedia.length > 0 || Boolean(post.mediaUrl);
     const isTextOnlyShare = isTextOnlyPost(post);
-    const shareText = (truncatedText || 'Shared from feed').trim();
     const videoPosterUrl =
         (typeof post.videoPosterUrl === 'string' && post.videoPosterUrl.trim()) ||
         (firstCarousel?.type === 'video' &&
@@ -110,8 +125,8 @@ export function buildSharePostToStoriesPayload(post: Post): SharePostToStoriesPa
         shareText,
         isTextOnlyShare,
         textStyle,
-        locationLabel: post.locationLabel,
-        venue: post.venue,
+        locationLabel: clipField(post.locationLabel, 200),
+        venue: clipField(post.venue, 200),
         sharedFromPost: post.id,
         sharedFromUser: post.userHandle,
     };

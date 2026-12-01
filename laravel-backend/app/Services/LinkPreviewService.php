@@ -166,6 +166,37 @@ class LinkPreviewService
         return $this->normalizeUrl(rtrim($match[0], '.,);]!?'));
     }
 
+    /**
+     * Normalize a composer-supplied link to a public http(s) URL.
+     * Empty input → null. Bare domains get an https:// prefix.
+     */
+    public function normalizePublicHttpUrl(?string $raw): ?string
+    {
+        $raw = trim((string) $raw);
+        if ($raw === '') {
+            return null;
+        }
+        $raw = preg_replace('/[\x{200B}-\x{200D}\x{FEFF}]/u', '', $raw) ?? $raw;
+        $raw = trim($raw);
+        if ($raw === '') {
+            return null;
+        }
+        if (! preg_match('#^https?://#i', $raw)) {
+            $raw = 'https://'.ltrim($raw, '/');
+        }
+        $url = $this->normalizeUrl($raw);
+        if ($url === null || ! $this->isPublicHttpUrl($url)) {
+            return null;
+        }
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        // Reject whitespace / nonsense hosts that parse_url still accepts.
+        if ($host === '' || ! preg_match('/^[a-z0-9.-]+$/i', $host) || ! str_contains($host, '.')) {
+            return null;
+        }
+
+        return $url;
+    }
+
     private function fetchOEmbed(string $url): ?array
     {
         $host = strtolower((string) parse_url($url, PHP_URL_HOST));

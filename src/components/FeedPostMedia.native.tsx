@@ -459,6 +459,17 @@ const FeedPostMedia = React.memo(
     const [videoSurfaceReady, setVideoSurfaceReady] = useState(false);
     const posterOpacity = useRef(new Animated.Value(1)).current;
     const videoOpacity = useRef(new Animated.Value(0)).current;
+    /**
+     * Black overlay that fades in ~350ms before clip end / loop, then out on reset.
+     * Kept on the OUTER card (sibling of mediaBody) so Android TextureView cannot paint
+     * above it the way it does for in-frame siblings.
+     */
+    const endFadeOpacity = useRef(new Animated.Value(0)).current;
+    const endFadeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+    const endFadeStartedRef = useRef(false);
+    const endFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const endFadeLoopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const END_FADE_MS = 350;
     const mediaRevealRef = useRef<Animated.CompositeAnimation | null>(null);
     /**
      * Every poster bitmap that has already painted, by URI. A per-URI SET (not a single
@@ -613,18 +624,118 @@ const FeedPostMedia = React.memo(
     const isFeedAutoplayActive = isAudioPrimary;
     const feedClipIsSettled =
         mode === 'feed' && storeActivePostId != null && String(storeActivePostId) === String(post.id);
+    const clearEndFadeTimer = useCallback(() => {
+        if (endFadeTimerRef.current != null) {
+            clearTimeout(endFadeTimerRef.current);
+            endFadeTimerRef.current = null;
+        }
+        if (endFadeLoopTimerRef.current != null) {
+            clearTimeout(endFadeLoopTimerRef.current);
+            endFadeLoopTimerRef.current = null;
+        }
+    }, []);
+
+    const stopEndFadeAnim = useCallback(() => {
+        endFadeAnimRef.current?.stop();
+        endFadeAnimRef.current = null;
+    }, []);
+
+    /** Lead time so short clips still get a visible fade (at least ~120ms). */
+    const endFadeLeadMs = useCallback((durationSec: number) => {
+        if (!(durationSec > 0)) return END_FADE_MS;
+        return Math.min(END_FADE_MS, Math.max(120, Math.round(durationSec * 1000 * 0.35)));
+    }, []);
+
+    const fadeVideoToBlack = useCallback(
+        (durationMs: number = END_FADE_MS) => {
+            if (endFadeStartedRef.current) return;
+            endFadeStartedRef.current = true;
+            stopEndFadeAnim();
+            endFadeAnimRef.current = Animated.timing(endFadeOpacity, {
+                toValue: 1,
+                duration: Math.max(80, durationMs),
+                useNativeDriver: true,
+            });
+            endFadeAnimRef.current.start();
+        },
+        [endFadeOpacity, stopEndFadeAnim],
+    );
+
+    const resetEndFade = useCallback(
+        (animate = true) => {
+            clearEndFadeTimer();
+            stopEndFadeAnim();
+            endFadeStartedRef.current = false;
+            if (!animate) {
+                endFadeOpacity.setValue(0);
+                return;
+            }
+            endFadeAnimRef.current = Animated.timing(endFadeOpacity, {
+                toValue: 0,
+                duration: 220,
+                useNativeDriver: true,
+            });
+            endFadeAnimRef.current.start();
+        },
+        [clearEndFadeTimer, endFadeOpacity, stopEndFadeAnim],
+    );
+
+    /** Schedule fade from known duration (onLoad) so we do not miss a narrow progress window. */
+    const scheduleEndFade = useCallback(
+        (durationSec: number, currentTimeSec = 0) => {
+            if (mode !== 'feed' || !(durationSec > 0)) return;
+            if (endFadeTimerRef.current != null) {
+                clearTimeout(endFadeTimerRef.current);
+                endFadeTimerRef.current = null;
+            }
+            const leadMs = endFadeLeadMs(durationSec);
+            const remainingMs = Math.max(0, (durationSec - Math.max(0, currentTimeSec)) * 1000);
+            const delay = Math.max(0, remainingMs - leadMs);
+            endFadeTimerRef.current = setTimeout(() => {
+                endFadeTimerRef.current = null;
+                fadeVideoToBlack(leadMs);
+            }, delay);
+        },
+        [endFadeLeadMs, fadeVideoToBlack, mode],
+    );
+
+    useEffect(() => {
+        return () => {
+            clearEndFadeTimer();
+            stopEndFadeAnim();
+            endFadeOpacity.setValue(0);
+            endFadeStartedRef.current = false;
+        };
+    }, [clearEndFadeTimer, endFadeOpacity, stopEndFadeAnim]);
+
     onFeedPlaybackEndRef.current = () => {
         if (mode !== 'feed' || !isFeedAutoplayActive || feedTwoPlayHoldRef.current) return;
         const next = playCountRef.current + 1;
         playCountRef.current = next;
         const player = feedVideoRef.current as (VideoRef & { resume?: () => void }) | null;
+        const leadMs = endFadeLeadMs(feedDurationRef.current);
+        const alreadyFading = endFadeStartedRef.current;
+        // Guarantee black is showing even if progress ticks skipped the lead window.
+        fadeVideoToBlack(alreadyFading ? 80 : leadMs);
         if (next < 2) {
-            try {
-                player?.seek(0);
-                player?.resume?.();
-            } catch {
-                /* player may already be released */
+            // Hold black through the fade, then clear and loop from 0.
+            if (endFadeLoopTimerRef.current != null) {
+                clearTimeout(endFadeLoopTimerRef.current);
             }
+            const holdMs = alreadyFading ? 120 : leadMs;
+            endFadeLoopTimerRef.current = setTimeout(() => {
+                endFadeLoopTimerRef.current = null;
+                resetEndFade(true);
+                try {
+                    player?.seek(0);
+                    player?.resume?.();
+                } catch {
+                    /* player may already be released */
+                }
+                if (feedDurationRef.current > 0) {
+                    scheduleEndFade(feedDurationRef.current, 0);
+                }
+            }, holdMs);
             return;
         }
         const endAt = feedDurationRef.current > 0.2 ? feedDurationRef.current - 0.05 : 0;
@@ -677,7 +788,10 @@ const FeedPostMedia = React.memo(
     useEffect(() => {
         if (!isAudioPrimary) return;
         fadeOutPosterCover();
-    }, [isAudioPrimary, fadeOutPosterCover]);
+        if (mode === 'feed' && feedDurationRef.current > 0 && !feedTwoPlayHoldRef.current) {
+            scheduleEndFade(feedDurationRef.current, playbackTimeRef.current || 0);
+        }
+    }, [isAudioPrimary, fadeOutPosterCover, mode, scheduleEndFade]);
 
     useEffect(() => {
         if (mode !== 'feed') return;
@@ -685,7 +799,8 @@ const FeedPostMedia = React.memo(
         playCountRef.current = 0;
         feedTwoPlayHoldRef.current = false;
         setFeedTwoPlayHold(false);
-    }, [feedClipIsSettled, mode, post.id]);
+        resetEndFade(false);
+    }, [feedClipIsSettled, mode, post.id, resetEndFade]);
 
     // Bumped when overlay suspend ends while this card is active — forces TextureView remount.
     const [playerEpoch, setPlayerEpoch] = useState(0);
@@ -706,7 +821,8 @@ const FeedPostMedia = React.memo(
         playCountRef.current = 0;
         feedTwoPlayHoldRef.current = false;
         setFeedTwoPlayHold(false);
-    }, [currentIndex, post.id]);
+        resetEndFade(false);
+    }, [currentIndex, post.id, resetEndFade]);
 
     /** Backend-supplied dimensions for the current slide, if the API provided them. */
     const apiSize = React.useMemo(() => {
@@ -1519,6 +1635,9 @@ const FeedPostMedia = React.memo(
                     const duration = Number(meta?.duration);
                     if (Number.isFinite(duration) && duration > 0) {
                         feedDurationRef.current = duration;
+                        if (mode === 'feed' && isFeedAutoplayActive) {
+                            scheduleEndFade(duration, playbackTimeRef.current || 0);
+                        }
                     }
                     const ns = meta?.naturalSize;
                     if (ns) {
@@ -1530,11 +1649,35 @@ const FeedPostMedia = React.memo(
                 }}
                 onProgress={(e) => {
                     const t = e?.currentTime;
+                    const progressDuration = Number(
+                        (e as { seekableDuration?: number; playableDuration?: number })
+                            ?.seekableDuration ??
+                            (e as { playableDuration?: number })?.playableDuration ??
+                            0,
+                    );
+                    if (
+                        Number.isFinite(progressDuration) &&
+                        progressDuration > 0 &&
+                        (feedDurationRef.current <= 0 ||
+                            Math.abs(feedDurationRef.current - progressDuration) > 0.25)
+                    ) {
+                        feedDurationRef.current = progressDuration;
+                        if (mode === 'feed' && isFeedAutoplayActive && !endFadeStartedRef.current) {
+                            scheduleEndFade(progressDuration, typeof t === 'number' ? t : 0);
+                        }
+                    }
                     if (typeof t === 'number' && Number.isFinite(t)) {
                         playbackTimeRef.current = t;
                         if (!progressReadyRef.current && t > 0.05) {
                             progressReadyRef.current = true;
                             fadeOutPosterCover();
+                        }
+                        const duration = feedDurationRef.current;
+                        if (mode === 'feed' && isFeedAutoplayActive && duration > 0) {
+                            const leadSec = endFadeLeadMs(duration) / 1000;
+                            if (!endFadeStartedRef.current && t >= Math.max(0, duration - leadSec)) {
+                                fadeVideoToBlack(endFadeLeadMs(duration));
+                            }
                         }
                     }
                     if (mode !== 'feed' || !isFeedAutoplayActive) return;
@@ -1641,12 +1784,16 @@ const FeedPostMedia = React.memo(
         feedTwoPlayHoldRef.current = false;
         playbackTimeRef.current = 0;
         setFeedTwoPlayHold(false);
+        resetEndFade(false);
         const player = feedVideoRef.current as (VideoRef & { resume?: () => void }) | null;
         try {
             player?.seek(0);
             player?.resume?.();
         } catch {
             /* the unpaused player starts at the seek target */
+        }
+        if (feedDurationRef.current > 0) {
+            scheduleEndFade(feedDurationRef.current, 0);
         }
     };
     const showFeedTwoPlayOverlay = mode === 'feed' && feedTwoPlayHold && feedClipIsSettled && video;
@@ -1715,12 +1862,23 @@ const FeedPostMedia = React.memo(
             ) : (
                 mediaBody
             )}
+            {video && mode === 'feed' ? (
+                <Animated.View
+                    style={[styles.endFadeOverlay, { opacity: endFadeOpacity }]}
+                    pointerEvents="none"
+                    collapsable={false}
+                />
+            ) : null}
             {showMediaPendingOverlay ? (
                 <View style={styles.loadingOverlay} pointerEvents="none">
                     <ActivityIndicator size="small" color="rgba(255,255,255,0.85)" />
                 </View>
             ) : null}
-            {video ? <FeedVideoCaptionOverlay post={post} /> : null}
+            {video ? (
+                <View style={styles.captionAboveFade} pointerEvents="none">
+                    <FeedVideoCaptionOverlay post={post} />
+                </View>
+            ) : null}
             {imageText ? (
                 <View style={styles.imageTextOverlay} pointerEvents="none">
                     <Text style={styles.imageText}>{imageText}</Text>
@@ -1894,12 +2052,29 @@ const styles = StyleSheet.create({
         zIndex: 1,
         elevation: Platform.OS === 'android' ? 1 : 0,
     },
+    /**
+     * End-of-clip fade-to-black on the OUTER card (sibling of mediaBody) so Android
+     * TextureView cannot composite above it. Below captions / mute / two-play controls.
+     */
+    endFadeOverlay: {
+        ...StyleSheet.absoluteFill,
+        backgroundColor: '#000000',
+        zIndex: 8,
+        elevation: Platform.OS === 'android' ? 10 : 0,
+    },
+    /** Keep on-video captions above the end fade without changing caption chrome. */
+    captionAboveFade: {
+        ...StyleSheet.absoluteFill,
+        zIndex: 12,
+        elevation: Platform.OS === 'android' ? 12 : 0,
+    },
     loadingOverlay: {
         ...StyleSheet.absoluteFill,
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: 'transparent',
-        zIndex: 6,
+        zIndex: 14,
+        elevation: Platform.OS === 'android' ? 14 : 0,
     },
     twoPlayOverlay: {
         ...StyleSheet.absoluteFill,
@@ -1999,8 +2174,9 @@ const styles = StyleSheet.create({
     },
     mediaScrim: {
         ...FEED_CARD_MEDIA_SCRIM,
-        zIndex: 2,
-        elevation: 0,
+        // Above video, below end-fade / captions / controls.
+        zIndex: 6,
+        elevation: Platform.OS === 'android' ? 6 : 0,
     },
     videoFallback: {
         backgroundColor: '#121212',

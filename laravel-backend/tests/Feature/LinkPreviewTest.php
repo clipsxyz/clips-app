@@ -151,6 +151,70 @@ class LinkPreviewTest extends TestCase
         );
     }
 
+    public function test_creating_a_post_persists_explicit_link_url(): void
+    {
+        Http::fake([
+            'https://example.com/*' => Http::response(
+                '<html><head>'
+                .'<meta property="og:title" content="Example">'
+                .'<meta property="og:image" content="https://cdn.example.com/cover.jpg">'
+                .'</head></html>',
+                200,
+                ['Content-Type' => 'text/html']
+            ),
+        ]);
+
+        $user = User::factory()->create();
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/posts', [
+                'text' => 'Check this out',
+                'location' => 'Dublin',
+                'link_url' => 'example.com/path',
+                'card_style' => 'solid-black',
+            ])
+            ->assertStatus(201);
+
+        $this->assertSame('https://example.com/path', $response->json('link_url'));
+        $this->assertSame('https://example.com/path', $response->json('linkUrl'));
+        $this->assertDatabaseHas('posts', [
+            'id' => $response->json('id'),
+            'link_url' => 'https://example.com/path',
+            'text_content' => 'Check this out',
+        ]);
+
+        $post = \App\Models\Post::find($response->json('id'));
+        $this->assertNotNull($post);
+        $api = \App\Http\Controllers\Api\PostController::toApiArray($post, $user);
+        // Stay text-only: OG cover must not be promoted into media_url for link_url stickers.
+        $this->assertSame('https://example.com/path', $api['link_url'] ?? null);
+        $this->assertTrue(empty($api['media_url']));
+        $this->assertNotSame('image', $api['media_type'] ?? null);
+    }
+
+    public function test_creating_a_post_rejects_invalid_link_url(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/posts', [
+                'text' => 'Bad link',
+                'location' => 'Dublin',
+                'link_url' => 'not a url',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('error', 'Invalid link_url');
+    }
+
+    public function test_normalize_public_http_url_accepts_bare_hosts(): void
+    {
+        $service = new LinkPreviewService;
+        $this->assertSame('https://news.example.com', $service->normalizePublicHttpUrl('news.example.com'));
+        $this->assertSame('https://news.example.com/a', $service->normalizePublicHttpUrl('https://news.example.com/a'));
+        $this->assertNull($service->normalizePublicHttpUrl(''));
+        $this->assertNull($service->normalizePublicHttpUrl('not a url'));
+        $this->assertNull($service->normalizePublicHttpUrl('ftp://example.com'));
+        $this->assertNull($service->normalizePublicHttpUrl('http://localhost/secret'));
+    }
+
     public function test_direct_mp4_url_is_marked_as_inline_video(): void
     {
         Http::fake();

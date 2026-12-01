@@ -57,6 +57,8 @@ export type PendingFeedUploadJob = {
     cardStyle?: import('../utils/textCardStyles').TextCardStyleId;
     /** UTC ISO. When set, the upload is scheduled instead of published into the feed. */
     scheduledAt?: string;
+    /** Optional explicit http(s) URL for text-only bottom link sticker. */
+    linkUrl?: string;
 };
 
 const pendingById = new Map<string, PendingFeedUploadJob>();
@@ -147,6 +149,7 @@ export function pendingUploadToPost(job: PendingFeedUploadJob): Post {
             caption: job.text || undefined,
             textStyle: job.textStyle,
             cardStyle: job.cardStyle,
+            linkUrl: job.linkUrl,
             templateId: job.templateId,
             taggedUsers: job.taggedUsers,
             userLocal: job.userLocal,

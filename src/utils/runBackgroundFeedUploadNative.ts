@@ -72,6 +72,7 @@ async function executePendingFeedUpload(job: PendingFeedUploadJob): Promise<void
             undefined,
             job.cardStyle,
             job.scheduledAt,
+            job.linkUrl,
         );
         completePendingFeedUpload(job.tempId, createdPost);
         getUploadOverlayForJob(job.tempId)?.success(

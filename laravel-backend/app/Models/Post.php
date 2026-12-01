@@ -51,6 +51,7 @@ class Post extends Model
         'location_local',
         'location_regional',
         'location_national',
+        'location_iso2',
         'place_id',
         'width',
         'height',
@@ -90,8 +91,15 @@ class Post extends Model
         'music_track_id', // Reference to music track from library
         'music_attribution', // Attribution text for music track
         'link_preview', // JSON: server-resolved OG/oEmbed payload { url, title, description, image_url, source, ... }
+        'link_url', // Optional explicit http(s) URL shown as a Learn more sticker on text-only cards
         'source_guid',
         'source_url',
+        'source_type',
+        'is_curated',
+        'source_title',
+        'source_publisher',
+        'source_published_at',
+        'source_metadata',
         'status',
         'scheduled_at',
         'is_boosted',
@@ -105,6 +113,7 @@ class Post extends Model
         'stickers' => 'array',
         'media_items' => 'array',
         'link_preview' => 'array',
+        'source_metadata' => 'array',
         'text_style' => 'array', // { "color": "#FFFFFF", "size": "medium", "background": "gradient-1" }
         'edit_timeline' => 'array', // Edit timeline for hybrid editing pipeline
         'likes_count' => 'integer',
@@ -113,6 +122,7 @@ class Post extends Model
         'shares_count' => 'integer',
         'reclips_count' => 'integer',
         'is_reclipped' => 'boolean',
+        'is_curated' => 'boolean',
         'is_boosted' => 'boolean',
         'boosted_until' => 'datetime',
         'boost_radius' => 'float',
@@ -128,6 +138,7 @@ class Post extends Model
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
         'scheduled_at' => 'datetime',
+        'source_published_at' => 'datetime',
         'deleted_at' => 'datetime',
     ];
 
@@ -317,15 +328,57 @@ class Post extends Model
             return $query;
         }
 
+        // Curated RSS posts are tagged by story location (often "United States"),
+        // while the app tab may be an alias ("USA"). Match all country aliases/cities.
+        // Short aliases like "us" must not substring-match "Jerusalem".
+        $applyLocationNeedles = function ($q, array $needles, array $columns) {
+            foreach ($needles as $needle) {
+                $needle = trim((string) $needle);
+                if ($needle === '') {
+                    continue;
+                }
+                $needleLower = strtolower($needle);
+                foreach ($columns as $column) {
+                    // Word-boundary style match so "usa" does not hit "Jerusalem".
+                    $q->orWhereRaw(
+                        "LOWER(' ' || REPLACE(REPLACE(REPLACE(COALESCE({$column}, ''), ',', ' '), '-', ' '), '.', ' ') || ' ') LIKE ?",
+                        ['% '.$needleLower.' %']
+                    );
+                }
+            }
+        };
+
+        $curatedMatch = function ($q) use ($raw, $applyLocationNeedles) {
+            // Country/region feeds include contained cities (California → Los Angeles).
+            $needles = LocationHierarchy::needlesForLocationFilter($raw);
+            if ($needles === []) {
+                $needles = [$raw];
+            }
+
+            $q->where('is_curated', true)
+                ->where(function ($curated) use ($needles, $applyLocationNeedles) {
+                    $applyLocationNeedles($curated, $needles, [
+                        'location_local',
+                        'location_regional',
+                        'location_national',
+                        'location_iso2',
+                        'location_label',
+                        'venue',
+                        'landmark',
+                    ]);
+                });
+        };
+
         if (str_starts_with(strtolower($raw), 'venue:')) {
             $needle = $this->primaryPlaceTag(trim(substr($raw, 6)));
             if ($needle === '') {
                 return $query;
             }
 
-            return $query->where(function ($q) use ($needle) {
+            return $query->where(function ($q) use ($needle, $curatedMatch) {
                 $q->where('venue', 'LIKE', "%{$needle}%")
-                    ->orWhereRaw('LOWER(TRIM(venue)) = ?', [strtolower($needle)]);
+                    ->orWhereRaw('LOWER(TRIM(venue)) = ?', [strtolower($needle)])
+                    ->orWhere($curatedMatch);
             });
         }
 
@@ -335,9 +388,10 @@ class Post extends Model
                 return $query;
             }
 
-            return $query->where(function ($q) use ($needle) {
+            return $query->where(function ($q) use ($needle, $curatedMatch) {
                 $q->where('landmark', 'LIKE', "%{$needle}%")
-                    ->orWhereRaw('LOWER(TRIM(landmark)) = ?', [strtolower($needle)]);
+                    ->orWhereRaw('LOWER(TRIM(landmark)) = ?', [strtolower($needle)])
+                    ->orWhere($curatedMatch);
             });
         }
 
@@ -346,30 +400,33 @@ class Post extends Model
         // SearchController). A Galway author tagged in Madrid must not enter Spain.
         $needle = $raw;
 
-        if (LocationHierarchy::isCountry($needle)) {
-            $aliases = LocationHierarchy::countryAliases($needle);
-            $cities = LocationHierarchy::citiesForCountry($needle);
+        if (LocationHierarchy::isCountry($needle) || LocationHierarchy::isRegion($needle)) {
+            $needles = LocationHierarchy::needlesForLocationFilter($needle);
 
-            return $query->whereHas('user', function ($uq) use ($aliases, $cities) {
-                $uq->where(function ($profile) use ($aliases, $cities) {
-                    foreach ($aliases as $alias) {
-                        $profile->orWhere('location_national', 'LIKE', "%{$alias}%")
-                            ->orWhere('location_regional', 'LIKE', "%{$alias}%")
-                            ->orWhere('location_local', 'LIKE', "%{$alias}%");
-                    }
-                    foreach ($cities as $city) {
-                        $profile->orWhere('location_local', 'LIKE', "%{$city}%")
-                            ->orWhere('location_regional', 'LIKE', "%{$city}%");
-                    }
-                });
+            return $query->where(function ($outer) use ($needles, $curatedMatch, $applyLocationNeedles) {
+                $outer->whereHas('user', function ($uq) use ($needles, $applyLocationNeedles) {
+                    $uq->where(function ($profile) use ($needles, $applyLocationNeedles) {
+                        $applyLocationNeedles($profile, $needles, [
+                            'location_national',
+                            'location_regional',
+                            'location_local',
+                            'location_iso2',
+                        ]);
+                    });
+                })->orWhere($curatedMatch);
             });
         }
 
-        return $query->whereHas('user', function ($uq) use ($needle) {
-            $uq->where(function ($profile) use ($needle) {
-                $profile->where('location_local', 'LIKE', "%{$needle}%")
-                    ->orWhere('location_regional', 'LIKE', "%{$needle}%");
-            });
+        return $query->where(function ($outer) use ($needle, $curatedMatch, $applyLocationNeedles) {
+            $outer->whereHas('user', function ($uq) use ($needle, $applyLocationNeedles) {
+                $uq->where(function ($profile) use ($needle, $applyLocationNeedles) {
+                    $applyLocationNeedles($profile, [$needle], [
+                        'location_local',
+                        'location_regional',
+                        'location_iso2',
+                    ]);
+                });
+            })->orWhere($curatedMatch);
         });
     }
 

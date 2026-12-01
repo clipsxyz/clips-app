@@ -644,7 +644,6 @@ export default function PostCommentsSheet({
     const [submitting, setSubmitting] = useState(false);
     const [followBusy, setFollowBusy] = useState(false);
     const [sortMode, setSortMode] = useState<'top' | 'newest'>('top');
-    const [showCommunityNote, setShowCommunityNote] = useState(false);
     const [replyingTo, setReplyingTo] = useState<{ id: string; handle: string } | null>(null);
     const [submittingReply, setSubmittingReply] = useState(false);
 
@@ -774,7 +773,6 @@ export default function PostCommentsSheet({
     useEffect(() => {
         if (!isOpen) {
             setSortMode('top');
-            setShowCommunityNote(false);
             return;
         }
         if (!postIdStr || !canLoadComments) {
@@ -1318,21 +1316,12 @@ export default function PostCommentsSheet({
             <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Comments</Text>
                 <View style={styles.modalHeaderRight}>
-                    <TouchableOpacity
-                        onPress={() => setShowCommunityNote((open) => !open)}
-                        style={styles.headerIconButton}
-                        accessibilityLabel="Community note"
-                    >
-                        <Icon name="information-circle-outline" size={22} color={SHEET_CREAM} />
-                    </TouchableOpacity>
                     <TouchableOpacity onPress={handleClose} style={styles.headerIconButton} accessibilityLabel="Close comments">
                         <FeedCloseIcon size={20} color={SHEET_CREAM} />
                     </TouchableOpacity>
                 </View>
             </View>
-            {showCommunityNote ? (
-                <Text style={styles.communityNote}>Keep comments respectful.</Text>
-            ) : null}
+            <Text style={styles.communityNote}>Follow the community guidelines and keep comments respectful.</Text>
             <View style={styles.filterRow}>
                 <TouchableOpacity
                     onPress={() => setSortMode('top')}

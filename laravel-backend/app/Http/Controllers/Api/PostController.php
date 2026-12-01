@@ -8,6 +8,7 @@ use App\Models\Post;
 use App\Models\RenderJob;
 use App\Models\User;
 use App\Services\BoostAnalyticsService;
+use App\Services\GazetteerRssIngestionService;
 use App\Services\PublishScheduledContent;
 use App\Services\GoogleMapsLocationService;
 use App\Services\InteractionPushService;
@@ -209,8 +210,55 @@ class PostController extends Controller
     }
 
     /**
-     * Normalize a post model for feed / suggestion API responses (snake_case + relations).
+     * For curated RSS posts, prefer the richer headline+summary caption so the feed
+     * does not show headline-only copy when text_content already has the excerpt.
+     *
+     * @param  array<string,mixed>  $postData
+     * @return array<string,mixed>
      */
+    private static function withRichRssCaption(array $postData, Post $post): array
+    {
+        $isRss = ($post->source_type === 'rss') || (bool) ($post->is_curated ?? false);
+        if (! $isRss) {
+            return $postData;
+        }
+
+        $caption = trim((string) ($postData['caption'] ?? $post->caption ?? ''));
+        $text = trim((string) ($postData['text_content'] ?? $post->text_content ?? ''));
+        $title = trim((string) ($post->source_title ?? ''));
+        $previewDesc = '';
+        $preview = $post->link_preview;
+        if (is_array($preview)) {
+            $previewDesc = trim((string) ($preview['description'] ?? ''));
+        }
+
+        $rich = mb_strlen($text) >= mb_strlen($caption) ? $text : $caption;
+        if ($rich === '' && $title !== '') {
+            $rich = $title;
+        }
+
+        $needsBody = $rich !== '' && ! str_contains($rich, "\n");
+        if ($needsBody && $previewDesc !== '') {
+            $clean = app(\App\Services\GazetteerRssIngestionService::class)
+                ->cleanTextExcerpt($previewDesc, 700);
+            if ($clean !== '' && stripos($rich, $clean) === false) {
+                $headline = $title !== '' ? $title : $rich;
+                $rich = $headline."\n\n".$clean;
+            }
+        }
+
+        if ($rich === '') {
+            return $postData;
+        }
+
+        $postData['caption'] = $rich;
+        $postData['text_content'] = $rich;
+        $postData['text'] = $rich;
+        $postData['captionText'] = $rich;
+
+        return $postData;
+    }
+
     /**
      * Attach the author's location tiers to a serialized post.
      *
@@ -228,9 +276,11 @@ class PostController extends Controller
         }
 
         $author = $post->user;
-        $local = $author->location_local;
-        $regional = $author->location_regional;
-        $national = $author->location_national;
+        // Curated / digest posts often have an empty author profile location. Fall back to
+        // the post's event place tags so regional/country client guards keep LA under CA/USA.
+        $local = $author->location_local ?: $post->location_local;
+        $regional = $author->location_regional ?: $post->location_regional;
+        $national = $author->location_national ?: $post->location_national;
 
         if (is_array($postData['user'] ?? null)) {
             // camelCase: what transformLaravelPost reads from the nested author.
@@ -243,6 +293,9 @@ class PostController extends Controller
             $postData['user']['location_national'] = $national;
         }
 
+        $postData['user_local'] = $local;
+        $postData['user_regional'] = $regional;
+        $postData['user_national'] = $national;
         $postData['userLocal'] = $local;
         $postData['userRegional'] = $regional;
         $postData['userNational'] = $national;
@@ -281,6 +334,25 @@ class PostController extends Controller
         $postData['location_local'] = $post->location_local;
         $postData['location_regional'] = $post->location_regional;
         $postData['location_national'] = $post->location_national;
+        $postData['source_guid'] = $post->source_guid;
+        $postData['source_url'] = $post->source_url;
+        $postData['source_type'] = $post->source_type ?: 'user';
+        $postData['source_title'] = $post->source_title;
+        $postData['source_publisher'] = $post->source_publisher;
+        $postData['source_published_at'] = optional($post->source_published_at)->toISOString();
+        $postData['source_metadata'] = $post->source_metadata;
+        $postData['is_curated'] = (bool) ($post->is_curated ?? false);
+        $postData['link_url'] = $post->link_url ?: null;
+        // Curated RSS media posts historically stored source_url only — expose it as
+        // link_url so Learn more works the same as text-only sticker posts.
+        if (! $postData['link_url'] && ($post->source_type === 'rss' || $postData['is_curated'])) {
+            $fallbackLink = trim((string) ($post->source_url ?? ''));
+            if ($fallbackLink !== '') {
+                $postData['link_url'] = $fallbackLink;
+            }
+        }
+        $postData['linkUrl'] = $postData['link_url'];
+        $postData = self::withRichRssCaption($postData, $post);
         $postData['locationLocal'] = $post->location_local;
         $postData['locationRegional'] = $post->location_regional;
         $postData['locationNational'] = $post->location_national;
@@ -334,6 +406,37 @@ class PostController extends Controller
         $postData['thumbnail_url'] = $poster;
         $postData['video_poster_url'] = $poster;
         $postData['poster_url'] = $poster;
+
+        // Promote stills stored only on thumbnail / link_preview so image cards render
+        // in the RN feed (legacy curated rows often left media_url empty).
+        // Skip when the author attached an explicit link_url sticker — those stay
+        // text-only with a Learn more chip; the OG image must not become the card media.
+        $mediaUrl = trim((string) ($postData['media_url'] ?? ''));
+        $mediaType = strtolower(trim((string) ($postData['media_type'] ?? '')));
+        $explicitLinkUrl = trim((string) ($post->link_url ?? ''));
+        $linkImage = '';
+        if ($explicitLinkUrl === '' && is_array($post->link_preview ?? null)) {
+            $linkImage = trim((string) ($post->link_preview['image_url'] ?? ''));
+        }
+        $still = trim((string) ($poster ?: $linkImage));
+        if ($mediaUrl === '' && $still !== '') {
+            $postData['media_url'] = $still;
+            $postData['media_type'] = 'image';
+            $postData['image_url'] = $still;
+            if (empty($postData['media_items']) || ! is_array($postData['media_items'])) {
+                $postData['media_items'] = [[
+                    'url' => $still,
+                    'type' => 'image',
+                    'thumbnail_url' => $still,
+                    'thumbnailUrl' => $still,
+                ]];
+            }
+        } elseif ($mediaUrl !== '' && $mediaType === '' && ! preg_match('/\.(mp4|m4v|mov|webm)(\?|$)/i', $mediaUrl)) {
+            $postData['media_type'] = 'image';
+            $postData['image_url'] = $still !== '' ? $still : $mediaUrl;
+        } elseif ($still !== '') {
+            $postData['image_url'] = $still;
+        }
 
         // Sampled dominant colour, used by the client to tint the feed's ambient canvas
         // behind the floating cards. Validated on read because the column is a plain
@@ -415,7 +518,9 @@ class PostController extends Controller
         try {
             $cursor = (string) $request->get('cursor', '');
             $limit = (int) $request->get('limit', 10);
-            $filter = $request->get('filter', 'Dublin');
+            // Clients sometimes send filter=null / empty; never pass null into ranking.
+            $rawFilter = $request->get('filter', 'Dublin');
+            $filter = is_string($rawFilter) && trim($rawFilter) !== '' ? trim($rawFilter) : 'Dublin';
             $userId = $request->get('userId');
             if ($userId === null && Auth::check()) {
                 $userId = Auth::id();
@@ -444,6 +549,9 @@ class PostController extends Controller
             // created_at cursors are not a second chronological feed.
             if ($kind['kind'] === 'legacy') {
                 $kind['kind'] = 'fresh';
+            }
+            if ($kind['kind'] === 'fresh') {
+                $this->maybeSeedCuratedLocationFeed((string) $filter);
             }
             $response = $this->buildBalancedFeedResponse($kind, $limit, $filter, $userId);
 
@@ -661,6 +769,49 @@ class PostController extends Controller
     }
 
     /**
+     * If a location feed has no curated posts yet, pull a few local RSS stories
+     * on demand (when ENABLE_GAZETTEER_RSS_INGESTION=true).
+     */
+    private function maybeSeedCuratedLocationFeed(string $filter): void
+    {
+        $filter = trim($filter);
+        if ($filter === '' || strcasecmp($filter, 'Following') === 0) {
+            return;
+        }
+        if (! filter_var(config('gazetteer_news.enabled', false), FILTER_VALIDATE_BOOLEAN)) {
+            return;
+        }
+
+        $lockKey = 'gazetteer_rss_seed:'.strtolower($filter);
+        if (! Cache::add($lockKey, 1, now()->addMinutes(20))) {
+            return;
+        }
+
+        try {
+            $curatedCount = Post::query()
+                ->published()
+                ->notReclipped()
+                ->byLocation($filter)
+                ->where('is_curated', true)
+                ->count();
+            if ($curatedCount > 0) {
+                return;
+            }
+
+            \Log::info('gazetteer rss on-demand seed', ['filter' => $filter]);
+            app(GazetteerRssIngestionService::class)->ingest([
+                'limit' => 3,
+                'places' => [$filter],
+            ]);
+        } catch (\Throwable $e) {
+            \Log::warning('gazetteer rss on-demand seed failed', [
+                'filter' => $filter,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
      * Same location / Following filters the chronological feed already used.
      */
     private function scopedFeedQuery(string $filter, ?string $userId)
@@ -818,9 +969,10 @@ class PostController extends Controller
                     ->all();
             }
             $reclipGroupSeen = $this->underlyingIdsWithASeenCopy($reclipCopies, $seen);
+            $organicPostCount = $candidates->filter(fn (Post $post) => ! $ranker->isCurated($post))->count();
 
             $rankedPosts = $candidates
-                ->each(function (Post $post) use ($ranker, $seen, $reclipGroupSeen, $scoredAt) {
+                ->each(function (Post $post) use ($ranker, $seen, $reclipGroupSeen, $scoredAt, $organicPostCount) {
                     $followed = (int) ($post->getAttribute('is_following') ?? 0) === 1;
                     $underlying = ($post->is_reclipped && $post->original_post_id)
                         ? (string) $post->original_post_id
@@ -828,7 +980,7 @@ class PostController extends Controller
                     $postSeen = isset($seen[$post->id]) || isset($reclipGroupSeen[$underlying]);
                     $post->setAttribute(
                         'feed_rank_key',
-                        $ranker->rankKey($post, $postSeen, $followed, $scoredAt)
+                        $ranker->rankKey($post, $postSeen, $followed, $scoredAt, $organicPostCount)
                     );
                 })
                 ->sort(function (Post $a, Post $b) {
@@ -840,6 +992,25 @@ class PostController extends Controller
                     return strcmp((string) $b->id, (string) $a->id);
                 })
                 ->values();
+
+            if ($cursor['kind'] === 'fresh' && $filter !== 'Following' && $rankedPosts->count() > $limit) {
+                $firstPage = $rankedPosts->take($limit);
+                $hasCuratedInFirstPage = $firstPage->contains(fn (Post $post) => $ranker->isCurated($post));
+                if (! $hasCuratedInFirstPage) {
+                    $firstCurated = $rankedPosts->first(fn (Post $post) => $ranker->isCurated($post));
+                    if ($firstCurated instanceof Post) {
+                        $withoutCurated = $rankedPosts
+                            ->reject(fn (Post $post) => (string) $post->id === (string) $firstCurated->id)
+                            ->values();
+                        $leading = $withoutCurated->take(max(0, $limit - 1));
+                        $rest = $withoutCurated->slice(max(0, $limit - 1))->values();
+                        $rankedPosts = $leading
+                            ->concat([$firstCurated])
+                            ->concat($rest)
+                            ->values();
+                    }
+                }
+            }
 
             if ($cursor['kind'] === 'fresh' && preg_match('/^(dublin|ireland)$/i', trim((string) $filter))) {
                 $summary = $rankedPosts->take(10)->values()->map(function (Post $post, int $index) use ($scoredAt, $seen) {
@@ -923,6 +1094,9 @@ class PostController extends Controller
         if ($filter === 'Following' && $userId && $page->isNotEmpty()) {
             $this->attachFollowingReclipAttribution($page, $userId);
         }
+
+        // Video → video cards, image → image cards; break consecutive text-only templates.
+        $page = $ranker->diversifyFeedTemplates($page);
 
         return [
             'items' => $page->map(function (Post $post) use ($userModel) {
@@ -1090,7 +1264,7 @@ class PostController extends Controller
      *
      * @return array<string, mixed>|null
      */
-    private function resolveLinkPreview(Request $request): ?array
+    private function resolveLinkPreview(Request $request, ?string $explicitLinkUrl = null): ?array
     {
         try {
             $previews = app(LinkPreviewService::class);
@@ -1100,6 +1274,12 @@ class PostController extends Controller
                 if ($normalized !== null) {
                     return $previews->toClientPayload($normalized);
                 }
+            }
+
+            if (is_string($explicitLinkUrl) && $explicitLinkUrl !== '') {
+                $fromLink = $previews->fetch($explicitLinkUrl);
+
+                return $fromLink === null ? null : $previews->toClientPayload($fromLink);
             }
 
             $derived = $previews->previewFromText((string) ($request->input('text') ?? ''));
@@ -1124,6 +1304,9 @@ class PostController extends Controller
             // Optional composer-supplied preview. When absent we derive one from the first
             // URL in `text` instead (see resolveLinkPreview).
             'link_preview' => 'nullable|array',
+            // Optional explicit sticker link on text-only posts (normalized to public http(s)).
+            'link_url' => 'nullable|string|max:2048',
+            'linkUrl' => 'nullable|string|max:2048',
             'placeId' => 'nullable|string|max:255',
             'place_id' => 'nullable|string|max:255',
             'latitude' => 'nullable|numeric|between:-90,90',
@@ -1224,10 +1407,22 @@ class PostController extends Controller
             'location' => $request->location,
         ]);
 
-        // Resolved outside the transaction: it may make outbound HTTP calls.
-        $linkPreview = $this->resolveLinkPreview($request);
+        $rawLinkUrl = $request->input('link_url') ?? $request->input('linkUrl');
+        $linkUrl = null;
+        if (is_string($rawLinkUrl) && trim($rawLinkUrl) !== '') {
+            $linkUrl = app(LinkPreviewService::class)->normalizePublicHttpUrl($rawLinkUrl);
+            if ($linkUrl === null) {
+                return response()->json([
+                    'error' => 'Invalid link_url',
+                    'message' => 'link_url must be a public http(s) URL',
+                ], 422);
+            }
+        }
 
-        $post = DB::transaction(function () use ($request, $user, $linkPreview, $scheduledFor, $publishStatus) {
+        // Resolved outside the transaction: it may make outbound HTTP calls.
+        $linkPreview = $this->resolveLinkPreview($request, $linkUrl);
+
+        $post = DB::transaction(function () use ($request, $user, $linkPreview, $linkUrl, $scheduledFor, $publishStatus) {
             $geo = $this->resolvePostGeoFields($request, $user);
             $dimensions = $this->resolveMediaDimensions($request);
 
@@ -1288,11 +1483,12 @@ class PostController extends Controller
                 'subtitles_enabled' => $request->subtitlesEnabled ?? false,
                 'subtitle_text' => $request->subtitleText,
                 'edit_timeline' => $request->editTimeline,
-'music_track_id' => $request->musicTrackId,
+                'music_track_id' => $request->musicTrackId,
                 'link_preview' => $linkPreview,
+                'link_url' => $linkUrl,
                 'status' => $publishStatus,
                 'scheduled_at' => $scheduledFor,
-              ]);
+            ]);
 
             // Attach tagged users if provided
             if ($request->taggedUsers && is_array($request->taggedUsers) && count($request->taggedUsers) > 0) {
@@ -1368,6 +1564,8 @@ class PostController extends Controller
         $postData['status'] = $post->status ?: 'published';
         $postData['scheduled_at'] = optional($post->scheduled_at)->toISOString();
         $postData['scheduledAt'] = $postData['scheduled_at'];
+        $postData['link_url'] = $post->link_url ?: null;
+        $postData['linkUrl'] = $postData['link_url'];
         $postData['taggedUsers'] = $post->taggedUsers->pluck('handle')->toArray();
         $poster = $post->resolvedThumbnailUrl();
         $postData['thumbnail_url'] = $poster;

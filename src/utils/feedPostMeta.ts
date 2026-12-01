@@ -41,6 +41,15 @@ export function getPostSocialSourceLabel(post: Post): string | null {
     }
 }
 
+export function isCuratedPost(post: Post): boolean {
+    return post.isCurated === true || post.sourceType === 'rss';
+}
+
+export function getCuratedPostLabel(post: Post): string | null {
+    if (!isCuratedPost(post)) return null;
+    return post.sourceType === 'rss' ? 'Curated · RSS' : 'Curated';
+}
+
 function uniqueReclipNames(handles: string[] | undefined | null): string[] {
     const names: string[] = [];
     const seen = new Set<string>();
@@ -100,6 +109,13 @@ export function getPostDisplayCaption(post: Post): string {
         }
         return '';
     };
+    const caption = pick(post.captionText, post.caption);
+    const body = pick(post.text, post.imageText, post.text_content);
+    // RSS rows sometimes store a short headline in caption and the richer
+    // summary in text_content — prefer the longer story context for the feed.
+    if (caption && body && body.length > caption.length) {
+        return body;
+    }
     return pick(
         post.captionText,
         post.caption,

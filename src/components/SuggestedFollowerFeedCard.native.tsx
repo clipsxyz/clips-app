@@ -75,10 +75,10 @@ function SuggestedThumbPreviewVideo({ url }: { url: string }) {
 
 function BusinessPreview({
   preview,
-  badgeBottom = 6,
+  spotlight = false,
 }: {
   preview: SuggestedFollowerSuggestion['previews'][number];
-  badgeBottom?: number;
+  spotlight?: boolean;
 }) {
   const videoUrl = preview.mediaUrl || preview.thumbnailUrl;
   const stillIsImage =
@@ -101,9 +101,16 @@ function BusinessPreview({
       ) : (
         <View style={[styles.thumbImage, styles.thumbPlaceholder]} />
       )}
-      <View style={[styles.viewsOverlay, { bottom: badgeBottom }]}>
-        <Icon name="play" size={10} color="#fff" />
-        <Text style={styles.viewsText}>{formatViews(preview.views)}</Text>
+      {spotlight ? (
+        <LinearGradient
+          colors={['rgba(22,17,43,0)', 'rgba(22,17,43,0.72)']}
+          style={styles.bizFade}
+          pointerEvents="none"
+        />
+      ) : null}
+      <View style={spotlight ? styles.bizViewsPill : styles.viewsOverlay}>
+        <Icon name="play" size={spotlight ? 11 : 10} color={spotlight ? '#F5F3FF' : '#fff'} />
+        <Text style={spotlight ? styles.bizViewsText : styles.viewsText}>{formatViews(preview.views)}</Text>
       </View>
     </View>
   );
@@ -140,6 +147,22 @@ export default function SuggestedFollowerFeedCard({
     }
   };
 
+  const [businessFollowed, setBusinessFollowed] = React.useState(false);
+
+  const toggleBusinessFollow = async () => {
+    if (followBusy) return;
+    const next = !businessFollowed;
+    setBusinessFollowed(next);
+    setFollowBusy(true);
+    try {
+      await onFollow(suggestion.representativePost);
+    } catch {
+      setBusinessFollowed(!next);
+    } finally {
+      setFollowBusy(false);
+    }
+  };
+
   if (isBusiness) {
     const hero = suggestion.previews[0];
     const openProfile = () => onOpenProfile(suggestion.userHandle);
@@ -154,7 +177,7 @@ export default function SuggestedFollowerFeedCard({
               style={StyleSheet.absoluteFill}
             >
               {hero ? (
-                <BusinessPreview preview={hero} badgeBottom={58} />
+                <BusinessPreview preview={hero} spotlight />
               ) : (
                 <View style={styles.bizCoverFallback}>
                   <Avatar src={avatar} name={suggestion.displayName} size={72} />
@@ -167,32 +190,36 @@ export default function SuggestedFollowerFeedCard({
               accessibilityLabel="Not interested"
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <Icon name="close" size={14} color="#FFFFFF" />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.viewPill}
-              onPress={openProfile}
-              accessibilityLabel="View profile"
-            >
-              <Text style={styles.viewPillText}>View profile</Text>
-              <Icon name="chevron-forward" size={18} color="#111111" />
+              <Icon name="close" size={16} color="#F5F3FF" />
             </TouchableOpacity>
           </View>
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={openProfile}
-            style={styles.bizIdentity}
-          >
-            <Avatar src={avatar} name={suggestion.displayName} size={40} hideBorder />
-            <View style={styles.bizIdentityText}>
-              <Text style={styles.bizName} numberOfLines={1}>
-                {suggestion.userHandle}
+          <View style={styles.bizIdentity}>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={openProfile}
+              style={styles.bizIdentityMain}
+            >
+              <Avatar src={avatar} name={suggestion.displayName} size={38} hideBorder />
+              <View style={styles.bizIdentityText}>
+                <Text style={styles.bizName} numberOfLines={1}>
+                  {suggestion.userHandle}
+                </Text>
+                <Text style={styles.bizContext} numberOfLines={1}>
+                  {`📍 ${suggestion.contextLabel}`}
+                </Text>
+              </View>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => { void toggleBusinessFollow(); }}
+              disabled={followBusy}
+              style={styles.bizFollow}
+              accessibilityLabel={businessFollowed ? 'Following' : 'Follow'}
+            >
+              <Text style={styles.bizFollowText}>
+                {businessFollowed ? 'Following' : 'Follow'}
               </Text>
-              <Text style={styles.bizContext} numberOfLines={1}>
-                {suggestion.contextLabel}
-              </Text>
-            </View>
-          </TouchableOpacity>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
     );
@@ -332,46 +359,82 @@ const styles = StyleSheet.create({
   },
   bizCard: {
     marginHorizontal: 16,
-    borderRadius: 12,
+    borderRadius: 18,
     overflow: 'hidden',
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.35)',
+    backgroundColor: '#16112B',
+    borderWidth: 1,
+    borderColor: 'rgba(216, 180, 254, 0.18)',
   },
   bizCover: {
     height: 320,
-    backgroundColor: '#1a1a1a',
+    backgroundColor: '#1E1344',
+    overflow: 'hidden',
   },
   bizCoverFallback: {
     ...StyleSheet.absoluteFillObject,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: '#1E1344',
+  },
+  bizFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 78,
   },
   bizDismiss: {
     position: 'absolute',
-    top: 8,
-    right: 8,
+    top: 10,
+    right: 10,
     zIndex: 3,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.38)',
+  },
+  bizViewsPill: {
+    position: 'absolute',
+    left: 10,
+    bottom: 12,
+    zIndex: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(22,17,43,0.46)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.38)',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  bizViewsText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#F5F3FF',
   },
   bizHero: {
     ...StyleSheet.absoluteFillObject,
     overflow: 'hidden',
-    backgroundColor: '#1a1a1a',
+    backgroundColor: '#1E1344',
   },
   bizIdentity: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingHorizontal: 14,
-    paddingTop: 12,
-    paddingBottom: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    backgroundColor: '#16112B',
+  },
+  bizIdentityMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   bizIdentityText: {
     flex: 1,
@@ -379,38 +442,33 @@ const styles = StyleSheet.create({
   bizName: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#F5F3FF',
   },
   bizContext: {
     marginTop: 2,
     fontSize: 12,
-    color: 'rgba(255,255,255,0.68)',
+    color: '#C4B5FD',
+  },
+  bizFollow: {
+    minHeight: 32,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    backgroundColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.5)',
+  },
+  bizFollowText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
   },
   content: {
     paddingHorizontal: 16,
     paddingBottom: 16,
     paddingTop: 8,
     minHeight: 300,
-  },
-  viewPill: {
-    position: 'absolute',
-    left: 10,
-    right: 10,
-    bottom: 10,
-    zIndex: 2,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingLeft: 14,
-    paddingRight: 10,
-  },
-  viewPillText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#111111',
   },
   iconBtn: {
     position: 'absolute',

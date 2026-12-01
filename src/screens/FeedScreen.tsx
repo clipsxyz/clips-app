@@ -202,7 +202,10 @@ import FeedEngagementRow from '../components/FeedEngagementRow';
 import FeedEngagementRightActions from '../components/FeedEngagementRightActions.native';
 import FeedPostHeader from '../components/FeedPostHeader.native';
 import FeedCaptionText from '../components/FeedCaptionText.native';
+import FeedLearnMoreSticker from '../components/FeedLearnMoreSticker.native';
+import InAppLinkBrowserSheet from '../components/InAppLinkBrowserSheet.native';
 import FeedPostTagRow from '../components/FeedPostTagRow.native';
+import { extractFirstHttpUrl, normalizeHttpUrl } from '../utils/linkPreview';
 import FeedMediaCarouselThumbs from '../components/FeedMediaCarouselThumbs.native';
 import FeedNewsTicker from '../components/FeedNewsTicker.native';
 import FeedPagingPin from '../components/FeedPagingPin.native';
@@ -1278,6 +1281,7 @@ const FeedCard = React.memo(function FeedCard({
     const likeButtonRef = React.useRef<View>(null);
     const [isMetricsOpen, setIsMetricsOpen] = React.useState(false);
     const [boostMetricsActive, setBoostMetricsActive] = React.useState(Boolean(post.isBoosted));
+    const [learnMoreOpen, setLearnMoreOpen] = React.useState(false);
     const isMutualFollow = useMutualFollow(post, isCurrentUser);
     const videoMediaRef = React.useRef<FeedPostMediaHandle>(null);
     const postViewRecordedRef = React.useRef(false);
@@ -1406,6 +1410,14 @@ const FeedCard = React.memo(function FeedCard({
         [post.mediaItems],
     );
     const displayCaption = React.useMemo(() => getPostDisplayCaption(post), [post]);
+    const learnMoreUrl = React.useMemo(() => {
+        return (
+            normalizeHttpUrl(post.linkUrl) ||
+            normalizeHttpUrl(post.sourceUrl) ||
+            normalizeHttpUrl(post.linkPreview?.url) ||
+            normalizeHttpUrl(extractFirstHttpUrl(displayCaption) || null)
+        );
+    }, [post.linkUrl, post.sourceUrl, post.linkPreview?.url, displayCaption]);
     const { isReclip, profileHandle, authorFollowing } = getReclipDisplay(post, viewerHandle);
     const menuSubjectIsViewer = isReclip
         ? !!viewerHandle &&
@@ -1813,22 +1825,39 @@ const FeedCard = React.memo(function FeedCard({
                 </>
             )}
 
-            {!textOnlyPost && displayCaption.length > 0 && hasFeedMedia ? (
-                <Pressable
-                    style={FEED_CARD_CAPTION_PADDING}
-                    onPress={onPostPress}
-                    disabled={!onPostPress}
-                    accessibilityRole="button"
-                    accessibilityLabel="Open post"
-                >
-                    <FeedCaptionText
-                        caption={displayCaption}
-                        onHandlePress={(handle) => {
-                            if (onVisitHandle) onVisitHandle(handle);
-                            else onVisitProfile?.();
-                        }}
+            {!textOnlyPost && hasFeedMedia && (displayCaption.length > 0 || Boolean(learnMoreUrl)) ? (
+                <View style={FEED_CARD_CAPTION_PADDING}>
+                    {displayCaption.length > 0 ? (
+                        <Pressable
+                            onPress={onPostPress}
+                            disabled={!onPostPress}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open post"
+                        >
+                            <FeedCaptionText
+                                caption={displayCaption}
+                                onHandlePress={(handle) => {
+                                    if (onVisitHandle) onVisitHandle(handle);
+                                    else onVisitProfile?.();
+                                }}
+                            />
+                        </Pressable>
+                    ) : null}
+                    {learnMoreUrl ? (
+                        <View style={{ marginTop: displayCaption.length > 0 ? 10 : 0 }}>
+                            <FeedLearnMoreSticker
+                                align="start"
+                                size="compact"
+                                onPress={() => setLearnMoreOpen(true)}
+                            />
+                        </View>
+                    ) : null}
+                    <InAppLinkBrowserSheet
+                        visible={learnMoreOpen}
+                        url={learnMoreUrl}
+                        onClose={() => setLearnMoreOpen(false)}
                     />
-                </Pressable>
+                </View>
             ) : null}
 
             {showBoostMetrics ? (
@@ -1904,6 +1933,8 @@ onBlock={onBlockUser}
         a.caption === b.caption &&
         a.captionText === b.captionText &&
         a.imageText === b.imageText &&
+        a.linkUrl === b.linkUrl &&
+        a.sourceUrl === b.sourceUrl &&
         a.locationLabel === b.locationLabel &&
         a.venue === b.venue &&
         a.landmark === b.landmark &&

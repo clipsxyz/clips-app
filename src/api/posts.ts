@@ -17,6 +17,8 @@ import { getActiveBoostedPostIds, getAllActiveBoostLabels, activateBoost } from 
 import { withActiveBoost } from '../utils/boostFeedTracking';
 import type { BoostFeedType } from '../components/BoostSelectionModal';
 import { postHasVideoMedia } from '../utils/postMedia';
+import { isTextOnlyPost } from '../utils/effectiveTextPostStyleNative';
+import { isTextCardStyleId, TEXT_CARD_STYLE_OPTIONS, type TextCardStyleId } from '../utils/textCardStyles';
 import { mapApiLinkPreview } from '../utils/linkPreview';
 import { MOCK_FEED_VIDEO_URLS } from '../constants/mockFeedVideos';
 import {
@@ -159,8 +161,19 @@ const DUBLIN_LOCAL_AREAS = new Set(['finglas', 'artane', 'ballymun']);
 function toLocationLabelCase(value?: string): string {
   const trimmed = (value || '').trim();
   if (!trimmed) return '';
-  if (trimmed.toLowerCase() === 'uk') return 'UK';
-  if (trimmed.toLowerCase() === 'usa' || trimmed.toLowerCase() === 'us') return 'USA';
+  const lower = trimmed.toLowerCase();
+  if (lower === 'uk' || lower === 'gb') return 'United Kingdom';
+  if (lower === 'usa' || lower === 'us' || lower === 'united states') return 'United States';
+  if (lower === 'ca' || lower === 'canada') return 'Canada';
+  const region = canonicalRegionKey(trimmed);
+  if (region === 'new york') return 'New York';
+  if (region === 'county dublin') return 'County Dublin';
+  if (region) {
+    return region
+      .split(/\s+/)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+      .join(' ');
+  }
   return trimmed
     .split(/\s+/)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
@@ -1514,9 +1527,41 @@ export function transformLaravelPost(response: any): Post {
   const firstItem = Array.isArray(mediaItems) && mediaItems.length > 0 ? mediaItems[0] : null;
   const firstItemUrl = firstItem && (firstItem.url != null) ? String(firstItem.url).trim() : '';
   const firstItemType = firstItem && (firstItem.type === 'video' || firstItem.type === 'image') ? firstItem.type : null;
+  const explicitLinkUrl = String(response.link_url || response.linkUrl || '').trim();
+  // Explicit Learn-more sticker posts stay text-only — do not promote OG preview images to media.
+  const linkPreviewImage = explicitLinkUrl
+    ? ''
+    : (response.link_preview && (response.link_preview.image_url || response.link_preview.imageUrl)) ||
+      (response.linkPreview && (response.linkPreview.image_url || response.linkPreview.imageUrl)) ||
+      '';
+  const stillImageCandidate = String(
+    response.image_url ||
+      response.imageUrl ||
+      response.thumbnail_url ||
+      response.thumbnailUrl ||
+      response.poster_url ||
+      response.posterUrl ||
+      linkPreviewImage ||
+      '',
+  ).trim();
   let resolvedMediaUrl = (finalVideoUrl || originalMediaUrl || firstItemUrl) || '';
+  let resolvedMediaType: 'image' | 'video' | undefined =
+    response.media_type || response.mediaType || firstItemType || undefined;
+  // Curated RSS often stores the still on thumbnail_url / link_preview while media_url is empty.
+  // Promote that still so RN feed cards render as image cards instead of text-only.
+  if (!resolvedMediaUrl && stillImageCandidate) {
+    resolvedMediaUrl = stillImageCandidate;
+    if (!resolvedMediaType || resolvedMediaType === 'image') {
+      resolvedMediaType = 'image';
+    }
+  } else if (
+    resolvedMediaUrl &&
+    (!resolvedMediaType || resolvedMediaType === 'image') &&
+    !/\.(mp4|m4v|mov|webm)(\?|#|$)/i.test(resolvedMediaUrl)
+  ) {
+    resolvedMediaType = resolvedMediaType || 'image';
+  }
   resolvedMediaUrl = rewriteMediaUrlForNetwork(resolvedMediaUrl);
-  const resolvedMediaType = response.media_type || response.mediaType || firstItemType || undefined;
   const resolvedVideoFrameMode = (response.video_frame_mode || response.videoFrameMode || 'crop') as Post['videoFrameMode'];
   const firstItemPoster =
     firstItem && (firstItem.poster_url || firstItem.posterUrl || firstItem.thumbnail_url || firstItem.thumbnailUrl);
@@ -1527,6 +1572,7 @@ export function transformLaravelPost(response: any): Post {
     response.videoPosterUrl ||
     response.poster_url ||
     response.posterUrl ||
+    stillImageCandidate ||
     (typeof firstItemPoster === 'string' ? firstItemPoster : undefined) ||
     undefined;
   const rewrittenPoster = resolvedVideoPosterUrl
@@ -1556,6 +1602,15 @@ export function transformLaravelPost(response: any): Post {
         ...(posterUrl ? { posterUrl, thumbnailUrl: posterUrl, thumbnail_url: posterUrl } : {}),
       };
     });
+  } else if (resolvedMediaUrl && resolvedMediaType === 'image') {
+    processedMediaItems = [
+      {
+        url: resolvedMediaUrl,
+        type: 'image' as const,
+        thumbnailUrl: rewrittenPoster || resolvedMediaUrl,
+        thumbnail_url: rewrittenPoster || resolvedMediaUrl,
+      },
+    ];
   }
 
   // If we've already seen this post locally (e.g. just after createPost),
@@ -1565,9 +1620,9 @@ export function transformLaravelPost(response: any): Post {
 
   const normalizedLocations = resolveAuthorLocations({
     userHandle: response.user_handle || response.userHandle,
-    userLocal: response.user?.local || response.userLocal,
-    userRegional: response.user?.regional || response.userRegional,
-    userNational: response.user?.national || response.userNational,
+    userLocal: response.user?.local || response.userLocal || response.location_local || response.locationLocal,
+    userRegional: response.user?.regional || response.userRegional || response.location_regional || response.locationRegional,
+    userNational: response.user?.national || response.userNational || response.location_national || response.locationNational,
   });
 
   const rawAvatar =
@@ -1644,6 +1699,15 @@ export function transformLaravelPost(response: any): Post {
       typeof response.longitude === 'number'
         ? response.longitude
         : existing?.longitude ?? null,
+    sourceGuid: response.source_guid || response.sourceGuid || existing?.sourceGuid,
+    sourceUrl: response.source_url || response.sourceUrl || existing?.sourceUrl,
+    sourceType: response.source_type || response.sourceType || existing?.sourceType,
+    sourceTitle: response.source_title || response.sourceTitle || existing?.sourceTitle,
+    sourcePublisher: response.source_publisher || response.sourcePublisher || existing?.sourcePublisher,
+    sourcePublishedAt:
+      response.source_published_at || response.sourcePublishedAt || existing?.sourcePublishedAt,
+    sourceMetadata: response.source_metadata || response.sourceMetadata || existing?.sourceMetadata,
+    isCurated: Boolean(response.is_curated ?? response.isCurated ?? existing?.isCurated),
     socialFormat: (response.social_format || response.socialFormat) as Post['socialFormat'] | undefined,
     tags: response.tags || [],
     // Use final_video_url if available, else media_url, else first media_items item (for still-image posts)
@@ -1681,6 +1745,10 @@ width: response.width ?? existing?.width,
       // endpoint omits it (e.g. paginated feed responses that strip heavy fields).
       linkPreview:
         mapApiLinkPreview(response.link_preview ?? response.linkPreview) || existing?.linkPreview,
+      linkUrl: (() => {
+        const raw = response.link_url ?? response.linkUrl ?? existing?.linkUrl;
+        return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+      })(),
     createdAt: (() => {
       const raw = response.created_at || response.createdAt;
       const ts = raw ? new Date(raw).getTime() : Date.now();
@@ -2055,33 +2123,133 @@ const COUNTRY_CITIES: Record<string, string[]> = {
   france: ['paris', 'lyon', 'marseille'],
   germany: ['berlin', 'munich', 'hamburg', 'frankfurt', 'cologne'],
   italy: ['rome', 'milan', 'naples', 'florence', 'venice'],
-  usa: ['new york', 'los angeles', 'chicago', 'houston', 'miami', 'boston', 'seattle'],
-  'united states': ['new york', 'los angeles', 'chicago', 'houston', 'miami', 'boston', 'seattle'],
+  usa: ['new york', 'los angeles', 'chicago', 'houston', 'miami', 'boston', 'seattle', 'florida', 'washington', 'texas', 'california'],
+  'united states': ['new york', 'los angeles', 'chicago', 'houston', 'miami', 'boston', 'seattle', 'florida', 'washington', 'texas', 'california'],
+  canada: ['toronto', 'vancouver', 'montreal', 'calgary', 'ottawa'],
+  japan: ['tokyo', 'osaka', 'kyoto', 'yokohama', 'nagoya'],
+  australia: ['sydney', 'melbourne', 'brisbane', 'perth'],
 };
+
+/** State/region → contained cities so California includes Los Angeles posts. */
+const REGION_CITIES: Record<string, string[]> = {
+  california: [
+    'los angeles',
+    'san francisco',
+    'san diego',
+    'san jose',
+    'sacramento',
+    'oakland',
+    'fresno',
+    'long beach',
+    'anaheim',
+    'santa monica',
+    'manhattan beach',
+    'pasadena',
+    'burbank',
+    'irvine',
+    'berkeley',
+  ],
+  texas: ['houston', 'dallas', 'austin', 'san antonio', 'fort worth', 'el paso'],
+  florida: ['miami', 'orlando', 'tampa', 'jacksonville', 'fort lauderdale'],
+  'new york': ['new york', 'new york city', 'brooklyn', 'manhattan', 'queens', 'buffalo', 'rochester'],
+  washington: ['seattle', 'spokane', 'tacoma', 'bellevue'],
+  illinois: ['chicago', 'springfield', 'naperville'],
+  massachusetts: ['boston', 'cambridge', 'worcester'],
+  georgia: ['atlanta', 'savannah', 'augusta'],
+  dublin: ['dublin', 'finglas', 'artane', 'ballymun', 'swords', 'tallaght'],
+};
+
+/**
+ * Region aliases for feed matching. USPS 2-letter codes are omitted on purpose —
+ * CA/GA/… collide with ISO country codes (Canada, Gabon). Use full names + cities.
+ */
+const REGION_ALIASES: Record<string, string[]> = {
+  california: ['california', 'calif'],
+  texas: ['texas'],
+  florida: ['florida'],
+  'new york': ['new york', 'new york state'],
+  washington: ['washington', 'washington state'],
+  illinois: ['illinois'],
+  massachusetts: ['massachusetts', 'mass'],
+  georgia: ['georgia'],
+  dublin: ['dublin', 'co dublin', 'county dublin'],
+  'county dublin': ['dublin', 'co dublin', 'county dublin'],
+};
+
+/** US state abbrev → region key; only apply when country context is US. */
+const US_STATE_ABBREVS: Record<string, string> = {
+  ca: 'california',
+  tx: 'texas',
+  fl: 'florida',
+  ny: 'new york',
+  wa: 'washington',
+  il: 'illinois',
+  ma: 'massachusetts',
+  ga: 'georgia',
+};
+
+function canonicalRegionKey(query: string, countryIso2?: string | null): string | null {
+  const key = query.trim().toLowerCase();
+  if (!key) return null;
+  if (REGION_CITIES[key] || REGION_ALIASES[key]) return key;
+  for (const [region, aliases] of Object.entries(REGION_ALIASES)) {
+    if (aliases.includes(key)) return region;
+  }
+  if ((countryIso2 || '').toUpperCase() === 'US' && US_STATE_ABBREVS[key]) {
+    return US_STATE_ABBREVS[key];
+  }
+  return null;
+}
 
 const COUNTRY_ALIASES: Record<string, string[]> = {
-  ireland: ['ireland', 'éire', 'eire'],
+  ireland: ['ireland', 'éire', 'eire', 'ie'],
   spain: ['spain', 'españa', 'espana'],
-  uk: ['uk', 'united kingdom', 'great britain', 'britain'],
-  'united kingdom': ['uk', 'united kingdom', 'great britain', 'britain'],
+  uk: ['uk', 'united kingdom', 'great britain', 'britain', 'gb'],
+  'united kingdom': ['uk', 'united kingdom', 'great britain', 'britain', 'gb'],
   usa: ['usa', 'us', 'united states'],
   'united states': ['usa', 'us', 'united states'],
+  canada: ['canada', 'ca'],
+  japan: ['japan', 'jp'],
+  australia: ['australia', 'au'],
 };
 
+function resolveCountryKey(query: string): string | null {
+  const key = query.trim().toLowerCase();
+  if (!key) return null;
+  if (COUNTRY_ALIASES[key] || LOCATION_COUNTRIES.has(key)) return key === 'usa' ? 'united states' : key;
+  for (const [country, aliases] of Object.entries(COUNTRY_ALIASES)) {
+    if (aliases.includes(key)) {
+      return country === 'usa' ? 'united states' : country;
+    }
+  }
+  return null;
+}
+
 function countryAliases(query: string): string[] {
-  return COUNTRY_ALIASES[query] ?? (LOCATION_COUNTRIES.has(query) ? [query] : []);
+  const country = resolveCountryKey(query);
+  if (!country) return [];
+  return COUNTRY_ALIASES[country] ?? COUNTRY_ALIASES[query] ?? [country];
 }
 
 function isCountryFeedQuery(query: string): boolean {
-  return countryAliases(query).length > 0;
+  return resolveCountryKey(query) !== null;
 }
 
 function authorProfileFields(p: Post): Array<string | undefined> {
-  return [p.userLocal, p.userRegional, p.userNational];
+  // Include post place tags so curated RSS cards (empty author profile) still
+  // match California / USA / Los Angeles feeds.
+  return [
+    p.userLocal,
+    p.userRegional,
+    p.userNational,
+    p.locationLocal,
+    p.locationRegional,
+    p.locationNational,
+  ];
 }
 
 function authorCityFields(p: Post): Array<string | undefined> {
-  return [p.userLocal, p.userRegional];
+  return [p.userLocal, p.userRegional, p.locationLocal, p.locationRegional];
 }
 
 function authorProfileMatchesQuery(p: Post, query: string): boolean {
@@ -2093,12 +2261,53 @@ function authorCityMatchesQuery(p: Post, query: string): boolean {
 }
 
 function postMatchesCountryFeed(p: Post, query: string): boolean {
+  const country = resolveCountryKey(query) ?? query.trim().toLowerCase();
   const aliases = countryAliases(query);
   if (aliases.some((alias) => authorProfileMatchesQuery(p, alias))) {
     return true;
   }
-  const cities = COUNTRY_CITIES[query] ?? [];
+  const cities = COUNTRY_CITIES[country] ?? COUNTRY_CITIES[query] ?? [];
+  if (cities.some((city) => authorCityMatchesQuery(p, city))) {
+    return true;
+  }
+  // United States → California → Los Angeles containment.
+  return cities.some((child) => {
+    const regionCities = REGION_CITIES[child];
+    return !!regionCities?.some((city) => authorCityMatchesQuery(p, city));
+  });
+}
+
+function postMatchesRegionFeed(p: Post, query: string): boolean {
+  const region = canonicalRegionKey(query) ?? query.trim().toLowerCase();
+  const aliases = REGION_ALIASES[region] ?? [region];
+  if (aliases.some((alias) => authorCityMatchesQuery(p, alias) || authorProfileMatchesQuery(p, alias))) {
+    return true;
+  }
+  const cities = REGION_CITIES[region] ?? [];
   return cities.some((city) => authorCityMatchesQuery(p, city));
+}
+
+const FEED_TEXT_CARD_STYLE_IDS = TEXT_CARD_STYLE_OPTIONS.map((o) => o.id);
+
+/** Assign distinct cardStyle variants so consecutive text-only cards do not look identical. */
+export function diversifyTextOnlyCardStyles(posts: Post[]): Post[] {
+  let prevStyle: TextCardStyleId | null = null;
+  return posts.map((post, index) => {
+    if (!isTextOnlyPost(post)) {
+      prevStyle = null;
+      return post;
+    }
+    let style = isTextCardStyleId(post.cardStyle) ? post.cardStyle : null;
+    if (!style || style === prevStyle) {
+      let pick = FEED_TEXT_CARD_STYLE_IDS[index % FEED_TEXT_CARD_STYLE_IDS.length];
+      if (pick === prevStyle) {
+        pick = FEED_TEXT_CARD_STYLE_IDS[(index + 1) % FEED_TEXT_CARD_STYLE_IDS.length];
+      }
+      style = pick;
+    }
+    prevStyle = style;
+    return style === post.cardStyle ? post : { ...post, cardStyle: style };
+  });
 }
 
 /** Discover / Switch Feed: author signup location only. venue:/landmark: stay post-tag (Search). */
@@ -2133,6 +2342,9 @@ export function postMatchesLocationTab(p: Post, tab: string): boolean {
   if (!query) return false;
   if (isCountryFeedQuery(query)) {
     return postMatchesCountryFeed(p, query);
+  }
+  if (canonicalRegionKey(query) || REGION_CITIES[query]) {
+    return postMatchesRegionFeed(p, query);
   }
   return authorCityMatchesQuery(p, query);
 }
@@ -2222,6 +2434,9 @@ export async function fetchPostsPage(tab: string, cursor: string | number | null
           }
         })
         .filter((x: Post | null): x is Post => x !== null);
+
+      // Break consecutive identical text-only templates on the client too.
+      transformedItems = diversifyTextOnlyCardStyles(transformedItems);
 
       // Guard location / venue / landmark feeds from server over-broad matches.
       if (
@@ -4172,6 +4387,7 @@ export async function createPost(
   mediaHeight?: number,
   cardStyle?: import('../utils/textCardStyles').TextCardStyleId,
   scheduledAt?: string,
+  linkUrl?: string,
 ): Promise<Post> {
   const currentUserAccountType = (() => {
     try {
@@ -4229,6 +4445,8 @@ export async function createPost(
         musicTrackId: musicTrackId || undefined,
         scheduledAt: scheduledAt || undefined,
         scheduled_at: scheduledAt || undefined,
+        linkUrl: linkUrl || undefined,
+        link_url: linkUrl || undefined,
       });
       console.log('[createPost/posts] live create ok', {
         id: response?.id,
@@ -4568,6 +4786,7 @@ export async function createPost(
       bannerText: bannerText || undefined, // Store news ticker banner text
       textStyle: textStyle || undefined, // Store text style for text-only posts
       cardStyle: cardStyle || undefined,
+      linkUrl: linkUrl || undefined,
       taggedUsers: taggedUsers || undefined, // Store tagged users
       videoCaptionsEnabled: videoCaptionsEnabled || undefined, // Store video captions enabled state
       videoCaptionText: videoCaptionText || undefined, // Store video caption text
