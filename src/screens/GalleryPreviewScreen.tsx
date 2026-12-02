@@ -36,6 +36,7 @@ import { pickFromFullGallery } from '../utils/pickDeviceMediaNative';
 import { trackPickerCallback } from '../utils/discoverReentryGuard';
 import { resetToHomeFeed } from '../utils/finishFeedPostNavigationNative';
 import SchedulePostSheet, { formatScheduleWhen } from '../components/SchedulePostSheet.native';
+import { normalizeHttpUrl } from '../utils/linkPreview';
 import { ox } from '../constants/nativeOpticalScale';
 import {
     failedToSaveSheet,
@@ -141,6 +142,8 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
     const [isMuted, setIsMuted] = useState(true);
     const [scheduledAt, setScheduledAt] = useState<Date | null>(null);
     const [scheduleSheetOpen, setScheduleSheetOpen] = useState(false);
+    const [attachedLinkUrl, setAttachedLinkUrl] = useState<string | null>(null);
+    const [linkDraft, setLinkDraft] = useState('');
     const [isUploading, setIsUploading] = useState(false);
     const [isSavingDraft, setIsSavingDraft] = useState(false);
     const [draftAlert, setDraftAlert] = useState<DraftSaveSheetState | null>(null);
@@ -434,6 +437,9 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
             taggedUsers: taggedUsers.length > 0 ? taggedUsers : undefined,
             venue: venue.trim() || undefined,
             landmark: landmark.trim() || undefined,
+            linkUrl: !story24
+                ? (attachedLinkUrl || normalizeHttpUrl(linkDraft) || undefined)
+                : undefined,
             scheduledAt: scheduledAt ? scheduledAt.toISOString() : undefined,
         });
         showUploadOverlayNative({
@@ -668,6 +674,11 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
                         : null
                 }
                 onClearSchedule={() => setScheduledAt(null)}
+                showLinkTab={!story24}
+                linkUrl={attachedLinkUrl}
+                onLinkUrlChange={setAttachedLinkUrl}
+                linkDraft={linkDraft}
+                onLinkDraftChange={setLinkDraft}
             />
             <SchedulePostSheet
                 visible={scheduleSheetOpen && !story24}

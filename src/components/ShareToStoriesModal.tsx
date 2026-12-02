@@ -4,7 +4,6 @@ import { createStory } from '../api/stories';
 import { incrementShares } from '../api/posts';
 import { showToast } from '../utils/toast';
 import { showUploadOverlay } from '../utils/uploadOverlay';
-import ShareToStoriesFeedIcon from './ShareToStoriesFeedIcon';
 import type { Post } from '../types';
 import { buildSharePostToStoriesPayload } from '../utils/sharePostToStories';
 import { generateShareTextImage } from '../utils/generateShareTextImage';
@@ -112,7 +111,10 @@ const ShareToStoriesModal: React.FC<ShareToStoriesModalProps> = ({ isOpen, onClo
       >
         <div className="mb-5 flex justify-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-full border border-white/10 bg-white/[0.06]">
-            <ShareToStoriesFeedIcon className="h-[52px] w-[52px] text-white" />
+            {/* Match the newsfeed share affordance (✦ / sparkles). */}
+            <span aria-hidden className="inline-flex items-center justify-center text-[36px] leading-none text-white">
+              ✦
+            </span>
           </div>
         </div>
 

@@ -12,8 +12,11 @@ import {
     LayoutChangeEvent,
     Pressable,
     Keyboard,
+    Modal,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import Clipboard from '@react-native-clipboard/clipboard';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ImageCropPicker from 'react-native-image-crop-picker';
 import Video, { type VideoRef } from 'react-native-video';
 import VideoCoverControls from '../components/VideoCoverControls.native';
@@ -69,9 +72,12 @@ import PlaceAutocompleteField, { dismissPlaceSuggestions } from '../components/P
 import type { LocationSuggestion } from '../api/locations';
 import { composerPlaceFieldsFromSuggestion } from '../utils/composerPlaceFields';
 import { warmPlaceGeocode } from '../utils/pickPlaceFeedScope';
+import { normalizeHttpUrl } from '../utils/linkPreview';
+import FeedLearnMoreSticker from '../components/FeedLearnMoreSticker.native';
 
 export default function CreateScreen({ navigation, route }: any) {
     const { user } = useAuth();
+    const insets = useSafeAreaInsets();
     const isAddYoursFlow = !!route.params?.addYours;
     const isStory24Flow = !!route.params?.story24;
     const passedMedia = route.params?.videoUrl || route.params?.mediaUrl;
@@ -129,6 +135,10 @@ export default function CreateScreen({ navigation, route }: any) {
     const [scheduledAt, setScheduledAt] = useState<Date | null>(null);
     const [scheduleSheetOpen, setScheduleSheetOpen] = useState(false);
     const [scheduleTip, setScheduleTip] = useState(false);
+    const [attachedLinkUrl, setAttachedLinkUrl] = useState<string | null>(null);
+    const [showLinkSheet, setShowLinkSheet] = useState(false);
+    const [linkDraft, setLinkDraft] = useState('');
+    const [linkDraftError, setLinkDraftError] = useState<string | null>(null);
     const [isSavingDraft, setIsSavingDraft] = useState(false);
     const [draftAlert, setDraftAlert] = useState<DraftSaveSheetState | null>(null);
     const [cameraCapture, setCameraCapture] = useState<CameraCaptureMode | null>(null);
@@ -593,6 +603,9 @@ export default function CreateScreen({ navigation, route }: any) {
                 placeId,
                 latitude: placeLatitude,
                 longitude: placeLongitude,
+                linkUrl: !isStory24Flow
+                    ? (attachedLinkUrl || normalizeHttpUrl(linkDraft) || undefined)
+                    : undefined,
                 scheduledAt: scheduledAt ? scheduledAt.toISOString() : undefined,
             });
             showUploadOverlayNative({
@@ -1193,28 +1206,70 @@ export default function CreateScreen({ navigation, route }: any) {
                 {selectedMedia && (
                     <View style={styles.composerTools}>
                         {previewType === 'video' && !isCarousel ? (
-                            <TouchableOpacity style={styles.composerToolBtn} onPress={openFilters}>
-                                <Icon name="color-filter" size={ox(18)} color="#FBCFE8" />
-                                <Text style={styles.composerToolText}>Filters</Text>
+                            <TouchableOpacity style={styles.composerToolBtnCompact} onPress={openFilters}>
+                                <Icon name="color-filter" size={ox(16)} color="#FBCFE8" />
+                                <Text style={styles.composerToolTextCompact}>Filters</Text>
                             </TouchableOpacity>
                         ) : null}
-                        <TouchableOpacity style={styles.composerToolBtn} onPress={openStickerPicker}>
-                            <Icon name="happy" size={ox(18)} color="#FBCFE8" />
-                            <Text style={styles.composerToolText}>
+                        <TouchableOpacity style={styles.composerToolBtnCompact} onPress={openStickerPicker}>
+                            <Icon name="happy" size={ox(16)} color="#FBCFE8" />
+                            <Text style={styles.composerToolTextCompact} numberOfLines={1}>
                                 Stickers{stickers.length > 0 ? ` (${stickers.length})` : ''}
                             </Text>
                         </TouchableOpacity>
+                        {!isStory24Flow ? (
+                            <TouchableOpacity
+                                style={[
+                                    styles.composerToolBtnCompact,
+                                    attachedLinkUrl ? styles.composerToolBtnLinked : null,
+                                ]}
+                                onPress={() => {
+                                    setLinkDraft(attachedLinkUrl || '');
+                                    setLinkDraftError(null);
+                                    setShowLinkSheet(true);
+                                }}
+                                accessibilityLabel={attachedLinkUrl ? 'Edit Learn more link' : 'Add Learn more link'}
+                            >
+                                <Icon
+                                    name={attachedLinkUrl ? 'link' : 'link-outline'}
+                                    size={ox(16)}
+                                    color={attachedLinkUrl ? '#FDE68A' : '#FBCFE8'}
+                                />
+                                <Text
+                                    style={[
+                                        styles.composerToolTextCompact,
+                                        attachedLinkUrl ? styles.composerToolTextLinked : null,
+                                    ]}
+                                    numberOfLines={1}
+                                >
+                                    Link
+                                </Text>
+                            </TouchableOpacity>
+                        ) : null}
                         {selectedStickerOverlay ? (
                             <TouchableOpacity
-                                style={styles.composerToolBtn}
+                                style={styles.composerToolBtnCompact}
                                 onPress={() => setSelectedStickerOverlay(null)}
                             >
-                                <Icon name="checkmark-circle-outline" size={ox(18)} color="#FBCFE8" />
-                                <Text style={styles.composerToolText}>Done</Text>
+                                <Icon name="checkmark-circle-outline" size={ox(16)} color="#FBCFE8" />
+                                <Text style={styles.composerToolTextCompact}>Done</Text>
                             </TouchableOpacity>
                         ) : null}
                     </View>
                 )}
+                {selectedMedia && attachedLinkUrl && !isStory24Flow ? (
+                    <View style={styles.learnMorePreviewRow}>
+                        <FeedLearnMoreSticker
+                            align="start"
+                            size="compact"
+                            onPress={() => {
+                                setLinkDraft(attachedLinkUrl);
+                                setLinkDraftError(null);
+                                setShowLinkSheet(true);
+                            }}
+                        />
+                    </View>
+                ) : null}
                 {selectedMedia && previewType === 'image' && !isCarousel && (
                     <ScrollView
                         horizontal
@@ -1438,6 +1493,136 @@ export default function CreateScreen({ navigation, route }: any) {
                     });
                 }}
             />
+            <Modal
+                visible={showLinkSheet && !isStory24Flow}
+                animationType="slide"
+                transparent
+                onRequestClose={() => setShowLinkSheet(false)}
+            >
+                <View style={styles.linkSheetOverlay}>
+                    <TouchableOpacity
+                        style={styles.linkSheetDismiss}
+                        activeOpacity={1}
+                        onPress={() => setShowLinkSheet(false)}
+                    />
+                    <View style={[styles.linkSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+                        <View style={styles.linkSheetHeader}>
+                            <Text style={styles.linkSheetTitle}>Add Learn more link</Text>
+                            <TouchableOpacity onPress={() => setShowLinkSheet(false)} hitSlop={8}>
+                                <Icon name="close" size={ox(22)} color="#FFFFFF" />
+                            </TouchableOpacity>
+                        </View>
+                        <TextInput
+                            value={linkDraft}
+                            onChangeText={(next) => {
+                                setLinkDraft(next);
+                                if (linkDraftError) setLinkDraftError(null);
+                                const normalized = normalizeHttpUrl(next);
+                                if (normalized) {
+                                    setAttachedLinkUrl(normalized);
+                                } else if (!next.trim()) {
+                                    setAttachedLinkUrl(null);
+                                }
+                            }}
+                            onSubmitEditing={() => {
+                                const normalized = normalizeHttpUrl(linkDraft);
+                                if (!normalized) {
+                                    setLinkDraftError('Enter a valid http(s) URL.');
+                                    return;
+                                }
+                                setAttachedLinkUrl(normalized);
+                                setLinkDraft(normalized);
+                                setLinkDraftError(null);
+                                hapticLight();
+                            }}
+                            placeholder="Paste https://…"
+                            placeholderTextColor="#6B7280"
+                            style={styles.linkSheetInput}
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            keyboardType="url"
+                            textContentType="URL"
+                            autoFocus
+                            returnKeyType="done"
+                        />
+                        {linkDraftError ? <Text style={styles.linkSheetError}>{linkDraftError}</Text> : null}
+                        <View style={styles.linkSheetActions}>
+                            <TouchableOpacity
+                                style={styles.linkSheetSecondaryBtn}
+                                onPress={() => {
+                                    void (async () => {
+                                        try {
+                                            const clip = (await Clipboard.getString()).trim();
+                                            if (!clip) {
+                                                gazetteerAlert('Clipboard empty', 'Copy a link first, then tap Paste.');
+                                                return;
+                                            }
+                                            const normalized = normalizeHttpUrl(clip);
+                                            setLinkDraft(normalized || clip);
+                                            if (normalized) {
+                                                setAttachedLinkUrl(normalized);
+                                                setLinkDraftError(null);
+                                                hapticLight();
+                                            } else {
+                                                setLinkDraftError('Enter a valid http(s) URL.');
+                                            }
+                                        } catch {
+                                            gazetteerAlert('Paste failed', 'Could not read your clipboard.');
+                                        }
+                                    })();
+                                }}
+                            >
+                                <Icon name="clipboard-outline" size={ox(16)} color="#FFFFFF" />
+                                <Text style={styles.linkSheetSecondaryText}>Paste</Text>
+                            </TouchableOpacity>
+                            {attachedLinkUrl ? (
+                                <TouchableOpacity
+                                    style={styles.linkSheetSecondaryBtn}
+                                    onPress={() => {
+                                        setAttachedLinkUrl(null);
+                                        setLinkDraft('');
+                                        setLinkDraftError(null);
+                                        setShowLinkSheet(false);
+                                        hapticLight();
+                                    }}
+                                >
+                                    <Icon name="trash-outline" size={ox(16)} color="#FCA5A5" />
+                                    <Text style={[styles.linkSheetSecondaryText, styles.linkSheetDangerText]}>
+                                        Clear
+                                    </Text>
+                                </TouchableOpacity>
+                            ) : null}
+                        </View>
+                        <TouchableOpacity
+                            style={[
+                                styles.linkSheetSaveBtn,
+                                normalizeHttpUrl(linkDraft) ? styles.linkSheetSaveBtnActive : null,
+                            ]}
+                            onPress={() => {
+                                const normalized = normalizeHttpUrl(linkDraft);
+                                if (!normalized) {
+                                    setLinkDraftError('Enter a valid http(s) URL.');
+                                    return;
+                                }
+                                setAttachedLinkUrl(normalized);
+                                setLinkDraft(normalized);
+                                setLinkDraftError(null);
+                                setShowLinkSheet(false);
+                                hapticLight();
+                            }}
+                        >
+                            <Text
+                                style={[
+                                    styles.linkSheetSaveText,
+                                    normalizeHttpUrl(linkDraft) ? styles.linkSheetSaveTextActive : null,
+                                ]}
+                            >
+                                Save link
+                            </Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            </Modal>
         </GazetteerScreenShell>
     );
 }
@@ -1779,7 +1964,7 @@ const styles = StyleSheet.create({
     },
     composerTools: {
         flexDirection: 'row',
-        gap: ox(10),
+        gap: ox(8),
         paddingHorizontal: ox(16),
         paddingTop: ox(10),
         paddingBottom: ox(4),
@@ -1796,10 +1981,134 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: 'rgba(244, 114, 182, 0.28)',
     },
+    composerToolBtnCompact: {
+        flex: 1,
+        minWidth: 0,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: ox(5),
+        borderRadius: ox(12),
+        paddingVertical: ox(9),
+        paddingHorizontal: ox(6),
+        backgroundColor: 'rgba(244, 114, 182, 0.12)',
+        borderWidth: 1,
+        borderColor: 'rgba(244, 114, 182, 0.28)',
+    },
+    composerToolBtnLinked: {
+        borderColor: 'rgba(253, 230, 138, 0.55)',
+        backgroundColor: 'rgba(253, 230, 138, 0.12)',
+    },
     composerToolText: {
         color: '#FBCFE8',
         fontSize: ox(14),
         fontWeight: '700',
+    },
+    composerToolTextCompact: {
+        color: '#FBCFE8',
+        fontSize: ox(12),
+        fontWeight: '700',
+        flexShrink: 1,
+    },
+    composerToolTextLinked: {
+        color: '#FDE68A',
+    },
+    learnMorePreviewRow: {
+        paddingHorizontal: ox(16),
+        paddingTop: ox(6),
+        paddingBottom: ox(2),
+    },
+    linkSheetOverlay: {
+        flex: 1,
+        justifyContent: 'flex-end',
+        backgroundColor: 'rgba(0,0,0,0.6)',
+    },
+    linkSheetDismiss: {
+        flex: 1,
+    },
+    linkSheet: {
+        borderTopLeftRadius: ox(20),
+        borderTopRightRadius: ox(20),
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.12)',
+        backgroundColor: '#0B0718',
+        paddingHorizontal: ox(16),
+        paddingTop: ox(14),
+    },
+    linkSheetHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: ox(12),
+    },
+    linkSheetTitle: {
+        color: '#FFFFFF',
+        fontSize: ox(17),
+        fontWeight: '700',
+    },
+    linkSheetInput: {
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.15)',
+        borderRadius: ox(10),
+        paddingHorizontal: ox(12),
+        paddingVertical: ox(12),
+        color: '#FFFFFF',
+        fontSize: ox(15),
+        backgroundColor: 'rgba(0,0,0,0.25)',
+    },
+    linkSheetError: {
+        marginTop: ox(6),
+        color: '#FCA5A5',
+        fontSize: ox(12),
+        fontWeight: '600',
+    },
+    linkSheetActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(10),
+        marginTop: ox(14),
+        flexWrap: 'wrap',
+    },
+    linkSheetSecondaryBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(6),
+        paddingHorizontal: ox(12),
+        paddingVertical: ox(9),
+        borderRadius: ox(999),
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.18)',
+    },
+    linkSheetSecondaryText: {
+        color: '#FFFFFF',
+        fontSize: ox(13),
+        fontWeight: '600',
+    },
+    linkSheetDangerText: {
+        color: '#FCA5A5',
+    },
+    linkSheetSaveBtn: {
+        marginTop: ox(16),
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: ox(13),
+        borderRadius: ox(999),
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.28)',
+        opacity: 0.55,
+    },
+    linkSheetSaveBtnActive: {
+        opacity: 1,
+        backgroundColor: '#FFFFFF',
+        borderColor: '#FFFFFF',
+    },
+    linkSheetSaveText: {
+        color: '#FFFFFF',
+        fontSize: ox(15),
+        fontWeight: '700',
+    },
+    linkSheetSaveTextActive: {
+        color: '#111827',
     },
     imageFilterRow: {
         paddingHorizontal: ox(16),

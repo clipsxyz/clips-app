@@ -57,7 +57,7 @@ export type PendingFeedUploadJob = {
     cardStyle?: import('../utils/textCardStyles').TextCardStyleId;
     /** UTC ISO. When set, the upload is scheduled instead of published into the feed. */
     scheduledAt?: string;
-    /** Optional explicit http(s) URL for text-only bottom link sticker. */
+    /** Optional explicit http(s) URL for Learn more sticker (text + media posts). */
     linkUrl?: string;
 };
 
@@ -189,6 +189,7 @@ export function pendingUploadToPost(job: PendingFeedUploadJob): Post {
             firstCarousel?.type === 'video' || job.mediaType === 'video' ? previewUri : undefined,
         text: job.text || undefined,
         caption: job.text || undefined,
+        linkUrl: job.linkUrl,
         createdAt: job.createdAt,
         stats: { likes: 0, views: 0, comments: 0, shares: 0, reclips: 0 },
         isBookmarked: false,

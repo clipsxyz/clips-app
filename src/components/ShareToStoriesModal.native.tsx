@@ -8,6 +8,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
+import Icon from 'react-native-vector-icons/Ionicons';
 import { useAuth } from '../context/Auth';
 import { createStory } from '../api/stories';
 import { incrementShares } from '../api/posts';
@@ -21,7 +22,6 @@ import { uploadFileFromUri } from '../utils/uploadFileNative';
 import { emitStoriesRefresh } from '../utils/storiesRefreshNative';
 import { showUploadOverlayNative } from '../utils/uploadOverlayNative';
 import type { Post } from '../types';
-import ShareToStoriesFeedIcon from './ShareToStoriesFeedIcon.native';
 import ShareTextStoryCapture, {
     type ShareTextStoryCaptureHandle,
 } from './ShareTextStoryCapture.native';
@@ -241,7 +241,8 @@ export default function ShareToStoriesModal({
                 <TouchableOpacity activeOpacity={1} style={styles.card} onPress={() => {}}>
                     <PassportSheetCanvas tone="ucl" contentStyle={styles.cardInner}>
                     <View style={styles.iconWrap}>
-                        <ShareToStoriesFeedIcon size={52} color="#FFFFFF" />
+                        {/* Match the newsfeed engagement-row share icon (sparkles). */}
+                        <Icon name="sparkles-outline" size={36} color="#FFFFFF" />
                     </View>
                     <Text style={styles.kicker}>Gazetteer says</Text>
                     <Text style={styles.title}>Share this post to Shorts</Text>

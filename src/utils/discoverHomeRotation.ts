@@ -27,6 +27,7 @@ const FALLBACK_STREETS = [
 
 /** Featured Destination Launcher cities (global curated set). */
 export const DISCOVER_FEATURED_DESTINATIONS = [
+    'Dublin',
     'Rome',
     'Madrid',
     'Tokyo',
@@ -34,6 +35,99 @@ export const DISCOVER_FEATURED_DESTINATIONS = [
     'London',
     'Paris',
 ] as const;
+
+/** Curated “Around the world” shelf (globals beyond the launcher set). */
+export const DISCOVER_WORLD_DESTINATIONS = [
+    'Tokyo',
+    'New York',
+    'London',
+    'Paris',
+    'Sydney',
+    'Berlin',
+    'Amsterdam',
+    'Singapore',
+    'Toronto',
+    'Los Angeles',
+] as const;
+
+/** Curated streets / venues for the third empty-search shelf. */
+export const DISCOVER_POPULAR_SPOTS: ReadonlyArray<{ name: string; region: string }> = [
+    { name: 'Temple Bar', region: 'Dublin' },
+    { name: 'Grafton Street', region: 'Dublin' },
+    { name: "O'Connell Street", region: 'Dublin' },
+    { name: 'Times Square', region: 'New York' },
+    { name: 'Shibuya', region: 'Tokyo' },
+    { name: 'La Rambla', region: 'Barcelona' },
+    { name: 'Camden Market', region: 'London' },
+    { name: 'Montmartre', region: 'Paris' },
+];
+
+/** Shared travel/cityscape still when a place has no curated or feed cover. */
+export const DISCOVER_DEFAULT_COVER =
+    'https://images.unsplash.com/photo-1488646953014-85cb44e25828?auto=format&fit=crop&w=720&q=70';
+
+/**
+ * Curated landmark / cityscape covers shared by every shelf.
+ * Prefer well-known Unsplash ids that load reliably on-device.
+ */
+export const DISCOVER_DESTINATION_COVERS: Record<string, string> = {
+    dublin: 'https://images.unsplash.com/photo-1549918864-48ac5253c9b3?auto=format&fit=crop&w=720&q=70',
+    madrid: 'https://images.unsplash.com/photo-1539037116277-4db20889f2d5?auto=format&fit=crop&w=720&q=70',
+    spain: 'https://images.unsplash.com/photo-1539037116277-4db20889f2d5?auto=format&fit=crop&w=720&q=70',
+    rome: 'https://images.unsplash.com/photo-1552832230-c0197dd311b5?auto=format&fit=crop&w=720&q=70',
+    italy: 'https://images.unsplash.com/photo-1552832230-c0197dd311b5?auto=format&fit=crop&w=720&q=70',
+    tokyo: 'https://images.unsplash.com/photo-1540959733332-eab4deabeeaf?auto=format&fit=crop&w=720&q=70',
+    japan: 'https://images.unsplash.com/photo-1540959733332-eab4deabeeaf?auto=format&fit=crop&w=720&q=70',
+    'new york': 'https://images.unsplash.com/photo-1496442226666-8d4d0e62e6e9?auto=format&fit=crop&w=720&q=70',
+    usa: 'https://images.unsplash.com/photo-1496442226666-8d4d0e62e6e9?auto=format&fit=crop&w=720&q=70',
+    london: 'https://images.unsplash.com/photo-1513635269975-59663e0ac1ad?auto=format&fit=crop&w=720&q=70',
+    uk: 'https://images.unsplash.com/photo-1513635269975-59663e0ac1ad?auto=format&fit=crop&w=720&q=70',
+    paris: 'https://images.unsplash.com/photo-1502602898657-3e91760cbb34?auto=format&fit=crop&w=720&q=70',
+    france: 'https://images.unsplash.com/photo-1502602898657-3e91760cbb34?auto=format&fit=crop&w=720&q=70',
+    berlin: 'https://images.unsplash.com/photo-1560969184-10fe8719e047?auto=format&fit=crop&w=720&q=70',
+    germany: 'https://images.unsplash.com/photo-1560969184-10fe8719e047?auto=format&fit=crop&w=720&q=70',
+    sydney: 'https://images.unsplash.com/photo-1506973035872-a4ec16b8e8d9?auto=format&fit=crop&w=720&q=70',
+    australia: 'https://images.unsplash.com/photo-1506973035872-a4ec16b8e8d9?auto=format&fit=crop&w=720&q=70',
+    amsterdam: 'https://images.unsplash.com/photo-1534351590666-13e3e96b5017?auto=format&fit=crop&w=720&q=70',
+    netherlands: 'https://images.unsplash.com/photo-1534351590666-13e3e96b5017?auto=format&fit=crop&w=720&q=70',
+    singapore: 'https://images.unsplash.com/photo-1525625293386-3f8f99389edd?auto=format&fit=crop&w=720&q=70',
+    toronto: 'https://images.unsplash.com/photo-1517935706615-2717063c2225?auto=format&fit=crop&w=720&q=70',
+    canada: 'https://images.unsplash.com/photo-1517935706615-2717063c2225?auto=format&fit=crop&w=720&q=70',
+    'los angeles': 'https://images.unsplash.com/photo-1534190760961-74e8c1c5c3da?auto=format&fit=crop&w=720&q=70',
+    barcelona: 'https://images.unsplash.com/photo-1583422407596-f4fad5d70b03?auto=format&fit=crop&w=720&q=70',
+    lisbon: 'https://images.unsplash.com/photo-1555881400-74d7acaacd8b?auto=format&fit=crop&w=720&q=70',
+    vienna: 'https://images.unsplash.com/photo-1516550893923-42d28e5677af?auto=format&fit=crop&w=720&q=70',
+    prague: 'https://images.unsplash.com/photo-1541849546-216549ae216d?auto=format&fit=crop&w=720&q=70',
+    ireland: 'https://images.unsplash.com/photo-1549918864-48ac5253c9b3?auto=format&fit=crop&w=720&q=70',
+    cork: 'https://images.unsplash.com/photo-1549918864-48ac5253c9b3?auto=format&fit=crop&w=720&q=70',
+    galway: 'https://images.unsplash.com/photo-1549918864-48ac5253c9b3?auto=format&fit=crop&w=720&q=70',
+    'temple bar': 'https://images.unsplash.com/photo-1515542622106-78bda8ba0e5b?auto=format&fit=crop&w=720&q=70',
+    'grafton street': 'https://images.unsplash.com/photo-1528729829865-c7e7b2e39b0c?auto=format&fit=crop&w=720&q=70',
+    "o'connell street": 'https://images.unsplash.com/photo-1549918864-48ac5253c9b3?auto=format&fit=crop&w=720&q=70',
+    'times square': 'https://images.unsplash.com/photo-1534430480872-3498386e7856?auto=format&fit=crop&w=720&q=70',
+    shibuya: 'https://images.unsplash.com/photo-1542051841857-5f90071e7989?auto=format&fit=crop&w=720&q=70',
+    'la rambla': 'https://images.unsplash.com/photo-1583422407596-f4fad5d70b03?auto=format&fit=crop&w=720&q=70',
+    'camden market': 'https://images.unsplash.com/photo-1513635269975-59663e0ac1ad?auto=format&fit=crop&w=720&q=70',
+    montmartre: 'https://images.unsplash.com/photo-1502602898657-3e91760cbb34?auto=format&fit=crop&w=720&q=70',
+};
+
+/** Soft violet fallbacks when a cover image is missing or fails. */
+export const DISCOVER_DESTINATION_FALLBACK_COLORS: Record<string, [string, string]> = {
+    dublin: ['#1E1344', '#4C1D95'],
+    madrid: ['#2E1065', '#7C3AED'],
+    rome: ['#312E81', '#6366F1'],
+    tokyo: ['#1E1B4B', '#A78BFA'],
+    'new york': ['#0F172A', '#6D28D9'],
+    london: ['#1E1344', '#8B5CF6'],
+    paris: ['#2E1065', '#C4B5FD'],
+    berlin: ['#1E1344', '#7C3AED'],
+    sydney: ['#0F172A', '#6366F1'],
+    amsterdam: ['#312E81', '#8B5CF6'],
+    singapore: ['#2E1065', '#A78BFA'],
+    toronto: ['#1E1B4B', '#6D28D9'],
+    'los angeles': ['#0F172A', '#7C3AED'],
+    barcelona: ['#2E1065', '#C4B5FD'],
+};
 
 const DESTINATION_COUNTRY: Record<string, string> = {
     rome: 'Italy',
@@ -61,6 +155,14 @@ export type DiscoverDestination = {
     sampleCount: number;
 };
 
+/** One horizontal row in the Search places empty state. */
+export type DiscoverShelfRow = {
+    id: string;
+    title: string;
+    subtitle: string;
+    items: DiscoverDestination[];
+};
+
 export type DiscoverPromptIcon = 'compass-outline' | 'pulse-outline' | 'location-outline' | 'people-outline';
 
 export type DiscoverPrompt = {
@@ -77,6 +179,10 @@ export type DiscoverActivePlaces = {
     neighborhoods: string[];
     /** Lowercased place → sample count from the recent feed window (client fallback). */
     sampleCounts?: Record<string, number>;
+    /** Lowercased place → still-image cover from a recent post with a real thumbnail. */
+    covers?: Record<string, string>;
+    /** Lowercased place → short headline/text from the latest post (last-resort card copy). */
+    headlines?: Record<string, string>;
 };
 
 type CountedPlace = { name: string; count: number };
@@ -95,13 +201,14 @@ function destinationCountryFor(city: string): string {
 }
 
 /**
- * 5–6 Destination Launcher cities: active feed places first, then curated globals.
+ * Destination Launcher / shelf cities: active feed places first, then curated globals.
+ * Launcher uses ~6; empty-search shelves can request up to 10.
  */
 export function buildDiscoverDestinations(
     places: DiscoverActivePlaces,
     limit = 6,
 ): DiscoverDestination[] {
-    const cap = Math.max(5, Math.min(6, limit));
+    const cap = Math.max(5, Math.min(10, limit));
     const out: DiscoverDestination[] = [];
     const seen = new Set<string>();
 
@@ -140,6 +247,143 @@ export function buildDiscoverDestinations(
     }
 
     return out.slice(0, cap);
+}
+
+function pushDestination(
+    out: DiscoverDestination[],
+    seen: Set<string>,
+    rawName: string,
+    sampleCount = 0,
+    countryOverride?: string,
+) {
+    const city = String(rawName || '').trim();
+    if (!city || city.length < 2) return;
+    const key = city.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+        city,
+        country: countryOverride || destinationCountryFor(city),
+        sampleCount: Math.max(0, sampleCount),
+    });
+}
+
+/** Active feed cities first (SQLite/API sample), padded with featured so the row never empties. */
+export function buildDiscoverTrendingShelf(
+    places: DiscoverActivePlaces,
+    limit = 8,
+): DiscoverDestination[] {
+    const cap = Math.max(4, Math.min(10, limit));
+    const out: DiscoverDestination[] = [];
+    const seen = new Set<string>();
+
+    for (const place of tally(places.cities || [])) {
+        if (out.length >= cap) break;
+        if (isStreet(place.name)) continue;
+        const sample =
+            places.sampleCounts?.[place.name.toLowerCase()]
+            ?? places.sampleCounts?.[discoverRegionalPillLabel(place.name).toLowerCase()]
+            ?? place.count;
+        pushDestination(out, seen, discoverRegionalPillLabel(place.name, place.name), sample);
+    }
+
+    for (const city of DISCOVER_FEATURED_DESTINATIONS) {
+        if (out.length >= cap) break;
+        pushDestination(out, seen, city, places.sampleCounts?.[city.toLowerCase()] || 0);
+    }
+
+    return out.slice(0, cap);
+}
+
+/** Curated global cities for the “Around the world” shelf. */
+export function buildDiscoverWorldShelf(
+    places: DiscoverActivePlaces,
+    exclude: Iterable<string> = [],
+    limit = 8,
+): DiscoverDestination[] {
+    const cap = Math.max(4, Math.min(10, limit));
+    const out: DiscoverDestination[] = [];
+    const seen = new Set([...exclude].map((name) => name.trim().toLowerCase()).filter(Boolean));
+
+    for (const city of DISCOVER_WORLD_DESTINATIONS) {
+        if (out.length >= cap) break;
+        pushDestination(out, seen, city, places.sampleCounts?.[city.toLowerCase()] || 0);
+    }
+    for (const city of FALLBACK_CITIES) {
+        if (out.length >= cap) break;
+        pushDestination(out, seen, city, places.sampleCounts?.[city.toLowerCase()] || 0);
+    }
+    return out.slice(0, cap);
+}
+
+/** Neighborhoods / streets from the feed, then curated popular spots. */
+export function buildDiscoverSpotsShelf(
+    places: DiscoverActivePlaces,
+    exclude: Iterable<string> = [],
+    limit = 8,
+): DiscoverDestination[] {
+    const cap = Math.max(4, Math.min(10, limit));
+    const out: DiscoverDestination[] = [];
+    const seen = new Set([...exclude].map((name) => name.trim().toLowerCase()).filter(Boolean));
+
+    const localPool = [
+        ...tally(places.neighborhoods || []),
+        ...tally(places.streets || []),
+    ].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+    for (const place of localPool) {
+        if (out.length >= cap) break;
+        const sample = places.sampleCounts?.[place.name.toLowerCase()] ?? place.count;
+        pushDestination(out, seen, place.name, sample, 'Nearby spot');
+    }
+
+    for (const spot of DISCOVER_POPULAR_SPOTS) {
+        if (out.length >= cap) break;
+        pushDestination(
+            out,
+            seen,
+            spot.name,
+            places.sampleCounts?.[spot.name.toLowerCase()] || 0,
+            spot.region,
+        );
+    }
+
+    return out.slice(0, cap);
+}
+
+/** Stacked empty-query shelves for the Search places sheet. */
+export function buildDiscoverSearchShelves(places: DiscoverActivePlaces): DiscoverShelfRow[] {
+    const trending = buildDiscoverTrendingShelf(places, 8);
+    const world = buildDiscoverWorldShelf(
+        places,
+        trending.map((item) => item.city),
+        8,
+    );
+    const spots = buildDiscoverSpotsShelf(
+        places,
+        [...trending, ...world].map((item) => item.city),
+        8,
+    );
+    return [
+        {
+            id: 'trending',
+            title: 'Trending feeds',
+            subtitle: '',
+            items: trending,
+        },
+        {
+            id: 'world',
+            title: 'Live around the world',
+            subtitle: '',
+            items: world,
+        },
+        {
+            id: 'spots',
+            title: 'Local spot feeds',
+            subtitle: '',
+            items: spots,
+        },
+    ].filter((row) => row.items.length > 0);
 }
 
 /** `JoJo@Dublin` and `@JoJo@Dublin` both become `JoJo`. */
@@ -196,14 +440,196 @@ function bumpSample(counts: Record<string, number>, name: string) {
     counts[key] = (counts[key] || 0) + 1;
 }
 
+function isLikelyVideoUrl(url: string): boolean {
+    return /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url);
+}
+
+function readCoverUrl(value: unknown): string {
+    if (typeof value !== 'string') return '';
+    const url = value.trim();
+    if (!url || /^(file:|content:|blob:|ph:|data:)/i.test(url)) return '';
+    if (!/^https?:\/\//i.test(url)) return '';
+    if (isLikelyVideoUrl(url)) return '';
+    return url;
+}
+
+function readPostHeadline(row: Record<string, unknown>): string {
+    const candidates = [
+        row.caption,
+        row.text,
+        row.content,
+        row.body,
+        row.title,
+        row.headline,
+    ];
+    for (const value of candidates) {
+        if (typeof value !== 'string') continue;
+        const trimmed = value.replace(/\s+/g, ' ').trim();
+        if (trimmed.length >= 8) return trimmed.slice(0, 110);
+    }
+    return '';
+}
+
+/**
+ * Prefer a still from a post that actually has image/video thumbnails —
+ * skip text-only / image-less RSS rows so shelves don't lock onto blanks.
+ */
+function coverFromPost(row: Record<string, unknown>): string {
+    const mediaType = String(row.mediaType || row.media_type || '').toLowerCase();
+    if (mediaType === 'text') {
+        // Text cards may still carry a link-preview still.
+        const preview = row.linkPreview && typeof row.linkPreview === 'object'
+            ? row.linkPreview as Record<string, unknown>
+            : row.link_preview && typeof row.link_preview === 'object'
+                ? row.link_preview as Record<string, unknown>
+                : null;
+        return (
+            readCoverUrl(preview?.imageUrl)
+            || readCoverUrl(preview?.image_url)
+            || readCoverUrl(row.imageUrl)
+            || readCoverUrl(row.image_url)
+            || ''
+        );
+    }
+
+    const mediaItems = Array.isArray(row.mediaItems)
+        ? row.mediaItems
+        : Array.isArray(row.media_items)
+            ? row.media_items
+            : [];
+    for (const raw of mediaItems) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = raw as Record<string, unknown>;
+        const type = String(item.type || '').toLowerCase();
+        const poster = readCoverUrl(item.posterUrl) || readCoverUrl(item.poster_url)
+            || readCoverUrl(item.thumbnailUrl) || readCoverUrl(item.thumbnail_url);
+        if (poster) return poster;
+        if (type === 'video' || type === 'text') continue;
+        const url = readCoverUrl(item.url);
+        if (url) return url;
+    }
+
+    const preview = row.linkPreview && typeof row.linkPreview === 'object'
+        ? row.linkPreview as Record<string, unknown>
+        : row.link_preview && typeof row.link_preview === 'object'
+            ? row.link_preview as Record<string, unknown>
+            : null;
+
+    return (
+        readCoverUrl(row.thumbnailUrl)
+        || readCoverUrl(row.thumbnail_url)
+        || readCoverUrl(row.posterUrl)
+        || readCoverUrl(row.poster_url)
+        || readCoverUrl(row.imageUrl)
+        || readCoverUrl(row.image_url)
+        || readCoverUrl(preview?.imageUrl)
+        || readCoverUrl(preview?.image_url)
+        || readCoverUrl(row.mediaUrl)
+        || readCoverUrl(row.media_url)
+        || ''
+    );
+}
+
+function rememberCover(covers: Record<string, string>, place: string, url: string) {
+    const key = place.trim().toLowerCase();
+    if (!key || key.length < 2 || !url || covers[key]) return;
+    covers[key] = url;
+}
+
+function rememberHeadline(headlines: Record<string, string>, place: string, headline: string) {
+    const key = place.trim().toLowerCase();
+    if (!key || key.length < 2 || !headline || headlines[key]) return;
+    headlines[key] = headline;
+}
+
+/**
+ * Ordered cover candidates for a shelf card:
+ * feed thumb → curated city → curated region/country → shared default.
+ * Cards walk this list on Image onError so one bad URL never becomes a purple blank.
+ */
+export function buildDiscoverCoverCandidates(
+    city: string,
+    covers?: Record<string, string> | null,
+    regionHint?: string | null,
+): string[] {
+    const key = city.trim().toLowerCase();
+    const regionKey = String(regionHint || '').trim().toLowerCase();
+    const out: string[] = [];
+    const push = (url?: string | null) => {
+        const value = String(url || '').trim();
+        if (!value || out.includes(value)) return;
+        out.push(value);
+    };
+    if (key) {
+        push(covers?.[key]);
+        push(DISCOVER_DESTINATION_COVERS[key]);
+    }
+    if (regionKey) {
+        push(covers?.[regionKey]);
+        push(DISCOVER_DESTINATION_COVERS[regionKey]);
+    }
+    push(DISCOVER_DEFAULT_COVER);
+    return out;
+}
+
+/** First usable cover URI (same cascade as buildDiscoverCoverCandidates). */
+export function resolveDiscoverDestinationCover(
+    city: string,
+    covers?: Record<string, string> | null,
+    regionHint?: string | null,
+): string {
+    return buildDiscoverCoverCandidates(city, covers, regionHint)[0] || DISCOVER_DEFAULT_COVER;
+}
+
+export function resolveDiscoverDestinationHeadline(
+    city: string,
+    headlines?: Record<string, string> | null,
+    regionHint?: string | null,
+): string | undefined {
+    const key = city.trim().toLowerCase();
+    const regionKey = String(regionHint || '').trim().toLowerCase();
+    return (key && headlines?.[key]) || (regionKey && headlines?.[regionKey]) || undefined;
+}
+
+export function discoverDestinationFallbackColors(city: string): [string, string] {
+    const key = city.trim().toLowerCase();
+    return DISCOVER_DESTINATION_FALLBACK_COLORS[key] || ['#1E1344', '#6D28D9'];
+}
+
+/** Live feed-post count for shelf pills (feed-counts → sample → null). */
+export function formatDiscoverShelfStoryBadge(
+    destination: DiscoverDestination,
+    countRow?: FeedCountRow | null,
+): string | null {
+    if (countRow) {
+        const fresh = Math.max(0, Number(countRow.new_count) || 0);
+        const total = Math.max(0, Number(countRow.count) || 0);
+        if (fresh > 0) {
+            const n = fresh > 99 ? '99+' : String(fresh);
+            return fresh === 1 ? '1 feed post' : `${n} feed posts`;
+        }
+        if (total > 0) {
+            const n = total > 99 ? '99+' : String(total);
+            return total === 1 ? '1 post' : `${n} posts`;
+        }
+    }
+    if (destination.sampleCount > 0) {
+        return destination.sampleCount === 1 ? '1 post' : `${destination.sampleCount} posts`;
+    }
+    return null;
+}
+
 export async function loadDiscoverActivePlaces(): Promise<DiscoverActivePlaces> {
     try {
-        const response = await fetchPostsPage(0, 40, ' ') as { items?: unknown };
+        // Pull a wider window so we can skip image-less RSS/text rows when picking covers.
+        const response = await fetchPostsPage(0, 80, ' ') as { items?: unknown };
         const items = Array.isArray(response?.items) ? response.items : [];
         const cities: string[] = [];
         const streets: string[] = [];
         const neighborhoods: string[] = [];
         const sampleCounts: Record<string, number> = {};
+        const covers: Record<string, string> = {};
+        const headlines: Record<string, string> = {};
         for (const item of items) {
             if (!item || typeof item !== 'object') continue;
             const row = item as Record<string, unknown>;
@@ -211,20 +637,40 @@ export async function loadDiscoverActivePlaces(): Promise<DiscoverActivePlaces> 
             const local = readPlace(row.userLocal) || readPlace(author.location_local) || readPlace(author.local);
             const regional = readPlace(row.userRegional) || readPlace(author.location_regional) || readPlace(author.regional);
             const national = readPlace(row.userNational) || readPlace(author.location_national) || readPlace(author.national);
+            const locationLabel = readPlace(row.locationLabel) || readPlace(row.location_label) || readPlace(row.location);
             const nationalKey = national.toLowerCase();
+            const cover = coverFromPost(row);
+            const headline = readPostHeadline(row);
+
+            const attachPlace = (place: string, asCity = false) => {
+                const clean = discoverRegionalPillLabel(place, place).trim() || place.trim();
+                if (!clean) return;
+                if (asCity && !isStreet(clean)) {
+                    cities.push(clean);
+                    bumpSample(sampleCounts, clean);
+                }
+                // Only lock a cover when this post actually has a usable still.
+                if (cover) rememberCover(covers, clean, cover);
+                if (headline) rememberHeadline(headlines, clean, headline);
+            };
+
             if (regional && regional.toLowerCase() !== nationalKey) {
-                cities.push(regional);
-                bumpSample(sampleCounts, regional);
+                attachPlace(regional, true);
+            }
+            if (locationLabel && locationLabel.toLowerCase() !== nationalKey) {
+                attachPlace(locationLabel, !isStreet(locationLabel));
             }
             if (!local || local.toLowerCase() === nationalKey) continue;
             if (regional && local.toLowerCase() === regional.toLowerCase()) continue;
             bumpSample(sampleCounts, local);
+            if (cover) rememberCover(covers, local, cover);
+            if (headline) rememberHeadline(headlines, local, headline);
             if (isStreet(local)) streets.push(local);
             else neighborhoods.push(local);
         }
-        return { cities, streets, neighborhoods, sampleCounts };
+        return { cities, streets, neighborhoods, sampleCounts, covers, headlines };
     } catch {
-        return { cities: [], streets: [], neighborhoods: [], sampleCounts: {} };
+        return { cities: [], streets: [], neighborhoods: [], sampleCounts: {}, covers: {}, headlines: {} };
     }
 }
 

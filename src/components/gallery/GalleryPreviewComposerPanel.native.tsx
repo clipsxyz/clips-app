@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     PanResponder,
@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
+import Clipboard from '@react-native-clipboard/clipboard';
 import PlaceAutocompleteField, { dismissPlaceSuggestions } from '../PlaceAutocompleteField.native';
 import type { LocationSuggestion } from '../../api/locations';
 import { composerPlaceFieldsFromSuggestion } from '../../utils/composerPlaceFields';
@@ -18,13 +19,18 @@ import { warmPlaceGeocode } from '../../utils/pickPlaceFeedScope';
 import CarouselSlideThumb from '../CarouselSlideThumb.native';
 import type { LocalCarouselItem } from '../../utils/prepareCarouselMediaForPostNative';
 import { TEXT_POST_BODY_MAX_LENGTH, CAROUSEL_MAX_ITEMS as CAROUSEL_MAX } from '../../constants';
+import { normalizeHttpUrl } from '../../utils/linkPreview';
+import FeedLearnMoreSticker from '../FeedLearnMoreSticker.native';
+import { gazetteerAlert } from '../../utils/gazetteerAlertNative';
+import { hapticLight } from '../../utils/hapticsNative';
 
-export type GalleryPickerTab = 'caption' | 'location' | 'carousel';
+export type GalleryPickerTab = 'caption' | 'location' | 'carousel' | 'link';
 
 const PICKER_TABS: Array<{ id: GalleryPickerTab; icon: string; title: string }> = [
     { id: 'caption', icon: 'text', title: 'Caption' },
     { id: 'location', icon: 'location', title: 'Location, venue, tag user' },
     { id: 'carousel', icon: 'albums', title: 'Add photos or videos' },
+    { id: 'link', icon: 'link', title: 'Add Learn more link' },
 ];
 
 function GradientField({
@@ -76,6 +82,12 @@ type Props = {
     onSchedule?: () => void;
     scheduleLabel?: string | null;
     onClearSchedule?: () => void;
+    /** Newsfeed Learn more URL (hidden for Shorts). */
+    showLinkTab?: boolean;
+    linkUrl?: string | null;
+    onLinkUrlChange?: (url: string | null) => void;
+    linkDraft?: string;
+    onLinkDraftChange?: (draft: string) => void;
 };
 
 /** Web GalleryPreviewPage bottom sheet: snap picker + caption/location/carousel. */
@@ -108,14 +120,45 @@ export default function GalleryPreviewComposerPanel({
     onSchedule,
     scheduleLabel,
     onClearSchedule,
+    showLinkTab = true,
+    linkUrl = null,
+    onLinkUrlChange,
+    linkDraft: linkDraftProp,
+    onLinkDraftChange,
 }: Props) {
     const thumbRectsRef = useRef<Array<{ x: number; width: number }>>([]);
     const thumbHostRefs = useRef<Array<View | null>>([]);
     const draggingIndexRef = useRef<number | null>(null);
     const onReorderRef = useRef(onReorderCarouselItems);
     const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
+    const [localLinkDraft, setLocalLinkDraft] = useState(linkUrl || '');
+    const [linkError, setLinkError] = useState<string | null>(null);
+    const linkDraft = linkDraftProp ?? localLinkDraft;
+    const setLinkDraft = onLinkDraftChange ?? setLocalLinkDraft;
 
     onReorderRef.current = onReorderCarouselItems;
+
+    const visibleTabs = useMemo(
+        () => (showLinkTab ? PICKER_TABS : PICKER_TABS.filter((tab) => tab.id !== 'link')),
+        [showLinkTab],
+    );
+
+    const commitLink = (raw: string) => {
+        const normalized = normalizeHttpUrl(raw);
+        if (!normalized) {
+            setLinkError('Enter a valid http(s) URL.');
+            return false;
+        }
+        setLinkDraft(normalized);
+        onLinkUrlChange?.(normalized);
+        setLinkError(null);
+        return true;
+    };
+
+    React.useEffect(() => {
+        if (linkUrl) setLinkDraft(linkUrl);
+        if (!linkUrl) setLinkError(null);
+    }, [linkUrl]);
 
     const setDragging = (index: number | null) => {
         draggingIndexRef.current = index;
@@ -163,8 +206,9 @@ export default function GalleryPreviewComposerPanel({
 
             <View style={styles.pickerHeader}>
                 <View style={styles.pickerRail}>
-                    {PICKER_TABS.map((tab) => {
+                    {visibleTabs.map((tab) => {
                         const isActive = cardTab === tab.id;
+                        const linkActive = tab.id === 'link' && Boolean(linkUrl);
                         return (
                             <TouchableOpacity
                                 key={tab.id}
@@ -172,14 +216,29 @@ export default function GalleryPreviewComposerPanel({
                                 onPress={() => handleTabPress(tab.id)}
                                 accessibilityLabel={tab.title}
                             >
-                                <View style={[styles.pickerRing, isActive && styles.pickerRingActive]}>
+                                <View
+                                    style={[
+                                        styles.pickerRing,
+                                        isActive && styles.pickerRingActive,
+                                        linkActive && !isActive ? styles.pickerRingLinked : null,
+                                    ]}
+                                >
                                     <View style={[styles.pickerDisc, isActive && styles.pickerDiscActive]}>
-                                        <Icon name={tab.icon} size={20} color="#FFFFFF" />
+                                        <Icon
+                                            name={linkActive ? 'link' : tab.icon}
+                                            size={16}
+                                            color={linkActive && !isActive ? '#FDE68A' : '#FFFFFF'}
+                                        />
                                     </View>
                                 </View>
                                 {tab.id === 'carousel' && carouselItems.length > 0 ? (
                                     <View style={styles.carouselBadge}>
                                         <Text style={styles.carouselBadgeText}>{carouselItems.length}</Text>
+                                    </View>
+                                ) : null}
+                                {tab.id === 'link' && linkUrl ? (
+                                    <View style={styles.linkBadge}>
+                                        <View style={styles.linkBadgeDot} />
                                     </View>
                                 ) : null}
                             </TouchableOpacity>
@@ -433,6 +492,125 @@ export default function GalleryPreviewComposerPanel({
                             </View>
                         </View>
                     ) : null}
+
+                    {cardTab === 'link' && showLinkTab ? (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionLabel}>Learn more link</Text>
+                            <Text style={styles.carouselHint}>
+                                Attach a URL so a Learn more sticker appears under your caption on
+                                image and video posts.
+                            </Text>
+                            <LinearGradient colors={['#22C55E', '#FFD400', '#FF4D9A']} style={styles.gradientRing}>
+                                <View style={styles.gradientInner}>
+                                    <Text style={styles.fieldLabel}>URL</Text>
+                                    <TextInput
+                                        value={linkDraft}
+                                        onChangeText={(next) => {
+                                            setLinkDraft(next);
+                                            if (linkError) setLinkError(null);
+                                            const normalized = normalizeHttpUrl(next);
+                                            if (normalized) {
+                                                onLinkUrlChange?.(normalized);
+                                            } else if (!next.trim()) {
+                                                onLinkUrlChange?.(null);
+                                            }
+                                        }}
+                                        onBlur={() => {
+                                            if (linkDraft.trim()) commitLink(linkDraft);
+                                        }}
+                                        onSubmitEditing={() => {
+                                            if (commitLink(linkDraft)) hapticLight();
+                                        }}
+                                        placeholder="Paste https://…"
+                                        placeholderTextColor="rgba(255,255,255,0.4)"
+                                        style={styles.linkInput}
+                                        autoCapitalize="none"
+                                        autoCorrect={false}
+                                        keyboardType="url"
+                                        textContentType="URL"
+                                        returnKeyType="done"
+                                    />
+                                </View>
+                            </LinearGradient>
+                            {linkError ? <Text style={styles.linkError}>{linkError}</Text> : null}
+                            <View style={styles.linkActions}>
+                                <TouchableOpacity
+                                    style={styles.linkSecondaryBtn}
+                                    onPress={() => {
+                                        void (async () => {
+                                            try {
+                                                const clip = (await Clipboard.getString()).trim();
+                                                if (!clip) {
+                                                    gazetteerAlert(
+                                                        'Clipboard empty',
+                                                        'Copy a link first, then tap Paste.',
+                                                    );
+                                                    return;
+                                                }
+                                                setLinkDraft(clip);
+                                                if (commitLink(clip)) hapticLight();
+                                            } catch {
+                                                gazetteerAlert('Paste failed', 'Could not read your clipboard.');
+                                            }
+                                        })();
+                                    }}
+                                    accessibilityLabel="Paste from clipboard"
+                                >
+                                    <Icon name="clipboard-outline" size={15} color="#FFFFFF" />
+                                    <Text style={styles.linkSecondaryText}>Paste</Text>
+                                </TouchableOpacity>
+                                {linkUrl ? (
+                                    <TouchableOpacity
+                                        style={styles.linkSecondaryBtn}
+                                        onPress={() => {
+                                            onLinkUrlChange?.(null);
+                                            setLinkDraft('');
+                                            setLinkError(null);
+                                            hapticLight();
+                                        }}
+                                        accessibilityLabel="Clear link"
+                                    >
+                                        <Icon name="trash-outline" size={15} color="#FCA5A5" />
+                                        <Text style={[styles.linkSecondaryText, styles.linkDangerText]}>
+                                            Clear
+                                        </Text>
+                                    </TouchableOpacity>
+                                ) : null}
+                            </View>
+                            <TouchableOpacity
+                                style={[
+                                    styles.linkSaveBtn,
+                                    normalizeHttpUrl(linkDraft) ? styles.linkSaveBtnActive : null,
+                                ]}
+                                onPress={() => {
+                                    if (commitLink(linkDraft)) hapticLight();
+                                }}
+                                accessibilityLabel="Save link"
+                            >
+                                <Text
+                                    style={[
+                                        styles.linkSaveText,
+                                        normalizeHttpUrl(linkDraft) ? styles.linkSaveTextActive : null,
+                                    ]}
+                                >
+                                    Save link
+                                </Text>
+                            </TouchableOpacity>
+                            {(linkUrl || normalizeHttpUrl(linkDraft)) ? (
+                                <View style={styles.linkPreviewWrap}>
+                                    <Text style={styles.sectionLabel}>Preview on post</Text>
+                                    <FeedLearnMoreSticker
+                                        align="start"
+                                        size="compact"
+                                        onPress={() => handleTabPress('link')}
+                                    />
+                                    <Text style={styles.linkPreviewUrl} numberOfLines={2}>
+                                        {linkUrl || normalizeHttpUrl(linkDraft)}
+                                    </Text>
+                                </View>
+                            ) : null}
+                        </View>
+                    ) : null}
                 </ScrollView>
             ) : null}
         </View>
@@ -500,22 +678,25 @@ const styles = StyleSheet.create({
         elevation: 4,
     },
     pickerDisc: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
+        width: 34,
+        height: 34,
+        borderRadius: 17,
         backgroundColor: '#000000',
         alignItems: 'center',
         justifyContent: 'center',
     },
     pickerDiscActive: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+    },
+    pickerRingLinked: {
+        backgroundColor: 'rgba(253, 230, 138, 0.9)',
     },
     carouselBadge: {
         position: 'absolute',
         top: 0,
-        right: 4,
+        right: 2,
         minWidth: 14,
         height: 14,
         borderRadius: 7,
@@ -525,6 +706,90 @@ const styles = StyleSheet.create({
         paddingHorizontal: 3,
     },
     carouselBadgeText: { color: '#000', fontSize: 9, fontWeight: '800' },
+    linkBadge: {
+        position: 'absolute',
+        top: 0,
+        right: 4,
+        width: 10,
+        height: 10,
+        borderRadius: 5,
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    linkBadgeDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: '#FDE68A',
+    },
+    linkInput: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '600',
+        paddingVertical: 8,
+        minHeight: 40,
+    },
+    linkError: {
+        color: '#FCA5A5',
+        fontSize: 12,
+        fontWeight: '600',
+    },
+    linkActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        flexWrap: 'wrap',
+    },
+    linkSecondaryBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingHorizontal: 12,
+        paddingVertical: 9,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.18)',
+    },
+    linkSecondaryText: {
+        color: '#FFFFFF',
+        fontSize: 13,
+        fontWeight: '600',
+    },
+    linkDangerText: {
+        color: '#FCA5A5',
+    },
+    linkSaveBtn: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 12,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.28)',
+        opacity: 0.55,
+    },
+    linkSaveBtnActive: {
+        opacity: 1,
+        backgroundColor: '#FFFFFF',
+        borderColor: '#FFFFFF',
+    },
+    linkSaveText: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '700',
+    },
+    linkSaveTextActive: {
+        color: '#111827',
+    },
+    linkPreviewWrap: {
+        gap: 8,
+        marginTop: 4,
+    },
+    linkPreviewUrl: {
+        color: 'rgba(255,255,255,0.55)',
+        fontSize: 12,
+        fontWeight: '500',
+    },
     saveBtn: {
         padding: 10,
         marginRight: 8,

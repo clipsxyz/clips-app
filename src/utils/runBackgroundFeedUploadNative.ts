@@ -170,6 +170,7 @@ async function executePendingFeedUpload(job: PendingFeedUploadJob): Promise<void
             first.height,
             undefined,
             job.scheduledAt,
+            job.linkUrl,
         );
         completePendingFeedUpload(job.tempId, createdPost);
         getUploadOverlayForJob(job.tempId)?.success(
@@ -265,6 +266,7 @@ async function executePendingFeedUpload(job: PendingFeedUploadJob): Promise<void
         job.mediaHeight,
         undefined,
         job.scheduledAt,
+        job.linkUrl,
     );
 
     completePendingFeedUpload(job.tempId, createdPost);
