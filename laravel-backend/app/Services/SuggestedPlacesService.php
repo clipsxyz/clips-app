@@ -154,6 +154,35 @@ class SuggestedPlacesService
     }
 
     /**
+     * One consistent location line for a suggestion card (author profile home).
+     */
+    public static function primaryProfileLocation(?User $author): string
+    {
+        if (! $author) {
+            return '';
+        }
+        $parts = [];
+        $seen = [];
+        foreach ([$author->location_local, $author->location_regional, $author->location_national] as $raw) {
+            if (! is_string($raw)) {
+                continue;
+            }
+            $part = trim($raw);
+            if (mb_strlen($part) < 2) {
+                continue;
+            }
+            $key = self::norm($part);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $parts[] = $part;
+        }
+
+        return implode(', ', $parts);
+    }
+
+    /**
      * @param  array{home: array<string, true>, traveled: array<string, true>}  $buckets
      * @return array{matched_place: string, reason: string}|null
      */

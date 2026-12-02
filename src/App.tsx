@@ -86,6 +86,12 @@ import {
   emitSuggestedPlacesAnalytics,
   type PlaceMatchedPost,
 } from './utils/suggestedPlaces';
+import {
+  getVisitedFeedPlaces,
+  hydrateVisitedFeedPlacesFromWeb,
+  recordVisitedFeedPlace,
+  subscribeVisitedFeedPlaces,
+} from './utils/visitedFeedPlaces';
 import SuggestedPlacesFeedSection from './components/SuggestedPlacesFeedSection';
 import LocalBusinessSuggestionCard from './components/LocalBusinessSuggestionCard';
 import { getActiveAds, trackAdImpression, trackAdClick } from './api/ads';
@@ -1669,9 +1675,10 @@ function PostHeader({
   const separatorColorClass = isOverlaid
     ? "text-white/70"
     : "text-[#9CA3AF]";
+  // Add Yours badge border spectrum on the chip ring; readout stays white/readable.
   const reclipColorClass = isOverlaid
-    ? "text-white/90 drop-shadow-md"
-    : "text-[#9CA3AF]";
+    ? 'text-white/95 drop-shadow-md'
+    : 'text-[#E5E7EB]';
 
   React.useEffect(() => {
     if (!profileMenuOpen) {
@@ -1900,22 +1907,26 @@ function PostHeader({
       >
         <div className="relative z-40 px-2.5 py-2">
           {isReclippedPost && (
-            <div className={`mb-1 flex items-center gap-1.5 text-xs ${reclipColorClass}`}>
-              {reclipperAvatar ? (
-                <img src={reclipperAvatar} alt="" className="h-4 w-4 rounded-full object-cover" />
-              ) : null}
-              <FiRepeat className="h-3 w-3 shrink-0" />
-              <span className="truncate">{reclipAttributionParts(post.reclipAttributionHandles).label || `${reclipperLabel} reclipped`}</span>
-              {reclipAttributionParts(post.reclipAttributionHandles).rest.length > 0 ? (
-                <details className="relative shrink-0">
-                  <summary className="cursor-pointer list-none">more</summary>
-                  <div className="absolute left-0 top-full z-50 mt-1 min-w-[8rem] rounded-md bg-black px-2 py-1 shadow-lg">
-                    {reclipAttributionParts(post.reclipAttributionHandles).rest.map((name) => (
-                      <div key={name} className="truncate py-0.5">{name}</div>
-                    ))}
-                  </div>
-                </details>
-              ) : null}
+            <div className="mb-1 inline-flex max-w-full rounded-[10px] bg-gradient-to-r from-[#22C55E] via-[#FFD400] to-[#FF4D9A] p-[1.5px]">
+              <div className={`inline-flex max-w-full items-center gap-1.5 rounded-[8.5px] bg-black/85 px-2 py-0.5 text-xs ${reclipColorClass}`}>
+                {reclipperAvatar ? (
+                  <img src={reclipperAvatar} alt="" className="h-4 w-4 rounded-full object-cover" />
+                ) : null}
+                <FiRepeat className="h-3 w-3 shrink-0" />
+                <span className="truncate">
+                  {reclipAttributionParts(post.reclipAttributionHandles).label || `${reclipperLabel} reclipped`}
+                </span>
+                {reclipAttributionParts(post.reclipAttributionHandles).rest.length > 0 ? (
+                  <details className="relative shrink-0">
+                    <summary className="cursor-pointer list-none">more</summary>
+                    <div className="absolute left-0 top-full z-50 mt-1 min-w-[8rem] rounded-md bg-black px-2 py-1 shadow-lg">
+                      {reclipAttributionParts(post.reclipAttributionHandles).rest.map((name) => (
+                        <div key={name} className="truncate py-0.5">{name}</div>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
+              </div>
             </div>
           )}
           <div className="flex items-center justify-between gap-2">
@@ -2041,22 +2052,26 @@ function PostHeader({
           <div className="ml-2.5 flex-1 min-w-0 flex flex-col gap-0" onClick={(e) => e.stopPropagation()}>
             {/* Show reclip indicator if this is a reclipped post */}
             {isReclippedPost && (
-              <div className={`mb-1 flex items-center gap-1.5 text-xs ${reclipColorClass}`}>
-                {reclipperAvatar ? (
-                  <img src={reclipperAvatar} alt="" className="h-4 w-4 rounded-full object-cover" />
-                ) : null}
-                <FiRepeat className="h-3 w-3 shrink-0" />
-                <span className="truncate">{reclipAttributionParts(post.reclipAttributionHandles).label || `${reclipperLabel} reclipped`}</span>
-                {reclipAttributionParts(post.reclipAttributionHandles).rest.length > 0 ? (
-                  <details className="relative shrink-0">
-                    <summary className="cursor-pointer list-none">more</summary>
-                    <div className="absolute left-0 top-full z-50 mt-1 min-w-[8rem] rounded-md bg-black px-2 py-1 shadow-lg">
-                      {reclipAttributionParts(post.reclipAttributionHandles).rest.map((name) => (
-                        <div key={name} className="truncate py-0.5">{name}</div>
-                      ))}
-                    </div>
-                  </details>
-                ) : null}
+              <div className="mb-1 inline-flex max-w-full rounded-[10px] bg-gradient-to-r from-[#22C55E] via-[#FFD400] to-[#FF4D9A] p-[1.5px]">
+                <div className={`inline-flex max-w-full items-center gap-1.5 rounded-[8.5px] bg-black/85 px-2 py-0.5 text-xs ${reclipColorClass}`}>
+                  {reclipperAvatar ? (
+                    <img src={reclipperAvatar} alt="" className="h-4 w-4 rounded-full object-cover" />
+                  ) : null}
+                  <FiRepeat className="h-3 w-3 shrink-0" />
+                  <span className="truncate">
+                    {reclipAttributionParts(post.reclipAttributionHandles).label || `${reclipperLabel} reclipped`}
+                  </span>
+                  {reclipAttributionParts(post.reclipAttributionHandles).rest.length > 0 ? (
+                    <details className="relative shrink-0">
+                      <summary className="cursor-pointer list-none">more</summary>
+                      <div className="absolute left-0 top-full z-50 mt-1 min-w-[8rem] rounded-md bg-black px-2 py-1 shadow-lg">
+                        {reclipAttributionParts(post.reclipAttributionHandles).rest.map((name) => (
+                          <div key={name} className="truncate py-0.5">{name}</div>
+                        ))}
+                      </div>
+                    </details>
+                  ) : null}
+                </div>
               </div>
             )}
             <button
@@ -6633,6 +6648,7 @@ function FeedPageWrapper() {
     setShowFollowingFeed(false);
     // Leaving `active === 'Following'` used to force discover via currentFilter; exit Following tab for UX + consistency.
     setActive((prev) => (prev === 'Following' ? (user?.national || defaultNational) : prev));
+    recordVisitedFeedPlace(filter, label);
     setCustomLocation(filter);
     setCustomLocationLabel(label);
     setCustomLocationPlaceId(placeId);
@@ -7010,10 +7026,20 @@ function FeedPageWrapper() {
 
   /** Laravel: server-ranked place suggestions; `undefined` = use client-side matcher (mock or API error). */
   const [serverPlaceSuggestions, setServerPlaceSuggestions] = React.useState<PlaceMatchedPost[] | undefined>(undefined);
+  const [visitedFeedsRevision, setVisitedFeedsRevision] = React.useState(0);
   const placesTraveledKey = React.useMemo(
     () => JSON.stringify(user?.placesTraveled ?? []),
     [user?.placesTraveled]
   );
+  const visitedFeedsKey = React.useMemo(
+    () => JSON.stringify(getVisitedFeedPlaces()),
+    [visitedFeedsRevision]
+  );
+
+  React.useEffect(() => {
+    hydrateVisitedFeedPlacesFromWeb();
+    return subscribeVisitedFeedPlaces(() => setVisitedFeedsRevision((n) => n + 1));
+  }, []);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -7028,20 +7054,46 @@ function FeedPageWrapper() {
       };
     }
 
+    const visitedFeeds = getVisitedFeedPlaces();
+    const listedPlaces = Array.isArray(user.placesTraveled) ? user.placesTraveled : [];
+    const placesForMatch = [
+      ...new Set([...visitedFeeds, ...listedPlaces].map((p) => String(p).trim()).filter(Boolean)),
+    ];
+
     void import('./api/posts').then(({ fetchSuggestedPostsByPlaces, transformLaravelPost, decorateForUser }) => {
       fetchSuggestedPostsByPlaces({
         limit: 9,
         include_poster_regional: suggestedPlacesPrefs.includePosterLocale,
-        places_traveled: Array.isArray(user.placesTraveled) ? user.placesTraveled : undefined,
+        // Visited newsfeed locations are the primary match signal for this strip.
+        places_traveled: placesForMatch.length > 0 ? placesForMatch : undefined,
       })
         .then((res) => {
           if (cancelled) return;
           const rows = res.suggestions || [];
-          const mapped: PlaceMatchedPost[] = rows.map((row) => ({
-            post: decorateForUser(userId, transformLaravelPost(row.post as Record<string, unknown>)),
-            matchedPlace: row.matched_place,
-            reason: row.reason === 'places_traveled' ? 'places_traveled' : 'home_area',
-          }));
+          const visitedNorm = new Set(
+            getVisitedFeedPlaces().map((place) => place.toLowerCase().replace(/\s+/g, ' ').trim()),
+          );
+          const mapped: PlaceMatchedPost[] = rows.map((row) => {
+            const matched = String(row.matched_place || '').trim();
+            const matchedNorm = matched.toLowerCase().replace(/\s+/g, ' ').trim();
+            const fromVisited =
+              matchedNorm &&
+              [...visitedNorm].some(
+                (sig) =>
+                  sig === matchedNorm ||
+                  (sig.length >= 3 && matchedNorm.includes(sig)) ||
+                  (matchedNorm.length >= 3 && sig.includes(matchedNorm)),
+              );
+            return {
+              post: decorateForUser(userId, transformLaravelPost(row.post as Record<string, unknown>)),
+              matchedPlace: matched,
+              reason: fromVisited
+                ? 'feed_visited'
+                : row.reason === 'places_traveled'
+                  ? 'places_traveled'
+                  : 'home_area',
+            };
+          });
           setServerPlaceSuggestions(mapped);
         })
         .catch(() => {
@@ -7052,7 +7104,7 @@ function FeedPageWrapper() {
     return () => {
       cancelled = true;
     };
-  }, [user, userId, customLocation, suggestedPlacesPrefs.includePosterLocale, placesTraveledKey]);
+  }, [user, userId, customLocation, suggestedPlacesPrefs.includePosterLocale, placesTraveledKey, visitedFeedsKey]);
 
   const dmSheetInputRef = React.useRef<HTMLTextAreaElement | null>(null);
   const DM_SHEET_TEXTAREA_MIN_PX = 44;
@@ -8657,12 +8709,40 @@ function FeedPageWrapper() {
       const j = Math.floor(Math.random() * (i + 1));
       [shuffledPosts[i], shuffledPosts[j]] = [shuffledPosts[j], shuffledPosts[i]];
     }
-    return shuffledPosts.slice(0, 3).map((post) => ({
-      post,
-      matchedPlace: post.venue || post.landmark || post.locationLabel || user.local || 'Your area',
-      reason: 'home_area' as const,
-      confidence: 'medium' as const,
-    }));
+    const seenAuthors = new Set<string>();
+    const fallback: PlaceMatchedPost[] = [];
+    for (const post of shuffledPosts) {
+      if (fallback.length >= 3) break;
+      if (post.isFollowing) continue;
+      const authorKey = String(post.user_id || post.userId || post.userHandle || '')
+        .trim()
+        .toLowerCase();
+      if (!authorKey || seenAuthors.has(authorKey)) continue;
+      if (
+        user.handle &&
+        String(post.userHandle || '').replace(/^@/, '').trim().toLowerCase() ===
+          String(user.handle).replace(/^@/, '').trim().toLowerCase()
+      ) {
+        continue;
+      }
+      seenAuthors.add(authorKey);
+      fallback.push({
+        post,
+        matchedPlace:
+          [post.userLocal, post.userRegional, post.userNational]
+            .map((part) => String(part || '').trim())
+            .filter(Boolean)
+            .join(', ') ||
+          post.venue ||
+          post.landmark ||
+          post.locationLabel ||
+          user.local ||
+          'Your area',
+        reason: 'home_area' as const,
+        confidence: 'medium' as const,
+      });
+    }
+    return fallback;
   }, [flat, user, suggestedPlacesPrefs.includePosterLocale]);
 
   // Video posts only â€” Scenes carousel must not include still images

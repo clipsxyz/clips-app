@@ -10,6 +10,7 @@ import {
     isVideoPost,
 } from '../utils/effectiveTextPostStyleNative';
 import { resolvePostThumbnail } from '../api/collections';
+import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import { mediaItemsEqual } from '../utils/feedPostCompareNative';
 import { formatViewCount } from '../utils/feedPostNewsTicker';
 import { siblingJpegFromVideoUrl } from '../utils/postMedia';
@@ -63,7 +64,7 @@ function resolveGridImageUri(post: Post): string | undefined {
     ];
     for (const raw of candidates) {
         if (typeof raw !== 'string') continue;
-        const uri = raw.trim();
+        const uri = rewriteMediaUrlForClient(raw.trim()) || raw.trim();
         if (!uri || looksLikeVideoUri(uri)) continue;
         return uri;
     }
@@ -76,7 +77,7 @@ function resolveGridImageUri(post: Post): string | undefined {
     ];
     for (const raw of videoCandidates) {
         const jpeg = siblingJpegFromVideoUrl(raw);
-        if (jpeg) return jpeg;
+        if (jpeg) return rewriteMediaUrlForClient(jpeg) || jpeg;
     }
     return undefined;
 }

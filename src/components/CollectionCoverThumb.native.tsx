@@ -4,6 +4,7 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import type { Collection, Post } from '../types';
 import { collectionCoverPost, getCollectionThumbnailUrl } from '../api/collections';
+import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import { getPostBodyText, getTextOnlyBackgroundColor, getTextOnlyTextColor, isTextOnlyPost } from '../utils/effectiveTextPostStyleNative';
 import { isTextCardStyleId, TEXT_CARD_STYLES } from '../utils/textCardStyles';
 
@@ -48,7 +49,8 @@ function TextCover({
 }
 
 export default function CollectionCoverThumb({ collection, posts, style, iconSize = 28 }: Props) {
-    const src = getCollectionThumbnailUrl(collection, posts);
+    const rawSrc = getCollectionThumbnailUrl(collection, posts);
+    const src = rawSrc ? rewriteMediaUrlForClient(rawSrc) || rawSrc : undefined;
     const coverPost = collectionCoverPost(collection, posts);
     const bodyText = getPostBodyText(coverPost);
     const showText = Boolean(coverPost && isTextOnlyPost(coverPost));

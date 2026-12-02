@@ -25,7 +25,7 @@ import { useAuth } from '../context/Auth';
 import { createPost } from '../api/posts';
 import { publishMediaStory24 } from '../utils/publishStoryNative';
 import { prepareMediaForPostNative } from '../utils/prepareMediaForPostNative';
-import { saveDraft } from '../api/drafts.native';
+import { consumeDraftAfterPublish, saveOrUpdateDraft } from '../api/drafts.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import GazetteerMenuSheet, { type GazetteerMenuOption } from '../components/GazetteerMenuSheet.native';
 import CreateCameraSheet, { type CameraCaptureMode } from '../components/CreateCameraSheet.native';
@@ -629,18 +629,27 @@ export default function CreateScreen({ navigation, route }: any) {
                       : 'Posting to Gazetteer…',
             });
             hapticLight();
-            setIsUploading(false);
-            startBackgroundFeedUpload(tempId);
-            if (scheduledAt) {
-                const when = formatScheduleWhen(scheduledAt);
-                gazetteerAlert(
-                    'Scheduled',
-                    `It will not appear on the newsfeed until ${when}.`,
-                    [{ text: 'OK', onPress: () => resetToHomeFeed(navigation) }],
-                );
-                return;
-            }
-            resetToHomeFeed(navigation);
+            const resumedDraftId =
+                typeof route.params?.draftId === 'string' ? route.params.draftId : '';
+            void (async () => {
+                try {
+                    await consumeDraftAfterPublish(resumedDraftId);
+                } catch (err) {
+                    console.warn('Could not remove posted draft', err);
+                }
+                setIsUploading(false);
+                startBackgroundFeedUpload(tempId);
+                if (scheduledAt) {
+                    const when = formatScheduleWhen(scheduledAt);
+                    gazetteerAlert(
+                        'Scheduled',
+                        `It will not appear on the newsfeed until ${when}.`,
+                        [{ text: 'OK', onPress: () => resetToHomeFeed(navigation) }],
+                    );
+                    return;
+                }
+                resetToHomeFeed(navigation);
+            })();
             return;
         }
 
@@ -737,22 +746,27 @@ export default function CreateScreen({ navigation, route }: any) {
                 }
             }
 
-            await saveDraft({
-                videoUrl: mediaUrl,
-                videoDuration: savedMediaType === 'video' ? videoDurationSec : 0,
-                caption: text.trim() || undefined,
-                textBody: text.trim() || undefined,
-                location: location.trim() || undefined,
-                venue: venue.trim() || undefined,
-                landmark: landmark.trim() || undefined,
-                taggedUsers: taggedUsers.length > 0 ? taggedUsers : undefined,
-                mediaType: savedMediaType,
-                videoPosterUrl,
-                videoCoverTime: savedMediaType === 'video' ? videoCoverTime : undefined,
-                filterActive: filterActiveToStore,
-                filterBaked,
-                stickers: stickers.length > 0 ? stickers : undefined,
-            });
+            const resumedDraftId =
+                typeof route.params?.draftId === 'string' ? route.params.draftId : '';
+            await saveOrUpdateDraft(
+                {
+                    videoUrl: mediaUrl,
+                    videoDuration: savedMediaType === 'video' ? videoDurationSec : 0,
+                    caption: text.trim() || undefined,
+                    textBody: text.trim() || undefined,
+                    location: location.trim() || undefined,
+                    venue: venue.trim() || undefined,
+                    landmark: landmark.trim() || undefined,
+                    taggedUsers: taggedUsers.length > 0 ? taggedUsers : undefined,
+                    mediaType: savedMediaType,
+                    videoPosterUrl,
+                    videoCoverTime: savedMediaType === 'video' ? videoCoverTime : undefined,
+                    filterActive: filterActiveToStore,
+                    filterBaked,
+                    stickers: stickers.length > 0 ? stickers : undefined,
+                },
+                resumedDraftId,
+            );
             hapticLight();
             await new Promise<void>((resolve) => setTimeout(resolve, 50));
             setDraftAlert(

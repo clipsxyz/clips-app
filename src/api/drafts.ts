@@ -62,8 +62,33 @@ export async function saveDraft(draft: Omit<Draft, 'id' | 'createdAt' | 'updated
 }
 
 export async function deleteDraft(draftId: string): Promise<void> {
+  const id = String(draftId || '').trim();
+  if (!id) return;
   const drafts = await readDrafts();
-  await writeDrafts(drafts.filter((d) => d.id !== draftId));
+  await writeDrafts(drafts.filter((d) => d.id !== id));
+}
+
+/** Remove a resumed draft after it was published. Safe no-op when id is empty. */
+export async function consumeDraftAfterPublish(draftId?: string | null): Promise<void> {
+  const id = String(draftId || '').trim();
+  if (!id) return;
+  await deleteDraft(id);
+}
+
+/**
+ * Create a new draft, or overwrite an existing one when `existingId` is set
+ * (resuming a draft then tapping Draft again must not leave a duplicate).
+ */
+export async function saveOrUpdateDraft(
+  draft: Omit<Draft, 'id' | 'createdAt' | 'updatedAt'>,
+  existingId?: string | null,
+): Promise<Draft> {
+  const id = String(existingId || '').trim();
+  if (id) {
+    const updated = await updateDraft(id, draft);
+    if (updated) return updated;
+  }
+  return saveDraft(draft);
 }
 
 export async function updateDraft(draftId: string, updates: Partial<Draft>): Promise<Draft | null> {

@@ -106,7 +106,9 @@ export default function FeedPostHeader({
         isCurrentUser ? user?.accountType : post.userAccountType,
     );
 
-    const reclipColor = isOverlaid ? 'rgba(255,255,255,0.9)' : '#9CA3AF';
+    // Add Yours badge border spectrum — ring only; readout stays white/readable.
+    const RECLIP_BRAND = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
+    const reclipColor = isOverlaid ? 'rgba(255,255,255,0.95)' : '#E5E7EB';
 
     const viewerId = user?.id != null ? String(user.id) : undefined;
 
@@ -174,25 +176,37 @@ export default function FeedPostHeader({
             <View style={styles.left}>
                 {isReclip ? (
                     <View style={styles.reclipBlock}>
-                        <View style={styles.reclipRow}>
-                            {reclipperAvatar ? (
-                                <Image source={{ uri: reclipperAvatar }} style={styles.reclipAvatar} />
-                            ) : null}
-                            <Icon name="repeat" size={FEED_UI.type.reclip} color={reclipColor} />
-                            <Text style={[styles.reclipText, styles.reclipTextShrink, { color: reclipColor }]} numberOfLines={1}>
-                                {combinedReclipLabel || `${reclipperLabel || 'User'} reclipped`}
-                            </Text>
-                            {reclipMoreNames.length > 0 ? (
-                                <TouchableOpacity
-                                    onPress={() => setReclipMorePostId(reclipMoreOpen ? null : post.id)}
-                                    hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="More people who reclipped"
-                                >
-                                    <Text style={[styles.reclipText, { color: reclipColor }]}>more</Text>
-                                </TouchableOpacity>
-                            ) : null}
-                        </View>
+                        <LinearGradient
+                            colors={[...RECLIP_BRAND]}
+                            start={{ x: 0, y: 0.5 }}
+                            end={{ x: 1, y: 0.5 }}
+                            style={styles.reclipRing}
+                        >
+                            <View style={styles.reclipInner}>
+                                <View style={styles.reclipRow}>
+                                    {reclipperAvatar ? (
+                                        <Image source={{ uri: reclipperAvatar }} style={styles.reclipAvatar} />
+                                    ) : null}
+                                    <Icon name="repeat" size={FEED_UI.type.reclip} color={reclipColor} />
+                                    <Text
+                                        style={[styles.reclipText, styles.reclipTextShrink, { color: reclipColor }]}
+                                        numberOfLines={1}
+                                    >
+                                        {combinedReclipLabel || `${reclipperLabel || 'User'} reclipped`}
+                                    </Text>
+                                    {reclipMoreNames.length > 0 ? (
+                                        <TouchableOpacity
+                                            onPress={() => setReclipMorePostId(reclipMoreOpen ? null : post.id)}
+                                            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                                            accessibilityRole="button"
+                                            accessibilityLabel="More people who reclipped"
+                                        >
+                                            <Text style={[styles.reclipText, { color: reclipColor }]}>more</Text>
+                                        </TouchableOpacity>
+                                    ) : null}
+                                </View>
+                            </View>
+                        </LinearGradient>
                         {reclipMoreOpen ? (
                             <View style={styles.reclipMoreList}>
                                 {reclipMoreNames.map((name) => (
@@ -401,6 +415,19 @@ const styles = StyleSheet.create({
         maxWidth: '100%',
         marginBottom: 4,
     },
+    reclipRing: {
+        alignSelf: 'flex-start',
+        maxWidth: '100%',
+        borderRadius: 10,
+        padding: 1.5,
+    },
+    reclipInner: {
+        borderRadius: 8.5,
+        backgroundColor: 'rgba(0,0,0,0.82)',
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        maxWidth: '100%',
+    },
     reclipRow: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -412,7 +439,7 @@ const styles = StyleSheet.create({
     },
     reclipMoreList: {
         marginTop: 4,
-        marginLeft: 35,
+        marginLeft: 8,
         gap: 2,
     },
     reclipAvatar: {

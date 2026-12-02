@@ -1197,7 +1197,12 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
 
                 <TouchableOpacity
                     style={[styles.tab, styles.tabChip]}
-                    onPress={() => setDraftsOpen(true)}
+                    onPress={() => {
+                        void getDrafts()
+                            .then(setDrafts)
+                            .catch(() => {})
+                            .finally(() => setDraftsOpen(true));
+                    }}
                 >
                     <Icon name="document-text" size={ox(20)} color="#FFFFFF" />
                     <Text style={styles.tabLabel}>Drafts</Text>

@@ -15,7 +15,7 @@ import * as ImagePicker from 'react-native-image-picker';
 import Video, { type VideoRef } from 'react-native-video';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/Auth';
-import { deleteDraft, saveDraft } from '../api/drafts.native';
+import { consumeDraftAfterPublish, saveOrUpdateDraft } from '../api/drafts.native';
 import { getKnownUserHandles } from '../api/users';
 import GalleryPreviewComposerPanel, {
     type GalleryPickerTab,
@@ -348,23 +348,26 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
         setIsSavingDraft(true);
         try {
             const first = carouselItems[0];
-            await saveDraft({
-                videoUrl: first.uri,
-                videoDuration: first.type === 'video' ? first.durationSec ?? 15 : 0,
-                caption: caption.trim() || undefined,
-                location: location.trim() || undefined,
-                venue: venue.trim() || undefined,
-                landmark: landmark.trim() || undefined,
-                taggedUsers: taggedUsers.length > 0 ? taggedUsers : undefined,
-                mediaType: first.type,
-                videoCoverTime: first.type === 'video' ? first.videoCoverTime : undefined,
-                stickers: stickers.length > 0 ? stickers : undefined,
-                mediaItems: carouselItems.map((item) => ({
-                    url: item.uri,
-                    type: item.type,
-                    duration: item.durationSec,
-                })),
-            });
+            await saveOrUpdateDraft(
+                {
+                    videoUrl: first.uri,
+                    videoDuration: first.type === 'video' ? first.durationSec ?? 15 : 0,
+                    caption: caption.trim() || undefined,
+                    location: location.trim() || undefined,
+                    venue: venue.trim() || undefined,
+                    landmark: landmark.trim() || undefined,
+                    taggedUsers: taggedUsers.length > 0 ? taggedUsers : undefined,
+                    mediaType: first.type,
+                    videoCoverTime: first.type === 'video' ? first.videoCoverTime : undefined,
+                    stickers: stickers.length > 0 ? stickers : undefined,
+                    mediaItems: carouselItems.map((item) => ({
+                        url: item.uri,
+                        type: item.type,
+                        duration: item.durationSec,
+                    })),
+                },
+                resumedDraftId,
+            );
             hapticLight();
             await new Promise<void>((resolve) => setTimeout(resolve, 50));
             setDraftAlert(
@@ -393,6 +396,9 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
         if (story24) {
             const first = carouselItems[0];
             if (!first) return;
+            void consumeDraftAfterPublish(resumedDraftId).catch((err) => {
+                console.warn('Could not remove posted draft', err);
+            });
             navigation.replace('Story24Composer', {
                 mediaUrl: first.uri,
                 mediaType: first.type,
@@ -453,23 +459,26 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
             successTitle: scheduledAt ? 'Scheduled' : 'Posted!',
         });
         hapticLight();
-        setIsUploading(false);
-        if (resumedDraftId) {
-            void deleteDraft(resumedDraftId).catch((err) => {
+        void (async () => {
+            try {
+                // Await removal so Profile's focus refresh cannot race a stale drafts list back in.
+                await consumeDraftAfterPublish(resumedDraftId);
+            } catch (err) {
                 console.warn('Could not remove posted draft', err);
-            });
-        }
-        startBackgroundFeedUpload(tempId);
-        if (scheduledAt) {
-            const when = formatScheduleWhen(scheduledAt);
-            gazetteerAlert(
-                'Scheduled',
-                `It will not appear on the newsfeed until ${when}.`,
-                [{ text: 'OK', onPress: () => resetToHomeFeed(navigation, { forceRefreshAt: Date.now() }) }],
-            );
-            return;
-        }
-        resetToHomeFeed(navigation, { forceRefreshAt: Date.now() });
+            }
+            setIsUploading(false);
+            startBackgroundFeedUpload(tempId);
+            if (scheduledAt) {
+                const when = formatScheduleWhen(scheduledAt);
+                gazetteerAlert(
+                    'Scheduled',
+                    `It will not appear on the newsfeed until ${when}.`,
+                    [{ text: 'OK', onPress: () => resetToHomeFeed(navigation, { forceRefreshAt: Date.now() }) }],
+                );
+                return;
+            }
+            resetToHomeFeed(navigation, { forceRefreshAt: Date.now() });
+        })();
     };
 
     const onCaptionChange = (text: string) => {

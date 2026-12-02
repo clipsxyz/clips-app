@@ -389,6 +389,14 @@ import {
     suggestedPlacesBundleKey,
     type PlaceMatchedPost,
 } from '../utils/suggestedPlaces';
+import {
+    getVisitedFeedPlaces,
+    subscribeVisitedFeedPlaces,
+} from '../utils/visitedFeedPlaces';
+import {
+    hydrateVisitedFeedPlacesNative,
+    recordVisitedFeedPlaceNative,
+} from '../utils/visitedFeedPlacesNative';
 import { fetchSuggestedPostsByPlaces, transformLaravelPost } from '../api/posts';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import { getAuthToken } from '../utils/authTokenBridge';
@@ -2412,6 +2420,12 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     React.useEffect(() => {
         void loadSuggestedPlacesPrefs().then(setSuggestedPlacesPrefs);
+        void hydrateVisitedFeedPlacesNative().then(() => {
+            setPlaceFeedbackRevision((n) => n + 1);
+        });
+        const unsubVisited = subscribeVisitedFeedPlaces(() => {
+            setPlaceFeedbackRevision((n) => n + 1);
+        });
         void Promise.all([
             loadBusinessLastShown(),
             loadHiddenBusinesses(),
@@ -2423,6 +2437,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             setLikedBusinesses(liked);
             setBusinessStripEligible(stripEligible);
         });
+        return () => {
+            unsubVisited();
+        };
     }, []);
 
     useFocusEffect(
@@ -3170,19 +3187,42 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 cancelled = true;
             };
         }
+        const visitedFeeds = getVisitedFeedPlaces();
+        const listedPlaces = Array.isArray(user.placesTraveled) ? user.placesTraveled : [];
+        const placesForMatch = [...new Set([...visitedFeeds, ...listedPlaces].map((p) => String(p).trim()).filter(Boolean))];
         void fetchSuggestedPostsByPlaces({
             limit: 9,
             include_poster_regional: suggestedPlacesPrefs.includePosterLocale,
-            places_traveled: Array.isArray(user.placesTraveled) ? user.placesTraveled : undefined,
+            // Visited newsfeed locations are the primary match signal for this strip.
+            places_traveled: placesForMatch.length > 0 ? placesForMatch : undefined,
         })
             .then((res) => {
                 if (cancelled) return;
                 const rows = res.suggestions || [];
-                const mapped: PlaceMatchedPost[] = rows.map((row) => ({
-                    post: decorateForUser(userId, transformLaravelPost(row.post as Record<string, unknown>)),
-                    matchedPlace: row.matched_place,
-                    reason: row.reason === 'places_traveled' ? 'places_traveled' : 'home_area',
-                }));
+                const visitedNorm = new Set(
+                    getVisitedFeedPlaces().map((place) => place.toLowerCase().replace(/\s+/g, ' ').trim()),
+                );
+                const mapped: PlaceMatchedPost[] = rows.map((row) => {
+                    const matched = String(row.matched_place || '').trim();
+                    const matchedNorm = matched.toLowerCase().replace(/\s+/g, ' ').trim();
+                    const fromVisited =
+                        matchedNorm &&
+                        [...visitedNorm].some(
+                            (sig) =>
+                                sig === matchedNorm ||
+                                (sig.length >= 3 && matchedNorm.includes(sig)) ||
+                                (matchedNorm.length >= 3 && sig.includes(matchedNorm)),
+                        );
+                    return {
+                        post: decorateForUser(userId, transformLaravelPost(row.post as Record<string, unknown>)),
+                        matchedPlace: matched,
+                        reason: fromVisited
+                            ? 'feed_visited'
+                            : row.reason === 'places_traveled'
+                              ? 'places_traveled'
+                              : 'home_area',
+                    };
+                });
                 setServerPlaceSuggestions(mapped);
             })
             .catch(() => {
@@ -3191,7 +3231,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         return () => {
             cancelled = true;
         };
-    }, [user, userId, customLocation, suggestedPlacesPrefs.includePosterLocale]);
+    }, [user, userId, customLocation, suggestedPlacesPrefs.includePosterLocale, placeFeedbackRevision]);
 
     const buildFeedFetchParams = React.useCallback((fetchCursor: string | number | null) => {
         const ctx = feedFetchCtxRef.current;
@@ -4417,6 +4457,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 selection.filterType === 'venue' || selection.filterType === 'landmark'
                     ? selection.filterType
                     : filterType;
+            void recordVisitedFeedPlaceNative(selection.filter, selection.label);
             setShowFollowingFeed(false);
             setCustomFeedScope(selection.scope);
             setCustomLocation(selection.filter);
@@ -4785,19 +4826,43 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             includePosterRegionalNational: suggestedPlacesPrefs.includePosterLocale,
         });
         if (matched.length > 0) {
-            return [...matched]
-                .sort((a, b) => String(a.post.id).localeCompare(String(b.post.id)))
-                .slice(0, 3);
+            return matched.slice(0, 3);
         }
-        return [...posts]
-            .sort((a, b) => String(a.id).localeCompare(String(b.id)))
-            .slice(0, 3)
-            .map((post) => ({
+        // Fallback still one card per author with a single profile location line.
+        const seenAuthors = new Set<string>();
+        const fallback: PlaceMatchedPost[] = [];
+        for (const post of posts) {
+            if (fallback.length >= 3) break;
+            if (post.isFollowing) continue;
+            const authorKey = String(post.user_id || post.userId || post.userHandle || '')
+                .trim()
+                .toLowerCase();
+            if (!authorKey || seenAuthors.has(authorKey)) continue;
+            if (
+                user.handle &&
+                String(post.userHandle || '').replace(/^@/, '').trim().toLowerCase() ===
+                    String(user.handle).replace(/^@/, '').trim().toLowerCase()
+            ) {
+                continue;
+            }
+            seenAuthors.add(authorKey);
+            fallback.push({
                 post,
-                matchedPlace: post.venue || post.landmark || post.locationLabel || user.local || 'Your area',
+                matchedPlace:
+                    [post.userLocal, post.userRegional, post.userNational]
+                        .map((part) => String(part || '').trim())
+                        .filter(Boolean)
+                        .join(', ') ||
+                    post.venue ||
+                    post.landmark ||
+                    post.locationLabel ||
+                    user.local ||
+                    'Your area',
                 reason: 'home_area' as const,
                 confidence: 'medium' as const,
-            }));
+            });
+        }
+        return fallback;
     }, [flatStream, user, suggestedPlacesPrefs.includePosterLocale, placeFeedbackRevision]);
 
     const flatForRender = React.useMemo((): FeedListRow[] => {

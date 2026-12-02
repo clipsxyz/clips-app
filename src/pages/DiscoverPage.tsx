@@ -21,6 +21,7 @@ import { getPlaceFeedPickerOptions, resolvePlaceFeedSelection, type PlaceFeedSel
 import { parsedPlaceFeedFromSuggestion } from '../utils/placeFeedLevels';
 import { connectSocket, joinLocationFeed, leaveLocationFeed } from '../services/socketio';
 import type { FeedCountRow } from '../api/client';
+import { recordVisitedFeedPlace } from '../utils/visitedFeedPlaces';
 import {
     buildDiscoverDestinations,
     buildDiscoverPrompts,
@@ -176,6 +177,7 @@ export default function DiscoverPage() {
         cities: [],
         streets: [],
         neighborhoods: [],
+        localSpots: [],
         sampleCounts: {},
     });
     const [promptCounts, setPromptCounts] = React.useState<Record<string, FeedCountRow>>({});
@@ -204,8 +206,13 @@ export default function DiscoverPage() {
     const displayName = discoverDisplayName(user?.handle, user?.name);
     const greetingLine = discoverGreeting(greetingIndex, displayName);
     const promptSuggestions = React.useMemo(
-        () => buildDiscoverPrompts(activePlaces, promptTick),
-        [activePlaces, promptTick],
+        () =>
+            buildDiscoverPrompts(activePlaces, promptTick, {
+                local: user?.local,
+                regional: user?.regional,
+                national: user?.national,
+            }),
+        [activePlaces, promptTick, user?.local, user?.regional, user?.national],
     );
     const destinations = React.useMemo(
         () => buildDiscoverDestinations(activePlaces, 6),
@@ -384,6 +391,7 @@ export default function DiscoverPage() {
             selection.filterType === 'venue' || selection.filterType === 'landmark'
                 ? selection.filterType
                 : 'location';
+        recordVisitedFeedPlace(selection.filter, selection.label);
         try {
             sessionStorage.setItem('pendingLocation', selection.filter);
             sessionStorage.setItem('pendingLocationLabel', selection.label);
@@ -602,6 +610,10 @@ export default function DiscoverPage() {
                                     onClick={() => {
                                         if (item.action === 'following') {
                                             openFollowingFeed();
+                                            return;
+                                        }
+                                        if (item.action === 'search') {
+                                            openSearchModal();
                                             return;
                                         }
                                         selectPopularCity(item.city);

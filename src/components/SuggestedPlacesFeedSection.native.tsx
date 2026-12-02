@@ -18,7 +18,9 @@ import { getAvatarForHandle } from '../api/users';
 import type { Post } from '../types';
 import {
   emitSuggestedPlacesAnalytics,
+  primarySuggestionLocation,
   reasonExplanation,
+  suggestedAuthorKey,
   type PlaceMatchedPost,
 } from '../utils/suggestedPlaces';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -52,9 +54,12 @@ export default function SuggestedPlacesFeedSection({
   onAdjust,
 }: SuggestedPlacesFeedSectionProps) {
   const [followBusyId, setFollowBusyId] = React.useState<string | null>(null);
-  const [hiddenPostIds, setHiddenPostIds] = React.useState<Set<string>>(new Set());
-  const [expandedWhyPostId, setExpandedWhyPostId] = React.useState<string | null>(null);
-  const [lastHidden, setLastHidden] = React.useState<{ postId: string; matchedPlace: string } | null>(null);
+  const [hiddenAuthorKeys, setHiddenAuthorKeys] = React.useState<Set<string>>(new Set());
+  const [expandedWhyAuthorKey, setExpandedWhyAuthorKey] = React.useState<string | null>(null);
+  const [lastHidden, setLastHidden] = React.useState<{
+    authorKey: string;
+    matchedPlace: string;
+  } | null>(null);
 
   const persistPlaceFeedback = React.useCallback(async (storageKey: string, place: string) => {
     try {
@@ -79,10 +84,28 @@ export default function SuggestedPlacesFeedSection({
     }
   }, []);
 
-  const visibleSuggestions = React.useMemo(
-    () => suggestions.filter(({ post }) => !hiddenPostIds.has(String(post.id))),
-    [suggestions, hiddenPostIds],
-  );
+  const visibleSuggestions = React.useMemo(() => {
+    const seenAuthors = new Set<string>();
+    const out: PlaceMatchedPost[] = [];
+    for (const row of suggestions) {
+      const authorKey = suggestedAuthorKey(row.post);
+      if (!authorKey || authorKey === 'handle:') continue;
+      if (seenAuthors.has(authorKey) || hiddenAuthorKeys.has(authorKey)) continue;
+      if (row.post.isFollowing) continue;
+      if (
+        viewerHandle &&
+        normalizeHandleKey(row.post.userHandle) === normalizeHandleKey(viewerHandle)
+      ) {
+        continue;
+      }
+      seenAuthors.add(authorKey);
+      out.push({
+        ...row,
+        matchedPlace: primarySuggestionLocation(row.post, row.matchedPlace),
+      });
+    }
+    return out;
+  }, [suggestions, hiddenAuthorKeys, viewerHandle]);
 
   React.useEffect(() => {
     emitSuggestedPlacesAnalytics({
@@ -108,7 +131,7 @@ export default function SuggestedPlacesFeedSection({
       <View style={styles.headerRow}>
         <View style={styles.headerText}>
           <Text style={styles.title}>Users from places you like</Text>
-          <Text style={styles.subtitle}>Based on places you selected.</Text>
+          <Text style={styles.subtitle}>Based on newsfeeds you’ve visited.</Text>
         </View>
         {onAdjust ? (
           <TouchableOpacity style={styles.adjustBtn} onPress={onAdjust} accessibilityLabel="Adjust location suggestions">
@@ -120,26 +143,26 @@ export default function SuggestedPlacesFeedSection({
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
         {visibleSuggestions.map(({ post, matchedPlace, reason, confidence }) => {
+          const authorKey = suggestedAuthorKey(post);
           const avatar = getAvatarForHandle(post.userHandle);
           const isOwn =
             !!viewerHandle && normalizeHandleKey(post.userHandle) === normalizeHandleKey(viewerHandle);
           const following = !!post.isFollowing;
-          const busy = followBusyId === String(post.id);
-          const whyOpen = expandedWhyPostId === String(post.id);
+          const busy = followBusyId === authorKey;
+          const whyOpen = expandedWhyAuthorKey === authorKey;
 
           const onFollowClick = async () => {
             if (!onFollowPost || isOwn) return;
-            const id = String(post.id);
-            setFollowBusyId(id);
+            setFollowBusyId(authorKey);
             try {
               await onFollowPost(post);
             } finally {
-              setFollowBusyId((cur) => (cur === id ? null : cur));
+              setFollowBusyId((cur) => (cur === authorKey ? null : cur));
             }
           };
 
           return (
-            <View key={String(post.id)} style={styles.card}>
+            <View key={authorKey} style={styles.card}>
               <TouchableOpacity onPress={() => onOpenProfile(post.userHandle)} activeOpacity={0.85}>
                 <View style={styles.avatarWrap}>
                   <Avatar src={avatar} name={post.userHandle} size={94} />
@@ -188,16 +211,18 @@ export default function SuggestedPlacesFeedSection({
               <View style={styles.metaRow}>
                 <TouchableOpacity
                   style={styles.metaBtn}
-                  onPress={() => setExpandedWhyPostId((cur) => (cur === String(post.id) ? null : String(post.id)))}
+                  onPress={() =>
+                    setExpandedWhyAuthorKey((cur) => (cur === authorKey ? null : authorKey))
+                  }
                 >
                   <Icon name="information-circle-outline" size={12} color="rgba(255,255,255,0.75)" />
                   <Text style={styles.metaBtnText}>Why this?</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => {
-                    setHiddenPostIds((prev) => new Set([...prev, String(post.id)]));
+                    setHiddenAuthorKeys((prev) => new Set([...prev, authorKey]));
                     void persistPlaceFeedback('clips:suggestedPlacesDislikedPlaces', matchedPlace);
-                    setLastHidden({ postId: String(post.id), matchedPlace });
+                    setLastHidden({ authorKey, matchedPlace });
                     emitSuggestedPlacesAnalytics({
                       action: 'not_interested_post',
                       postId: String(post.id),
@@ -226,9 +251,9 @@ export default function SuggestedPlacesFeedSection({
           <TouchableOpacity
             style={styles.undoBtn}
             onPress={() => {
-              setHiddenPostIds((prev) => {
+              setHiddenAuthorKeys((prev) => {
                 const next = new Set(prev);
-                next.delete(lastHidden.postId);
+                next.delete(lastHidden.authorKey);
                 return next;
               });
               void removePlaceFeedback('clips:suggestedPlacesDislikedPlaces', lastHidden.matchedPlace);

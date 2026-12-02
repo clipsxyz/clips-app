@@ -9,6 +9,7 @@ import {
     View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 import { useAuth } from '../context/Auth';
 import { createStory } from '../api/stories';
 import { incrementShares } from '../api/posts';
@@ -238,35 +239,45 @@ export default function ShareToStoriesModal({
             onDismiss={onDismiss}
         >
             <TouchableOpacity style={styles.overlay} activeOpacity={1} onPress={onClose}>
-                <TouchableOpacity activeOpacity={1} style={styles.card} onPress={() => {}}>
-                    <PassportSheetCanvas tone="ucl" contentStyle={styles.cardInner}>
-                    <View style={styles.iconWrap}>
-                        {/* Match the newsfeed engagement-row share icon (sparkles). */}
-                        <Icon name="sparkles-outline" size={36} color="#FFFFFF" />
-                    </View>
-                    <Text style={styles.kicker}>Gazetteer says</Text>
-                    <Text style={styles.title}>Share this post to Shorts</Text>
-                    <View style={styles.actions}>
-                        <TouchableOpacity
-                            style={styles.cancelBtn}
-                            onPress={onClose}
-                            disabled={isSharing}
-                        >
-                            <Text style={styles.cancelText}>Cancel</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            style={[styles.okBtn, isSharing && styles.okBtnDisabled]}
-                            onPress={() => void handleShare()}
-                            disabled={isSharing}
-                        >
-                            {isSharing ? (
-                                <ActivityIndicator color="#000000" />
-                            ) : (
-                                <Text style={styles.okText}>OK</Text>
-                            )}
-                        </TouchableOpacity>
-                    </View>
-                    </PassportSheetCanvas>
+                <TouchableOpacity activeOpacity={1} style={styles.cardOuter} onPress={() => {}}>
+                    {/* Same spectrum as the Add Yours badge border. */}
+                    <LinearGradient
+                        colors={['#22C55E', '#FFD400', '#FF4D9A']}
+                        start={{ x: 0, y: 0.5 }}
+                        end={{ x: 1, y: 0.5 }}
+                        style={styles.cardRing}
+                    >
+                        <View style={styles.card}>
+                            <PassportSheetCanvas tone="ucl" contentStyle={styles.cardInner}>
+                                <View style={styles.iconWrap}>
+                                    {/* Match the newsfeed engagement-row share icon (sparkles). */}
+                                    <Icon name="sparkles-outline" size={36} color="#FFFFFF" />
+                                </View>
+                                <Text style={styles.kicker}>Gazetteer says</Text>
+                                <Text style={styles.title}>Share this post to Shorts</Text>
+                                <View style={styles.actions}>
+                                    <TouchableOpacity
+                                        style={styles.cancelBtn}
+                                        onPress={onClose}
+                                        disabled={isSharing}
+                                    >
+                                        <Text style={styles.cancelText}>Cancel</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={[styles.okBtn, isSharing && styles.okBtnDisabled]}
+                                        onPress={() => void handleShare()}
+                                        disabled={isSharing}
+                                    >
+                                        {isSharing ? (
+                                            <ActivityIndicator color="#000000" />
+                                        ) : (
+                                            <Text style={styles.okText}>OK</Text>
+                                        )}
+                                    </TouchableOpacity>
+                                </View>
+                            </PassportSheetCanvas>
+                        </View>
+                    </LinearGradient>
                 </TouchableOpacity>
             </TouchableOpacity>
         </Modal>
@@ -282,12 +293,16 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         padding: 16,
     },
-    card: {
+    cardOuter: {
         width: '100%',
         maxWidth: 360,
+    },
+    cardRing: {
         borderRadius: 16,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.12)',
+        padding: 1.5,
+    },
+    card: {
+        borderRadius: 14.5,
         backgroundColor: UCL_CANVAS_NAVY,
         overflow: 'hidden',
     },

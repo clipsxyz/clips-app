@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/Auth';
 import { createPost } from '../api/posts';
-import { saveDraft } from '../api/drafts';
+import { consumeDraftAfterPublish, saveOrUpdateDraft } from '../api/drafts';
 import { unifiedSearch } from '../api/search';
 import { showToast } from '../utils/toast';
 import Avatar from '../components/Avatar';
@@ -149,16 +149,19 @@ export default function TextOnlyPostPage() {
         setIsSavingDraft(true);
         showToast('Saving draft...');
         try {
-            await saveDraft({
-                videoUrl: '',
-                videoDuration: 0,
-                isTextOnly: true,
-                textBody: text.trim(),
-                location: locationText.trim() || undefined,
-                venue: venueText.trim() || undefined,
-                taggedUsers: taggedUsers.length > 0 ? taggedUsers : undefined,
-                textTemplateId: selectedTemplateId || undefined,
-            });
+            await saveOrUpdateDraft(
+                {
+                    videoUrl: '',
+                    videoDuration: 0,
+                    isTextOnly: true,
+                    textBody: text.trim(),
+                    location: locationText.trim() || undefined,
+                    venue: venueText.trim() || undefined,
+                    taggedUsers: taggedUsers.length > 0 ? taggedUsers : undefined,
+                    textTemplateId: selectedTemplateId || undefined,
+                },
+                locationState?.draftId,
+            );
             await new Promise<void>((r) => setTimeout(r, 50));
             await Swal.fire(bottomSheet({
                 title: 'Saved to Drafts!',
@@ -281,6 +284,11 @@ export default function TextOnlyPostPage() {
                 isClip ? undefined : textCardStyle,
             );
 
+            try {
+                await consumeDraftAfterPublish(locationState?.draftId);
+            } catch (err) {
+                console.warn('Could not remove posted draft', err);
+            }
             window.dispatchEvent(new CustomEvent('localPostCreated', {
                 detail: { post: newPost },
             }));

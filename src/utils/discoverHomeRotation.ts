@@ -21,10 +21,6 @@ const FALLBACK_HUBS = [
     'New York', 'London', 'Tokyo', 'Berlin', 'Paris', 'Los Angeles', 'Sydney', 'Dublin',
 ];
 
-const FALLBACK_STREETS = [
-    'Old Cabra Road', 'Grafton Street', "O'Connell Street", 'Camden Street', 'Henry Street',
-];
-
 /** Featured Destination Launcher cities (global curated set). */
 export const DISCOVER_FEATURED_DESTINATIONS = [
     'Dublin',
@@ -50,16 +46,25 @@ export const DISCOVER_WORLD_DESTINATIONS = [
     'Los Angeles',
 ] as const;
 
-/** Curated streets / venues for the third empty-search shelf. */
-export const DISCOVER_POPULAR_SPOTS: ReadonlyArray<{ name: string; region: string }> = [
-    { name: 'Temple Bar', region: 'Dublin' },
-    { name: 'Grafton Street', region: 'Dublin' },
-    { name: "O'Connell Street", region: 'Dublin' },
-    { name: 'Times Square', region: 'New York' },
-    { name: 'Shibuya', region: 'Tokyo' },
-    { name: 'La Rambla', region: 'Barcelona' },
-    { name: 'Camden Market', region: 'London' },
-    { name: 'Montmartre', region: 'Paris' },
+/** Curated streets / venues for the third empty-search shelf + Drop into prompt. */
+export const DISCOVER_POPULAR_SPOTS: ReadonlyArray<{
+    name: string;
+    region: string;
+    /** Optional country for region matching (e.g. California → United States). */
+    country?: string;
+}> = [
+    { name: 'Temple Bar', region: 'Dublin', country: 'Ireland' },
+    { name: 'Grafton Street', region: 'Dublin', country: 'Ireland' },
+    { name: "O'Connell Street", region: 'Dublin', country: 'Ireland' },
+    { name: 'Times Square', region: 'New York', country: 'United States' },
+    { name: 'Hollywood Boulevard', region: 'California', country: 'United States' },
+    { name: 'Santa Monica Pier', region: 'California', country: 'United States' },
+    { name: 'Golden Gate Bridge', region: 'California', country: 'United States' },
+    { name: 'Venice Beach', region: 'California', country: 'United States' },
+    { name: 'Shibuya', region: 'Tokyo', country: 'Japan' },
+    { name: 'La Rambla', region: 'Barcelona', country: 'Spain' },
+    { name: 'Camden Market', region: 'London', country: 'United Kingdom' },
+    { name: 'Montmartre', region: 'Paris', country: 'France' },
 ];
 
 /** Shared travel/cityscape still when a place has no curated or feed cover. */
@@ -105,6 +110,11 @@ export const DISCOVER_DESTINATION_COVERS: Record<string, string> = {
     'grafton street': 'https://images.unsplash.com/photo-1528729829865-c7e7b2e39b0c?auto=format&fit=crop&w=720&q=70',
     "o'connell street": 'https://images.unsplash.com/photo-1549918864-48ac5253c9b3?auto=format&fit=crop&w=720&q=70',
     'times square': 'https://images.unsplash.com/photo-1534430480872-3498386e7856?auto=format&fit=crop&w=720&q=70',
+    'hollywood boulevard': 'https://images.unsplash.com/photo-1534190760961-74e8c1c5c3da?auto=format&fit=crop&w=720&q=70',
+    'santa monica pier': 'https://images.unsplash.com/photo-1515896769750-31548aa180ed?auto=format&fit=crop&w=720&q=70',
+    'golden gate bridge': 'https://images.unsplash.com/photo-1501594907352-04cda38ebc29?auto=format&fit=crop&w=720&q=70',
+    'venice beach': 'https://images.unsplash.com/photo-1515896769750-31548aa180ed?auto=format&fit=crop&w=720&q=70',
+    california: 'https://images.unsplash.com/photo-1534190760961-74e8c1c5c3da?auto=format&fit=crop&w=720&q=70',
     shibuya: 'https://images.unsplash.com/photo-1542051841857-5f90071e7989?auto=format&fit=crop&w=720&q=70',
     'la rambla': 'https://images.unsplash.com/photo-1583422407596-f4fad5d70b03?auto=format&fit=crop&w=720&q=70',
     'camden market': 'https://images.unsplash.com/photo-1513635269975-59663e0ac1ad?auto=format&fit=crop&w=720&q=70',
@@ -169,20 +179,35 @@ export type DiscoverPrompt = {
     city: string;
     label: string;
     icon: DiscoverPromptIcon;
-    /** Following opens the people-you-follow feed. Everything else opens that place. */
-    action?: 'following';
+    /** following → Following feed; search → open Discover search; else open that place. */
+    action?: 'following' | 'search';
+};
+
+/** Street/neighborhood seen in the feed, tagged with author home region/country. */
+export type DiscoverLocalSpot = {
+    name: string;
+    regional?: string;
+    national?: string;
 };
 
 export type DiscoverActivePlaces = {
     cities: string[];
     streets: string[];
     neighborhoods: string[];
+    /** Streets/neighborhoods with region/country context for home-aware prompts. */
+    localSpots?: DiscoverLocalSpot[];
     /** Lowercased place → sample count from the recent feed window (client fallback). */
     sampleCounts?: Record<string, number>;
     /** Lowercased place → still-image cover from a recent post with a real thumbnail. */
     covers?: Record<string, string>;
     /** Lowercased place → short headline/text from the latest post (last-resort card copy). */
     headlines?: Record<string, string>;
+};
+
+export type DiscoverUserPlaceHint = {
+    local?: string | null;
+    regional?: string | null;
+    national?: string | null;
 };
 
 type CountedPlace = { name: string; count: number };
@@ -425,9 +450,104 @@ function pickPlace(active: string[], fallback: string[], tick: number, blocked: 
     const pool = fromActive.length > 0
         ? fromActive
         : fallback.filter((name) => !blocked.has(name.toLowerCase()));
-    if (pool.length === 0) return fallback[0];
+    if (pool.length === 0) return fallback[0] || '';
     const index = ((tick % pool.length) + pool.length) % pool.length;
     return pool[index];
+}
+
+function normalizePlaceKey(value?: string | null): string {
+    return String(value || '')
+        .trim()
+        .toLowerCase()
+        .replace(/^(county|co\.?|state of|state)\s+/i, '')
+        .replace(/\s+/g, ' ');
+}
+
+/** Collapse common country aliases so "USA" matches "United States". */
+function placeAliasKeys(value?: string | null): string[] {
+    const key = normalizePlaceKey(value);
+    if (!key) return [];
+    const aliases: Record<string, string[]> = {
+        usa: ['united states', 'united states of america', 'us', 'america'],
+        us: ['united states', 'united states of america', 'usa', 'america'],
+        'united states': ['usa', 'us', 'united states of america', 'america'],
+        'united states of america': ['usa', 'us', 'united states', 'america'],
+        america: ['usa', 'us', 'united states', 'united states of america'],
+        uk: ['united kingdom', 'great britain', 'britain', 'england'],
+        'united kingdom': ['uk', 'great britain', 'britain', 'england'],
+        california: ['ca', 'calif'],
+        ca: ['california', 'calif'],
+        dublin: ['county dublin', 'co dublin'],
+    };
+    return [key, ...(aliases[key] || [])];
+}
+
+function placeKeysOverlap(a?: string | null, b?: string | null): boolean {
+    const left = placeAliasKeys(a);
+    const right = new Set(placeAliasKeys(b));
+    if (left.length === 0 || right.size === 0) return false;
+    return left.some((key) => right.has(key));
+}
+
+function spotMatchesUserHome(
+    spot: { regional?: string | null; national?: string | null; region?: string; country?: string },
+    user: DiscoverUserPlaceHint,
+): 'region' | 'country' | null {
+    const spotRegional = spot.regional || spot.region || '';
+    const spotNational = spot.national || spot.country || '';
+    if (placeKeysOverlap(spotRegional, user.regional) || placeKeysOverlap(spotRegional, user.local)) {
+        return 'region';
+    }
+    if (
+        placeKeysOverlap(spotNational, user.national) ||
+        placeKeysOverlap(spotRegional, user.national) ||
+        placeKeysOverlap(spotNational, user.regional)
+    ) {
+        return 'country';
+    }
+    return null;
+}
+
+/**
+ * Prefer feed streets/neighborhoods in the signed-in user's region/country,
+ * then curated spots there. Never fall back to Dublin (or any foreign) streets.
+ */
+function pickHomeAwareSpot(
+    places: DiscoverActivePlaces,
+    user: DiscoverUserPlaceHint,
+    tick: number,
+    blocked: Set<string>,
+): string | null {
+    const feedSpots = (places.localSpots && places.localSpots.length > 0)
+        ? places.localSpots
+        : [
+            ...(places.streets || []).map((name) => ({ name })),
+            ...(places.neighborhoods || []).map((name) => ({ name })),
+        ];
+
+    const regionFeed = feedSpots.filter(
+        (spot) => spotMatchesUserHome(spot, user) === 'region' && !blocked.has(normalizePlaceKey(spot.name)),
+    );
+    const countryFeed = feedSpots.filter(
+        (spot) => spotMatchesUserHome(spot, user) === 'country' && !blocked.has(normalizePlaceKey(spot.name)),
+    );
+    const feedPool = (regionFeed.length > 0 ? regionFeed : countryFeed).map((spot) => spot.name);
+    if (feedPool.length > 0) {
+        return pickPlace(feedPool, feedPool, tick, blocked);
+    }
+
+    const regionCurated = DISCOVER_POPULAR_SPOTS.filter(
+        (spot) => spotMatchesUserHome(spot, user) === 'region' && !blocked.has(normalizePlaceKey(spot.name)),
+    );
+    const countryCurated = DISCOVER_POPULAR_SPOTS.filter(
+        (spot) => spotMatchesUserHome(spot, user) === 'country' && !blocked.has(normalizePlaceKey(spot.name)),
+    );
+    const curatedPool = (regionCurated.length > 0 ? regionCurated : countryCurated).map((spot) => spot.name);
+    if (curatedPool.length > 0) {
+        return pickPlace(curatedPool, curatedPool, tick, blocked);
+    }
+
+    return null;
 }
 
 /**
@@ -628,6 +748,7 @@ export async function loadDiscoverActivePlaces(): Promise<DiscoverActivePlaces> 
         const cities: string[] = [];
         const streets: string[] = [];
         const neighborhoods: string[] = [];
+        const localSpots: DiscoverLocalSpot[] = [];
         const sampleCounts: Record<string, number> = {};
         const covers: Record<string, string> = {};
         const headlines: Record<string, string> = {};
@@ -639,6 +760,7 @@ export async function loadDiscoverActivePlaces(): Promise<DiscoverActivePlaces> 
             const regional = readPlace(row.userRegional) || readPlace(author.location_regional) || readPlace(author.regional);
             const national = readPlace(row.userNational) || readPlace(author.location_national) || readPlace(author.national);
             const locationLabel = readPlace(row.locationLabel) || readPlace(row.location_label) || readPlace(row.location);
+            const venue = readPlace(row.venue);
             const nationalKey = national.toLowerCase();
             const cover = coverFromPost(row);
             const headline = readPostHeadline(row);
@@ -655,51 +777,96 @@ export async function loadDiscoverActivePlaces(): Promise<DiscoverActivePlaces> 
                 if (headline) rememberHeadline(headlines, clean, headline);
             };
 
+            const rememberLocalSpot = (name: string) => {
+                const clean = name.trim();
+                if (clean.length < 2) return;
+                localSpots.push({
+                    name: clean,
+                    regional: regional || undefined,
+                    national: national || undefined,
+                });
+            };
+
             if (regional && regional.toLowerCase() !== nationalKey) {
                 attachPlace(regional, true);
             }
             if (locationLabel && locationLabel.toLowerCase() !== nationalKey) {
                 attachPlace(locationLabel, !isStreet(locationLabel));
+                if (isStreet(locationLabel) || venue) {
+                    rememberLocalSpot(isStreet(locationLabel) ? locationLabel : (venue || locationLabel));
+                    if (isStreet(locationLabel)) streets.push(locationLabel);
+                    else if (venue) neighborhoods.push(venue);
+                }
             }
             if (!local || local.toLowerCase() === nationalKey) continue;
             if (regional && local.toLowerCase() === regional.toLowerCase()) continue;
             bumpSample(sampleCounts, local);
             if (cover) rememberCover(covers, local, cover);
             if (headline) rememberHeadline(headlines, local, headline);
+            rememberLocalSpot(local);
             if (isStreet(local)) streets.push(local);
             else neighborhoods.push(local);
         }
-        return { cities, streets, neighborhoods, sampleCounts, covers, headlines };
+        return { cities, streets, neighborhoods, localSpots, sampleCounts, covers, headlines };
     } catch {
-        return { cities: [], streets: [], neighborhoods: [], sampleCounts: {}, covers: {}, headlines: {} };
+        return {
+            cities: [],
+            streets: [],
+            neighborhoods: [],
+            localSpots: [],
+            sampleCounts: {},
+            covers: {},
+            headlines: {},
+        };
     }
 }
 
-/** Compass city, pulse hub, pin street, then the Following feed. */
-export function buildDiscoverPrompts(places: DiscoverActivePlaces, tick: number): DiscoverPrompt[] {
+/** Compass city, pulse hub, home-aware spot (or trending), then the Following feed. */
+export function buildDiscoverPrompts(
+    places: DiscoverActivePlaces,
+    tick: number,
+    userPlace?: DiscoverUserPlaceHint | null,
+): DiscoverPrompt[] {
     const blocked = new Set<string>();
     const city = pickPlace(places.cities, FALLBACK_CITIES, tick, blocked);
     blocked.add(city.toLowerCase());
     const hub = pickPlace(places.cities, FALLBACK_HUBS, tick + 1, blocked);
     blocked.add(hub.toLowerCase());
-    const streetPool = places.streets.length > 0 ? places.streets : places.neighborhoods;
-    const street = pickPlace(streetPool, FALLBACK_STREETS, tick, blocked);
+
+    const hint: DiscoverUserPlaceHint = {
+        local: userPlace?.local || null,
+        regional: userPlace?.regional || null,
+        national: userPlace?.national || null,
+    };
+    const homeSpot = pickHomeAwareSpot(places, hint, tick, blocked);
+
+    const spotPrompt: DiscoverPrompt = homeSpot
+        ? { city: homeSpot, label: `Drop into ${homeSpot}`, icon: 'location-outline' }
+        : {
+              city: 'trending',
+              label: 'Explore trending feeds',
+              icon: 'location-outline',
+              action: 'search',
+          };
+
     return [
+        { city: 'following', label: 'Check out people you follow', icon: 'people-outline', action: 'following' },
         { city, label: `Let's go to the ${city} feed`, icon: 'compass-outline' },
         { city: hub, label: `What's happening in ${hub}`, icon: 'pulse-outline' },
-        { city: street, label: `Drop into ${street}`, icon: 'location-outline' },
-        { city: 'following', label: 'Check out people you follow', icon: 'people-outline', action: 'following' },
+        spotPrompt,
     ];
 }
 
 /** Stable id for a launcher row → feed-counts response key. */
 export function discoverPromptCountId(item: DiscoverPrompt): string {
     if (item.action === 'following') return 'following';
+    if (item.action === 'search') return 'search';
     return `place:${String(item.city || '').trim().toLowerCase()}`;
 }
 
 export function discoverPromptFeedFilter(item: DiscoverPrompt): string {
     if (item.action === 'following') return 'Following';
+    if (item.action === 'search') return '';
     return String(item.city || '').trim();
 }
 
@@ -737,7 +904,7 @@ export function discoverPromptCountsFromSample(
     const out: Record<string, FeedCountRow> = {};
     if (!sampleCounts) return out;
     for (const item of prompts) {
-        if (item.action === 'following') continue;
+        if (item.action === 'following' || item.action === 'search') continue;
         const key = String(item.city || '').trim().toLowerCase();
         const count = Math.max(0, Number(sampleCounts[key]) || 0);
         if (count <= 0) continue;
@@ -755,10 +922,13 @@ export async function loadDiscoverPromptCounts(
     prompts: DiscoverPrompt[],
     sampleCounts?: Record<string, number>,
 ): Promise<Record<string, FeedCountRow>> {
-    const scopes = prompts.map((item) => ({
-        id: discoverPromptCountId(item),
-        filter: discoverPromptFeedFilter(item),
-    }));
+    const scopes = prompts
+        .filter((item) => item.action !== 'search')
+        .map((item) => ({
+            id: discoverPromptCountId(item),
+            filter: discoverPromptFeedFilter(item),
+        }))
+        .filter((scope) => Boolean(scope.filter));
     const fromApi = await fetchFeedCounts(scopes);
     const fromSample = discoverPromptCountsFromSample(prompts, sampleCounts);
     const out: Record<string, FeedCountRow> = { ...fromSample };

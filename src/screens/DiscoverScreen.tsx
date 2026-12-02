@@ -34,6 +34,7 @@ import {
 } from '../theme/gazetteerAmbientNative';
 import { navigateMainTab, navigatePassport } from '../navigation/mainTabs';
 import { clearPendingLocationFeed, writePendingLocationFeed } from '../utils/pendingLocationNative';
+import { recordVisitedFeedPlaceNative } from '../utils/visitedFeedPlacesNative';
 import { ox } from '../constants/nativeOpticalScale';
 import { connectSocket, joinLocationFeed, leaveLocationFeed } from '../services/socketio';
 import type { FeedCountRow } from '../api/client';
@@ -212,6 +213,7 @@ export default function DiscoverScreen({ navigation }: any) {
         cities: [],
         streets: [],
         neighborhoods: [],
+        localSpots: [],
         sampleCounts: {},
     });
     const [promptCounts, setPromptCounts] = useState<Record<string, FeedCountRow>>({});
@@ -241,8 +243,13 @@ export default function DiscoverScreen({ navigation }: any) {
     const displayName = discoverDisplayName(user?.handle, user?.name);
     const greetingLine = discoverGreeting(greetingIndex, displayName);
     const promptSuggestions = useMemo(
-        () => buildDiscoverPrompts(activePlaces, promptTick),
-        [activePlaces, promptTick],
+        () =>
+            buildDiscoverPrompts(activePlaces, promptTick, {
+                local: user?.local,
+                regional: user?.regional,
+                national: user?.national,
+            }),
+        [activePlaces, promptTick, user?.local, user?.regional, user?.national],
     );
     const destinations = useMemo(
         () => buildDiscoverDestinations(activePlaces, 6),
@@ -412,6 +419,7 @@ export default function DiscoverScreen({ navigation }: any) {
             selection.filterType === 'venue' || selection.filterType === 'landmark'
                 ? selection.filterType
                 : 'location';
+        void recordVisitedFeedPlaceNative(selection.filter, selection.label);
         if (typeof writePendingLocationFeed === 'function') {
             void writePendingLocationFeed({
                 filter: selection.filter,
@@ -613,6 +621,10 @@ export default function DiscoverScreen({ navigation }: any) {
                                 onPress={() => {
                                     if (item.action === 'following') {
                                         openFollowingFeed();
+                                        return;
+                                    }
+                                    if (item.action === 'search') {
+                                        openSearchModal();
                                         return;
                                     }
                                     selectPopularCity(item.city);

@@ -9,6 +9,8 @@ import { buildSharePostToStoriesPayload } from '../utils/sharePostToStories';
 import { generateShareTextImage } from '../utils/generateShareTextImage';
 
 const SHEET_GRADIENT = 'linear-gradient(160deg, #03091B 0%, #071330 42%, #160830 78%, #0A051C 100%)';
+/** Same spectrum as the Add Yours badge border. */
+const ADD_YOURS_RING = 'linear-gradient(90deg, #22C55E 0%, #FFD400 50%, #FF4D9A 100%)';
 
 interface ShareToStoriesModalProps {
   isOpen: boolean;
@@ -105,44 +107,49 @@ const ShareToStoriesModal: React.FC<ShareToStoriesModalProps> = ({ isOpen, onClo
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-[360px] overflow-hidden rounded-2xl border border-white/12 p-6 shadow-2xl shadow-black/50"
-        style={{ background: SHEET_GRADIENT }}
+        className="relative w-full max-w-[360px] rounded-2xl p-[1.5px] shadow-2xl shadow-black/50"
+        style={{ background: ADD_YOURS_RING }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-5 flex justify-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-full border border-white/10 bg-white/[0.06]">
-            {/* Match the newsfeed share affordance (✦ / sparkles). */}
-            <span aria-hidden className="inline-flex items-center justify-center text-[36px] leading-none text-white">
-              ✦
-            </span>
+        <div
+          className="overflow-hidden rounded-[14.5px] p-6"
+          style={{ background: SHEET_GRADIENT }}
+        >
+          <div className="mb-5 flex justify-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-full border border-white/10 bg-white/[0.06]">
+              {/* Match the newsfeed share affordance (✦ / sparkles). */}
+              <span aria-hidden className="inline-flex items-center justify-center text-[36px] leading-none text-white">
+                ✦
+              </span>
+            </div>
           </div>
-        </div>
 
-        <p className="mb-2 text-center text-[11px] font-bold uppercase tracking-[1.2px] text-white">
-          Gazetteer says
-        </p>
+          <p className="mb-2 text-center text-[11px] font-bold uppercase tracking-[1.2px] text-white">
+            Gazetteer says
+          </p>
 
-        <p className="mb-6 text-center text-lg font-semibold text-white">
-          Share this post to Shorts
-        </p>
+          <p className="mb-6 text-center text-lg font-semibold text-white">
+            Share this post to Shorts
+          </p>
 
-        <div className="flex gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 rounded-xl border border-white/35 bg-transparent px-4 py-3 font-medium text-white transition-colors hover:bg-white/10"
-            disabled={isSharing}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleShare}
-            disabled={isSharing}
-            className="flex-1 rounded-xl bg-white px-4 py-3 font-medium text-black transition-colors hover:bg-neutral-200 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {isSharing ? 'Sharing...' : 'OK'}
-          </button>
+          <div className="flex gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 rounded-xl border border-white/35 bg-transparent px-4 py-3 font-medium text-white transition-colors hover:bg-white/10"
+              disabled={isSharing}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleShare}
+              disabled={isSharing}
+              className="flex-1 rounded-xl bg-white px-4 py-3 font-medium text-black transition-colors hover:bg-neutral-200 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isSharing ? 'Sharing...' : 'OK'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

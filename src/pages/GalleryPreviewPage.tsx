@@ -8,7 +8,7 @@ import { useAuth } from '../context/Auth';
 import { FiFilter, FiSmile, FiBookmark, FiSend, FiArrowLeft, FiUser, FiLayers, FiPlus, FiX, FiType, FiVolume2, FiVolumeX } from 'react-icons/fi';
 import { MdOutlineShareLocation } from 'react-icons/md';
 import { createPost } from '../api/posts';
-import { saveDraft } from '../api/drafts';
+import { consumeDraftAfterPublish, saveOrUpdateDraft } from '../api/drafts';
 import Swal from 'sweetalert2';
 import { bottomSheet } from '../utils/swalBottomSheet';
 import { showToast } from '../utils/toast';
@@ -580,16 +580,19 @@ export default function GalleryPreviewPage() {
             }
 
             const first = persistentItems[0];
-            await saveDraft({
-                videoUrl: first.url,
-                videoDuration: first.duration || 0,
-                location: storyLocation.trim() || undefined,
-                caption: caption.trim() || undefined,
-                venue: venue.trim() || undefined,
-                landmark: landmark.trim() || undefined,
-                mediaType: first.type,
-                mediaItems: persistentItems,
-            });
+            await saveOrUpdateDraft(
+                {
+                    videoUrl: first.url,
+                    videoDuration: first.duration || 0,
+                    location: storyLocation.trim() || undefined,
+                    caption: caption.trim() || undefined,
+                    venue: venue.trim() || undefined,
+                    landmark: landmark.trim() || undefined,
+                    mediaType: first.type,
+                    mediaItems: persistentItems,
+                },
+                state.draftId,
+            );
 
             /* Defer so the “saving” state has painted and Swal reliably shows above the card */
             await new Promise<void>((r) => setTimeout(r, 50));
@@ -612,7 +615,7 @@ export default function GalleryPreviewPage() {
         } finally {
             setIsSavingDraft(false);
         }
-    }, [mediaUrl, carouselItems, videoDuration, storyLocation, caption, venue, landmark, mediaType, navigate]);
+    }, [mediaUrl, carouselItems, videoDuration, storyLocation, caption, venue, landmark, mediaType, navigate, state.draftId]);
 
     const handlePost = useCallback(async () => {
         if (!user) {
@@ -719,6 +722,11 @@ export default function GalleryPreviewPage() {
                 text: typedCaption || createdPost.text,
             };
             clearGalleryPreviewMedia();
+            try {
+                await consumeDraftAfterPublish(state.draftId);
+            } catch (err) {
+                console.warn('Could not remove posted draft', err);
+            }
             showToast('Post created successfully!');
             // Bust IndexedDB feed pages so the newsfeed cannot keep a pre-create snapshot.
             try {
@@ -762,7 +770,7 @@ export default function GalleryPreviewPage() {
         } finally {
             setIsUploading(false);
         }
-    }, [user, mediaUrl, mediaType, carouselItems, stickers, storyLocation, caption, venue, landmark, taggedUsers, navigate, videoFrameDataUrl, socialUploadTarget]);
+    }, [user, mediaUrl, mediaType, carouselItems, stickers, storyLocation, caption, venue, landmark, taggedUsers, navigate, videoFrameDataUrl, socialUploadTarget, state.draftId]);
 
     const content = (
         <div

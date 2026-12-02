@@ -29,7 +29,7 @@ import type { LocationSuggestion } from '../api/locations';
 import { composerPlaceFieldsFromSuggestion } from '../utils/composerPlaceFields';
 import { warmPlaceGeocode } from '../utils/pickPlaceFeedScope';
 import { TEXT_POST_BODY_MAX_LENGTH } from '../constants';
-import { deleteDraft, saveDraft } from '../api/drafts.native';
+import { consumeDraftAfterPublish, saveOrUpdateDraft } from '../api/drafts.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import {
   failedToSaveSheet,
@@ -277,17 +277,21 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
     if (isSavingDraft) return;
     setIsSavingDraft(true);
     try {
-      await saveDraft({
-        videoUrl: '',
-        videoDuration: 0,
-        isTextOnly: true,
-        textBody: text.trim(),
-        location: locationText.trim() || undefined,
-        venue: venueText.trim() || undefined,
-        landmark: landmarkText.trim() || undefined,
-        taggedUsers: taggedUsers.length > 0 ? taggedUsers : undefined,
-        textTemplateId: selectedTemplateId || undefined,
-      });
+      const resumedDraftId = typeof route.params?.draftId === 'string' ? route.params.draftId : '';
+      await saveOrUpdateDraft(
+        {
+          videoUrl: '',
+          videoDuration: 0,
+          isTextOnly: true,
+          textBody: text.trim(),
+          location: locationText.trim() || undefined,
+          venue: venueText.trim() || undefined,
+          landmark: landmarkText.trim() || undefined,
+          taggedUsers: taggedUsers.length > 0 ? taggedUsers : undefined,
+          textTemplateId: selectedTemplateId || undefined,
+        },
+        resumedDraftId,
+      );
       hapticLight();
       await new Promise<void>((resolve) => setTimeout(resolve, 50));
       setDraftAlert(savedToDraftsSheet(finishToFeed));
@@ -321,6 +325,8 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
           taggedUsers: taggedUsers.length > 0 ? taggedUsers : undefined,
           textStyle,
         });
+        const resumedDraftId = typeof route.params?.draftId === 'string' ? route.params.draftId : '';
+        await consumeDraftAfterPublish(resumedDraftId);
         hapticSuccess();
         finishToFeed();
       } catch (err: any) {
@@ -370,10 +376,10 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
     });
     hapticLight();
     const resumedDraftId = typeof route.params?.draftId === 'string' ? route.params.draftId : '';
-    if (resumedDraftId) {
-      void deleteDraft(resumedDraftId).catch((err) => {
-        console.warn('Could not remove posted draft', err);
-      });
+    try {
+      await consumeDraftAfterPublish(resumedDraftId);
+    } catch (err) {
+      console.warn('Could not remove posted draft', err);
     }
     startBackgroundFeedUpload(tempId);
     setIsSubmitting(false);

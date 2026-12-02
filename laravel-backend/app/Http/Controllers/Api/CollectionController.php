@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\CollectionResource;
 use App\Models\Collection;
 use App\Models\Post;
+use App\Support\PublicMediaUrl;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
@@ -28,6 +29,68 @@ class CollectionController extends Controller
                 'posts.card_style'
             )->orderByDesc('collection_posts.created_at');
         }]);
+    }
+
+    /**
+     * Compact post payload for collection grids — includes media_items + resolved poster
+     * so saved-post thumbnails render the same as the profile posts grid.
+     *
+     * @return array<string, mixed>
+     */
+    private function serializeCollectionPost(Post $post): array
+    {
+        $poster = $post->resolvedThumbnailUrl();
+        $mediaUrl = PublicMediaUrl::forClient($post->media_url) ?? $post->media_url;
+        $thumbnailUrl = PublicMediaUrl::forClient($poster) ?? $poster;
+        $mediaItems = is_array($post->media_items) ? $post->media_items : [];
+        $rewrittenItems = PublicMediaUrl::rewritePayloadMedia(['media_items' => $mediaItems])['media_items'] ?? $mediaItems;
+
+        // Promote first media_items still when media_url is empty (carousel / still-only posts).
+        if ((! is_string($mediaUrl) || trim($mediaUrl) === '') && is_array($rewrittenItems) && count($rewrittenItems) > 0) {
+            $first = $rewrittenItems[0] ?? null;
+            if (is_array($first) && ! empty($first['url']) && is_string($first['url'])) {
+                $mediaUrl = $first['url'];
+            }
+        }
+
+        return PublicMediaUrl::rewritePayloadMedia([
+            'id' => $post->id,
+            'userHandle' => $post->user_handle,
+            'user_handle' => $post->user_handle,
+            'text' => $post->text_content,
+            'text_content' => $post->text_content,
+            'card_style' => $post->card_style,
+            'cardStyle' => $post->card_style,
+            'media_url' => $mediaUrl,
+            'mediaUrl' => $mediaUrl,
+            'media_type' => $post->media_type,
+            'mediaType' => $post->media_type,
+            'thumbnail_url' => $thumbnailUrl,
+            'thumbnailUrl' => $thumbnailUrl,
+            'video_url' => $post->media_type === 'video' ? $mediaUrl : null,
+            'videoUrl' => $post->media_type === 'video' ? $mediaUrl : null,
+            'videoPosterUrl' => $thumbnailUrl,
+            'video_poster_url' => $thumbnailUrl,
+            'media_items' => $rewrittenItems,
+            'mediaItems' => $rewrittenItems,
+            'locationLabel' => $post->location_label,
+            'location_label' => $post->location_label,
+            'tags' => $post->tags ?? [],
+            'createdAt' => $post->created_at ? $post->created_at->timestamp * 1000 : null,
+            'created_at' => $post->created_at ? $post->created_at->timestamp * 1000 : null,
+            'likes_count' => $post->likes_count ?? 0,
+            'views_count' => $post->views_count ?? 0,
+            'comments_count' => $post->comments_count ?? 0,
+            'shares_count' => $post->shares_count ?? 0,
+            'reclips_count' => $post->reclips_count ?? 0,
+            'stats' => [
+                'likes' => $post->likes_count ?? 0,
+                'views' => $post->views_count ?? 0,
+                'comments' => $post->comments_count ?? 0,
+                'shares' => $post->shares_count ?? 0,
+                'reclips' => $post->reclips_count ?? 0,
+            ],
+        ]);
     }
 
     /**
@@ -125,34 +188,7 @@ class CollectionController extends Controller
         $payload = $collection->toApiArray();
 
         return response()->json(array_merge($payload, [
-            'posts' => $collection->posts->map(function ($post) {
-                return [
-                    'id' => $post->id,
-                    'userHandle' => $post->user_handle,
-                    'text' => $post->text_content,
-                    'mediaUrl' => $post->media_url,
-                    'mediaType' => $post->media_type,
-                    'thumbnail_url' => $post->thumbnail_url,
-                    'thumbnailUrl' => $post->thumbnail_url,
-                    'video_url' => $post->media_type === 'video' ? $post->media_url : null,
-                    'videoPosterUrl' => $post->thumbnail_url,
-                    'locationLabel' => $post->location_label,
-                    'tags' => $post->tags ?? [],
-                    'createdAt' => $post->created_at->timestamp * 1000,
-                    'likes_count' => $post->likes_count ?? 0,
-                    'views_count' => $post->views_count ?? 0,
-                    'comments_count' => $post->comments_count ?? 0,
-                    'shares_count' => $post->shares_count ?? 0,
-                    'reclips_count' => $post->reclips_count ?? 0,
-                    'stats' => [
-                        'likes' => $post->likes_count ?? 0,
-                        'views' => $post->views_count ?? 0,
-                        'comments' => $post->comments_count ?? 0,
-                        'shares' => $post->shares_count ?? 0,
-                        'reclips' => $post->reclips_count ?? 0,
-                    ],
-                ];
-            }),
+            'posts' => $collection->posts->map(fn (Post $post) => $this->serializeCollectionPost($post))->values(),
             'createdAt' => $collection->created_at->timestamp * 1000,
             'updatedAt' => $collection->updated_at->timestamp * 1000,
         ]));
@@ -371,25 +407,8 @@ class CollectionController extends Controller
         $posts = $collection->posts()
             ->orderBy('collection_posts.created_at', 'desc')
             ->get()
-            ->map(function ($post) {
-                return [
-                    'id' => $post->id,
-                    'userHandle' => $post->user_handle,
-                    'text' => $post->text_content,
-                    'mediaUrl' => $post->media_url,
-                    'mediaType' => $post->media_type,
-                    'locationLabel' => $post->location_label,
-                    'tags' => $post->tags ?? [],
-                    'createdAt' => $post->created_at->timestamp * 1000,
-                    'stats' => [
-                        'likes' => $post->likes_count ?? 0,
-                        'views' => $post->views_count ?? 0,
-                        'comments' => $post->comments_count ?? 0,
-                        'shares' => $post->shares_count ?? 0,
-                        'reclips' => $post->reclips_count ?? 0,
-                    ],
-                ];
-            });
+            ->map(fn (Post $post) => $this->serializeCollectionPost($post))
+            ->values();
 
         return response()->json($posts);
     }

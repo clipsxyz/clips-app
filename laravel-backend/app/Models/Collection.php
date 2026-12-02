@@ -93,12 +93,15 @@ class Collection extends Model
      */
     public function toApiArray(): array
     {
-        $cover = $this->resolvedCoverUrl();
+        $resolvedCover = $this->resolvedCoverUrl();
+        $cover = \App\Support\PublicMediaUrl::forClient($resolvedCover) ?? $resolvedCover;
         $latest = $this->latestCoverPost();
         $latestThumb = $latest?->resolvedThumbnailUrl();
         if (is_string($latestThumb) && self::looksLikeVideoUrl($latestThumb)) {
             $latestThumb = null;
         }
+        $latestThumb = \App\Support\PublicMediaUrl::forClient($latestThumb) ?? $latestThumb;
+        $latestMedia = \App\Support\PublicMediaUrl::forClient($latest?->media_url) ?? $latest?->media_url;
         $postIds = $this->relationLoaded('posts')
             ? $this->posts->pluck('id')->map(fn ($id) => (string) $id)->values()->all()
             : $this->posts()->pluck('posts.id')->map(fn ($id) => (string) $id)->values()->all();
@@ -107,8 +110,8 @@ class Collection extends Model
             'id' => $latest->id,
             'thumbnail_url' => $latestThumb,
             'thumbnailUrl' => $latestThumb,
-            'media_url' => $latest->media_url,
-            'mediaUrl' => $latest->media_url,
+            'media_url' => $latestMedia,
+            'mediaUrl' => $latestMedia,
             'media_type' => $latest->media_type,
             'mediaType' => $latest->media_type,
             'text' => $latest->text_content,

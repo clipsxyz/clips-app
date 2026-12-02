@@ -1,7 +1,8 @@
 import { Collection, CollectionLatestPost, Post } from '../types';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import * as apiClient from './client';
-import { posts, getPostById, decorateForUser } from './posts';
+import { rewriteMediaUrlForClient } from './apiBaseUrl';
+import { posts, getPostById, decorateForUser, transformLaravelPost } from './posts';
 import { siblingJpegFromVideoUrl } from '../utils/postMedia';
 
 // Storage key for collections
@@ -16,14 +17,16 @@ type CollectionWithPreviewMap = Collection & {
 function mapLatestPost(raw: any): CollectionLatestPost | undefined {
     const latest = raw?.latest_post ?? raw?.latestPost;
     if (!latest || typeof latest !== 'object') return undefined;
-    const thumbnail =
+    const thumbnailRaw =
         typeof (latest.thumbnail_url ?? latest.thumbnailUrl) === 'string'
             ? (latest.thumbnail_url ?? latest.thumbnailUrl)
             : undefined;
-    const media =
+    const mediaRaw =
         typeof (latest.media_url ?? latest.mediaUrl) === 'string'
             ? (latest.media_url ?? latest.mediaUrl)
             : undefined;
+    const thumbnail = thumbnailRaw ? rewriteMediaUrlForClient(thumbnailRaw) || thumbnailRaw : undefined;
+    const media = mediaRaw ? rewriteMediaUrlForClient(mediaRaw) || mediaRaw : undefined;
     const textRaw = latest.text ?? latest.text_content;
     const text = typeof textRaw === 'string' ? textRaw : undefined;
     const cardStyle = latest.cardStyle ?? latest.card_style;
@@ -48,7 +51,10 @@ function mapApiCollection(raw: any, fallbackUserId?: string): Collection {
     const postIdsRaw = raw?.post_ids ?? raw?.postIds;
     const userIdRaw = raw?.user_id ?? raw?.userId ?? fallbackUserId ?? 'me';
     const coverRaw = raw?.cover_url ?? raw?.coverUrl ?? raw?.thumbnail_url ?? raw?.thumbnailUrl;
-    const cover = typeof coverRaw === 'string' && coverRaw.trim() ? coverRaw.trim() : undefined;
+    const cover =
+        typeof coverRaw === 'string' && coverRaw.trim()
+            ? rewriteMediaUrlForClient(coverRaw.trim()) || coverRaw.trim()
+            : undefined;
     return {
         id: String(raw?.id ?? `collection-${Date.now()}`),
         userId: normalizeUserId(userIdRaw),
@@ -66,13 +72,15 @@ function mapApiCollection(raw: any, fallbackUserId?: string): Collection {
 }
 
 function normalizeCollectionPost(raw: any): Post {
-    const likes = Number(raw?.stats?.likes ?? raw?.likes_count ?? 0) || 0;
-    const views = Number(raw?.stats?.views ?? raw?.views_count ?? raw?.views ?? 0) || 0;
-    const comments = Number(raw?.stats?.comments ?? raw?.comments_count ?? 0) || 0;
-    const shares = Number(raw?.stats?.shares ?? raw?.shares_count ?? 0) || 0;
-    const reclips = Number(raw?.stats?.reclips ?? raw?.reclips_count ?? 0) || 0;
+    // Same media URL rewrite / mediaItems promotion as the feed — required for grid thumbs.
+    const transformed = transformLaravelPost(raw);
+    const likes = Number(raw?.stats?.likes ?? raw?.likes_count ?? transformed.stats?.likes ?? 0) || 0;
+    const views = Number(raw?.stats?.views ?? raw?.views_count ?? raw?.views ?? transformed.stats?.views ?? 0) || 0;
+    const comments = Number(raw?.stats?.comments ?? raw?.comments_count ?? transformed.stats?.comments ?? 0) || 0;
+    const shares = Number(raw?.stats?.shares ?? raw?.shares_count ?? transformed.stats?.shares ?? 0) || 0;
+    const reclips = Number(raw?.stats?.reclips ?? raw?.reclips_count ?? transformed.stats?.reclips ?? 0) || 0;
     return {
-        ...(raw as Post),
+        ...transformed,
         stats: { likes, views, comments, shares, reclips },
         views_count: views,
     };

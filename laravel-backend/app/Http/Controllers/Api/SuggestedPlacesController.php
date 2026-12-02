@@ -9,6 +9,7 @@ use App\Services\SuggestedPlacesService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
 class SuggestedPlacesController extends Controller
@@ -49,7 +50,8 @@ class SuggestedPlacesController extends Controller
 
         $profileVer = (int) Cache::get('user_profile_sig_version:'.$user->id, 0);
         $extraKey = md5(json_encode($extraPlaces));
-        $cacheKey = 'suggested_by_places:v1:'.$user->id.':'.$profileVer.':'.($includePoster ? '1' : '0').':'.$limit.':'.$extraKey;
+        // v2: one card per user_id + profile location subtitle (not per-post place).
+        $cacheKey = 'suggested_by_places:v2:'.$user->id.':'.$profileVer.':'.($includePoster ? '1' : '0').':'.$limit.':'.$extraKey;
 
         $payload = Cache::remember($cacheKey, 60, function () use ($user, $limit, $includePoster, $extraPlaces) {
             $user->refresh();
@@ -62,6 +64,14 @@ class SuggestedPlacesController extends Controller
                 ];
             }
 
+            $followingIds = DB::table('user_follows')
+                ->where('follower_id', $user->id)
+                ->where('status', 'accepted')
+                ->pluck('following_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $followingLookup = array_fill_keys($followingIds, true);
+
             $candidates = Post::query()
                 ->published()
                 ->with([
@@ -71,6 +81,9 @@ class SuggestedPlacesController extends Controller
                 ->withCount(['likes', 'comments', 'shares', 'views', 'reclips'])
                 ->notReclipped()
                 ->where('user_id', '!=', $user->id)
+                ->when(count($followingIds) > 0, function ($q) use ($followingIds) {
+                    $q->whereNotIn('user_id', $followingIds);
+                })
                 ->where(function ($q) {
                     $q->whereNotNull('venue')
                         ->orWhereNotNull('landmark')
@@ -84,18 +97,31 @@ class SuggestedPlacesController extends Controller
                 ->get();
 
             $suggestions = [];
-            $seen = [];
+            $seenPosts = [];
+            $seenUsers = [];
             foreach ($candidates as $post) {
                 $hit = SuggestedPlacesService::findBestMatch($post, $buckets, $includePoster);
                 if ($hit === null) {
                     continue;
                 }
-                if (isset($seen[$post->id])) {
+                if (isset($seenPosts[$post->id])) {
                     continue;
                 }
-                $seen[$post->id] = true;
+                $authorId = (int) ($post->user_id ?? 0);
+                if ($authorId > 0 && (isset($seenUsers[$authorId]) || isset($followingLookup[$authorId]))) {
+                    continue;
+                }
+                $author = $post->relationLoaded('user') ? $post->user : null;
+                // Prefer one consistent profile location on the card (not per-post venue).
+                $profilePlace = SuggestedPlacesService::primaryProfileLocation(
+                    $author instanceof User ? $author : null
+                );
+                $seenPosts[$post->id] = true;
+                if ($authorId > 0) {
+                    $seenUsers[$authorId] = true;
+                }
                 $suggestions[] = [
-                    'matched_place' => $hit['matched_place'],
+                    'matched_place' => $profilePlace !== '' ? $profilePlace : $hit['matched_place'],
                     'reason' => $hit['reason'],
                     'post' => PostController::toApiArray($post, $user),
                 ];

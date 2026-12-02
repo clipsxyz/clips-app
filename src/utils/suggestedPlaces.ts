@@ -1,6 +1,7 @@
 import type { Post, User } from '../types';
+import { getVisitedFeedPlaces } from './visitedFeedPlaces';
 
-export type PlaceSuggestionReason = 'places_traveled' | 'home_area';
+export type PlaceSuggestionReason = 'places_traveled' | 'home_area' | 'feed_visited';
 
 export type PlaceMatchedPost = {
   post: Post;
@@ -28,6 +29,8 @@ function norm(s: string): string {
 export type ViewerPlaceBuckets = {
   home: Set<string>;
   traveled: Set<string>;
+  /** Newsfeed locations the viewer has opened (Discover / feed switcher). */
+  visited: Set<string>;
 };
 
 type PlaceFeedbackSets = {
@@ -35,15 +38,23 @@ type PlaceFeedbackSets = {
   disliked: Set<string>;
 };
 
-/** Registration location (local / regional / national) vs places traveled + bio-derived places. */
+/**
+ * Place signals for suggestion matching.
+ * Visited newsfeed locations are the primary “places you like” signal;
+ * placesTraveled / bio are secondary; home is only a soft fallback when nothing else exists.
+ */
 export function collectViewerPlaceBuckets(user: User | null): ViewerPlaceBuckets {
   const home = new Set<string>();
   const traveled = new Set<string>();
+  const visited = new Set<string>();
   const add = (set: Set<string>, raw?: string) => {
     const n = norm(raw || '');
     if (n.length >= 2) set.add(n);
   };
-  if (!user) return { home, traveled };
+  for (const place of getVisitedFeedPlaces()) {
+    add(visited, place);
+  }
+  if (!user) return { home, traveled, visited };
   add(home, user.local);
   add(home, user.regional);
   add(home, user.national);
@@ -53,7 +64,7 @@ export function collectViewerPlaceBuckets(user: User | null): ViewerPlaceBuckets
   for (const p of parsePlacesFromBio(user.bio || '')) {
     add(traveled, p);
   }
-  return { home, traveled };
+  return { home, traveled, visited };
 }
 
 type WeightedPlace = { value: string; weight: number };
@@ -75,6 +86,26 @@ function postPlaceStrings(post: Post, includePosterRegionalNational?: boolean): 
     push(post.userNational, 1);
   }
   return list;
+}
+
+/** Stable author key for one-card-per-user suggestion strips. */
+export function suggestedAuthorKey(post: Post): string {
+  const id = String(post.user_id || post.userId || '').trim();
+  if (id) return `id:${id}`;
+  return `handle:${norm(post.userHandle || '')}`;
+}
+
+/**
+ * One consistent location line for a suggestion card:
+ * author profile home first, else the place that triggered the match.
+ */
+export function primarySuggestionLocation(post: Post, matchedPlace?: string): string {
+  const parts = [post.userLocal, post.userRegional, post.userNational]
+    .map((part) => String(part || '').trim())
+    .filter((part, index, all) => part.length >= 2 && all.findIndex((p) => norm(p) === norm(part)) === index);
+  if (parts.length > 0) return parts.join(', ');
+  const fallback = String(matchedPlace || post.venue || post.landmark || post.locationLabel || '').trim();
+  return fallback || 'Suggested for you';
 }
 
 /** Stable id for dismiss / analytics (sorted post ids in the strip). */
@@ -104,17 +135,35 @@ function findBestPlaceMatch(
   buckets: ViewerPlaceBuckets,
   includePosterRegionalNational?: boolean
 ): { matchedPlace: string; reason: PlaceSuggestionReason } | null {
-  if (buckets.home.size === 0 && buckets.traveled.size === 0) return null;
+  const hasVisited = buckets.visited.size > 0;
+  const hasTraveled = buckets.traveled.size > 0;
+  const hasHome = buckets.home.size > 0;
+  if (!hasVisited && !hasTraveled && !hasHome) return null;
   const candidates = postPlaceStrings(post, includePosterRegionalNational).sort((a, b) => b.weight - a.weight);
+
+  // 1) Feeds the viewer actually opened in the newsfeed / Discover.
+  for (const { value } of candidates) {
+    for (const sig of buckets.visited) {
+      if (signalMatchesField(sig, value)) {
+        return { matchedPlace: value.trim(), reason: 'feed_visited' };
+      }
+    }
+  }
+  // 2) Explicit places traveled / bio places.
   for (const { value } of candidates) {
     for (const sig of buckets.traveled) {
       if (signalMatchesField(sig, value)) {
         return { matchedPlace: value.trim(), reason: 'places_traveled' };
       }
     }
-    for (const sig of buckets.home) {
-      if (signalMatchesField(sig, value)) {
-        return { matchedPlace: value.trim(), reason: 'home_area' };
+  }
+  // 3) Soft home fallback only when they haven't visited any location feeds yet.
+  if (!hasVisited) {
+    for (const { value } of candidates) {
+      for (const sig of buckets.home) {
+        if (signalMatchesField(sig, value)) {
+          return { matchedPlace: value.trim(), reason: 'home_area' };
+        }
       }
     }
   }
@@ -198,8 +247,8 @@ function freshnessScore(post: Post): number {
 }
 
 /**
- * Pick posts in feed order whose venue / landmark / location overlaps the viewer’s
- * registration location or places traveled (including bio-derived places).
+ * Pick users (one card each) whose posts overlap the viewer’s home or places traveled.
+ * Dedupes by user_id/handle so the same person never appears twice with different post places.
  */
 export function findPlaceMatchedPosts(
   user: User | null,
@@ -210,61 +259,61 @@ export function findPlaceMatchedPosts(
   const excludeOwn = options?.excludeOwn !== false;
   const includePosterRegionalNational = options?.includePosterRegionalNational === true;
   const buckets = collectViewerPlaceBuckets(user);
-  if (buckets.home.size === 0 && buckets.traveled.size === 0) return [];
+  if (buckets.visited.size === 0 && buckets.traveled.size === 0 && buckets.home.size === 0) return [];
 
   const handle = (user?.handle || '').trim().toLowerCase();
-  const out: Array<{ item: PlaceMatchedPost; score: number; index: number }> = [];
-  const seen = new Set<string>();
+  const bestByAuthor = new Map<string, { item: PlaceMatchedPost; score: number; index: number }>();
   const feedback = readPlaceFeedbackSets();
 
   for (let index = 0; index < posts.length; index++) {
     const post = posts[index];
     if (excludeOwn && handle && post.userHandle.trim().toLowerCase() === handle) continue;
+    if (post.isFollowing) continue;
     const hit = findBestPlaceMatch(post, buckets, includePosterRegionalNational);
     if (!hit) continue;
-    const affinity = placeAffinityScore(hit.matchedPlace, feedback);
+    const displayPlace = primarySuggestionLocation(post, hit.matchedPlace);
+    const affinity = placeAffinityScore(displayPlace, feedback) + placeAffinityScore(hit.matchedPlace, feedback);
     // Strong negative feedback should suppress this suggestion.
     if (affinity <= -6) continue;
-    const id = String(post.id);
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const base = hit.reason === 'places_traveled' ? 2 : 1;
+    const authorKey = suggestedAuthorKey(post);
+    if (!authorKey || authorKey === 'handle:') continue;
+    const base =
+      hit.reason === 'feed_visited' ? 3 : hit.reason === 'places_traveled' ? 2 : 1;
     const recent = freshnessScore(post);
-    out.push({
-      item: { post, matchedPlace: hit.matchedPlace, reason: hit.reason },
-      score: base + affinity + recent,
+    const score = base + affinity + recent;
+    const prev = bestByAuthor.get(authorKey);
+    if (prev && prev.score >= score) continue;
+    bestByAuthor.set(authorKey, {
+      item: {
+        post,
+        matchedPlace: displayPlace,
+        reason: hit.reason,
+        confidence: score >= 4 ? 'high' : 'medium',
+      },
+      score,
       index,
     });
   }
-  out.sort((a, b) => b.score - a.score || a.index - b.index);
 
-  // Diversity guardrails: avoid over-concentration from the same place or author.
-  const placeCap = 2;
-  const authorCap = 2;
+  const ranked = [...bestByAuthor.values()].sort((a, b) => b.score - a.score || a.index - b.index);
   const selected: PlaceMatchedPost[] = [];
   const placeCounts = new Map<string, number>();
-  const authorCounts = new Map<string, number>();
+  const placeCap = 2;
 
-  for (const entry of out) {
+  for (const entry of ranked) {
     if (selected.length >= max) break;
     const placeKey = norm(entry.item.matchedPlace);
-    const authorKey = norm(entry.item.post.userHandle);
     const usedPlace = placeCounts.get(placeKey) ?? 0;
-    const usedAuthor = authorCounts.get(authorKey) ?? 0;
-    if (usedPlace >= placeCap || usedAuthor >= authorCap) continue;
-    const withConfidence: PlaceMatchedPost = {
-      ...entry.item,
-      confidence: entry.score >= 4 ? 'high' : 'medium',
-    };
-    selected.push(withConfidence);
+    if (usedPlace >= placeCap) continue;
+    selected.push(entry.item);
     placeCounts.set(placeKey, usedPlace + 1);
-    authorCounts.set(authorKey, usedAuthor + 1);
   }
 
   return selected;
 }
 
 export function reasonLabel(reason: PlaceSuggestionReason): string {
+  if (reason === 'feed_visited') return 'A feed you’ve visited';
   if (reason === 'places_traveled') return 'A place you’ve listed';
   return 'Your home area';
 }
@@ -274,6 +323,11 @@ export function reasonExplanation(
   matchedPlace: string,
   confidence: PlaceMatchedPost['confidence'] = 'medium'
 ): string {
+  if (reason === 'feed_visited') {
+    return confidence === 'high'
+      ? `Suggested because you often open the ${matchedPlace} feed`
+      : `Suggested because you visited the ${matchedPlace} newsfeed`;
+  }
   if (reason === 'places_traveled') {
     return confidence === 'high'
       ? `Suggested because you strongly engage with ${matchedPlace}`
