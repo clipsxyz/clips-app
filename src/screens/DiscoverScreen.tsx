@@ -128,14 +128,21 @@ function DiscoverDestinationShelfCard({
             <View style={styles.shelfCardMedia}>
                 {showCover ? (
                     <Image
+                        key={activeCover}
                         source={{ uri: activeCover }}
                         style={StyleSheet.absoluteFill}
                         resizeMode="cover"
                         onError={() => {
-                            setCoverIndex((prev) => {
-                                if (prev + 1 < coverCandidates.length) return prev + 1;
-                                return coverCandidates.length; // past end → headline / styled dark card
-                            });
+                            // Advance to next candidate; past the end → headline / gradient (no throw).
+                            try {
+                                setCoverIndex((prev) =>
+                                    prev + 1 < coverCandidates.length
+                                        ? prev + 1
+                                        : coverCandidates.length,
+                                );
+                            } catch {
+                                setCoverIndex(coverCandidates.length);
+                            }
                         }}
                     />
                 ) : showHeadlineFallback ? (

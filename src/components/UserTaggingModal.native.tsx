@@ -9,9 +9,12 @@ import {
     View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 import { parseSearchUsers, unifiedSearch } from '../api/search';
 import Avatar from './Avatar.native';
 import StoryModalShell from './StoryModalShell.native';
+
+const FIELD_RING_COLORS = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
 
 type Props = {
     visible: boolean;
@@ -77,18 +80,20 @@ export default function UserTaggingModalNative({
                 </TouchableOpacity>
             </View>
 
-            <View style={styles.searchWrap}>
-                <Icon name="search" size={18} color="#9CA3AF" style={styles.searchIcon} />
-                <TextInput
-                    value={searchQuery}
-                    onChangeText={setSearchQuery}
-                    placeholder="Search by handle (e.g., sarah or sarah@artane)..."
-                    placeholderTextColor="#6B7280"
-                    style={styles.searchInput}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                />
-            </View>
+            <LinearGradient colors={[...FIELD_RING_COLORS]} style={styles.searchRing}>
+                <View style={styles.searchWrap}>
+                    <Icon name="search" size={18} color="#9CA3AF" style={styles.searchIcon} />
+                    <TextInput
+                        value={searchQuery}
+                        onChangeText={setSearchQuery}
+                        placeholder="Search by handle (e.g., sarah or sarah@artane)..."
+                        placeholderTextColor="#6B7280"
+                        style={styles.searchInput}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                    />
+                </View>
+            </LinearGradient>
 
             <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
                 {isLoading ? (
@@ -140,14 +145,17 @@ const styles = StyleSheet.create({
     },
     headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     title: { color: '#FFFFFF', fontSize: 20, fontWeight: '700' },
+    searchRing: {
+        borderRadius: 14,
+        padding: 1.5,
+        marginBottom: 12,
+    },
     searchWrap: {
         flexDirection: 'row',
         alignItems: 'center',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.15)',
-        borderRadius: 12,
+        borderRadius: 12.5,
         paddingHorizontal: 12,
-        marginBottom: 12,
+        backgroundColor: '#000000',
     },
     searchIcon: { marginRight: 8 },
     searchInput: { flex: 1, color: '#FFFFFF', fontSize: 15, paddingVertical: 12 },

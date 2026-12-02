@@ -557,7 +557,8 @@ export function buildDiscoverCoverCandidates(
     const out: string[] = [];
     const push = (url?: string | null) => {
         const value = String(url || '').trim();
-        if (!value || out.includes(value)) return;
+        // Remote covers only — skip blank / data / relative paths that break Image in release.
+        if (!/^https?:\/\//i.test(value) || out.includes(value)) return;
         out.push(value);
     };
     if (key) {

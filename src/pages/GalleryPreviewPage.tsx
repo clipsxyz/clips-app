@@ -1045,7 +1045,7 @@ export default function GalleryPreviewPage() {
                             {/* Rounded gradient border ring (inner background solid dark) */}
                             <div
                                 className="rounded-2xl p-[1.5px]"
-                                style={{ background: 'linear-gradient(135deg,#404040,#d4d4d4)' }}
+                                style={{ background: 'linear-gradient(135deg,#22C55E,#FFD400,#FF4D9A)' }}
                             >
                                 <div className="rounded-[1rem] bg-[#020617] relative">
                                     <textarea
@@ -1184,7 +1184,7 @@ export default function GalleryPreviewPage() {
                             {/* Story location with rounded gradient ring (inner background solid dark) */}
                             <div
                                 className="rounded-2xl p-[1.5px]"
-                                style={{ background: 'linear-gradient(135deg,#3b82f6,#a855f7)' }}
+                                style={{ background: 'linear-gradient(135deg,#22C55E,#FFD400,#FF4D9A)' }}
                             >
                                 <div className="rounded-[1rem] bg-[#020617] overflow-hidden">
                                     <label className="block px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wide">Story location</label>
@@ -1210,7 +1210,7 @@ export default function GalleryPreviewPage() {
                             {/* Venue with rounded gradient ring */}
                             <div
                                 className="rounded-2xl p-[1.5px]"
-                                style={{ background: 'linear-gradient(135deg,#404040,#d4d4d4)' }}
+                                style={{ background: 'linear-gradient(135deg,#22C55E,#FFD400,#FF4D9A)' }}
                             >
                                 <div className="rounded-[1rem] bg-[#020617] overflow-hidden">
                                     <label className="block px-4 py-3 text-xs font-medium text-white/70 uppercase tracking-wide">Venue</label>
@@ -1236,7 +1236,7 @@ export default function GalleryPreviewPage() {
                             {/* Landmark */}
                             <div
                                 className="rounded-2xl p-[1.5px]"
-                                style={{ background: 'linear-gradient(135deg,#525252,#a3a3a3)' }}
+                                style={{ background: 'linear-gradient(135deg,#22C55E,#FFD400,#FF4D9A)' }}
                             >
                                 <div className="rounded-[1rem] bg-[#020617] overflow-hidden">
                                     <label className="block px-4 py-3 text-xs font-medium text-white/70 uppercase tracking-wide">Landmark</label>
@@ -1262,7 +1262,7 @@ export default function GalleryPreviewPage() {
                             {/* Tag user with rounded gradient ring */}
                             <div
                                 className="rounded-2xl p-[1.5px]"
-                                style={{ background: 'linear-gradient(135deg,#3b82f6,#a855f7)' }}
+                                style={{ background: 'linear-gradient(135deg,#22C55E,#FFD400,#FF4D9A)' }}
                             >
                                 <div className="rounded-[1rem] bg-[#020617] overflow-hidden">
                                     <label className="block px-4 py-3 text-xs font-medium text-white/70 uppercase tracking-wide">Tag user</label>
@@ -1273,7 +1273,7 @@ export default function GalleryPreviewPage() {
                                     >
                                         <div
                                             className="p-[1px] rounded-full flex-shrink-0"
-                                            style={{ background: 'linear-gradient(135deg,#737373,#e5e5e5)' }}
+                                            style={{ background: 'linear-gradient(135deg,#22C55E,#FFD400,#FF4D9A)' }}
                                         >
                                             <div className="w-6 h-6 rounded-full bg-black flex items-center justify-center">
                                                 <FiUser className="w-3.5 h-3.5 text-white" />

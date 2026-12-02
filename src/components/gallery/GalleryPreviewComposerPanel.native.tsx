@@ -33,6 +33,9 @@ const PICKER_TABS: Array<{ id: GalleryPickerTab; icon: string; title: string }> 
     { id: 'link', icon: 'link', title: 'Add Learn more link' },
 ];
 
+/** Shared field ring — same green → yellow → pink as the Learn more link input. */
+const FIELD_RING_COLORS = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
+
 function GradientField({
     colors,
     label,
@@ -303,7 +306,7 @@ export default function GalleryPreviewComposerPanel({
                         <View style={styles.section}>
                             <Text style={styles.sectionLabel}>Caption</Text>
                             <LinearGradient
-                                colors={['#404040', '#d4d4d4']}
+                                colors={[...FIELD_RING_COLORS]}
                                 style={styles.gradientRing}
                             >
                                 <View style={styles.captionInner}>
@@ -341,7 +344,7 @@ export default function GalleryPreviewComposerPanel({
 
                     {cardTab === 'location' ? (
                         <View style={styles.section}>
-                            <GradientField colors={['#3b82f6', '#a855f7']} label="STORY LOCATION">
+                            <GradientField colors={[...FIELD_RING_COLORS]} label="STORY LOCATION">
                                 <PlaceAutocompleteField
                                     bare
                                     showIcon={false}
@@ -358,7 +361,7 @@ export default function GalleryPreviewComposerPanel({
                                     placeholder="Add story location"
                                 />
                             </GradientField>
-                            <GradientField colors={['#404040', '#d4d4d4']} label="VENUE">
+                            <GradientField colors={[...FIELD_RING_COLORS]} label="VENUE">
                                 <PlaceAutocompleteField
                                     bare
                                     showIcon={false}
@@ -375,7 +378,7 @@ export default function GalleryPreviewComposerPanel({
                                     placeholder="Add venue"
                                 />
                             </GradientField>
-                            <GradientField colors={['#525252', '#a3a3a3']} label="LANDMARK">
+                            <GradientField colors={[...FIELD_RING_COLORS]} label="LANDMARK">
                                 <PlaceAutocompleteField
                                     bare
                                     showIcon={false}
@@ -392,7 +395,7 @@ export default function GalleryPreviewComposerPanel({
                                     placeholder="Add landmark (optional)"
                                 />
                             </GradientField>
-                            <GradientField colors={['#3b82f6', '#a855f7']} label="TAG USER">
+                            <GradientField colors={[...FIELD_RING_COLORS]} label="TAG USER">
                                 <TouchableOpacity
                                     style={styles.tagUserBtn}
                                     onPress={() => {
@@ -400,9 +403,14 @@ export default function GalleryPreviewComposerPanel({
                                         onOpenTagModal();
                                     }}
                                 >
-                                    <View style={styles.tagUserIcon}>
-                                        <Icon name="person-outline" size={14} color="#FFFFFF" />
-                                    </View>
+                                    <LinearGradient
+                                        colors={[...FIELD_RING_COLORS]}
+                                        style={styles.tagUserIconRing}
+                                    >
+                                        <View style={styles.tagUserIcon}>
+                                            <Icon name="person-outline" size={14} color="#FFFFFF" />
+                                        </View>
+                                    </LinearGradient>
                                     <Text
                                         style={[
                                             styles.tagUserText,
@@ -500,7 +508,7 @@ export default function GalleryPreviewComposerPanel({
                                 Attach a URL so a Learn more sticker appears under your caption on
                                 image and video posts.
                             </Text>
-                            <LinearGradient colors={['#22C55E', '#FFD400', '#FF4D9A']} style={styles.gradientRing}>
+                            <LinearGradient colors={[...FIELD_RING_COLORS]} style={styles.gradientRing}>
                                 <View style={styles.gradientInner}>
                                     <Text style={styles.fieldLabel}>URL</Text>
                                     <TextInput
@@ -874,13 +882,19 @@ const styles = StyleSheet.create({
         gap: 10,
         paddingBottom: 4,
     },
+    tagUserIconRing: {
+        width: 28,
+        height: 28,
+        borderRadius: 14,
+        padding: 1.5,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     tagUserIcon: {
-        width: 26,
-        height: 26,
+        width: '100%',
+        height: '100%',
         borderRadius: 13,
         backgroundColor: '#000000',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.25)',
         alignItems: 'center',
         justifyContent: 'center',
     },

@@ -10,6 +10,7 @@ import Animated, {
     withTiming,
 } from 'react-native-reanimated';
 import Icon from 'react-native-vector-icons/Ionicons';
+import Svg, { Circle, Defs, LinearGradient as SvgGradient, Stop } from 'react-native-svg';
 import { ox } from '../constants/nativeOpticalScale';
 
 type Props = {
@@ -18,7 +19,7 @@ type Props = {
 
 /**
  * Lightweight location/radar pulse shown while a venue or custom place feed loads.
- * Replaces the grey card skeletons for place switches so the wait feels intentional.
+ * Outer ring: green → yellow → pink. Inner circles: white.
  */
 export default function FeedLocationScanningLoader({ placeLabel }: Props) {
     const reducedMotionEnabled = useReducedMotion();
@@ -76,13 +77,57 @@ export default function FeedLocationScanningLoader({ placeLabel }: Props) {
         transform: [{ scale: 0.92 + pulse.value * 0.1 }],
     }));
 
+    const size = ox(120);
+    const mid = size / 2;
+    const innerSize = ox(72);
+    const pinSize = ox(52);
+
     return (
         <View style={styles.wrap} accessibilityLabel={statuses[statusIndex]}>
-            <View style={styles.radar}>
-                <Animated.View style={[styles.ring, ringStyle]} />
-                <Animated.View style={[styles.ringInner, pinStyle]} />
-                <Animated.View style={[styles.pinWrap, pinStyle]}>
-                    <Icon name="location" size={ox(28)} color="#E9D5FF" />
+            <View style={[styles.radar, { width: size, height: size }]}>
+                <Animated.View style={[styles.ringHost, ringStyle, { width: size, height: size }]}>
+                    <Svg width={size} height={size}>
+                        <Defs>
+                            <SvgGradient id="scanOuterStroke" x1="0" y1="0" x2="1" y2="1">
+                                <Stop offset="0" stopColor="#22C55E" />
+                                <Stop offset="0.5" stopColor="#FFD400" />
+                                <Stop offset="1" stopColor="#FF4D9A" />
+                            </SvgGradient>
+                        </Defs>
+                        <Circle
+                            cx={mid}
+                            cy={mid}
+                            r={mid - 2}
+                            fill="none"
+                            stroke="url(#scanOuterStroke)"
+                            strokeWidth={2.5}
+                        />
+                    </Svg>
+                </Animated.View>
+                <Animated.View style={[styles.ringInnerHost, pinStyle, { width: innerSize, height: innerSize }]}>
+                    <Svg width={innerSize} height={innerSize}>
+                        <Circle
+                            cx={innerSize / 2}
+                            cy={innerSize / 2}
+                            r={innerSize / 2 - 2}
+                            fill="none"
+                            stroke="#FFFFFF"
+                            strokeWidth={2}
+                        />
+                    </Svg>
+                </Animated.View>
+                <Animated.View style={[styles.pinWrap, pinStyle, { width: pinSize, height: pinSize }]}>
+                    <Svg width={pinSize} height={pinSize} style={StyleSheet.absoluteFill}>
+                        <Circle
+                            cx={pinSize / 2}
+                            cy={pinSize / 2}
+                            r={pinSize / 2 - 2}
+                            fill="none"
+                            stroke="#FFFFFF"
+                            strokeWidth={2}
+                        />
+                    </Svg>
+                    <Icon name="location" size={ox(28)} color="#FFFFFF" />
                 </Animated.View>
             </View>
             <Text style={styles.title} numberOfLines={2}>
@@ -106,42 +151,27 @@ const styles = StyleSheet.create({
         maxWidth: ox(360),
     },
     radar: {
-        width: ox(120),
-        height: ox(120),
         alignItems: 'center',
         justifyContent: 'center',
         marginBottom: ox(4),
+        backgroundColor: 'transparent',
     },
-    ring: {
+    ringHost: {
         position: 'absolute',
-        width: ox(120),
-        height: ox(120),
-        borderRadius: ox(60),
-        borderWidth: StyleSheet.hairlineWidth * 2,
-        borderColor: 'rgba(216, 180, 254, 0.55)',
-        backgroundColor: 'rgba(139, 92, 246, 0.08)',
+        backgroundColor: 'transparent',
     },
-    ringInner: {
+    ringInnerHost: {
         position: 'absolute',
-        width: ox(72),
-        height: ox(72),
-        borderRadius: ox(36),
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(216, 180, 254, 0.35)',
-        backgroundColor: 'rgba(139, 92, 246, 0.14)',
+        backgroundColor: 'transparent',
     },
     pinWrap: {
-        width: ox(52),
-        height: ox(52),
         borderRadius: ox(26),
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'rgba(139, 92, 246, 0.28)',
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(233, 213, 255, 0.45)',
+        backgroundColor: 'transparent',
     },
     title: {
-        color: '#F3E8FF',
+        color: '#FFFFFF',
         fontSize: ox(17),
         lineHeight: ox(22),
         fontWeight: '700',

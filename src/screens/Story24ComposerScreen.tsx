@@ -18,6 +18,7 @@ import {
     View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 import Avatar from '../components/Avatar.native';
 import Video, { type VideoRef } from 'react-native-video';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -824,15 +825,20 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
                     </TouchableOpacity>
                 </View>
                 <Text style={modalStyles.label}>Location</Text>
-                <TextInput
-                    value={locationDraft}
-                    onChangeText={setLocationDraft}
-                    placeholder="e.g., Dublin, Ireland"
-                    placeholderTextColor="#6B7280"
-                    style={modalStyles.input}
-                    maxLength={50}
-                    autoCorrect={false}
-                />
+                <LinearGradient
+                    colors={['#22C55E', '#FFD400', '#FF4D9A']}
+                    style={modalStyles.fieldRing}
+                >
+                    <TextInput
+                        value={locationDraft}
+                        onChangeText={setLocationDraft}
+                        placeholder="e.g., Dublin, Ireland"
+                        placeholderTextColor="#6B7280"
+                        style={modalStyles.input}
+                        maxLength={50}
+                        autoCorrect={false}
+                    />
+                </LinearGradient>
                 <View style={modalStyles.actions}>
                     <TouchableOpacity
                         style={modalStyles.cancelBtn}
@@ -860,16 +866,21 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
                     Paste the article URL. The sticker always shows “TAP TO READ”.
                 </Text>
                 <Text style={modalStyles.label}>URL</Text>
-                <TextInput
-                    value={linkUrlDraft}
-                    onChangeText={setLinkUrlDraft}
-                    placeholder="https://example.com/article"
-                    placeholderTextColor="#6B7280"
-                    style={modalStyles.input}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    autoFocus
-                />
+                <LinearGradient
+                    colors={['#22C55E', '#FFD400', '#FF4D9A']}
+                    style={modalStyles.fieldRing}
+                >
+                    <TextInput
+                        value={linkUrlDraft}
+                        onChangeText={setLinkUrlDraft}
+                        placeholder="https://example.com/article"
+                        placeholderTextColor="#6B7280"
+                        style={modalStyles.input}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        autoFocus
+                    />
+                </LinearGradient>
                 <View style={modalStyles.actions}>
                     {linkSticker ? (
                         <TouchableOpacity style={modalStyles.cancelBtn} onPress={clearLink}>
@@ -912,16 +923,19 @@ const modalStyles = StyleSheet.create({
     title: { color: '#FFFFFF', fontSize: ox(20), fontWeight: '700' },
     hint: { color: '#9CA3AF', fontSize: ox(13), marginBottom: ox(12), lineHeight: ox(18) },
     label: { color: '#D1D5DB', fontSize: ox(14), fontWeight: '500', marginBottom: ox(8) },
+    fieldRing: {
+        borderRadius: ox(14),
+        padding: 1.5,
+        marginBottom: ox(14),
+    },
     input: {
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.15)',
-        borderRadius: ox(12),
+        borderWidth: 0,
+        borderRadius: ox(12.5),
         paddingHorizontal: ox(14),
         paddingVertical: ox(12),
         color: '#FFFFFF',
         fontSize: ox(15),
         backgroundColor: '#000000',
-        marginBottom: ox(14),
     },
     actions: { flexDirection: 'row', gap: ox(12), marginTop: ox(4) },
     cancelBtn: {

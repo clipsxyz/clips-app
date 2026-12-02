@@ -100,13 +100,21 @@ function DiscoverDestinationShelfCard({
         >
             {showCover ? (
                 <img
+                    key={activeCover}
                     src={activeCover}
                     alt=""
                     className="absolute inset-0 h-full w-full object-cover"
                     onError={() => {
-                        setCoverIndex((prev) => (
-                            prev + 1 < coverCandidates.length ? prev + 1 : coverCandidates.length
-                        ));
+                        // Advance to next candidate; past the end → headline / gradient (no throw).
+                        try {
+                            setCoverIndex((prev) =>
+                                prev + 1 < coverCandidates.length
+                                    ? prev + 1
+                                    : coverCandidates.length,
+                            );
+                        } catch {
+                            setCoverIndex(coverCandidates.length);
+                        }
                     }}
                 />
             ) : showHeadlineFallback ? (

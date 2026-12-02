@@ -31,6 +31,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
+import Svg, { Defs, LinearGradient as SvgGradient, Rect, Stop } from 'react-native-svg';
 import Reanimated, {
     cancelAnimation,
     Easing,
@@ -549,6 +550,7 @@ function PillTabs({
     };
     const [menuOpen, setMenuOpen] = useState(false);
     const [showFeedSwitchCue, setShowFeedSwitchCue] = useState(false);
+    const [pillRippleSize, setPillRippleSize] = useState({ w: 0, h: 0 });
     const feedSwitchBadgeAnim = useRef(new Animated.Value(0)).current;
     const locationPulse = useSharedValue(1);
     const pillPulse = useSharedValue(1);
@@ -964,7 +966,37 @@ function PillTabs({
                         <Reanimated.View
                             pointerEvents="none"
                             style={[styles.feedSwitchPillRipple, pillRippleStyle]}
-                        />
+                            onLayout={(e) => {
+                                const { width, height } = e.nativeEvent.layout;
+                                if (width > 0 && height > 0) {
+                                    setPillRippleSize({ w: width, h: height });
+                                }
+                            }}
+                        >
+                            {/* Transparent center; only the stroke uses brand border colours. */}
+                            {pillRippleSize.w > 0 && pillRippleSize.h > 0 ? (
+                                <Svg width={pillRippleSize.w} height={pillRippleSize.h}>
+                                    <Defs>
+                                        <SvgGradient id="feedLocPulseStroke" x1="0" y1="0" x2="1" y2="1">
+                                            <Stop offset="0" stopColor="#22C55E" />
+                                            <Stop offset="0.5" stopColor="#FFD400" />
+                                            <Stop offset="1" stopColor="#FF4D9A" />
+                                        </SvgGradient>
+                                    </Defs>
+                                    <Rect
+                                        x={1.25}
+                                        y={1.25}
+                                        width={Math.max(0, pillRippleSize.w - 2.5)}
+                                        height={Math.max(0, pillRippleSize.h - 2.5)}
+                                        rx={10}
+                                        ry={10}
+                                        fill="none"
+                                        stroke="url(#feedLocPulseStroke)"
+                                        strokeWidth={2.5}
+                                    />
+                                </Svg>
+                            ) : null}
+                        </Reanimated.View>
                         <Reanimated.View style={[styles.feedSwitchPillBorder, pillPulseStyle]}>
                             <TouchableOpacity
                                 onPress={() => setMenuOpen((prev) => !prev)}
@@ -7259,22 +7291,21 @@ const styles = StyleSheet.create({
     },
     feedSwitchPillRipple: {
         position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        borderRadius: 10,
-        borderWidth: 2,
-        borderColor: 'rgba(139, 92, 246, 0.9)',
-        backgroundColor: 'rgba(139, 92, 246, 0.18)',
+        top: -3,
+        left: -3,
+        right: -3,
+        bottom: -3,
+        borderRadius: 12,
+        backgroundColor: 'transparent',
+        overflow: 'visible',
     },
-feedSwitchPillBorder: {
-          borderRadius: 10,
-          borderWidth: 1,
-          borderColor: 'rgba(255, 255, 255, 0.3)',
-          overflow: 'hidden',
-          zIndex: 1,
-      },
+    feedSwitchPillBorder: {
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: 'rgba(255, 255, 255, 0.3)',
+        overflow: 'hidden',
+        zIndex: 1,
+    },
     feedSwitchBadgeEdge: {
         borderRadius: ox(12),
         padding: 1.5,

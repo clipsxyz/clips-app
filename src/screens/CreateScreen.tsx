@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import Clipboard from '@react-native-clipboard/clipboard';
+import LinearGradient from 'react-native-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ImageCropPicker from 'react-native-image-crop-picker';
 import Video, { type VideoRef } from 'react-native-video';
@@ -74,6 +75,9 @@ import { composerPlaceFieldsFromSuggestion } from '../utils/composerPlaceFields'
 import { warmPlaceGeocode } from '../utils/pickPlaceFeedScope';
 import { normalizeHttpUrl } from '../utils/linkPreview';
 import FeedLearnMoreSticker from '../components/FeedLearnMoreSticker.native';
+
+/** Same green → yellow → pink ring as gallery Learn more / caption fields. */
+const FIELD_RING_COLORS = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
 
 export default function CreateScreen({ navigation, route }: any) {
     const { user } = useAuth();
@@ -1313,16 +1317,22 @@ export default function CreateScreen({ navigation, route }: any) {
 
                 {/* Text Input */}
                 <View style={styles.inputContainer}>
-                    <TextInput
-                        value={text}
-                        onChangeText={setText}
-                        placeholder="Write a caption..."
-                        placeholderTextColor="#6B7280"
-                        style={[styles.textInput, isStory24Flow && { backgroundColor: activeStoryPreset.bg }]}
-                        multiline
-                        numberOfLines={6}
-                        maxLength={TEXT_POST_BODY_MAX_LENGTH}
-                    />
+                    <LinearGradient colors={[...FIELD_RING_COLORS]} style={styles.fieldRing}>
+                        <TextInput
+                            value={text}
+                            onChangeText={setText}
+                            placeholder="Write a caption..."
+                            placeholderTextColor="#6B7280"
+                            style={[
+                                styles.textInput,
+                                styles.fieldRingInner,
+                                isStory24Flow && { backgroundColor: activeStoryPreset.bg },
+                            ]}
+                            multiline
+                            numberOfLines={6}
+                            maxLength={TEXT_POST_BODY_MAX_LENGTH}
+                        />
+                    </LinearGradient>
                     <ComposerLinkPreview text={text} />
                     <View style={styles.captionCounterRow}>
                         <Text
@@ -1340,86 +1350,101 @@ export default function CreateScreen({ navigation, route }: any) {
 
                 {/* Location Input */}
                 <View style={styles.inputContainer}>
-                    <View style={styles.locationInputContainer}>
-                        <PlaceAutocompleteField
-                            showIcon={false}
-                            mode="location"
-                            value={location}
-                            onChange={setLocation}
-                            onSelectSuggestion={(s: LocationSuggestion) => {
-                                warmPlaceGeocode(s);
-                                const fields = composerPlaceFieldsFromSuggestion(s);
-                                setLocation(fields.location);
-                                if (fields.venue) setVenue(fields.venue);
-                                if (fields.landmark) setLandmark(fields.landmark);
-                                setPlaceId(fields.placeId);
-                                setPlaceLatitude(fields.latitude);
-                                setPlaceLongitude(fields.longitude);
-                            }}
-                            placeholder="Add location"
-                            inputStyle={styles.locationInput}
-                        />
-                    </View>
+                    <LinearGradient colors={[...FIELD_RING_COLORS]} style={styles.fieldRing}>
+                        <View style={[styles.locationInputContainer, styles.fieldRingInner]}>
+                            <PlaceAutocompleteField
+                                bare
+                                showIcon={false}
+                                mode="location"
+                                value={location}
+                                onChange={setLocation}
+                                onSelectSuggestion={(s: LocationSuggestion) => {
+                                    warmPlaceGeocode(s);
+                                    const fields = composerPlaceFieldsFromSuggestion(s);
+                                    setLocation(fields.location);
+                                    if (fields.venue) setVenue(fields.venue);
+                                    if (fields.landmark) setLandmark(fields.landmark);
+                                    setPlaceId(fields.placeId);
+                                    setPlaceLatitude(fields.latitude);
+                                    setPlaceLongitude(fields.longitude);
+                                }}
+                                placeholder="Add location"
+                                inputStyle={styles.locationInput}
+                            />
+                        </View>
+                    </LinearGradient>
                 </View>
 
                 <View style={styles.inputContainer}>
-                    <View style={styles.locationInputContainer}>
-                        <PlaceAutocompleteField
-                            showIcon={false}
-                            mode="venue"
-                            value={venue}
-                            onChange={setVenue}
-                            onSelectSuggestion={(s: LocationSuggestion) => {
-                                warmPlaceGeocode(s);
-                                const fields = composerPlaceFieldsFromSuggestion(s);
-                                if (fields.location) setLocation(fields.location);
-                                setVenue(fields.venue || fields.location);
-                                if (fields.landmark) setLandmark(fields.landmark);
-                                setPlaceId(fields.placeId);
-                                setPlaceLatitude(fields.latitude);
-                                setPlaceLongitude(fields.longitude);
-                            }}
-                            placeholder="Add venue"
-                            inputStyle={styles.locationInput}
-                        />
-                    </View>
+                    <LinearGradient colors={[...FIELD_RING_COLORS]} style={styles.fieldRing}>
+                        <View style={[styles.locationInputContainer, styles.fieldRingInner]}>
+                            <PlaceAutocompleteField
+                                bare
+                                showIcon={false}
+                                mode="venue"
+                                value={venue}
+                                onChange={setVenue}
+                                onSelectSuggestion={(s: LocationSuggestion) => {
+                                    warmPlaceGeocode(s);
+                                    const fields = composerPlaceFieldsFromSuggestion(s);
+                                    if (fields.location) setLocation(fields.location);
+                                    setVenue(fields.venue || fields.location);
+                                    if (fields.landmark) setLandmark(fields.landmark);
+                                    setPlaceId(fields.placeId);
+                                    setPlaceLatitude(fields.latitude);
+                                    setPlaceLongitude(fields.longitude);
+                                }}
+                                placeholder="Add venue"
+                                inputStyle={styles.locationInput}
+                            />
+                        </View>
+                    </LinearGradient>
                 </View>
 
                 <View style={styles.inputContainer}>
-                    <View style={styles.locationInputContainer}>
-                        <PlaceAutocompleteField
-                            showIcon={false}
-                            mode="landmark"
-                            value={landmark}
-                            onChange={setLandmark}
-                            onSelectSuggestion={(s: LocationSuggestion) => {
-                                warmPlaceGeocode(s);
-                                const fields = composerPlaceFieldsFromSuggestion(s);
-                                if (fields.location) setLocation(fields.location);
-                                if (fields.venue) setVenue(fields.venue);
-                                setLandmark(fields.landmark || fields.location);
-                                setPlaceId(fields.placeId);
-                                setPlaceLatitude(fields.latitude);
-                                setPlaceLongitude(fields.longitude);
-                            }}
-                            placeholder="Add landmark"
-                            inputStyle={styles.locationInput}
-                        />
-                    </View>
+                    <LinearGradient colors={[...FIELD_RING_COLORS]} style={styles.fieldRing}>
+                        <View style={[styles.locationInputContainer, styles.fieldRingInner]}>
+                            <PlaceAutocompleteField
+                                bare
+                                showIcon={false}
+                                mode="landmark"
+                                value={landmark}
+                                onChange={setLandmark}
+                                onSelectSuggestion={(s: LocationSuggestion) => {
+                                    warmPlaceGeocode(s);
+                                    const fields = composerPlaceFieldsFromSuggestion(s);
+                                    if (fields.location) setLocation(fields.location);
+                                    if (fields.venue) setVenue(fields.venue);
+                                    setLandmark(fields.landmark || fields.location);
+                                    setPlaceId(fields.placeId);
+                                    setPlaceLatitude(fields.latitude);
+                                    setPlaceLongitude(fields.longitude);
+                                }}
+                                placeholder="Add landmark"
+                                inputStyle={styles.locationInput}
+                            />
+                        </View>
+                    </LinearGradient>
                 </View>
                 <View style={styles.inputContainer}>
-                    <View style={styles.locationInputContainer}>
-                        <Icon name="person-add" size={ox(20)} color="#8B5CF6" />
-                        <TextInput
-                            value={taggedUsersInput}
-                            onChangeText={setTaggedUsersInput}
-                            placeholder="Tag users (comma separated)"
-                            placeholderTextColor="#6B7280"
-                            style={styles.locationInput}
-                            autoCapitalize="none"
-                            autoCorrect={false}
-                        />
-                    </View>
+                    <LinearGradient colors={[...FIELD_RING_COLORS]} style={styles.fieldRing}>
+                        <View style={[styles.locationInputContainer, styles.fieldRingInner]}>
+                            <LinearGradient colors={[...FIELD_RING_COLORS]} style={styles.tagIconRing}>
+                                <View style={styles.tagIconInner}>
+                                    <Icon name="person-add" size={ox(16)} color="#FFFFFF" />
+                                </View>
+                            </LinearGradient>
+                            <TextInput
+                                value={taggedUsersInput}
+                                onChangeText={setTaggedUsersInput}
+                                placeholder="Tag users (comma separated)"
+                                placeholderTextColor="#6B7280"
+                                style={styles.locationInput}
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                            />
+                        </View>
+                    </LinearGradient>
                     {taggedUsers.length > 0 && (
                         <Text style={styles.taggedUsersPreview}>
                             Tagged: {taggedUsers.map((u: string) => `@${u}`).join(', ')}
@@ -2145,14 +2170,23 @@ const styles = StyleSheet.create({
         borderBottomWidth: 1,
         borderBottomColor: 'rgba(255, 255, 255, 0.06)',
     },
+    fieldRing: {
+        borderRadius: ox(16),
+        padding: 1.5,
+    },
+    fieldRingInner: {
+        borderRadius: ox(14.5),
+        backgroundColor: '#020617',
+        borderWidth: 0,
+    },
     textInput: {
-        ...glassSurface,
         borderRadius: ox(14),
         padding: ox(16),
         color: '#FFFFFF',
         fontSize: ox(16),
         minHeight: ox(120),
         textAlignVertical: 'top',
+        backgroundColor: '#020617',
     },
     captionCounterRow: {
         marginTop: ox(8),
@@ -2173,14 +2207,30 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: ox(12),
-        ...glassSurface,
         borderRadius: ox(14),
         padding: ox(16),
+        backgroundColor: '#020617',
     },
     locationInput: {
         flex: 1,
         color: '#FFFFFF',
         fontSize: ox(16),
+    },
+    tagIconRing: {
+        width: ox(28),
+        height: ox(28),
+        borderRadius: ox(14),
+        padding: 1.5,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    tagIconInner: {
+        width: '100%',
+        height: '100%',
+        borderRadius: ox(13),
+        backgroundColor: '#020617',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     taggedUsersPreview: {
         marginTop: ox(8),
