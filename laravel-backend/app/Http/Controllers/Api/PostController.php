@@ -1159,22 +1159,37 @@ class PostController extends Controller
                 })
                 ->values();
 
-            if ($cursor['kind'] === 'fresh' && $filter !== 'Following' && $rankedPosts->count() > $limit) {
-                $firstPage = $rankedPosts->take($limit);
-                $hasCuratedInFirstPage = $firstPage->contains(fn (Post $post) => $ranker->isCurated($post));
-                if (! $hasCuratedInFirstPage) {
-                    $firstCurated = $rankedPosts->first(fn (Post $post) => $ranker->isCurated($post));
-                    if ($firstCurated instanceof Post) {
-                        $withoutCurated = $rankedPosts
-                            ->reject(fn (Post $post) => (string) $post->id === (string) $firstCurated->id)
-                            ->values();
-                        $leading = $withoutCurated->take(max(0, $limit - 1));
-                        $rest = $withoutCurated->slice(max(0, $limit - 1))->values();
-                        $rankedPosts = $leading
-                            ->concat([$firstCurated])
-                            ->concat($rest)
-                            ->values();
+            // Soft-reorders must run on every ranked page (fresh + continuation) before
+            // the cursor filter, otherwise page-2 compares a synthetic page-1 cursor
+            // against raw engagement scores and either skips neighbours or repeats page 1.
+            if ($filter !== 'Following') {
+                if ($rankedPosts->count() > $limit) {
+                    $firstPage = $rankedPosts->take($limit);
+                    $hasCuratedInFirstPage = $firstPage->contains(fn (Post $post) => $ranker->isCurated($post));
+                    if (! $hasCuratedInFirstPage) {
+                        $firstCurated = $rankedPosts->first(fn (Post $post) => $ranker->isCurated($post));
+                        if ($firstCurated instanceof Post) {
+                            $withoutCurated = $rankedPosts
+                                ->reject(fn (Post $post) => (string) $post->id === (string) $firstCurated->id)
+                                ->values();
+                            $leading = $withoutCurated->take(max(0, $limit - 1));
+                            $rest = $withoutCurated->slice(max(0, $limit - 1))->values();
+                            $rankedPosts = $leading
+                                ->concat([$firstCurated])
+                                ->concat($rest)
+                                ->values();
+                        }
                     }
+                }
+
+                // Keep own-recent from monopolising location page 1 so regional /
+                // national neighbours stay on the first paint.
+                if ($userId) {
+                    $rankedPosts = $ranker->diversifyOwnPostsOnFirstPage($rankedPosts, $userId, $limit);
+                }
+
+                if ($rankedPosts->isNotEmpty()) {
+                    $rankedPosts = $ranker->resequenceRankKeysForCursor($rankedPosts);
                 }
             }
 

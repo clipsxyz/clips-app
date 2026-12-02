@@ -116,6 +116,98 @@ class LocationFeedRanker
     }
 
     /**
+     * After soft-reorders (curated pin, own-post cap), rank keys are no longer
+     * monotonic with display order. Page-2 cursors compare rank keys, so a
+     * low-scored curated card at the end of page 1 can skip every mid-ranked
+     * neighbour (the Gazetteer bike vanishing from Jojo's Ireland scroll).
+     * Re-number keys to match the current list order.
+     *
+     * @param  Collection<int, Post>  $posts
+     * @return Collection<int, Post>
+     */
+    public function resequenceRankKeysForCursor(Collection $posts): Collection
+    {
+        $count = $posts->count();
+        if ($count === 0) {
+            return $posts;
+        }
+
+        return $posts->values()->each(function (Post $post, int $index) use ($count) {
+            $post->setAttribute('feed_rank_key', ($count - $index) * self::RANK_SCALE);
+        });
+    }
+
+    /**
+     * Soft-cap the viewer's own posts on the first location-feed page.
+     *
+     * OWN_RECENT ×3 correctly keeps brand-new creates near the top of the
+     * author's own feed, but for a busy local account it can fill page 1
+     * with only their cards and bury neighbours who share regional/national
+     * location (e.g. Gazetteer@Dublin missing from Jojo's Ireland first page).
+     *
+     * @param  Collection<int, Post>  $posts
+     * @return Collection<int, Post>
+     */
+    public function diversifyOwnPostsOnFirstPage(Collection $posts, ?string $viewerId, int $pageLimit): Collection
+    {
+        if ($viewerId === null || $viewerId === '' || $pageLimit < 3 || $posts->count() <= $pageLimit) {
+            return $posts;
+        }
+
+        $maxOwn = max(2, (int) floor($pageLimit / 3));
+        $items = $posts->values()->all();
+        $ownInLeading = 0;
+        foreach (array_slice($items, 0, $pageLimit) as $post) {
+            if ((string) $post->user_id === (string) $viewerId) {
+                $ownInLeading++;
+            }
+        }
+        if ($ownInLeading <= $maxOwn) {
+            return $posts;
+        }
+
+        $first = [];
+        $used = [];
+        $ownInFirst = 0;
+        foreach ($items as $index => $post) {
+            if (count($first) >= $pageLimit) {
+                break;
+            }
+            $isOwn = (string) $post->user_id === (string) $viewerId;
+            if ($isOwn && $ownInFirst >= $maxOwn) {
+                continue;
+            }
+            $first[] = $post;
+            $used[$index] = true;
+            if ($isOwn) {
+                $ownInFirst++;
+            }
+        }
+
+        if (count($first) < $pageLimit) {
+            foreach ($items as $index => $post) {
+                if (isset($used[$index])) {
+                    continue;
+                }
+                $first[] = $post;
+                $used[$index] = true;
+                if (count($first) >= $pageLimit) {
+                    break;
+                }
+            }
+        }
+
+        $rest = [];
+        foreach ($items as $index => $post) {
+            if (! isset($used[$index])) {
+                $rest[] = $post;
+            }
+        }
+
+        return collect(array_merge($first, $rest))->values();
+    }
+
+    /**
      * Soft-reorder so video/image cards break runs of text-only posts, and assign
      * distinct card_style variants when consecutive text-only cards share a look.
      *

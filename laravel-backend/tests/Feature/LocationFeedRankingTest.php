@@ -269,6 +269,96 @@ class LocationFeedRankingTest extends TestCase
         $this->assertSame([$original->id], $ids);
     }
 
+    public function test_ireland_page_two_still_returns_posts_after_curated_first_page(): void
+    {
+        $viewer = $this->placeUser('Rankville', 'County Dublin', 'Ireland');
+        $neighbour = $this->placeUser('Finglas', 'County Dublin', 'Ireland');
+
+        // High-scoring organic locals fill most of page 1.
+        for ($i = 0; $i < 5; $i++) {
+            Post::factory()->forUser($viewer)->create([
+                'likes_count' => 20 - $i,
+                'media_type' => 'image',
+                'media_url' => 'https://cdn.example/organic-'.$i.'.jpg',
+                'created_at' => now()->subHours(2 + $i),
+            ]);
+        }
+
+        $neighbourPost = Post::factory()->forUser($neighbour)->create([
+            'likes_count' => 2,
+            'media_type' => 'image',
+            'media_url' => 'https://cdn.example/neighbour-bike.jpg',
+            'created_at' => now()->subHours(10),
+        ]);
+
+        // Low-scoring curated card — first-page logic pins one onto page 1 and used
+        // to set nextCursor from its tiny rank key, skipping mid-ranked neighbours.
+        Post::factory()->forUser($this->placeUser('Digest', 'County Dublin', 'Ireland'))->create([
+            'is_curated' => true,
+            'source_type' => 'rss',
+            'likes_count' => 0,
+            'created_at' => now()->subHours(30),
+        ]);
+
+        $first = $this->actingAs($viewer, 'sanctum')
+            ->getJson('/api/posts?filter=Ireland&limit=5');
+        $first->assertOk();
+        $cursor = $first->json('nextCursor');
+        $this->assertNotNull($cursor);
+
+        $secondIds = collect(
+            $this->actingAs($viewer, 'sanctum')
+                ->getJson('/api/posts?filter=Ireland&limit=5&cursor='.urlencode((string) $cursor))
+                ->json('items')
+        )->pluck('id')->all();
+
+        $firstIds = collect($first->json('items'))->pluck('id')->all();
+        if (! in_array($neighbourPost->id, $firstIds, true)) {
+            $this->assertContains($neighbourPost->id, $secondIds);
+        }
+    }
+
+    public function test_location_first_page_keeps_neighbour_posts_visible_beside_own_recent(): void
+    {
+        $viewer = $this->placeUser('Rankville', 'County Dublin', 'Ireland');
+        $neighbour = $this->placeUser('Finglas', 'County Dublin', 'Ireland');
+        $viewer->following()->attach($neighbour->id, ['status' => 'accepted']);
+
+        // Viewer's own recent posts would otherwise monopolise page 1 via OWN_RECENT ×3.
+        for ($i = 0; $i < 8; $i++) {
+            Post::factory()->forUser($viewer)->create([
+                'likes_count' => 1,
+                'media_type' => 'image',
+                'media_url' => 'https://cdn.example/own-'.$i.'.jpg',
+                'created_at' => now()->subHours(2 + $i),
+            ]);
+        }
+
+        // Enough neighbour cards that page 1 can fill without backfilling own posts.
+        $neighbourIds = [];
+        for ($i = 0; $i < 5; $i++) {
+            $neighbourIds[] = Post::factory()->forUser($neighbour)->create([
+                'likes_count' => 0,
+                'media_type' => 'image',
+                'media_url' => 'https://cdn.example/neighbour-'.$i.'.jpg',
+                'created_at' => now()->subHours(20 + $i),
+            ])->id;
+        }
+
+        $ids = collect(
+            $this->actingAs($viewer, 'sanctum')
+                ->getJson('/api/posts?filter=Ireland&limit=6')
+                ->json('items')
+        )->pluck('id')->all();
+
+        $this->assertNotEmpty(array_intersect($neighbourIds, $ids));
+        $ownOnFirstPage = collect($ids)->filter(function (string $id) use ($viewer) {
+            return Post::query()->whereKey($id)->where('user_id', $viewer->id)->exists();
+        })->count();
+        // limit=6 → maxOwn = floor(6/3) = 2
+        $this->assertLessThanOrEqual(2, $ownOnFirstPage);
+    }
+
     private function reclipBy(User $user, Post $original, \Carbon\Carbon $when): Post
     {
         return Post::factory()->forUser($user)->create([
