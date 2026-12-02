@@ -31,6 +31,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import CachedImage from './CachedImage.native';
 import LinearGradient from 'react-native-linear-gradient';
+import Icon from 'react-native-vector-icons/Ionicons';
 import Stories24MapPinIcon from './Stories24MapPinIcon.native';
 import FeedPlusIcon from './FeedPlusIcon.native';
 import Avatar from './Avatar.native';
@@ -69,6 +70,11 @@ const CARD_RING_WIDTH = 1;
 const CARD_RING_GAP = 2;
 const CARD_AVATAR_PHOTO = 36;
 const CARD_AVATAR_RING = CARD_AVATAR_PHOTO + (CARD_RING_WIDTH + CARD_RING_GAP) * 2;
+/** Own Shorts entry — matches Profile header sparkles chip. */
+const OWN_SHORTS_CHIP = 52;
+const OWN_SHORTS_SLOT_W = OWN_SHORTS_CHIP + 10;
+const UEFA_GLASS_BG = 'rgba(255,255,255,0.08)';
+const UEFA_GLASS_BORDER = 'rgba(255,255,255,0.18)';
 /** Card width plus the gap before the next card. Used to follow the front card while dragging. */
 const RAIL_CARD_STRIDE = CARD_W + 10;
 /** Placeholders written when a story has no caption. Show the handle instead. */
@@ -141,6 +147,93 @@ function railStill(uri?: string): string | undefined {
     return resolvePublicMediaUrl(raw) || raw;
 }
 
+/** Profile-header Shorts chip: sparkles + purple ring when the account has live Shorts. */
+function OwnShortsRailChip({
+    hasActiveShorts,
+    morphHidden = false,
+    registerCardRef,
+    refHandle,
+    onPress,
+}: {
+    hasActiveShorts: boolean;
+    morphHidden?: boolean;
+    registerCardRef: (handle: string, node: View | null) => void;
+    refHandle: string;
+    onPress: (rect: CardRect) => void;
+}) {
+    const chipRef = useRef<View>(null);
+
+    const measureAndPress = () => {
+        const fallback: CardRect = {
+            x: 0,
+            y: 0,
+            width: OWN_SHORTS_CHIP,
+            height: OWN_SHORTS_CHIP,
+        };
+        const node = chipRef.current;
+        if (!node) {
+            onPress(fallback);
+            return;
+        }
+        let settled = false;
+        const settle = (rect: CardRect) => {
+            if (settled) return;
+            settled = true;
+            onPress(rect);
+        };
+        node.measureInWindow((x, y, width, height) => {
+            if (width < 8 || height < 8) {
+                settle(fallback);
+                return;
+            }
+            settle({ x, y, width, height });
+        });
+        setTimeout(() => settle(fallback), 64);
+    };
+
+    const setChipRef = (node: View | null) => {
+        (chipRef as React.MutableRefObject<View | null>).current = node;
+        registerCardRef(refHandle, node);
+    };
+
+    return (
+        <View
+            ref={setChipRef}
+            collapsable={false}
+            style={[styles.ownShortsSlot, morphHidden ? styles.cardMorphHidden : null]}
+        >
+            <TouchableOpacity
+                onPress={measureAndPress}
+                activeOpacity={0.88}
+                accessibilityRole="button"
+                accessibilityLabel={hasActiveShorts ? 'View your Shorts' : 'Upload to Shorts'}
+                style={styles.ownShortsBtn}
+            >
+                {hasActiveShorts ? (
+                    <LinearGradient
+                        colors={['#A78BFA', '#7C3AED', '#DB2777']}
+                        start={{ x: 0, y: 0.5 }}
+                        end={{ x: 1, y: 0.5 }}
+                        style={styles.ownShortsRing}
+                    >
+                        <View style={styles.ownShortsInner}>
+                            <Icon name="sparkles-outline" size={22} color="#FFFFFF" />
+                        </View>
+                    </LinearGradient>
+                ) : (
+                    <View style={styles.ownShortsGlass}>
+                        <Icon name="sparkles-outline" size={22} color="#FFFFFF" />
+                    </View>
+                )}
+                {hasActiveShorts ? <View style={styles.ownShortsBadge} /> : null}
+            </TouchableOpacity>
+            <Text style={styles.ownShortsLabel} numberOfLines={1}>
+                {hasActiveShorts ? 'Your Shorts' : 'Add Shorts'}
+            </Text>
+        </View>
+    );
+}
+
 function StoryCard({
     item,
     onPress,
@@ -163,7 +256,6 @@ function StoryCard({
     const cardRef = useRef<View>(null);
     const { user } = useAuth();
     const handleKey = normalizeStories24Handle(item.handle);
-    const isAddYours = item.handle === STORIES24_ADD_YOURS_HANDLE;
     const displayHandle = displayRailHandle(item.handle);
     const isOwnStory =
         !!user?.handle && normalizeStories24Handle(user.handle) === handleKey;
@@ -214,32 +306,6 @@ function StoryCard({
     const cardMeta = caption ? item.subtitle || displayHandle : '';
     const stillUri = railStill(item.thumb);
     const avatarName = displayHandle.replace(/^@/, '').split('@')[0] || 'User';
-
-    if (isAddYours) {
-        return (
-            <View ref={setCardRef} collapsable={false} style={morphHidden ? styles.cardMorphHidden : undefined}>
-                <LinearGradient
-                    colors={['#2A2A3C', '#2A2A3C']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.cardFrame}
-                >
-                <TouchableOpacity
-                    style={[styles.card, styles.addYoursCard]}
-                    onPress={measureAndPress}
-                    activeOpacity={0.9}
-                >
-                    <View style={styles.addYoursIconCircle}>
-                        <FeedPlusIcon size={16} color="#FFFFFF" strokeWidth={2.5} />
-                    </View>
-                    <Text style={[styles.cardLabel, styles.addYoursLabel]} numberOfLines={1}>
-                        Add yours
-                    </Text>
-                </TouchableOpacity>
-                </LinearGradient>
-            </View>
-        );
-    }
 
     return (
         <View ref={setCardRef} collapsable={false} style={morphHidden ? styles.cardMorphHidden : undefined}>
@@ -734,36 +800,67 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [collapsePayload]);
 
+    const viewerHandleKey = normalizeStories24Handle(user?.handle || '');
+
     const railHandles = useMemo(
         () => orderedItems.map((i) => i.handle).filter((h) => h && h !== STORIES24_ADD_YOURS_HANDLE),
         [orderedItems],
     );
 
-    // Rail render only: cards 1–10. `railHandles` above stays uncapped
-    // so View all and the full-screen viewer keep the people past rank 10.
+    const ownStoryItem = useMemo(
+        () =>
+            viewerHandleKey
+                ? orderedItems.find(
+                      (item) => normalizeStories24Handle(item.handle) === viewerHandleKey,
+                  ) ?? null
+                : null,
+        [orderedItems, viewerHandleKey],
+    );
+    const hasOwnActiveShorts = !!ownStoryItem;
+    const ownShortsRefHandle = ownStoryItem?.handle || STORIES24_ADD_YOURS_HANDLE;
+
+    // Rail render only: followed accounts 1–10. Own Shorts uses the circular chip at the start.
+    // `railHandles` above stays uncapped so View all / fullscreen keep people past rank 10.
     const displayCards = useMemo(
         () =>
-            rankStories24RailItems(orderedItems).filter(
-                ({ item }) => !isStories24AddYoursHandle(item.handle),
-            ),
-        [orderedItems],
+            rankStories24RailItems(orderedItems).filter(({ item }) => {
+                if (isStories24AddYoursHandle(item.handle)) return false;
+                if (
+                    viewerHandleKey &&
+                    normalizeStories24Handle(item.handle) === viewerHandleKey
+                ) {
+                    return false;
+                }
+                return true;
+            }),
+        [orderedItems, viewerHandleKey],
     );
     const hasMoreStories = useMemo(
         () =>
-            orderedItems.filter((item) => !isStories24AddYoursHandle(item.handle)).length >
-            STORIES24_RAIL_MAX_CARDS,
-        [orderedItems],
+            orderedItems.filter((item) => {
+                if (isStories24AddYoursHandle(item.handle)) return false;
+                if (
+                    viewerHandleKey &&
+                    normalizeStories24Handle(item.handle) === viewerHandleKey
+                ) {
+                    return false;
+                }
+                return true;
+            }).length > STORIES24_RAIL_MAX_CARDS,
+        [orderedItems, viewerHandleKey],
     );
     const railSlotCount = displayCards.length + (hasMoreStories ? 1 : 0);
     const [focusedCardIndex, setFocusedCardIndex] = useState(0);
     const focusedCardIndexRef = useRef(0);
     const onRailScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
         if (railSlotCount <= 0) return;
+        // Own Shorts chip sits before the followed cards — subtract its slot width.
+        const adjustedX = Math.max(0, event.nativeEvent.contentOffset.x - OWN_SHORTS_SLOT_W);
         const next = Math.max(
             0,
             Math.min(
                 railSlotCount - 1,
-                Math.round(event.nativeEvent.contentOffset.x / RAIL_CARD_STRIDE),
+                Math.round(adjustedX / RAIL_CARD_STRIDE),
             ),
         );
         if (next === focusedCardIndexRef.current) return;
@@ -773,8 +870,15 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
     const litCardIndex = Math.min(focusedCardIndex, Math.max(0, railSlotCount - 1));
 
     const firstStoryPreviewHandle = useMemo(
-        () => orderedItems.find((i) => i.handle !== STORIES24_ADD_YOURS_HANDLE)?.handle ?? null,
-        [orderedItems],
+        () =>
+            orderedItems.find((i) => {
+                if (isStories24AddYoursHandle(i.handle)) return false;
+                if (viewerHandleKey && normalizeStories24Handle(i.handle) === viewerHandleKey) {
+                    return false;
+                }
+                return true;
+            })?.handle ?? null,
+        [orderedItems, viewerHandleKey],
     );
 
     const previewsPaused = previewVideosPaused || railScrolling || !appActive;
@@ -798,8 +902,22 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
         onOpenStory(item, railHandles);
     };
 
+    const handleOwnShortsPress = (_rect: CardRect) => {
+        if (ownStoryItem) {
+            handleStoryCardPress(ownStoryItem, _rect);
+            return;
+        }
+        onAddYours();
+    };
+
     const openViewAll = () => {
-        const stories = orderedItems.filter((item) => !isStories24AddYoursHandle(item.handle));
+        const stories = orderedItems.filter((item) => {
+            if (isStories24AddYoursHandle(item.handle)) return false;
+            if (viewerHandleKey && normalizeStories24Handle(item.handle) === viewerHandleKey) {
+                return false;
+            }
+            return true;
+        });
         const next = stories[STORIES24_RAIL_MAX_CARDS] || stories[0];
         if (!next) return;
         handleStoryCardPress(next, { x: 0, y: 0, width: CARD_W, height: CARD_H });
@@ -817,6 +935,16 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
             });
         });
     };
+
+    const ownShortsMorphHidden =
+        (!!expanding &&
+            expandHideSource &&
+            normalizeStories24Handle(expanding.item.handle) ===
+                normalizeStories24Handle(ownShortsRefHandle)) ||
+        (!!collapsing &&
+            collapseHideSource &&
+            normalizeStories24Handle(collapsing.payload.handle) ===
+                normalizeStories24Handle(ownShortsRefHandle));
 
     return (
         <View collapsable={false} style={styles.root}>
@@ -836,7 +964,6 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                     <Text style={styles.addYoursPillText}>Add yours</Text>
                 </TouchableOpacity>
             </View>
-            {displayCards.length > 0 ? (
             <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -847,6 +974,13 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                 onScrollEndDrag={() => setRailScrolling(false)}
                 onMomentumScrollEnd={() => setRailScrolling(false)}
             >
+                <OwnShortsRailChip
+                    hasActiveShorts={hasOwnActiveShorts}
+                    morphHidden={ownShortsMorphHidden}
+                    registerCardRef={registerCardRef}
+                    refHandle={ownShortsRefHandle}
+                    onPress={handleOwnShortsPress}
+                />
                 {displayCards.map(({ item }, slot) => {
                     const handleKey = normalizeStories24Handle(item.handle);
                     // Keep the source card visible until the morph clone has a paintable frame.
@@ -905,7 +1039,6 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                     </View>
                 ) : null}
             </ScrollView>
-            ) : null}
             {expanding ? (
                 <Stories24ExpandOverlay
                     key={`expand-${normalizeStories24Handle(expanding.item.handle)}`}
@@ -981,6 +1114,62 @@ const styles = StyleSheet.create({
         columnGap: 10,
         alignItems: 'center',
     },
+    ownShortsSlot: {
+        width: OWN_SHORTS_SLOT_W,
+        height: CARD_H,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingRight: 10,
+    },
+    ownShortsBtn: {
+        width: OWN_SHORTS_CHIP,
+        height: OWN_SHORTS_CHIP,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    ownShortsRing: {
+        width: OWN_SHORTS_CHIP,
+        height: OWN_SHORTS_CHIP,
+        borderRadius: OWN_SHORTS_CHIP / 2,
+        padding: 2,
+    },
+    ownShortsInner: {
+        flex: 1,
+        borderRadius: (OWN_SHORTS_CHIP - 4) / 2,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(0,0,0,0.85)',
+    },
+    ownShortsGlass: {
+        width: OWN_SHORTS_CHIP,
+        height: OWN_SHORTS_CHIP,
+        borderRadius: OWN_SHORTS_CHIP / 2,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: UEFA_GLASS_BG,
+        borderWidth: 1,
+        borderColor: UEFA_GLASS_BORDER,
+    },
+    ownShortsBadge: {
+        position: 'absolute',
+        top: 2,
+        right: 2,
+        width: 9,
+        height: 9,
+        borderRadius: 4.5,
+        backgroundColor: '#C084FC',
+        borderWidth: 1,
+        borderColor: 'rgba(11,7,17,0.9)',
+        zIndex: 2,
+    },
+    ownShortsLabel: {
+        marginTop: 4,
+        color: '#FFFFFF',
+        fontSize: 10,
+        fontWeight: '700',
+        textAlign: 'center',
+        maxWidth: OWN_SHORTS_CHIP + 8,
+    },
     cardWithRank: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -1016,19 +1205,6 @@ const styles = StyleSheet.create({
         width: 108,
         opacity: 0.9,
     },
-    addYoursCard: {
-        backgroundColor: '#03091B',
-    },
-    addYoursIconCircle: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        borderWidth: 1,
-        borderColor: '#2A2A3C',
-        backgroundColor: '#12121A',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
     cardAvatarRing: {
         width: CARD_AVATAR_RING,
         height: CARD_AVATAR_RING,
@@ -1062,9 +1238,6 @@ const styles = StyleSheet.create({
         flex: 1,
         marginLeft: 10,
         zIndex: 1,
-    },
-    addYoursLabel: {
-        marginLeft: 10,
     },
     cardLabel: {
         color: '#FFFFFF',

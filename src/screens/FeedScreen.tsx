@@ -89,9 +89,7 @@ import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { getUnreadTotal } from '../api/messages';
 import { fetchStoryGroupByHandle, markStoryAsViewedLocal, markStoryViewed } from '../api/stories';
 import {
-    postIsLiveOnStories,
     rememberLiveSharedPosts,
-    STORY_SHARE_STILL_LIVE_MESSAGE,
 } from '../utils/sharePostToStories';
 import { getStoryViewedVersion, subscribeStoryViewed } from '../utils/storyViewedStore';
 import {
@@ -3562,35 +3560,18 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const openShareToStoriesForPost = React.useCallback(
         (post: Post) => {
             pinFeedScrollSoon();
-            if (postIsLiveOnStories(post.id)) {
-                setFeedGazetteerAlert({
-                    title: 'Already on Stories',
-                    message: STORY_SHARE_STILL_LIVE_MESSAGE,
-                    icon: 'info',
-                });
-                return;
-            }
             shareConfirmPostIdRef.current = post.id;
             setShareToStoriesPost(post);
             const handle = user?.handle;
             if (!handle) return;
+            // Refresh live-share map so the modal can offer Remove from Shorts when needed.
             void (async () => {
                 try {
                     const group = await fetchStoryGroupByHandle(handle);
                     rememberLiveSharedPosts(group?.stories || []);
                 } catch {
-                    // The server still refuses a second share of a live story.
-                    return;
+                    // Modal still works with the local live-share map.
                 }
-                if (shareConfirmPostIdRef.current !== post.id) return;
-                if (!postIsLiveOnStories(post.id)) return;
-                shareConfirmPostIdRef.current = null;
-                setShareToStoriesPost(null);
-                setFeedGazetteerAlert({
-                    title: 'Already on Stories',
-                    message: STORY_SHARE_STILL_LIVE_MESSAGE,
-                    icon: 'info',
-                });
             })();
         },
         [pinFeedScrollSoon, user?.handle],

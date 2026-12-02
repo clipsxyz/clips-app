@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
     Image,
@@ -13,14 +13,18 @@ import { trackPickerCallback } from '../utils/discoverReentryGuard';
 import Icon from 'react-native-vector-icons/Ionicons';
 import GazetteerAlertSheet from './GazetteerAlertSheet.native';
 import { useAuth } from '../context/Auth';
+import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import { mapLaravelUserToAppFields, updateAuthProfile } from '../api/client';
+import { rootNavigationRef } from '../navigation/rootNavigationRef';
 import { uploadFileFromUri } from '../utils/uploadFileNative';
 import type { User } from '../types';
 
 type Props = {
     visible: boolean;
     onClose: () => void;
+    /** Opens Avatar & Badge Creator (Option A). */
+    onCreateAvatar?: () => void;
 };
 
 /** Local file/data URIs can't be stored by the backend (see AuthController::nullablePublicAvatarUrl). */
@@ -29,10 +33,11 @@ function isPersistableAvatarUrl(url: string | undefined): url is string {
     return /^https?:\/\//i.test(url.trim());
 }
 
-/** Web ProfilePage profile-picture modal parity — preview, change, remove. */
-export default function ProfilePictureModal({ visible, onClose }: Props) {
+/** Web ProfilePage profile-picture modal parity — preview, change, remove + create. */
+export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }: Props) {
     const { user, login } = useAuth();
     const [busy, setBusy] = useState(false);
+    const [avatarFailed, setAvatarFailed] = useState(false);
     const [alertConfig, setAlertConfig] = useState<{
         title: string;
         message?: string;
@@ -40,6 +45,30 @@ export default function ProfilePictureModal({ visible, onClose }: Props) {
         onConfirm?: () => void;
         showCancelButton?: boolean;
     } | null>(null);
+
+    const avatarUri = useMemo(() => {
+        const raw = String(user?.avatarUrl || '').trim();
+        if (!raw) return '';
+        return resolvePublicMediaUrl(raw) || raw;
+    }, [user?.avatarUrl]);
+
+    useEffect(() => {
+        setAvatarFailed(false);
+    }, [avatarUri, visible]);
+
+    const openAvatarCreator = () => {
+        onClose();
+        // Defer so the modal dismisses before the creator pushes.
+        setTimeout(() => {
+            if (onCreateAvatar) {
+                onCreateAvatar();
+                return;
+            }
+            if (rootNavigationRef.isReady()) {
+                rootNavigationRef.navigate('AvatarCreator' as never);
+            }
+        }, 40);
+    };
 
     const saveAvatarUrl = async (nextUrl: string | undefined) => {
         if (!user) return;
@@ -187,14 +216,27 @@ export default function ProfilePictureModal({ visible, onClose }: Props) {
                     </TouchableOpacity>
 
                     <View style={styles.avatarRing}>
-                        {user.avatarUrl ? (
-                            <Image source={{ uri: user.avatarUrl }} style={styles.avatarImage} />
+                        {avatarUri && !avatarFailed ? (
+                            <Image
+                                source={{ uri: avatarUri }}
+                                style={styles.avatarImage}
+                                onError={() => setAvatarFailed(true)}
+                            />
                         ) : (
                             <View style={styles.avatarFallback}>
                                 <Text style={styles.avatarInitial}>{initial}</Text>
                             </View>
                         )}
                     </View>
+
+                    <TouchableOpacity
+                        style={[styles.createBtn, busy && styles.changeBtnDisabled]}
+                        onPress={openAvatarCreator}
+                        disabled={busy}
+                    >
+                        <Icon name="color-wand-outline" size={22} color="#F5D0FE" />
+                        <Text style={styles.createBtnText}>Create avatar</Text>
+                    </TouchableOpacity>
 
                     <TouchableOpacity
                         style={[styles.changeBtn, busy && styles.changeBtnDisabled]}
@@ -205,13 +247,13 @@ export default function ProfilePictureModal({ visible, onClose }: Props) {
                             <ActivityIndicator color="#FFFFFF" />
                         ) : (
                             <>
-                                <Icon name="camera-outline" size={22} color="#F3F4F6" />
-                                <Text style={styles.changeBtnText}>Change</Text>
+                                <Icon name="images-outline" size={22} color="#F3F4F6" />
+                                <Text style={styles.changeBtnText}>Change photo</Text>
                             </>
                         )}
                     </TouchableOpacity>
 
-                    {user.avatarUrl ? (
+                    {avatarUri ? (
                         <TouchableOpacity style={styles.removeBtn} onPress={handleRemove} disabled={busy}>
                             <Text style={styles.removeBtnText}>Remove photo</Text>
                         </TouchableOpacity>
@@ -311,6 +353,24 @@ const styles = StyleSheet.create({
         color: '#F3F4F6',
         fontSize: 14,
         fontWeight: '600',
+    },
+    createBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingHorizontal: 24,
+        paddingVertical: 12,
+        borderRadius: 999,
+        backgroundColor: 'rgba(124, 58, 237, 0.35)',
+        borderWidth: 1,
+        borderColor: 'rgba(216, 180, 254, 0.45)',
+        minWidth: 140,
+        justifyContent: 'center',
+    },
+    createBtnText: {
+        color: '#F5D0FE',
+        fontSize: 14,
+        fontWeight: '700',
     },
     removeBtn: {
         paddingVertical: 8,

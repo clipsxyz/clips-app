@@ -32,6 +32,8 @@ type Props = {
     onLike: () => void;
     onShare: () => void;
     onQuickReact: (emoji: string) => void;
+    /** Owner-only: remove this Short from Stories 24. */
+    onDelete?: () => void;
 };
 
 /**
@@ -56,6 +58,7 @@ export default function StoryBottomBar({
     onLike,
     onShare,
     onQuickReact,
+    onDelete,
 }: Props) {
     const insets = useSafeAreaInsets();
     if (hidden) return null;
@@ -78,6 +81,18 @@ export default function StoryBottomBar({
                             {ownerSummary}
                         </Text>
                     </TouchableOpacity>
+                    {onDelete ? (
+                        <TouchableOpacity
+                            onPress={onDelete}
+                            style={styles.ownerDeleteBtn}
+                            activeOpacity={0.7}
+                            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Delete from Shorts"
+                        >
+                            <Icon name="trash-outline" size={ox(22)} color="#FCA5A5" />
+                        </TouchableOpacity>
+                    ) : null}
                     <TouchableOpacity
                         onPress={onShare}
                         style={styles.ownerShareBtn}
@@ -230,6 +245,20 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0,0,0,0.5)',
         borderWidth: 1,
         borderColor: 'rgba(255,255,255,0.22)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 121,
+        elevation: Platform.OS === 'android' ? 121 : 0,
+        flexShrink: 0,
+    },
+    ownerDeleteBtn: {
+        width: ox(44),
+        height: ox(44),
+        marginLeft: ox(8),
+        borderRadius: ox(22),
+        backgroundColor: 'rgba(127,29,29,0.55)',
+        borderWidth: 1,
+        borderColor: 'rgba(252,165,165,0.45)',
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 121,

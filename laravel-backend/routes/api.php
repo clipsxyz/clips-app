@@ -264,6 +264,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\TrackLastActive::class])
     Route::prefix('auth')->group(function () {
         Route::get('/me', [AuthController::class, 'me']);
         Route::put('/profile', [AuthController::class, 'updateProfile']);
+        Route::post('/profile/avatar', [AuthController::class, 'updateAvatar']);
         Route::post('/facebook/link', [AuthController::class, 'linkFacebook']);
         Route::post('/facebook/friends', [AuthController::class, 'findFacebookFriends']);
         Route::post('/contacts/match', [AuthController::class, 'matchContacts']);
@@ -409,6 +410,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\TrackLastActive::class])
         Route::patch('/{id}/schedule', [StoryController::class, 'reschedule']);
         Route::post('/{id}/publish-now', [StoryController::class, 'publishNow']);
         Route::delete('/{id}/schedule', [StoryController::class, 'cancelSchedule']);
+        Route::delete('/shared-from-post/{postId}', [StoryController::class, 'destroySharedFromPost']);
+        Route::delete('/{id}', [StoryController::class, 'destroy']);
         Route::patch('/{id}/caption', [StoryController::class, 'updateCaption']);
         Route::get('/{id}/insights', [StoryController::class, 'insights']);
         Route::post('/{id}/view', [StoryController::class, 'view']);

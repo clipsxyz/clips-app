@@ -11,10 +11,11 @@ import {
 import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { useAuth } from '../context/Auth';
-import { createStory } from '../api/stories';
+import { createStory, deleteStorySharedFromPost } from '../api/stories';
 import { incrementShares } from '../api/posts';
 import {
     buildSharePostToStoriesPayload,
+    forgetPostSharedToStories,
     postIsLiveOnStories,
     rememberPostSharedToStories,
     STORY_SHARE_STILL_LIVE_MESSAGE,
@@ -51,7 +52,9 @@ export default function ShareToStoriesModal({
 }: Props) {
     const { user } = useAuth();
     const [isSharing, setIsSharing] = useState(false);
+    const [isRemoving, setIsRemoving] = useState(false);
     const textCaptureRef = useRef<ShareTextStoryCaptureHandle>(null);
+    const alreadyLive = Boolean(post?.id && postIsLiveOnStories(post.id));
 
     const resolveOverlayThumbUri = (targetPost: Post, payloadMediaUrl?: string, payloadMediaType?: 'image' | 'video', posterUrl?: string) => {
         if (posterUrl) return posterUrl;
@@ -100,8 +103,6 @@ export default function ShareToStoriesModal({
         }
 
         if (postIsLiveOnStories(post.id)) {
-            gazetteerAlert('Already on Stories', STORY_SHARE_STILL_LIVE_MESSAGE);
-            onClose();
             return;
         }
 
@@ -178,7 +179,7 @@ export default function ShareToStoriesModal({
 
             onClose();
 
-            await createStory(
+            const created = await createStory(
                 user.id,
                 user.handle || '',
                 payload.mediaUrl,
@@ -203,7 +204,7 @@ export default function ShareToStoriesModal({
                 // UI already updated optimistically
             }
 
-            rememberPostSharedToStories(post.id);
+            rememberPostSharedToStories(post.id, created.expiresAt, created.id);
             emitStoriesRefresh();
             overlay.success('The post is now live in Stories.');
         } catch (e) {
@@ -211,7 +212,7 @@ export default function ShareToStoriesModal({
             if (/already on your Stories/i.test(message)) {
                 rememberPostSharedToStories(post.id);
                 if (overlay) overlay.dismiss();
-                gazetteerAlert('Already on Stories', STORY_SHARE_STILL_LIVE_MESSAGE);
+                gazetteerAlert('Already on Shorts', STORY_SHARE_STILL_LIVE_MESSAGE);
                 return;
             }
             console.error('Failed to share to stories:', e);
@@ -222,6 +223,25 @@ export default function ShareToStoriesModal({
             }
         } finally {
             setIsSharing(false);
+        }
+    };
+
+    const handleRemoveFromShorts = async () => {
+        if (!post?.id || isRemoving) return;
+        setIsRemoving(true);
+        try {
+            await deleteStorySharedFromPost(post.id);
+            forgetPostSharedToStories(post.id);
+            emitStoriesRefresh();
+            gazetteerAlert('Removed', 'This card is no longer on your Shorts.');
+            onClose();
+        } catch (err) {
+            gazetteerAlert(
+                'Could not remove',
+                err instanceof Error ? err.message : 'Failed to delete this Short.',
+            );
+        } finally {
+            setIsRemoving(false);
         }
     };
 
@@ -257,30 +277,55 @@ export default function ShareToStoriesModal({
                                 >
                                     <View style={styles.iconWrap}>
                                         {/* Match the newsfeed engagement-row share icon (sparkles). */}
-                                        <Icon name="sparkles-outline" size={36} color="#FFFFFF" />
+                                        <Icon
+                                            name={alreadyLive ? 'trash-outline' : 'sparkles-outline'}
+                                            size={36}
+                                            color="#FFFFFF"
+                                        />
                                     </View>
                                 </LinearGradient>
                                 <Text style={styles.kicker}>Gazetteer says</Text>
-                                <Text style={styles.title}>Share this post to Shorts</Text>
+                                <Text style={styles.title}>
+                                    {alreadyLive
+                                        ? 'This post is already on Shorts'
+                                        : 'Share this post to Shorts'}
+                                </Text>
+                                {alreadyLive ? (
+                                    <Text style={styles.liveHint}>{STORY_SHARE_STILL_LIVE_MESSAGE}</Text>
+                                ) : null}
                                 <View style={styles.actions}>
                                     <TouchableOpacity
                                         style={styles.cancelBtn}
                                         onPress={onClose}
-                                        disabled={isSharing}
+                                        disabled={isSharing || isRemoving}
                                     >
                                         <Text style={styles.cancelText}>Cancel</Text>
                                     </TouchableOpacity>
-                                    <TouchableOpacity
-                                        style={[styles.okBtn, isSharing && styles.okBtnDisabled]}
-                                        onPress={() => void handleShare()}
-                                        disabled={isSharing}
-                                    >
-                                        {isSharing ? (
-                                            <ActivityIndicator color="#000000" />
-                                        ) : (
-                                            <Text style={styles.okText}>OK</Text>
-                                        )}
-                                    </TouchableOpacity>
+                                    {alreadyLive ? (
+                                        <TouchableOpacity
+                                            style={[styles.removeBtn, isRemoving && styles.okBtnDisabled]}
+                                            onPress={() => void handleRemoveFromShorts()}
+                                            disabled={isRemoving}
+                                        >
+                                            {isRemoving ? (
+                                                <ActivityIndicator color="#FFFFFF" />
+                                            ) : (
+                                                <Text style={styles.removeText}>Remove from Shorts</Text>
+                                            )}
+                                        </TouchableOpacity>
+                                    ) : (
+                                        <TouchableOpacity
+                                            style={[styles.okBtn, isSharing && styles.okBtnDisabled]}
+                                            onPress={() => void handleShare()}
+                                            disabled={isSharing}
+                                        >
+                                            {isSharing ? (
+                                                <ActivityIndicator color="#000000" />
+                                            ) : (
+                                                <Text style={styles.okText}>OK</Text>
+                                            )}
+                                        </TouchableOpacity>
+                                    )}
                                 </View>
                             </PassportSheetCanvas>
                         </View>
@@ -345,7 +390,14 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 18,
         fontWeight: '600',
-        marginBottom: 24,
+        marginBottom: 16,
+    },
+    liveHint: {
+        textAlign: 'center',
+        color: 'rgba(226,232,240,0.78)',
+        fontSize: 13,
+        lineHeight: 18,
+        marginBottom: 20,
     },
     actions: {
         flexDirection: 'row',
@@ -369,6 +421,21 @@ const styles = StyleSheet.create({
         backgroundColor: '#FFFFFF',
         paddingVertical: 12,
         alignItems: 'center',
+    },
+    removeBtn: {
+        flex: 1,
+        borderRadius: 12,
+        backgroundColor: 'rgba(185,28,28,0.92)',
+        paddingVertical: 12,
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: 'rgba(252,165,165,0.45)',
+    },
+    removeText: {
+        color: '#FFFFFF',
+        fontWeight: '700',
+        fontSize: 13,
+        textAlign: 'center',
     },
     okBtnDisabled: {
         opacity: 0.5,

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { FiHome, FiUser, FiUserPlus, FiUserX, FiUserMinus, FiPlayCircle, FiPlusSquare, FiSearch, FiZap, FiThumbsUp, FiMessageSquare, FiShare2, FiMapPin, FiRepeat, FiBookmark, FiEye, FiHeart, FiTrendingUp, FiBarChart2, FiMoreHorizontal, FiList, FiVolume2, FiVolumeX, FiPlus, FiCheck, FiCamera, FiBell, FiBarChart, FiHelpCircle, FiX, FiClock, FiSend, FiChevronDown, FiCompass, FiGlobe, FiNavigation, FiFlag, FiSlash, FiMaximize2, FiRefreshCw } from 'react-icons/fi';
+import { IoSparklesOutline } from 'react-icons/io5';
 import { GiGreekTemple } from 'react-icons/gi';
 import { LuFlame, LuPlus } from 'react-icons/lu';
 import { VscLiveShare } from 'react-icons/vsc';
@@ -6408,29 +6409,45 @@ function Stories24FeedRail({
 
   const { user } = useAuth();
   const [addToStoryOpen, setAddToStoryOpen] = React.useState(false);
+  const viewerHandleKey = (user?.handle || '').trim().toLowerCase();
   const orderedItems = React.useMemo(
     () => orderStories24RailItems(stories24Items, user?.handle),
     [stories24Items, user?.handle],
   );
+  const ownStoryItem = React.useMemo(
+    () =>
+      viewerHandleKey
+        ? orderedItems.find((item) => item.handle.trim().toLowerCase() === viewerHandleKey) ?? null
+        : null,
+    [orderedItems, viewerHandleKey],
+  );
+  const hasOwnActiveShorts = !!ownStoryItem;
   const displayCards = React.useMemo(
     () =>
-      rankStories24RailItems(orderedItems).filter(
-        ({ item }) => !isStories24AddYoursHandle(item.handle),
-      ),
-    [orderedItems],
+      rankStories24RailItems(orderedItems).filter(({ item }) => {
+        if (isStories24AddYoursHandle(item.handle)) return false;
+        if (viewerHandleKey && item.handle.trim().toLowerCase() === viewerHandleKey) return false;
+        return true;
+      }),
+    [orderedItems, viewerHandleKey],
   );
   const hasMoreStories =
-    orderedItems.filter((item) => !isStories24AddYoursHandle(item.handle)).length >
-    STORIES24_RAIL_MAX_CARDS;
+    orderedItems.filter((item) => {
+      if (isStories24AddYoursHandle(item.handle)) return false;
+      if (viewerHandleKey && item.handle.trim().toLowerCase() === viewerHandleKey) return false;
+      return true;
+    }).length > STORIES24_RAIL_MAX_CARDS;
   const railSlotCount = displayCards.length + (hasMoreStories ? 1 : 0);
+  const OWN_SHORTS_SLOT_W = 62;
   const [focusedCardIndex, setFocusedCardIndex] = React.useState(0);
   const focusedCardIndexRef = React.useRef(0);
   const onRailScroll = React.useCallback(
     (event: React.UIEvent<HTMLDivElement>) => {
       if (railSlotCount <= 0) return;
+      const adjustedX = Math.max(0, event.currentTarget.scrollLeft - OWN_SHORTS_SLOT_W);
       const next = Math.max(
         0,
-        Math.min(railSlotCount - 1, Math.round(event.currentTarget.scrollLeft / 230)),
+        Math.min(railSlotCount - 1, Math.round(adjustedX / 230)),
       );
       if (next === focusedCardIndexRef.current) return;
       focusedCardIndexRef.current = next;
@@ -6442,8 +6459,23 @@ function Stories24FeedRail({
 
   if (stories24Items.length === 0) return null;
 
+  const handleOwnShortsPress = () => {
+    if (ownStoryItem) {
+      const railHandles = stories24Items
+        .map((item) => item.handle)
+        .filter((handle) => handle && !isStories24AddYoursHandle(handle));
+      openStoryFromRail(ownStoryItem, railHandles);
+      return;
+    }
+    setAddToStoryOpen(true);
+  };
+
   const openViewAll = () => {
-    const stories = orderedItems.filter((item) => !isStories24AddYoursHandle(item.handle));
+    const stories = orderedItems.filter((item) => {
+      if (isStories24AddYoursHandle(item.handle)) return false;
+      if (viewerHandleKey && item.handle.trim().toLowerCase() === viewerHandleKey) return false;
+      return true;
+    });
     const next = stories[STORIES24_RAIL_MAX_CARDS] || stories[0];
     if (!next) return;
     openStoryFromRail(
@@ -6469,19 +6501,39 @@ function Stories24FeedRail({
         </button>
       </div>
       <AddToStorySheet visible={addToStoryOpen} onDismiss={() => setAddToStoryOpen(false)} />
-      {displayCards.length > 0 ? (
-        <div
-          className="flex items-center gap-2.5 overflow-x-auto scrollbar-hide pl-3 pr-4"
-          onScroll={onRailScroll}
-        >
+      <div
+        className="flex items-center gap-2.5 overflow-x-auto scrollbar-hide pl-3 pr-4"
+        onScroll={onRailScroll}
+      >
+          <button
+            type="button"
+            onClick={handleOwnShortsPress}
+            className="relative flex h-[72px] w-[52px] shrink-0 flex-col items-center justify-center"
+            aria-label={hasOwnActiveShorts ? 'View your Shorts' : 'Upload to Shorts'}
+            title={hasOwnActiveShorts ? 'View your Shorts' : 'Upload to Shorts'}
+          >
+            {hasOwnActiveShorts ? (
+              <span
+                className="relative flex h-[52px] w-[52px] items-center justify-center rounded-full p-0.5"
+                style={{ background: 'linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777)' }}
+              >
+                <span className="flex h-full w-full items-center justify-center rounded-full bg-black/85">
+                  <IoSparklesOutline className="h-[22px] w-[22px] text-white" />
+                </span>
+                <span className="absolute right-0.5 top-0.5 z-[2] h-2.5 w-2.5 rounded-full border border-[rgba(11,7,17,0.9)] bg-[#C084FC]" />
+              </span>
+            ) : (
+              <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full border border-white/20 bg-white/[0.08]">
+                <IoSparklesOutline className="h-[22px] w-[22px] text-white" />
+              </span>
+            )}
+            <span className="mt-1 max-w-[60px] truncate text-center text-[10px] font-bold text-white">
+              {hasOwnActiveShorts ? 'Your Shorts' : 'Add Shorts'}
+            </span>
+          </button>
           {displayCards.map(({ item }, slot) => {
             const seen = stories24RailItemIsSeen(item);
-            const isOwnStory =
-              !!user?.handle &&
-              item.handle.trim().toLowerCase() === user.handle.trim().toLowerCase();
-            const avatarRaw = isOwnStory
-              ? user?.avatarUrl || item.avatarUrl || getAvatarForHandle(item.handle)
-              : item.avatarUrl || getAvatarForHandle(item.handle);
+            const avatarRaw = item.avatarUrl || getAvatarForHandle(item.handle);
             const avatarSrc = avatarRaw ? rewriteMediaUrlForClient(avatarRaw) : undefined;
             const rawTitle = (item.title || '').trim();
             const linkLabel = storyRailLinkLabel(rawTitle);
@@ -6573,8 +6625,7 @@ function Stories24FeedRail({
               </button>
             </div>
           ) : null}
-        </div>
-      ) : null}
+      </div>
       {expandingStory &&
         createPortal(
           <div className="fixed inset-0 z-[140] pointer-events-none">

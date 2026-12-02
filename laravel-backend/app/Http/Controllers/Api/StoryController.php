@@ -550,6 +550,96 @@ class StoryController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    /**
+     * Delete one of the authenticated user's Shorts / Stories (including feed shares).
+     * DELETE /api/stories/{id}
+     */
+    public function destroy(string $id): JsonResponse
+    {
+        $user = Auth::user();
+        if (! $user instanceof User) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        $story = Story::query()
+            ->where('user_id', $user->id)
+            ->find($id);
+        if (! $story) {
+            return response()->json(['error' => 'Story not found'], 404);
+        }
+
+        $sharedFromPostId = $story->shared_from_post_id;
+        $this->purgeStoryRelations($story);
+        $story->delete();
+        StoryService::forgetRailCacheForUser((string) $user->id);
+
+        return response()->json([
+            'ok' => true,
+            'id' => $id,
+            'shared_from_post_id' => $sharedFromPostId,
+        ]);
+    }
+
+    /**
+     * Remove the owner's live Short that was shared from a newsfeed card.
+     * DELETE /api/stories/shared-from-post/{postId}
+     */
+    public function destroySharedFromPost(string $postId): JsonResponse
+    {
+        $user = Auth::user();
+        if (! $user instanceof User) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        $postId = trim($postId);
+        if ($postId === '') {
+            return response()->json(['error' => 'postId required'], 400);
+        }
+
+        $story = Story::query()
+            ->where('user_id', $user->id)
+            ->where('shared_from_post_id', $postId)
+            ->where(function ($q) {
+                $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
+            })
+            ->orderByDesc('created_at')
+            ->first();
+
+        if (! $story) {
+            return response()->json(['error' => 'Shared Short not found'], 404);
+        }
+
+        $storyId = (string) $story->id;
+        $this->purgeStoryRelations($story);
+        $story->delete();
+        StoryService::forgetRailCacheForUser((string) $user->id);
+
+        return response()->json([
+            'ok' => true,
+            'id' => $storyId,
+            'shared_from_post_id' => $postId,
+        ]);
+    }
+
+    private function purgeStoryRelations(Story $story): void
+    {
+        try {
+            StoryReaction::query()->where('story_id', $story->id)->delete();
+        } catch (\Throwable $e) {
+            // Table may be missing in older installs.
+        }
+        try {
+            StoryReply::query()->where('story_id', $story->id)->delete();
+        } catch (\Throwable $e) {
+            // ignore
+        }
+        try {
+            StoryView::query()->where('story_id', $story->id)->delete();
+        } catch (\Throwable $e) {
+            // ignore
+        }
+    }
+
     public function updateCaption(Request $request, string $id): JsonResponse
     {
         $story = $this->ownedScheduledStory($id);

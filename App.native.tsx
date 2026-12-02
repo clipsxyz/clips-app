@@ -50,6 +50,7 @@ import ContentPreferencesScreen from './src/screens/ContentPreferencesScreen';
 import VideoPlaybackSettingsScreen from './src/screens/VideoPlaybackSettingsScreen';
 import ScheduledPostsScreen from './src/screens/ScheduledPostsScreen';
 import ProfileViewsScreen from './src/screens/ProfileViewsScreen';
+import AvatarCreatorScreen from './src/screens/AvatarCreatorScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import ChangePhoneNumberScreen from './src/screens/ChangePhoneNumberScreen';
 import PaymentScreen from './src/screens/PaymentScreen';
@@ -604,6 +605,15 @@ function App(): React.JSX.Element {
             name="ProfileViews"
             component={ProfileViewsScreen}
             options={{ presentation: 'card' }}
+          />
+          <Stack.Screen
+            name="AvatarCreator"
+            component={AvatarCreatorScreen}
+            options={{
+              presentation: 'fullScreenModal',
+              animation: 'fade_from_bottom',
+              contentStyle: { backgroundColor: '#0b0711' },
+            }}
           />
           <Stack.Screen
             name="Settings"

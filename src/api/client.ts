@@ -748,6 +748,39 @@ export async function updateAuthProfile(data: {
     });
 }
 
+/**
+ * Avatar & Badge Creator — upload local image, then persist via POST /auth/profile/avatar.
+ * Falls back to PUT /auth/profile if the dedicated route is unavailable.
+ */
+export async function uploadProfileAvatar(localUri: string, avatarStyle?: string) {
+    const { uploadFileFromUri } = await import('../utils/uploadFileNative');
+    const upload = await uploadFileFromUri(
+        localUri,
+        'image/jpeg',
+        `avatar-${avatarStyle || 'original'}-${Date.now()}.jpg`,
+    );
+    const remoteUrl = upload.fileUrl || upload.url || '';
+    if (!remoteUrl || !/^https?:\/\//i.test(remoteUrl.trim())) {
+        throw new Error('Avatar upload did not return a public URL.');
+    }
+
+    try {
+        return await apiRequest('/auth/profile/avatar', {
+            method: 'POST',
+            body: JSON.stringify({
+                avatar_url: remoteUrl,
+                ...(avatarStyle ? { avatar_style: avatarStyle } : {}),
+            }),
+        });
+    } catch (error) {
+        const status = (error as { status?: number } | null)?.status;
+        if (status === 404 || status === 405) {
+            return updateAuthProfile({ avatar_url: remoteUrl });
+        }
+        throw error;
+    }
+}
+
 // Posts API. A 6s abort was surfacing as "Error loading feed: AbortError" and
 // the feed then replaced itself with only the newest pinned post.
 export type FeedCountScope = { id: string; filter: string };

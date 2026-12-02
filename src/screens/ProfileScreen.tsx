@@ -94,11 +94,17 @@ import ProfileGridPeekSheet, {
 } from '../components/ProfileGridPeekSheet.native';
 import ShareToStoriesModal from '../components/ShareToStoriesModal.native';
 import FeedShareModal from '../components/FeedShareModal';
-import { postIsLiveOnStories, STORY_SHARE_STILL_LIVE_MESSAGE } from '../utils/sharePostToStories';
 import CollectionCoverThumb from '../components/CollectionCoverThumb.native';
 import ProfilePassportCards, { type ProfileCardId } from '../components/ProfilePassportCards.native';
 import ProfilePictureModal from '../components/ProfilePictureModal.native';
 import CommentSafetyModal from '../components/CommentSafetyModal.native';
+import AddToStorySheet from '../components/AddToStorySheet.native';
+import {
+    clearActiveStoryProbes,
+    fetchStoryGroupByHandle,
+    markStoryAsViewedLocal,
+} from '../api/stories';
+import { subscribeStoriesRefresh } from '../utils/storiesRefreshNative';
 import { PushNotificationSettingsRow } from './SettingsScreen';
 import {
     getNotificationPreferences,
@@ -171,6 +177,10 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     }, []);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [hasUnseenProfileViews, setHasUnseenProfileViews] = useState(false);
+    const [hasActiveShorts, setHasActiveShorts] = useState(false);
+    const [shortsEmptyOpen, setShortsEmptyOpen] = useState(false);
+    const [shortsBusy, setShortsBusy] = useState(false);
+    const [addToStoryOpen, setAddToStoryOpen] = useState(false);
     const [showProfilePictureModal, setShowProfilePictureModal] = useState(false);
     const [openPassportCardRequest, setOpenPassportCardRequest] = useState<ProfileCardId | null>(null);
     const [createGroupOpen, setCreateGroupOpen] = useState(false);
@@ -291,6 +301,56 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         setIsPrivate(getEffectiveProfilePrivate(user?.handle, user?.is_private));
     }, [user?.handle, user?.is_private]);
 
+    const refreshActiveShorts = useCallback(async () => {
+        const handle = String(user?.handle || '').trim();
+        if (!handle) {
+            setHasActiveShorts(false);
+            return;
+        }
+        try {
+            const group = await fetchStoryGroupByHandle(handle);
+            const now = Date.now();
+            const live = (group?.stories || []).some(
+                (story) => !story.expiresAt || story.expiresAt > now,
+            );
+            setHasActiveShorts(live);
+        } catch {
+            setHasActiveShorts(false);
+        }
+    }, [user?.handle]);
+
+    const openOwnShorts = useCallback(async () => {
+        const handle = String(user?.handle || '').trim();
+        if (!handle || shortsBusy) return;
+        setShortsBusy(true);
+        try {
+            const group = await fetchStoryGroupByHandle(handle);
+            const now = Date.now();
+            const liveStories = (group?.stories || []).filter(
+                (story) => !story.expiresAt || story.expiresAt > now,
+            );
+            setHasActiveShorts(liveStories.length > 0);
+            if (liveStories.length === 0) {
+                setShortsEmptyOpen(true);
+                return;
+            }
+            clearActiveStoryProbes();
+            markStoryAsViewedLocal('', handle);
+            navigation.navigate('Stories', {
+                openUserHandle: handle,
+                targetHandle: handle,
+                soloMode: true,
+                forceRefreshAt: Date.now(),
+                skipStories24RailReturn: true,
+                fromStories24Rail: false,
+            });
+        } catch {
+            setShortsEmptyOpen(true);
+        } finally {
+            setShortsBusy(false);
+        }
+    }, [navigation, shortsBusy, user?.handle]);
+
     useFocusEffect(
         React.useCallback(() => {
             // Grid tiles are stills only — kill leftover feed ExoPlayer audio so Passport
@@ -324,8 +384,13 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                     setHasUnseenProfileViews(false);
                 }
             })();
-        }, [])
+            void refreshActiveShorts();
+        }, [refreshActiveShorts])
     );
+
+    useEffect(() => subscribeStoriesRefresh(() => {
+        void refreshActiveShorts();
+    }), [refreshActiveShorts]);
 
     useEffect(() => {
         const loop = Animated.loop(
@@ -1173,23 +1238,38 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 <Icon name="create-outline" size={ox(16)} color="#FFFFFF" />
             </TouchableOpacity>
                 <TouchableOpacity
-                    onPress={handleTogglePrivacy}
-                    disabled={isTogglingPrivacy}
-                    accessibilityLabel={isPrivate ? 'Make profile public' : 'Make profile private'}
+                    onPress={() => void openOwnShorts()}
+                    disabled={shortsBusy}
+                    accessibilityLabel={
+                        hasActiveShorts ? 'View your Shorts' : 'Upload to Shorts'
+                    }
                     hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                    style={[isTogglingPrivacy ? styles.headerPrivacyBtnDisabled : undefined, styles.headerGlassBtn]}
+                    style={[styles.headerShortsBtn, shortsBusy ? styles.headerShortsBtnDisabled : null]}
                 >
-                    <Icon
-                        name={isPrivate ? 'lock-closed' : 'lock-open'}
-                        size={ox(22)}
-                        color="#FFFFFF"
-                    />
+                    {hasActiveShorts ? (
+                        <LinearGradient
+                            colors={['#A78BFA', '#7C3AED', '#DB2777']}
+                            start={{ x: 0, y: 0.5 }}
+                            end={{ x: 1, y: 0.5 }}
+                            style={styles.headerShortsRing}
+                        >
+                            <View style={styles.headerShortsInner}>
+                                <Icon name="sparkles-outline" size={ox(20)} color="#FFFFFF" />
+                            </View>
+                        </LinearGradient>
+                    ) : (
+                        <View style={styles.headerGlassBtn}>
+                            <Icon name="sparkles-outline" size={ox(20)} color="#FFFFFF" />
+                        </View>
+                    )}
+                    {hasActiveShorts ? <View style={styles.headerShortsBadge} /> : null}
                 </TouchableOpacity>
             </View>
 
             <ProfilePictureModal
                 visible={showProfilePictureModal}
                 onClose={() => setShowProfilePictureModal(false)}
+                onCreateAvatar={() => navigation.navigate('AvatarCreator')}
             />
 
             {/* Tabs: Messages, Drafts, Collections, Comment Safety, Settings */}
@@ -1869,16 +1949,16 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                             <View style={styles.safetySection}>
                                 <Text style={styles.safetySectionTitle}>Stories</Text>
                                 <Text style={styles.toggleDescription}>
-                                    Photo, video, and text stories (Clip studio)
+                                    Photo, video, and text Shorts
                                 </Text>
                                 <TouchableOpacity
                                     style={[styles.smallActionButton, { alignSelf: 'flex-start', marginTop: ox(10) }]}
                                     onPress={() => {
                                         setSettingsOpen(false);
-                                        navigation.navigate('Clip');
+                                        setAddToStoryOpen(true);
                                     }}
                                 >
-                                    <Text style={styles.smallActionButtonText}>Create story</Text>
+                                    <Text style={styles.smallActionButtonText}>Upload to Shorts</Text>
                                 </TouchableOpacity>
                             </View>
 
@@ -2098,11 +2178,40 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                                 activeOpacity={0.85}
                                 onPress={() => {
                                     closeEditSheet();
+                                    navigation.navigate('AvatarCreator');
+                                }}
+                            >
+                                <Icon name="color-wand-outline" size={ox(18)} color="#FFFFFF" />
+                                <Text style={styles.editSheetOptionText}>Create your avatar</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.editSheetOption}
+                                activeOpacity={0.85}
+                                onPress={() => {
+                                    closeEditSheet();
                                     navigation.navigate('ProfileCover');
                                 }}
                             >
                                 <Icon name="image-outline" size={ox(18)} color="#FFFFFF" />
                                 <Text style={styles.editSheetOptionText}>Change Cover</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.editSheetOption}
+                                activeOpacity={0.85}
+                                onPress={() => {
+                                    closeEditSheet();
+                                    void handleTogglePrivacy();
+                                }}
+                                disabled={isTogglingPrivacy}
+                            >
+                                <Icon
+                                    name={isPrivate ? 'lock-closed' : 'lock-open'}
+                                    size={ox(18)}
+                                    color="#FFFFFF"
+                                />
+                                <Text style={styles.editSheetOptionText}>
+                                    {isPrivate ? 'Private account' : 'Public account'}
+                                </Text>
                             </TouchableOpacity>
                             <TouchableOpacity
                                 style={styles.editSheetOption}
@@ -2214,14 +2323,7 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                     onAddToStory={() => {
                         const tapped = gridTap.post;
                         setGridTap(null);
-                        if (postIsLiveOnStories(tapped.id)) {
-                            showProfileAlert({
-                                title: 'Already on Stories',
-                                message: STORY_SHARE_STILL_LIVE_MESSAGE,
-                                icon: 'info',
-                            });
-                            return;
-                        }
+                        // Modal offers Share or Remove from Shorts when already live.
                         setGridStoryPost(tapped);
                     }}
                     onShare={() => {
@@ -2264,6 +2366,53 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                     dismissProfileAlert();
                 }}
                 onDismiss={dismissProfileAlert}
+            />
+
+            <Modal
+                visible={shortsEmptyOpen}
+                transparent
+                animationType="fade"
+                statusBarTranslucent
+                onRequestClose={() => setShortsEmptyOpen(false)}
+            >
+                <View style={styles.shortsEmptyOverlay}>
+                    <Pressable
+                        style={StyleSheet.absoluteFill}
+                        onPress={() => setShortsEmptyOpen(false)}
+                    />
+                    <View style={styles.shortsEmptyCard}>
+                        <View style={styles.shortsEmptyIconWrap}>
+                            <Icon name="sparkles-outline" size={ox(28)} color="#E9D5FF" />
+                        </View>
+                        <Text style={styles.shortsEmptyTitle}>No stories uploaded</Text>
+                        <Text style={styles.shortsEmptyBody}>
+                            Share a photo, video, or text Short to appear here for 24 hours.
+                        </Text>
+                        <TouchableOpacity
+                            style={styles.shortsEmptyPrimary}
+                            activeOpacity={0.88}
+                            onPress={() => {
+                                setShortsEmptyOpen(false);
+                                setAddToStoryOpen(true);
+                            }}
+                        >
+                            <Icon name="sparkles-outline" size={ox(16)} color="#0B0711" />
+                            <Text style={styles.shortsEmptyPrimaryText}>Upload to Shorts</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={styles.shortsEmptySecondary}
+                            onPress={() => setShortsEmptyOpen(false)}
+                        >
+                            <Text style={styles.shortsEmptySecondaryText}>Not now</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            </Modal>
+
+            <AddToStorySheet
+                visible={addToStoryOpen}
+                onDismiss={() => setAddToStoryOpen(false)}
+                navigation={navigation}
             />
             </LinearGradient>
         </GazetteerScreenShell>
@@ -2311,6 +2460,108 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         backgroundColor: UEFA_GLASS_BG,
         borderWidth: 1,
         borderColor: UEFA_GLASS_BORDER,
+    },
+    headerShortsBtn: {
+        width: ox(38),
+        height: ox(38),
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    headerShortsBtnDisabled: {
+        opacity: 0.55,
+    },
+    headerShortsRing: {
+        width: ox(38),
+        height: ox(38),
+        borderRadius: ox(19),
+        padding: 1.5,
+    },
+    headerShortsInner: {
+        flex: 1,
+        borderRadius: ox(17.5),
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(0,0,0,0.85)',
+    },
+    headerShortsBadge: {
+        position: 'absolute',
+        top: ox(2),
+        right: ox(2),
+        width: ox(8),
+        height: ox(8),
+        borderRadius: ox(4),
+        backgroundColor: '#C084FC',
+        borderWidth: 1,
+        borderColor: 'rgba(11,7,17,0.9)',
+        zIndex: 2,
+    },
+    shortsEmptyOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.72)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingHorizontal: ox(24),
+    },
+    shortsEmptyCard: {
+        width: '100%',
+        maxWidth: 360,
+        borderRadius: ox(18),
+        paddingHorizontal: ox(22),
+        paddingVertical: ox(24),
+        backgroundColor: UCL_CANVAS_NAVY,
+        borderWidth: 1,
+        borderColor: 'rgba(167,139,250,0.28)',
+        alignItems: 'center',
+    },
+    shortsEmptyIconWrap: {
+        width: ox(56),
+        height: ox(56),
+        borderRadius: ox(28),
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(124,58,237,0.28)',
+        borderWidth: 1,
+        borderColor: 'rgba(216,180,254,0.35)',
+        marginBottom: ox(14),
+    },
+    shortsEmptyTitle: {
+        color: '#FFFFFF',
+        fontSize: ox(18),
+        fontWeight: '700',
+        textAlign: 'center',
+        marginBottom: ox(8),
+    },
+    shortsEmptyBody: {
+        color: 'rgba(226,232,240,0.78)',
+        fontSize: ox(13),
+        lineHeight: ox(19),
+        textAlign: 'center',
+        marginBottom: ox(20),
+    },
+    shortsEmptyPrimary: {
+        width: '100%',
+        minHeight: ox(48),
+        borderRadius: ox(999),
+        backgroundColor: '#FFFFFF',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: ox(8),
+        marginBottom: ox(10),
+    },
+    shortsEmptyPrimaryText: {
+        color: '#0B0711',
+        fontSize: ox(15),
+        fontWeight: '700',
+    },
+    shortsEmptySecondary: {
+        paddingVertical: ox(8),
+        paddingHorizontal: ox(12),
+    },
+    shortsEmptySecondaryText: {
+        color: 'rgba(226,232,240,0.72)',
+        fontSize: ox(13),
+        fontWeight: '600',
     },
     profileViewsBtn: {
         width: ox(38),
@@ -2373,9 +2624,6 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         justifyContent: 'center',
         gap: ox(6),
         paddingHorizontal: ox(4),
-    },
-    headerPrivacyBtnDisabled: {
-        opacity: 0.45,
     },
     profileSection: {
         paddingHorizontal: profilePassportScrollInset,

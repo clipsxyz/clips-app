@@ -4,6 +4,7 @@ import { useAuth } from '../context/Auth';
 import Avatar from '../components/Avatar';
 import CreateGroupModal from '../components/CreateGroupModal';
 import { FiCamera, FiBookmark, FiMessageCircle, FiLock, FiUnlock, FiX, FiUser, FiMapPin, FiMap, FiHeart, FiFlag, FiThumbsUp, FiEdit3, FiLink2, FiUsers, FiSettings, FiFileText, FiLayers, FiType, FiTrash2, FiImage, FiGrid, FiEye, FiPlay, FiShield, FiBell } from 'react-icons/fi';
+import { IoSparklesOutline } from 'react-icons/io5';
 import PlaceAutocompleteField from '../components/PlaceAutocompleteField';
 import type { LocationSuggestion } from '../api/locations';
 import { parsedPlaceFeedFromSuggestion } from '../utils/placeFeedLevels';
@@ -27,8 +28,14 @@ import ShareToStoriesModal from '../components/ShareToStoriesModal';
 import ShareModal from '../components/ShareModal';
 import ScenesModal from '../components/ScenesModal';
 import ImageFullscreenViewer from '../components/ImageFullscreenViewer';
+import AddToStorySheet from '../components/AddToStorySheet';
 import { collectFeedImageUrls } from '../utils/feedImageFullscreen';
 import { postIsLiveOnStories, STORY_SHARE_STILL_LIVE_MESSAGE } from '../utils/sharePostToStories';
+import {
+  clearActiveStoryProbes,
+  fetchStoryGroupByHandle,
+  markStoryAsViewedLocal,
+} from '../api/stories';
 import Swal from 'sweetalert2';
 import { bottomSheet } from '../utils/swalBottomSheet';
 import { showToast } from '../utils/toast';
@@ -248,6 +255,10 @@ export default function ProfilePage() {
     getEffectiveProfilePrivate(user?.handle, user?.is_private)
   );
   const [isTogglingPrivacy, setIsTogglingPrivacy] = React.useState(false);
+  const [hasActiveShorts, setHasActiveShorts] = React.useState(false);
+  const [shortsEmptyOpen, setShortsEmptyOpen] = React.useState(false);
+  const [shortsBusy, setShortsBusy] = React.useState(false);
+  const [addToStoryOpen, setAddToStoryOpen] = React.useState(false);
   const [selectedCard, setSelectedCard] = React.useState<'name' | 'bio' | 'social' | 'personal' | 'places' | 'location' | 'interests' | 'flag' | 'followers' | 'following' | null>(null);
   const [displayName, setDisplayName] = React.useState(user?.name || '');
   const [savingDisplayName, setSavingDisplayName] = React.useState(false);
@@ -1335,6 +1346,62 @@ export default function ProfilePage() {
     });
   };
 
+  const refreshActiveShorts = React.useCallback(async () => {
+    const handle = String(user?.handle || '').trim();
+    if (!handle) {
+      setHasActiveShorts(false);
+      return;
+    }
+    try {
+      const group = await fetchStoryGroupByHandle(handle);
+      const now = Date.now();
+      const live = (group?.stories || []).some(
+        (story) => !story.expiresAt || story.expiresAt > now,
+      );
+      setHasActiveShorts(live);
+    } catch {
+      setHasActiveShorts(false);
+    }
+  }, [user?.handle]);
+
+  const openOwnShorts = React.useCallback(async () => {
+    const handle = String(user?.handle || '').trim();
+    if (!handle || shortsBusy) return;
+    setShortsBusy(true);
+    try {
+      const group = await fetchStoryGroupByHandle(handle);
+      const now = Date.now();
+      const liveStories = (group?.stories || []).filter(
+        (story) => !story.expiresAt || story.expiresAt > now,
+      );
+      setHasActiveShorts(liveStories.length > 0);
+      if (liveStories.length === 0) {
+        setShortsEmptyOpen(true);
+        return;
+      }
+      clearActiveStoryProbes();
+      markStoryAsViewedLocal('', handle);
+      nav('/stories', {
+        state: {
+          openUserHandle: handle,
+          targetHandle: handle,
+          soloMode: true,
+          forceRefreshAt: Date.now(),
+          skipStories24RailReturn: true,
+          fromStories24Rail: false,
+        },
+      });
+    } catch {
+      setShortsEmptyOpen(true);
+    } finally {
+      setShortsBusy(false);
+    }
+  }, [nav, shortsBusy, user?.handle]);
+
+  React.useEffect(() => {
+    void refreshActiveShorts();
+  }, [refreshActiveShorts]);
+
   const handleTogglePrivacy = () => {
     if (isTogglingPrivacy || !user) return;
     const newPrivacyState = !isPrivate;
@@ -1774,17 +1841,29 @@ export default function ProfilePage() {
 
             <button
               type="button"
-              onClick={handleTogglePrivacy}
-              disabled={isTogglingPrivacy}
-              className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full border border-white/20 bg-[rgba(2,11,38,0.75)] disabled:opacity-45"
-              title={isPrivate ? 'Profile is private - Click to make public' : 'Profile is public - Click to make private'}
-              aria-label={isPrivate ? 'Make profile public' : 'Make profile private'}
+              onClick={() => void openOwnShorts()}
+              disabled={shortsBusy}
+              className={`relative flex h-[38px] w-[38px] shrink-0 items-center justify-center ${shortsBusy ? 'opacity-55' : ''}`}
+              title={hasActiveShorts ? 'View your Shorts' : 'Upload to Shorts'}
+              aria-label={hasActiveShorts ? 'View your Shorts' : 'Upload to Shorts'}
             >
-              {isPrivate ? (
-                <FiLock className="h-[22px] w-[22px] text-white" />
+              {hasActiveShorts ? (
+                <span
+                  className="flex h-[38px] w-[38px] items-center justify-center rounded-full p-[1.5px]"
+                  style={{ background: 'linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777)' }}
+                >
+                  <span className="flex h-full w-full items-center justify-center rounded-full bg-black/85">
+                    <IoSparklesOutline className="h-5 w-5 text-white" />
+                  </span>
+                </span>
               ) : (
-                <FiUnlock className="h-[22px] w-[22px] text-white" />
+                <span className="flex h-[38px] w-[38px] items-center justify-center rounded-full border border-white/20 bg-[rgba(2,11,38,0.75)]">
+                  <IoSparklesOutline className="h-5 w-5 text-white" />
+                </span>
               )}
+              {hasActiveShorts ? (
+                <span className="absolute right-0.5 top-0.5 z-[2] h-2 w-2 rounded-full border border-[rgba(11,7,17,0.9)] bg-[#C084FC]" />
+              ) : null}
             </button>
           </div>
 
@@ -2186,6 +2265,15 @@ export default function ProfilePage() {
                 {[
                   { label: 'Change Profile Picture', icon: <FiUser className="h-[18px] w-[18px]" />, onClick: () => { setEditHubOpen(false); setShowProfilePictureModal(true); } },
                   { label: 'Change Cover', icon: <FiImage className="h-[18px] w-[18px]" />, onClick: () => { setEditHubOpen(false); nav('/profile/cover'); } },
+                  {
+                    label: isPrivate ? 'Private account' : 'Public account',
+                    icon: isPrivate ? <FiLock className="h-[18px] w-[18px]" /> : <FiUnlock className="h-[18px] w-[18px]" />,
+                    onClick: () => {
+                      setEditHubOpen(false);
+                      handleTogglePrivacy();
+                    },
+                    disabled: isTogglingPrivacy,
+                  },
                   { label: 'Name', icon: <FiUser className="h-[18px] w-[18px]" />, onClick: () => { setDisplayName(user?.name || ''); setSelectedCard('name'); } },
                   { label: 'Bio', icon: <FiEdit3 className="h-[18px] w-[18px]" />, onClick: () => setSelectedCard('bio') },
                   { label: 'Social Links', icon: <FiLink2 className="h-[18px] w-[18px]" />, onClick: () => setSelectedCard('social') },
@@ -2198,7 +2286,8 @@ export default function ProfilePage() {
                     key={row.label}
                     type="button"
                     onClick={row.onClick}
-                    className="mb-1 flex w-full items-center gap-2.5 rounded-[14px] border border-white/20 bg-[rgba(2,11,38,0.75)] px-3.5 py-3 text-left text-[15px] font-bold text-white"
+                    disabled={'disabled' in row ? row.disabled : false}
+                    className="mb-1 flex w-full items-center gap-2.5 rounded-[14px] border border-white/20 bg-[rgba(2,11,38,0.75)] px-3.5 py-3 text-left text-[15px] font-bold text-white disabled:opacity-55"
                   >
                     {row.icon}
                     {row.label}
@@ -2208,6 +2297,46 @@ export default function ProfilePage() {
             </div>
           </div>
         ) : null}
+
+        {shortsEmptyOpen ? (
+          <div
+            className="fixed inset-0 z-[85] flex items-center justify-center bg-black/70 px-6"
+            onClick={() => setShortsEmptyOpen(false)}
+          >
+            <div
+              className="w-full max-w-[360px] rounded-[18px] border border-[rgba(167,139,250,0.28)] bg-[#03091B] px-[22px] py-6 text-center"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mx-auto mb-3.5 flex h-14 w-14 items-center justify-center rounded-full border border-[rgba(216,180,254,0.35)] bg-[rgba(124,58,237,0.28)]">
+                <IoSparklesOutline className="h-7 w-7 text-[#E9D5FF]" />
+              </div>
+              <h3 className="mb-2 text-lg font-bold text-white">No stories uploaded</h3>
+              <p className="mb-5 text-[13px] leading-[19px] text-slate-300/80">
+                Share a photo, video, or text Short to appear here for 24 hours.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setShortsEmptyOpen(false);
+                  setAddToStoryOpen(true);
+                }}
+                className="mb-2.5 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-white text-[15px] font-bold text-[#0B0711]"
+              >
+                <IoSparklesOutline className="h-4 w-4" />
+                Upload to Shorts
+              </button>
+              <button
+                type="button"
+                onClick={() => setShortsEmptyOpen(false)}
+                className="px-3 py-2 text-[13px] font-semibold text-slate-300/70"
+              >
+                Not now
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <AddToStorySheet visible={addToStoryOpen} onDismiss={() => setAddToStoryOpen(false)} />
       </div>
 
       {/* Bottom Sheet Modal */}

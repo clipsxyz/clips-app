@@ -59,6 +59,7 @@ import { storyLinkHostname, storyLinkNewsName } from '../utils/storyLinkBrand';
 import { useAuth } from '../context/Auth';
 import { 
     clearActiveStoryProbes,
+    deleteStory,
     fetchFollowedUsersStoryGroups,
     fetchStoryGroupByHandle,
     fetchUserStories, 
@@ -68,6 +69,11 @@ import {
     addStoryReaction,
     addStoryReply,
 } from '../api/stories';
+import {
+    forgetPostSharedToStories,
+} from '../utils/sharePostToStories';
+import { emitStoriesRefresh } from '../utils/storiesRefreshNative';
+import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import {
     STORIES24_LOADING_HOLD_MS,
     clearStories24RailOpenHandle,
@@ -224,6 +230,8 @@ export default function StoriesScreen({ route, navigation }: any) {
     const [pendingStoryLink, setPendingStoryLink] = useState<string | null>(null);
     const [showInsightsSheet, setShowInsightsSheet] = useState(false);
     const [insightsStoryId, setInsightsStoryId] = useState<string | null>(null);
+    const [deleteConfirmStoryId, setDeleteConfirmStoryId] = useState<string | null>(null);
+    const [deletingStory, setDeletingStory] = useState(false);
     const [replyText, setReplyText] = useState('');
     const [insightsAvatarMap, setInsightsAvatarMap] = useState<Record<string, string | undefined>>({});
     const [isHoldingToPause, setIsHoldingToPause] = useState(false);
@@ -779,6 +787,65 @@ export default function StoriesScreen({ route, navigation }: any) {
             closeStories();
         }
     };
+
+    const confirmDeleteCurrentStory = useCallback(async () => {
+        const storyId = deleteConfirmStoryId;
+        if (!storyId || deletingStory) return;
+        setDeletingStory(true);
+        try {
+            const result = await deleteStory(storyId);
+            if (result.sharedFromPostId) {
+                forgetPostSharedToStories(result.sharedFromPostId);
+            }
+            const groups = storyGroupsRef.current;
+            const groupIndex = currentGroupIndexRef.current;
+            const storyIndex = currentStoryIndexRef.current;
+            const group = groups[groupIndex];
+            const remaining = (group?.stories || []).filter((s) => s.id !== storyId);
+            if (!group || remaining.length === 0) {
+                const nextGroups = groups.filter((_, idx) => idx !== groupIndex);
+                setStoryGroups(nextGroups);
+                storyGroupsRef.current = nextGroups;
+                setDeleteConfirmStoryId(null);
+                setShowInsightsSheet(false);
+                emitStoriesRefresh();
+                if (nextGroups.length === 0) {
+                    closeStories();
+                } else {
+                    const nextGroupIdx = Math.min(groupIndex, nextGroups.length - 1);
+                    currentGroupIndexRef.current = nextGroupIdx;
+                    currentStoryIndexRef.current = 0;
+                    setCurrentGroupIndex(nextGroupIdx);
+                    setCurrentStoryIndex(0);
+                    setProgress(0);
+                    progressRef.current = 0;
+                    startProgress();
+                }
+                return;
+            }
+            const nextGroups = groups.map((g, idx) =>
+                idx === groupIndex ? { ...g, stories: remaining } : g,
+            );
+            setStoryGroups(nextGroups);
+            storyGroupsRef.current = nextGroups;
+            const nextStoryIdx = Math.min(storyIndex, remaining.length - 1);
+            currentStoryIndexRef.current = nextStoryIdx;
+            setCurrentStoryIndex(nextStoryIdx);
+            setProgress(0);
+            progressRef.current = 0;
+            setDeleteConfirmStoryId(null);
+            setShowInsightsSheet(false);
+            emitStoriesRefresh();
+            startProgress();
+        } catch (err) {
+            gazetteerAlert(
+                'Could not delete',
+                err instanceof Error ? err.message : 'Failed to remove this Short.',
+            );
+        } finally {
+            setDeletingStory(false);
+        }
+    }, [deleteConfirmStoryId, deletingStory]);
 
     const previousStory = () => {
         if (timerRef.current) {
@@ -1542,6 +1609,14 @@ export default function StoriesScreen({ route, navigation }: any) {
                         onFollowPress={() => void handleStoryFollowQuickToggle()}
                         onToggleMute={toggleGlobalMute}
                         onClose={closeStories}
+                        onDelete={
+                            isViewingOwnStory && currentStory?.id
+                                ? () => {
+                                      setPaused(true);
+                                      setDeleteConfirmStoryId(currentStory.id);
+                                  }
+                                : undefined
+                        }
                     />
                     </View>
                     {showStoryProfileCard ? (
@@ -1984,8 +2059,35 @@ export default function StoriesScreen({ route, navigation }: any) {
                     avatarMap={insightsAvatarMap}
                     navigation={navigation}
                     onBeforeNavigate={closeStories}
+                    onDelete={() => {
+                        const id = insightsStoryId || currentStory.id;
+                        if (!id) return;
+                        setShowInsightsSheet(false);
+                        setDeleteConfirmStoryId(id);
+                    }}
                 />
             ) : null}
+
+            <GazetteerAlertSheet
+                visible={deleteConfirmStoryId != null}
+                title="Delete from Shorts?"
+                message="This removes the Short from Stories 24. Your original newsfeed post stays up."
+                icon="alert"
+                showCancelButton
+                confirmDestructive
+                confirmButtonText={deletingStory ? 'Deleting…' : 'Delete'}
+                cancelButtonText="Cancel"
+                variant="card"
+                onConfirm={() => {
+                    if (deletingStory) return;
+                    void confirmDeleteCurrentStory();
+                }}
+                onDismiss={() => {
+                    if (deletingStory) return;
+                    setDeleteConfirmStoryId(null);
+                    if (!showInlineReplyComposer) setPaused(false);
+                }}
+            />
         </Animated.View>
         </View>
     );

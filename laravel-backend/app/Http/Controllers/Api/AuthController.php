@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\FirebaseIdTokenVerifier;
 use App\Services\InteractionPushService;
 use App\Support\LocationHierarchy;
+use App\Support\PublicMediaUrl;
 use Laravel\Sanctum\PersonalAccessToken;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Cache;
@@ -403,7 +405,7 @@ class AuthController extends Controller
             'longitude' => 'sometimes|nullable|numeric|between:-180,180',
             'social_links' => 'sometimes|nullable|array',
             'profile_background_url' => 'sometimes|nullable|string|max:65535',
-            'avatar_url' => 'sometimes|nullable|string|max:500',
+            'avatar_url' => 'sometimes|nullable|string|max:2048',
             'email_digest_enabled' => 'sometimes|boolean',
             'is_private' => 'sometimes|boolean',
         ]);
@@ -514,6 +516,108 @@ class AuthController extends Controller
         Cache::put('feed_version', (int) Cache::get('feed_version', 0) + 1);
 
         // Bust suggested-by-places cache for this user (version bump; works on file/redis drivers)
+        $vk = 'user_profile_sig_version:'.$user->id;
+        Cache::put($vk, (int) Cache::get($vk, 0) + 1, now()->addDays(365));
+
+        return response()->json(($user->fresh() ?? $user)->toApiArray());
+    }
+
+    /**
+     * Avatar & Badge Creator — set profile avatar from an uploaded image or public URL.
+     * POST /api/auth/profile/avatar
+     */
+    public function updateAvatar(Request $request): JsonResponse
+    {
+        $user = Auth::user();
+        if (! $user instanceof User) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'avatar' => 'sometimes|file|image|max:12288',
+            'file' => 'sometimes|file|image|max:12288',
+            'avatar_url' => 'sometimes|nullable|string|max:2048',
+            'avatar_style' => 'sometimes|nullable|string|max:64',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['errors' => $validator->errors()], 400);
+        }
+
+        $file = $request->file('avatar') ?: $request->file('file');
+        $nextUrl = null;
+
+        if ($file) {
+            $ext = strtolower((string) ($file->getClientOriginalExtension() ?: 'jpg'));
+            $allowed = ['jpeg', 'jpg', 'png', 'gif', 'webp', 'heic', 'heif'];
+            if (! in_array($ext, $allowed, true)) {
+                return response()->json([
+                    'error' => 'Invalid file type',
+                    'message' => 'Avatar must be an image (jpeg, png, gif, webp, heic).',
+                ], 400);
+            }
+
+            $filename = $user->id.'/'.time().'-'.uniqid('', true).'.'.$ext;
+            $disk = config('filesystems.default');
+            if ($disk === 'local') {
+                $disk = 'public';
+            }
+            if (! in_array($disk, ['public', 's3', 'local'], true)) {
+                $disk = 'public';
+            }
+
+            try {
+                Storage::disk($disk)->makeDirectory('uploads');
+            } catch (\Throwable $e) {
+                // Directory may already exist.
+            }
+
+            try {
+                $path = $file->storeAs('uploads', $filename, $disk);
+            } catch (\Throwable $e) {
+                Log::error('Avatar upload storeAs failed: '.$e->getMessage(), ['exception' => $e]);
+
+                return response()->json([
+                    'error' => 'Upload failed',
+                    'message' => 'Could not store avatar image.',
+                    'detail' => $e->getMessage(),
+                ], 500);
+            }
+
+            try {
+                $fileUrl = Storage::disk($disk)->url($path);
+                if (! str_starts_with($fileUrl, 'http')) {
+                    $fileUrl = url($fileUrl);
+                }
+            } catch (\Throwable $e) {
+                $fileUrl = url('/storage/uploads/'.$filename);
+            }
+
+            $nextUrl = PublicMediaUrl::forClient($fileUrl) ?: $fileUrl;
+        } elseif ($request->exists('avatar_url')) {
+            $raw = $request->input('avatar_url');
+            if ($raw === null || $raw === '') {
+                $nextUrl = null;
+            } else {
+                $nextUrl = $this->nullablePublicAvatarUrl($raw);
+                if ($nextUrl === null) {
+                    return response()->json([
+                        'error' => 'Invalid avatar URL',
+                        'message' => 'Avatar must be a public http(s) URL.',
+                    ], 400);
+                }
+            }
+        } else {
+            return response()->json([
+                'error' => 'Avatar required',
+                'message' => 'Provide an avatar image file or avatar_url.',
+            ], 400);
+        }
+
+        $user->avatar_url = $nextUrl;
+        $user->save();
+
+        Cache::put('feed_version', (int) Cache::get('feed_version', 0) + 1);
         $vk = 'user_profile_sig_version:'.$user->id;
         Cache::put($vk, (int) Cache::get($vk, 0) + 1, now()->addDays(365));
 

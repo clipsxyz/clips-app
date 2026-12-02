@@ -1328,6 +1328,85 @@ export async function createStory(
     }
 }
 
+/** Delete one of the viewer's Shorts (including newsfeed shares). */
+export async function deleteStory(storyId: string): Promise<{ ok: boolean; sharedFromPostId?: string }> {
+    const id = String(storyId || '').trim();
+    if (!id) throw new Error('Story id required');
+
+    const removeLocal = () => {
+        const existing = stories.find((s) => s.id === id);
+        stories = stories.filter((s) => s.id !== id);
+        clearActiveStoryProbes();
+        return {
+            ok: true as const,
+            sharedFromPostId: existing?.sharedFromPost,
+        };
+    };
+
+    if (!isLaravelApiEnabled()) {
+        return removeLocal();
+    }
+
+    const { apiRequest } = await import('./client');
+    try {
+        const response = await apiRequest(`/stories/${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+        });
+        removeLocal();
+        return {
+            ok: true,
+            sharedFromPostId:
+                (typeof response?.shared_from_post_id === 'string' && response.shared_from_post_id) ||
+                undefined,
+        };
+    } catch (error) {
+        console.warn('deleteStory API failed:', error);
+        throw error;
+    }
+}
+
+/**
+ * Remove the viewer's live Short created from a newsfeed card.
+ * Prefer this when the feed only knows the post id.
+ */
+export async function deleteStorySharedFromPost(
+    postId: string,
+): Promise<{ ok: boolean; storyId?: string }> {
+    const id = String(postId || '').trim();
+    if (!id) throw new Error('Post id required');
+
+    const removeLocal = () => {
+        const match = stories.find(
+            (s) => String(s.sharedFromPost || '').trim() === id && s.expiresAt > Date.now(),
+        );
+        if (match) {
+            stories = stories.filter((s) => s.id !== match.id);
+            clearActiveStoryProbes();
+        }
+        return { ok: true as const, storyId: match?.id };
+    };
+
+    if (!isLaravelApiEnabled()) {
+        return removeLocal();
+    }
+
+    const { apiRequest } = await import('./client');
+    try {
+        const response = await apiRequest(
+            `/stories/shared-from-post/${encodeURIComponent(id)}`,
+            { method: 'DELETE' },
+        );
+        removeLocal();
+        return {
+            ok: true,
+            storyId: typeof response?.id === 'string' ? response.id : undefined,
+        };
+    } catch (error) {
+        console.warn('deleteStorySharedFromPost API failed:', error);
+        throw error;
+    }
+}
+
 /** Instant local seen (rail rings) without waiting for the view POST. */
 export function markStoryAsViewedLocal(storyId: string, handle?: string | null): void {
     const story = stories.find((s) => s.id === storyId);

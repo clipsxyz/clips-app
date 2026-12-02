@@ -78,7 +78,6 @@ import ProfileGridPeekSheet, {
 } from '../components/ProfileGridPeekSheet.native';
 import ShareToStoriesModal from '../components/ShareToStoriesModal.native';
 import FeedShareModal from '../components/FeedShareModal';
-import { postIsLiveOnStories, STORY_SHARE_STILL_LIVE_MESSAGE } from '../utils/sharePostToStories';
 import { isTextOnlyPost, isVideoPost } from '../utils/effectiveTextPostStyleNative';
 import { getEffectivePlacesTraveled, formatProfileStatCount } from '../utils/effectivePlacesTraveled';
 import { writePendingLocationFeed } from '../utils/pendingLocationNative';
@@ -1627,10 +1626,7 @@ const result = await followOrRequest({
                     onAddToStory={() => {
                         const tapped = gridTap.post;
                         setGridTap(null);
-                        if (postIsLiveOnStories(tapped.id)) {
-                            gazetteerAlert('Already on Stories', STORY_SHARE_STILL_LIVE_MESSAGE);
-                            return;
-                        }
+                        // Modal offers Share or Remove from Shorts when already live.
                         setGridStoryPost(tapped);
                     }}
                     onShare={() => {

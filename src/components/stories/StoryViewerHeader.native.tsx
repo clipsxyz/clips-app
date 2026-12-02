@@ -22,6 +22,8 @@ type Props = {
     onFollowPress?: () => void;
     onToggleMute: () => void;
     onClose: () => void;
+    /** Owner-only: delete this Short (shown beside the close X). */
+    onDelete?: () => void;
 };
 
 export default function StoryViewerHeader({
@@ -38,6 +40,7 @@ export default function StoryViewerHeader({
     onFollowPress,
     onToggleMute,
     onClose,
+    onDelete,
 }: Props) {
     const [metaIndex, setMetaIndex] = useState(0);
     // Push the close "X", mute control, avatar and handle below the status-bar notch.
@@ -123,6 +126,17 @@ export default function StoryViewerHeader({
                         />
                     </TouchableOpacity>
                 ) : null}
+                {onDelete ? (
+                    <TouchableOpacity
+                        onPress={onDelete}
+                        style={styles.deleteBtn}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Delete from Shorts"
+                    >
+                        <Icon name="trash-outline" size={18} color="#FFFFFF" />
+                    </TouchableOpacity>
+                ) : null}
                 <TouchableOpacity
                     onPress={onClose}
                     style={styles.closeBtn}
@@ -205,6 +219,12 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0,0,0,0.45)',
         borderWidth: 1,
         borderColor: 'rgba(255,255,255,0.2)',
+        zIndex: 141,
+        elevation: Platform.OS === 'android' ? 141 : 0,
+    },
+    deleteBtn: {
+        padding: 6,
+        marginRight: 2,
         zIndex: 141,
         elevation: Platform.OS === 'android' ? 141 : 0,
     },

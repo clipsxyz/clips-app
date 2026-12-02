@@ -29,6 +29,8 @@ type Props = {
     avatarMap: Record<string, string | undefined>;
     navigation: { navigate: (screen: string, params?: object) => void };
     onBeforeNavigate: () => void;
+    /** Remove this Short from Stories 24. */
+    onDelete?: () => void;
 };
 
 /**
@@ -45,6 +47,7 @@ export default function StoryInsightsSheet({
     avatarMap,
     navigation,
     onBeforeNavigate,
+    onDelete,
 }: Props) {
     const [tab, setTab] = useState<'viewers' | 'reactions' | 'replies'>('viewers');
     const [viewerFollowMap, setViewerFollowMap] = useState<Record<string, boolean>>({});
@@ -198,6 +201,19 @@ export default function StoryInsightsSheet({
                         </Text>
                     </View>
                 </View>
+
+                {onDelete ? (
+                    <TouchableOpacity
+                        style={styles.deleteBtn}
+                        onPress={onDelete}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel="Delete from Shorts"
+                    >
+                        <Icon name="trash-outline" size={18} color="#FCA5A5" />
+                        <Text style={styles.deleteBtnText}>Delete from Shorts</Text>
+                    </TouchableOpacity>
+                ) : null}
 
                 <View style={styles.tabRow}>
                     <TouchableOpacity
@@ -353,6 +369,23 @@ const styles = StyleSheet.create({
         paddingTop: 24,
         paddingHorizontal: 16,
         paddingBottom: 40,
+    },
+    deleteBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        marginBottom: 16,
+        paddingVertical: 12,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: 'rgba(252,165,165,0.4)',
+        backgroundColor: 'rgba(127,29,29,0.28)',
+    },
+    deleteBtnText: {
+        color: '#FCA5A5',
+        fontSize: 14,
+        fontWeight: '700',
     },
     titleRow: {
         position: 'relative',

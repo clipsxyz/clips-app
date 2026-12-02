@@ -102,4 +102,52 @@ class AuthControllerTest extends TestCase
                 'passport_layout' => 'grid',
             ]);
     }
+
+    public function test_can_update_avatar_via_profile_avatar_endpoint(): void
+    {
+        $user = User::factory()->create([
+            'avatar_url' => null,
+        ]);
+
+        $avatarUrl = 'https://cdn.example.com/avatars/creator-neon.jpg';
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/auth/profile/avatar', [
+                'avatar_url' => $avatarUrl,
+                'avatar_style' => 'neon_violet',
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJson([
+                'id' => $user->id,
+                'avatar_url' => $avatarUrl,
+            ]);
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'avatar_url' => $avatarUrl,
+        ]);
+    }
+
+    public function test_update_avatar_rejects_local_data_urls(): void
+    {
+        $user = User::factory()->create([
+            'avatar_url' => 'https://cdn.example.com/keep-me.jpg',
+        ]);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/auth/profile/avatar', [
+                'avatar_url' => 'data:image/jpeg;base64,AAAA',
+            ]);
+
+        $response->assertStatus(400)
+            ->assertJson([
+                'error' => 'Invalid avatar URL',
+            ]);
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'avatar_url' => 'https://cdn.example.com/keep-me.jpg',
+        ]);
+    }
 }
