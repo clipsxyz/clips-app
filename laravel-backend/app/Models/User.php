@@ -50,6 +50,7 @@ class User extends Authenticatable
         'account_type',
         'is_verified',
         'is_private',
+        'profile_views_enabled',
         'allow_comments',
         'comment_audience',
         'followers_count',
@@ -72,6 +73,7 @@ class User extends Authenticatable
         'password' => 'hashed',
         'is_verified' => 'boolean',
         'is_private' => 'boolean',
+        'profile_views_enabled' => 'boolean',
         'allow_comments' => 'boolean',
         'email_digest_enabled' => 'boolean',
         'followers_count' => 'integer',
@@ -84,6 +86,16 @@ class User extends Authenticatable
     ];
 
     // Relationships
+    public function profileViewsReceived()
+    {
+        return $this->hasMany(ProfileView::class, 'viewed_user_id');
+    }
+
+    public function profileViewsGiven()
+    {
+        return $this->hasMany(ProfileView::class, 'viewer_id');
+    }
+
     public function posts()
     {
         return $this->hasMany(Post::class);

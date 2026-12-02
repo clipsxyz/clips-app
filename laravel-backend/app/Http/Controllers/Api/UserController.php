@@ -7,6 +7,7 @@ use App\Models\ProfilePostSubscription;
 use App\Models\User;
 use App\Models\Notification;
 use App\Services\BoostAnalyticsService;
+use App\Services\ProfileViewService;
 use App\Services\PublishScheduledContent;
 use App\Services\StoryService;
 use App\Services\VideoThumbnailService;
@@ -109,6 +110,11 @@ class UserController extends Controller
                 );
             } catch (\Throwable $e) {
                 \Log::warning('profile visit analytics skipped', ['error' => $e->getMessage()]);
+            }
+            try {
+                app(ProfileViewService::class)->recordIfEnabled($viewer, $user);
+            } catch (\Throwable $e) {
+                \Log::warning('profile view history skipped', ['error' => $e->getMessage()]);
             }
         }
 

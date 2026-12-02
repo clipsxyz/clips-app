@@ -116,11 +116,16 @@ const ShareToStoriesModal: React.FC<ShareToStoriesModalProps> = ({ isOpen, onClo
           style={{ background: SHEET_GRADIENT }}
         >
           <div className="mb-5 flex justify-center">
-            <div className="flex h-16 w-16 items-center justify-center rounded-full border border-white/10 bg-white/[0.06]">
-              {/* Match the newsfeed share affordance (✦ / sparkles). */}
-              <span aria-hidden className="inline-flex items-center justify-center text-[36px] leading-none text-white">
-                ✦
-              </span>
+            <div
+              className="rounded-full p-[1.5px]"
+              style={{ background: ADD_YOURS_RING }}
+            >
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-black/85">
+                {/* Match the newsfeed share affordance (✦ / sparkles). */}
+                <span aria-hidden className="inline-flex items-center justify-center text-[36px] leading-none text-white">
+                  ✦
+                </span>
+              </div>
             </div>
           </div>
 

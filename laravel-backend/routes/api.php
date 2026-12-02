@@ -30,6 +30,7 @@ use App\Http\Controllers\Api\FeedContentPreferenceController;
 use App\Http\Controllers\Api\PostReportController;
 use App\Http\Controllers\Api\LinkPreviewController;
 use App\Http\Controllers\Api\LocationAlertController;
+use App\Http\Controllers\Api\ProfileViewController;
 
 /*
 |--------------------------------------------------------------------------
@@ -274,6 +275,10 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\TrackLastActive::class])
     Route::put('/user/phone', [AuthController::class, 'updateUserPhone']);
     Route::put('/user/settings', [AuthController::class, 'updateUserSettings']);
 
+    // TikTok-style profile view history (own passport).
+    Route::get('/profile/views', [ProfileViewController::class, 'index']);
+    Route::patch('/profile/views-settings', [ProfileViewController::class, 'updateSettings']);
+
     // Link preview (composer) routes. `/v1/parse-link` is the legacy path the RN client
     // still calls for Instagram links; both return the same normalized client payload.
     Route::get('/link-preview', [LinkPreviewController::class, 'show']);
@@ -328,6 +333,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\TrackLastActive::class])
     // Users routes
     Route::prefix('users')->group(function () {
         Route::get('/check-follows-me', [UserController::class, 'checkFollowsMe']);
+        Route::post('/privacy/toggle', [UserController::class, 'togglePrivacy']);
+        // Record a profile view before the catch-all {handle} routes.
+        Route::post('/{id}/view', [ProfileViewController::class, 'record']);
         Route::get('/{handle}/posts', [UserController::class, 'posts']);
         Route::get('/{handle}', [UserController::class, 'show']);
         Route::get('/{handle}/post-notifications', [UserController::class, 'postNotification']);
@@ -338,7 +346,6 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\TrackLastActive::class])
         Route::post('/{handle}/follow/deny', [UserController::class, 'denyFollowRequest']);
         Route::get('/{handle}/followers', [UserController::class, 'followers']);
         Route::get('/{handle}/following', [UserController::class, 'following']);
-        Route::post('/privacy/toggle', [UserController::class, 'togglePrivacy']);
     });
 
     // Client alias used by the mobile FCM service (`POST /api/fcm-token`).

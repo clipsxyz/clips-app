@@ -62,7 +62,11 @@ import DraftsSheet from '../components/DraftsSheet.native';
 import { getUnreadTotal } from '../api/messages';
 import { getInboxUnreadPollMs } from '../utils/backgroundPollMs';
 import { setProfilePrivacy, getEffectiveProfilePrivate } from '../api/privacy';
-import { updateAuthProfile, sendPhoneVerificationCode, verifyPhoneVerificationCode, syncFirebasePhoneVerification, getCurrentUser, mapLaravelUserToAppFields, type FacebookMatchedFriend, matchContactPhones, fetchFollowers, fetchFollowing, removeFollower } from '../api/client';
+import { updateAuthProfile, sendPhoneVerificationCode, verifyPhoneVerificationCode, syncFirebasePhoneVerification, getCurrentUser, mapLaravelUserToAppFields, type FacebookMatchedFriend, matchContactPhones, fetchFollowers, fetchFollowing, removeFollower, fetchProfileViews } from '../api/client';
+import {
+    getProfileViewsLastSeenAt,
+    profileViewsHaveUnseen,
+} from '../utils/profileViewsSeenNative';
 import {
     firebasePhoneErrorMessage,
     startFirebasePhoneSignIn,
@@ -166,6 +170,7 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         setPosts((prev) => prev.filter((p) => p.id !== postId));
     }, []);
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const [hasUnseenProfileViews, setHasUnseenProfileViews] = useState(false);
     const [showProfilePictureModal, setShowProfilePictureModal] = useState(false);
     const [openPassportCardRequest, setOpenPassportCardRequest] = useState<ProfileCardId | null>(null);
     const [createGroupOpen, setCreateGroupOpen] = useState(false);
@@ -306,6 +311,19 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
             setPhoneInput('');
             setOtpInput('');
             setPendingPhoneNumber('');
+            void (async () => {
+                try {
+                    const [views, lastSeen] = await Promise.all([
+                        fetchProfileViews(),
+                        getProfileViewsLastSeenAt(),
+                    ]);
+                    setHasUnseenProfileViews(
+                        views.enabled && profileViewsHaveUnseen(views.latest_viewed_at, lastSeen),
+                    );
+                } catch {
+                    setHasUnseenProfileViews(false);
+                }
+            })();
         }, [])
     );
 
@@ -1099,23 +1117,47 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 style={styles.passportCanvas}
             >
             <View style={styles.header}>
-                <TouchableOpacity
-                    onPress={() => setShowProfilePictureModal(true)}
-                    accessibilityLabel="Profile photo"
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    style={styles.headerAvatarBtn}
-                >
-                    {headerAvatarUri && !headerAvatarFailed ? (
-                        <Image
-                            source={{ uri: headerAvatarUri }}
-                            style={styles.headerAvatar}
-                            resizeMode="cover"
-                            onError={() => setHeaderAvatarFailed(true)}
-                        />
-                    ) : (
-                        <Icon name="person" size={ox(20)} color="#FFFFFF" />
-                    )}
-                </TouchableOpacity>
+                <View style={styles.headerLeftActions}>
+                    <TouchableOpacity
+                        onPress={() => setShowProfilePictureModal(true)}
+                        accessibilityLabel="Profile photo"
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        style={styles.headerAvatarBtn}
+                    >
+                        {headerAvatarUri && !headerAvatarFailed ? (
+                            <Image
+                                source={{ uri: headerAvatarUri }}
+                                style={styles.headerAvatar}
+                                resizeMode="cover"
+                                onError={() => setHeaderAvatarFailed(true)}
+                            />
+                        ) : (
+                            <Icon name="person" size={ox(20)} color="#FFFFFF" />
+                        )}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        onPress={() => {
+                            setHasUnseenProfileViews(false);
+                            navigation.navigate('ProfileViews');
+                        }}
+                        accessibilityLabel="Profile views"
+                        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                        style={styles.profileViewsBtn}
+                    >
+                        {/* Same spectrum as the Add Yours badge border. */}
+                        <LinearGradient
+                            colors={['#22C55E', '#FFD400', '#FF4D9A']}
+                            start={{ x: 0, y: 0.5 }}
+                            end={{ x: 1, y: 0.5 }}
+                            style={styles.profileViewsRing}
+                        >
+                            <View style={styles.profileViewsInner}>
+                                <Icon name="footsteps-outline" size={ox(20)} color="#FFFFFF" />
+                            </View>
+                        </LinearGradient>
+                        {hasUnseenProfileViews ? <View style={styles.profileViewsBadge} /> : null}
+                    </TouchableOpacity>
+                </View>
                 <TouchableOpacity
                     onPress={() => {
                         setOpenPassportCardRequest('name');
@@ -2255,6 +2297,11 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         backgroundColor: 'transparent',
         gap: ox(12),
     },
+    headerLeftActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(8),
+    },
     headerGlassBtn: {
         width: ox(38),
         height: ox(38),
@@ -2264,6 +2311,37 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         backgroundColor: UEFA_GLASS_BG,
         borderWidth: 1,
         borderColor: UEFA_GLASS_BORDER,
+    },
+    profileViewsBtn: {
+        width: ox(38),
+        height: ox(38),
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    profileViewsRing: {
+        width: ox(38),
+        height: ox(38),
+        borderRadius: ox(19),
+        padding: 1.5,
+    },
+    profileViewsInner: {
+        flex: 1,
+        borderRadius: ox(17.5),
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(0,0,0,0.85)',
+    },
+    profileViewsBadge: {
+        position: 'absolute',
+        top: ox(2),
+        right: ox(2),
+        width: ox(8),
+        height: ox(8),
+        borderRadius: ox(4),
+        backgroundColor: '#A78BFA',
+        borderWidth: 1,
+        borderColor: 'rgba(11,7,17,0.9)',
+        zIndex: 2,
     },
     headerAvatarBtn: {
         width: ox(38),

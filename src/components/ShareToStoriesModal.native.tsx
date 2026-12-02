@@ -249,10 +249,17 @@ export default function ShareToStoriesModal({
                     >
                         <View style={styles.card}>
                             <PassportSheetCanvas tone="ucl" contentStyle={styles.cardInner}>
-                                <View style={styles.iconWrap}>
-                                    {/* Match the newsfeed engagement-row share icon (sparkles). */}
-                                    <Icon name="sparkles-outline" size={36} color="#FFFFFF" />
-                                </View>
+                                <LinearGradient
+                                    colors={['#22C55E', '#FFD400', '#FF4D9A']}
+                                    start={{ x: 0, y: 0.5 }}
+                                    end={{ x: 1, y: 0.5 }}
+                                    style={styles.iconRing}
+                                >
+                                    <View style={styles.iconWrap}>
+                                        {/* Match the newsfeed engagement-row share icon (sparkles). */}
+                                        <Icon name="sparkles-outline" size={36} color="#FFFFFF" />
+                                    </View>
+                                </LinearGradient>
                                 <Text style={styles.kicker}>Gazetteer says</Text>
                                 <Text style={styles.title}>Share this post to Shorts</Text>
                                 <View style={styles.actions}>
@@ -309,17 +316,20 @@ const styles = StyleSheet.create({
     cardInner: {
         padding: 24,
     },
-    iconWrap: {
+    iconRing: {
         alignSelf: 'center',
-        width: 64,
-        height: 64,
+        width: 67,
+        height: 67,
+        borderRadius: 33.5,
+        padding: 1.5,
+        marginBottom: 20,
+    },
+    iconWrap: {
+        flex: 1,
         borderRadius: 32,
-        backgroundColor: 'rgba(255,255,255,0.06)',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.1)',
+        backgroundColor: 'rgba(0,0,0,0.85)',
         alignItems: 'center',
         justifyContent: 'center',
-        marginBottom: 20,
     },
     kicker: {
         textAlign: 'center',

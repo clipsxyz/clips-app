@@ -49,6 +49,7 @@ import CollectionFeedScreen from './src/screens/CollectionFeedScreen';
 import ContentPreferencesScreen from './src/screens/ContentPreferencesScreen';
 import VideoPlaybackSettingsScreen from './src/screens/VideoPlaybackSettingsScreen';
 import ScheduledPostsScreen from './src/screens/ScheduledPostsScreen';
+import ProfileViewsScreen from './src/screens/ProfileViewsScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import ChangePhoneNumberScreen from './src/screens/ChangePhoneNumberScreen';
 import PaymentScreen from './src/screens/PaymentScreen';
@@ -598,6 +599,11 @@ function App(): React.JSX.Element {
             name="ScheduledPosts"
             component={ScheduledPostsScreen}
             options={{ presentation: 'modal' }}
+          />
+          <Stack.Screen
+            name="ProfileViews"
+            component={ProfileViewsScreen}
+            options={{ presentation: 'card' }}
           />
           <Stack.Screen
             name="Settings"

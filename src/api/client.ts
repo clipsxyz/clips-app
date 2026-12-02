@@ -56,6 +56,8 @@ const LIVE_API_REQUEST_PATHS = new Set<string>([
     '/boosts/create-checkout-session',
     '/location-alerts',
     '/location-alerts/check',
+    '/profile/views',
+    '/profile/views-settings',
 ]);
 
 /** Prefixes for `/resource/{id}/…` routes that already exist in Laravel. */
@@ -76,6 +78,7 @@ const LIVE_API_PATH_PREFIXES = [
     '/public/posts/',
     '/public/stories',
     '/location-alerts/',
+    '/profile/',
 ] as const;
 
 export function isMigratedApiRequestPath(endpoint: string): boolean {
@@ -1452,6 +1455,65 @@ export async function togglePrivacy() {
     return apiRequest('/users/privacy/toggle', {
         method: 'POST',
     });
+}
+
+export type ProfileViewerRow = {
+    id: string;
+    handle: string;
+    display_name?: string | null;
+    avatar_url?: string | null;
+    is_verified?: boolean;
+    account_type?: string | null;
+    viewed_at?: string | null;
+    viewed_at_ms?: number | null;
+    is_following?: boolean;
+    is_follow_requested?: boolean;
+};
+
+export type ProfileViewsResponse = {
+    enabled: boolean;
+    viewers: ProfileViewerRow[];
+    latest_viewed_at?: string | null;
+};
+
+export async function fetchProfileViews(): Promise<ProfileViewsResponse> {
+    const payload = await apiRequest('/profile/views');
+    const viewers = Array.isArray(payload?.viewers) ? payload.viewers : [];
+    return {
+        enabled: payload?.enabled !== false,
+        viewers: viewers.map((row: any) => ({
+            id: String(row?.id ?? ''),
+            handle: String(row?.handle ?? ''),
+            display_name: row?.display_name ?? null,
+            avatar_url: row?.avatar_url ?? null,
+            is_verified: Boolean(row?.is_verified),
+            account_type: row?.account_type ?? null,
+            viewed_at: row?.viewed_at ?? null,
+            viewed_at_ms: typeof row?.viewed_at_ms === 'number' ? row.viewed_at_ms : null,
+            is_following: Boolean(row?.is_following),
+            is_follow_requested: Boolean(row?.is_follow_requested),
+        })),
+        latest_viewed_at: payload?.latest_viewed_at ?? null,
+    };
+}
+
+export async function updateProfileViewsSettings(enabled: boolean): Promise<{ profile_views_enabled: boolean }> {
+    const payload = await apiRequest('/profile/views-settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ profile_views_enabled: enabled }),
+    });
+    return {
+        profile_views_enabled: payload?.profile_views_enabled !== false,
+    };
+}
+
+export async function recordProfileView(userIdOrHandle: string): Promise<{ recorded: boolean }> {
+    const encoded = encodeURIComponent(String(userIdOrHandle || '').trim());
+    if (!encoded) return { recorded: false };
+    const payload = await apiRequest(`/users/${encoded}/view`, {
+        method: 'POST',
+    });
+    return { recorded: Boolean(payload?.recorded) };
 }
 
 export async function acceptFollowRequest(handle: string) {
