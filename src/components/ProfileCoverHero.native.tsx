@@ -9,7 +9,10 @@ import {
     resolveProfileCoverSource,
 } from '../utils/profileCoverNative';
 import {
-    storyRingColor,
+    STORY_GRADIENT_RING_COLORS,
+    STORY_GRADIENT_RING_END,
+    STORY_GRADIENT_RING_START,
+    STORY_RING_WIDTH,
     storyRingVisible,
     type StoryRingState,
 } from '../utils/storyRingNative';
@@ -21,8 +24,7 @@ type Props = {
     name?: string;
     hasStory?: boolean;
     /**
-     * Three-state story ring (unseen white / seen grey / none). When provided it drives
-     * the ring color; otherwise the ring falls back to `hasStory`.
+     * When provided, drives whether the Shorts ring is shown; otherwise falls back to `hasStory`.
      */
     storyRingState?: StoryRingState;
     onAvatarPress?: () => void;
@@ -31,10 +33,10 @@ type Props = {
     children?: React.ReactNode;
 };
 
-/** Background-colored standoff between the profile photo and its story ring. */
+const PROFILE_AVATAR_SIZE = 88;
+/** Background-colored standoff between the profile photo and its Shorts ring. */
 const PROFILE_AVATAR_RING_GAP = 3;
 const PROFILE_AVATAR_GAP_COLOR = '#020B26';
-
 
 export default function ProfileCoverHero({
     coverUrl,
@@ -59,23 +61,56 @@ export default function ProfileCoverHero({
 
     const showMuted = !customCover || coverFailed;
 
-    // Prefer the explicit three-state ring; fall back to the legacy boolean when the
-    // caller only knows "has any story".
     const ringVisible = storyRingState
         ? storyRingVisible(storyRingState)
         : !!hasStory;
-    const ringColor = storyRingState ? storyRingColor(storyRingState) : undefined;
-    const ringGap = ringVisible ? PROFILE_AVATAR_RING_GAP : 0;
-    const avatarProps = {
-        src: avatarUrl,
-        name: name || 'User',
-        size: 88 as const,
-        hasStory,
-        ringGap,
-        gapColor: PROFILE_AVATAR_GAP_COLOR,
-        ringColor,
-        hideBorder: !ringVisible,
-    };
+
+    const photoSize = ringVisible
+        ? PROFILE_AVATAR_SIZE - (STORY_RING_WIDTH + PROFILE_AVATAR_RING_GAP) * 2
+        : PROFILE_AVATAR_SIZE;
+
+    const photo = (
+        <Avatar
+            src={avatarUrl}
+            name={name || 'User'}
+            size={photoSize}
+            hideBorder
+        />
+    );
+
+    const avatar = ringVisible ? (
+        <LinearGradient
+            colors={[...STORY_GRADIENT_RING_COLORS]}
+            start={STORY_GRADIENT_RING_START}
+            end={STORY_GRADIENT_RING_END}
+            style={[
+                styles.shortsRing,
+                {
+                    width: PROFILE_AVATAR_SIZE,
+                    height: PROFILE_AVATAR_SIZE,
+                    borderRadius: PROFILE_AVATAR_SIZE / 2,
+                    padding: STORY_RING_WIDTH,
+                },
+            ]}
+        >
+            <View
+                style={[
+                    styles.shortsRingInner,
+                    {
+                        borderRadius: Math.max(
+                            1,
+                            (PROFILE_AVATAR_SIZE - STORY_RING_WIDTH * 2) / 2,
+                        ),
+                        padding: PROFILE_AVATAR_RING_GAP,
+                    },
+                ]}
+            >
+                {photo}
+            </View>
+        </LinearGradient>
+    ) : (
+        photo
+    );
 
     return (
         <View style={styles.wrap}>
@@ -103,13 +138,13 @@ export default function ProfileCoverHero({
             <View style={styles.identityBlock}>
                 {onAvatarPress ? (
                     <TouchableOpacity onPress={onAvatarPress} activeOpacity={0.85}>
-                        <View style={styles.avatarGlowWrap}>
-                            <Avatar {...avatarProps} ringColor={ringVisible ? '#FFFFFF' : ringColor} />
+                        <View style={[styles.avatarGlowWrap, ringVisible && styles.avatarGlowShorts]}>
+                            {avatar}
                         </View>
                     </TouchableOpacity>
                 ) : (
-                    <View style={styles.avatarGlowWrap}>
-                        <Avatar {...avatarProps} ringColor={ringVisible ? '#FFFFFF' : ringColor} />
+                    <View style={[styles.avatarGlowWrap, ringVisible && styles.avatarGlowShorts]}>
+                        {avatar}
                     </View>
                 )}
                 {children}
@@ -141,6 +176,22 @@ const styles = StyleSheet.create({
         shadowOffset: { width: 0, height: 6 },
         elevation: 10,
         borderRadius: 999,
+    },
+    avatarGlowShorts: {
+        shadowColor: '#7C3AED',
+        shadowOpacity: 0.55,
+    },
+    shortsRing: {
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    shortsRingInner: {
+        flex: 1,
+        width: '100%',
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
+        backgroundColor: PROFILE_AVATAR_GAP_COLOR,
     },
     coverImage: {
         ...StyleSheet.absoluteFill,

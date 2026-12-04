@@ -1116,11 +1116,15 @@ export async function hydrateFollowsStorage(userId: string): Promise<void> {
 export function clearUserState(userId?: string): void {
   if (userId != null && String(userId)) {
     delete userState[String(userId)];
-    return;
+  } else {
+    for (const key of Object.keys(userState)) {
+      delete userState[key];
+    }
   }
-  for (const key of Object.keys(userState)) {
-    delete userState[key];
-  }
+  // Drop per-viewer “already on Shorts” locks so account switches never leak.
+  void import('../utils/sharePostToStories')
+    .then((mod) => mod.clearLiveSharedPosts())
+    .catch(() => undefined);
 }
 
 /** Follows for Following feed: storage + in-memory (RN has no localStorage, so taps live in userState). */

@@ -11,17 +11,20 @@
  */
 export type StoryRingState = 'unseen' | 'seen' | 'none';
 
-/** Unseen ring: solid white. */
-export const STORY_RING_UNSEEN_COLOR = '#FFFFFF';
-/** Seen ring: the same white stroke. */
-export const STORY_RING_SEEN_COLOR = '#FFFFFF';
+/** Your Shorts / rail card spectrum — violet → purple → pink. */
+export const SHORTS_INDICATOR_RING_COLORS = ['#A78BFA', '#7C3AED', '#DB2777'] as const;
+
+/** Unseen ring: Shorts indicator spectrum (solid fallback for non-gradient strokes). */
+export const STORY_RING_UNSEEN_COLOR = SHORTS_INDICATOR_RING_COLORS[1];
+/** Seen ring: same Shorts indicator (has Shorts uploaded). */
+export const STORY_RING_SEEN_COLOR = SHORTS_INDICATOR_RING_COLORS[1];
 /** No-stories ring: the faint idle outline used for plain avatars. Mirrors `AVATAR_IDLE_BORDER_COLOR`. */
 export const STORY_RING_NONE_COLOR = 'rgba(255, 255, 255, 0.15)';
 
-/** Story rings are a solid white stroke. */
-export const STORY_GRADIENT_RING_COLORS = ['#FFFFFF', '#FFFFFF', '#FFFFFF'] as const;
-export const STORY_GRADIENT_RING_START = { x: 0, y: 1 } as const;
-export const STORY_GRADIENT_RING_END = { x: 1, y: 0 } as const;
+/** Gradient stroke for Shorts-active avatars (feed header, rail, etc.). */
+export const STORY_GRADIENT_RING_COLORS = SHORTS_INDICATOR_RING_COLORS;
+export const STORY_GRADIENT_RING_START = { x: 0, y: 0.5 } as const;
+export const STORY_GRADIENT_RING_END = { x: 1, y: 0.5 } as const;
 
 /** Ring thickness — matches the newsfeed header avatar stroke. */
 export const STORY_RING_WIDTH = 0.75;

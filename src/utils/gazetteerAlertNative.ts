@@ -48,7 +48,7 @@ let subscriber: ((request: GazetteerAlertRequest | null) => void) | null = null;
 
 function inferIcon(title: string): 'success' | 'alert' | 'info' {
     if (/fail|error|cannot|can't|could not|invalid|required|needed|unable/i.test(title)) return 'alert';
-    if (/copied|posted|updated|invited|reposted|reported|success|saved/i.test(title)) return 'success';
+    if (/copied|posted|shared|updated|invited|reposted|reported|success|saved|removed/i.test(title)) return 'success';
     return 'info';
 }
 

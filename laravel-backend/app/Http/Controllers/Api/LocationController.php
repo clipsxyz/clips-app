@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\GoogleMapsLocationService;
+use App\Services\LocationCacheService;
 use App\Services\PlaceFeedLevelParser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,8 +13,14 @@ use Illuminate\Support\Facades\Http;
 class LocationController extends Controller
 {
     public function __construct(
-        private readonly GoogleMapsLocationService $maps = new GoogleMapsLocationService
+        private readonly GoogleMapsLocationService $maps = new GoogleMapsLocationService,
+        private readonly ?LocationCacheService $locationCache = null,
     ) {
+    }
+
+    private function cache(): LocationCacheService
+    {
+        return $this->locationCache ?? app(LocationCacheService::class);
     }
 
     /**
@@ -106,6 +113,8 @@ class LocationController extends Controller
     private function googleAutocomplete(string $input, int $limit, string $mode): array
     {
         $key = $this->maps->apiKey();
+        $cache = $this->cache();
+        $normalized = $cache->normalizeQuery($input);
         $typeQueries = match ($mode) {
             'venue' => ['establishment'],
             'location' => ['geocode'],
@@ -116,26 +125,50 @@ class LocationController extends Controller
         $merged = [];
         $seen = [];
         foreach ($typeQueries as $types) {
-            $query = [
-                'input' => $input,
-                'key' => $key,
-            ];
-            if (is_string($types) && $types !== '') {
-                $query['types'] = $types;
-            }
+            $typesKey = is_string($types) && $types !== '' ? $types : 'all';
+            $cacheKey = $cache->makeKey('autocomplete', $normalized, null, [
+                'types' => $typesKey,
+                'source' => 'locations',
+            ]);
 
-            try {
-                $response = Http::timeout(6)->get(
-                    'https://maps.googleapis.com/maps/api/place/autocomplete/json',
-                    $query
-                );
-                if (! $response->ok()) {
-                    continue;
+            $payload = $cache->remember(
+                $cacheKey,
+                'autocomplete',
+                null,
+                $normalized,
+                function () use ($input, $key, $types) {
+                    $query = [
+                        'input' => $input,
+                        'key' => $key,
+                    ];
+                    if (is_string($types) && $types !== '') {
+                        $query['types'] = $types;
+                    }
+
+                    try {
+                        $response = Http::timeout(6)->get(
+                            'https://maps.googleapis.com/maps/api/place/autocomplete/json',
+                            $query
+                        );
+                        if (! $response->ok()) {
+                            return null;
+                        }
+                        $body = $response->json();
+                    } catch (\Throwable $_) {
+                        return null;
+                    }
+
+                    if (! is_array($body)) {
+                        return null;
+                    }
+                    $status = (string) ($body['status'] ?? '');
+                    if (! in_array($status, ['OK', 'ZERO_RESULTS'], true)) {
+                        return null;
+                    }
+
+                    return $body;
                 }
-                $payload = $response->json();
-            } catch (\Throwable $_) {
-                continue;
-            }
+            );
 
             if (! is_array($payload) || ($payload['status'] ?? '') !== 'OK') {
                 continue;

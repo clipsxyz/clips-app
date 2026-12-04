@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
+import Swal from 'sweetalert2';
 import { useAuth } from '../context/Auth';
 import { createStory } from '../api/stories';
 import { incrementShares } from '../api/posts';
 import { showToast } from '../utils/toast';
 import { showUploadOverlay } from '../utils/uploadOverlay';
+import { bottomSheet } from '../utils/swalBottomSheet';
 import type { Post } from '../types';
 import { buildSharePostToStoriesPayload } from '../utils/sharePostToStories';
 import { generateShareTextImage } from '../utils/generateShareTextImage';
@@ -53,7 +55,7 @@ const ShareToStoriesModal: React.FC<ShareToStoriesModalProps> = ({ isOpen, onClo
         thumbType: payload.mediaType === 'video' ? 'video' : 'image',
         initialMessage: 'Sharing to Shorts...',
         uploadingTitle: 'Preparing story...',
-        successTitle: 'The post is now live in Stories.',
+        successTitle: 'Shared to Shorts',
         errorTitle: 'Story share failed',
       });
       onClose();
@@ -91,11 +93,25 @@ const ShareToStoriesModal: React.FC<ShareToStoriesModalProps> = ({ isOpen, onClo
       }));
       window.dispatchEvent(new CustomEvent('storiesUpdated'));
 
-      overlay.success('The post is now live in Stories.');
-      showToast?.('The post is now live in Stories.');
+      overlay.success('The post is now live in Shorts.');
+      showToast?.('The post is now live in Shorts.');
+      void Swal.fire(
+        bottomSheet({
+          title: 'Shared to Shorts',
+          message: 'The post is now live in Shorts.',
+          icon: 'success',
+        }),
+      );
     } catch (e) {
       console.error('Failed to share to clips:', e);
       showToast?.('Failed to share to Shorts. Please try again.');
+      void Swal.fire(
+        bottomSheet({
+          title: 'Could not share',
+          message: 'Failed to share to Shorts. Please try again.',
+          icon: 'alert',
+        }),
+      );
     } finally {
       setIsSharing(false);
     }

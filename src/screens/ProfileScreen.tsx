@@ -1209,9 +1209,9 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                         hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                         style={styles.profileViewsBtn}
                     >
-                        {/* Same spectrum as the Add Yours badge border. */}
+                        {/* Same purple–pink Shorts ring as the header Shorts control. */}
                         <LinearGradient
-                            colors={['#22C55E', '#FFD400', '#FF4D9A']}
+                            colors={['#A78BFA', '#7C3AED', '#DB2777']}
                             start={{ x: 0, y: 0.5 }}
                             end={{ x: 1, y: 0.5 }}
                             style={styles.profileViewsRing}

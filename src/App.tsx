@@ -53,7 +53,7 @@ import { getUnreadTotal, appendMessage, blockUser } from './api/messages';
 import { getUnreadNotificationCount } from './api/notifications';
 import { inboxBadgeFromEventPayload, inboxBadgeTotal, loadInboxUnreadParts } from './utils/inboxUnread';
 import { getStoryInsightsForUser } from './api/stories';
-import { searchLocations, type LocationSuggestion } from './api/locations';
+import { PLACE_SEARCH_DEBOUNCE_MS, PLACE_SEARCH_MIN_CHARS, searchLocations, type LocationSuggestion } from './api/locations';
 import { resolvePlaceFeedSelection } from './utils/pickPlaceFeedScope';
 import { fetchPostsPage, fetchPostsByUser, toggleFollowForPost, toggleLike, addComment, incrementViews, markPostsSeen, incrementShares, reclipPost, decorateForUser, unifyLoadedFeedFollow, getState, setFollowState, setReclipState, getFollowState, hasExplicitFollowState, deletePost, getAvaNormalPost, isDevMockFeedVideoPost, isLocallyCachedPost, postMatchesLocationTab, posts as postsStore, consumePendingCreatedPost, peekPendingCreatedPost, postCreatedAtMs } from './api/posts';
 import { emitFollowStatusChanged, onFollowStatusChanged, useFollowState } from './hooks/useFollowState';
@@ -107,6 +107,11 @@ import CreateGroupModal from './components/CreateGroupModal';
 import PickGroupToInviteFeedUserModal from './components/PickGroupToInviteFeedUserModal';
 import EditPostModal from './components/EditPostModal';
 import ShareToStoriesModal from './components/ShareToStoriesModal';
+import OwnShortsCurvedLabel from './components/OwnShortsCurvedLabel';
+import {
+  OWN_SHORTS_CANVAS_SIZE,
+  OWN_SHORTS_CHIP_SIZE,
+} from './utils/ownShortsCurvedLabel';
 import { getCollectionsForPost, savePostToDefaultCollection, unsavePost } from './api/collections';
 import type { Post, Ad, StickerOverlay } from './types';
 import { selectLocalBusinessStrip } from './utils/feedStreamInjection';
@@ -724,7 +729,7 @@ function PillTabs(props: {
     const landmarkIntent = /^landmark\b/i.test(raw) || /\b(landmark|tower|bridge|monument|statue|temple|cathedral|museum|palace)\b/i.test(raw);
     const preferredType: 'location' | 'venue' | 'landmark' = venueIntent ? 'venue' : landmarkIntent ? 'landmark' : 'location';
     const q = (parsedVenue?.[1] || parsedLandmark?.[1] || raw).trim();
-    if (q.length < 2) {
+    if (q.length < PLACE_SEARCH_MIN_CHARS) {
       if (parsedVenue || parsedLandmark || preferredType === 'venue' || preferredType === 'landmark') {
         const seedSource = preferredType === 'venue' ? fallbackVenues : fallbackLandmarks;
         const seeded = seedSource.slice(0, 6).map((name) => ({
@@ -810,7 +815,7 @@ function PillTabs(props: {
       } finally {
         if (!cancelled) setLoadingSuggestions(false);
       }
-    }, 220);
+    }, PLACE_SEARCH_DEBOUNCE_MS);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -1819,16 +1824,17 @@ function PostHeader({
     </>
   ) : null;
 
+  const showShortsRing = hasAnyStory || hasStory;
   const feedAvatar = (
     <span
-      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-transparent"
       style={
-        hasStory
+        showShortsRing
           ? {
               boxSizing: 'border-box',
-              border: '1px solid #FFFFFF',
               padding: 2.5,
-              background: 'transparent',
+              background:
+                'linear-gradient(#03091B, #03091B) padding-box, linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777) border-box',
             }
           : undefined
       }
@@ -1836,7 +1842,7 @@ function PostHeader({
       <Avatar
         src={avatarSrc}
         name={profileTargetHandle.split('@')[0]}
-        size={hasStory ? 25 : 'sm'}
+        size={showShortsRing ? 25 : 'sm'}
         hideBorder
         hasStory={false}
         onClick={openAvatarTarget}
@@ -6340,9 +6346,14 @@ function Stories24RailCollapseOverlay() {
   return null;
 }
 
-/** Green, yellow, and pink. Only the card in front uses it. */
+/** Same violet → purple → pink as the Your Shorts chip ring. */
+const STORIES24_OWN_SHORTS_RING = 'linear-gradient(135deg, #A78BFA, #7C3AED, #DB2777)';
+/** Idle rail cards — quiet outline until scrolled into the front slot. */
+const STORIES24_CARD_BORDER =
+  'linear-gradient(#03091B, #03091B) padding-box, linear-gradient(rgba(255,255,255,0.22), rgba(255,255,255,0.22)) border-box';
+/** Front-slot card only — purple Shorts spectrum. */
 const STORIES24_LIT_BORDER =
-  'linear-gradient(#03091B, #03091B) padding-box, linear-gradient(135deg, #22C55E, #FFD400, #FF4D9A) border-box';
+  `linear-gradient(#03091B, #03091B) padding-box, ${STORIES24_OWN_SHORTS_RING} border-box`;
 
 /** Horizontal Stories 24 strip — short cards and a spectrum border on the front card. */
 function Stories24FeedRail({
@@ -6438,7 +6449,7 @@ function Stories24FeedRail({
       return true;
     }).length > STORIES24_RAIL_MAX_CARDS;
   const railSlotCount = displayCards.length + (hasMoreStories ? 1 : 0);
-  const OWN_SHORTS_SLOT_W = 62;
+  const OWN_SHORTS_SLOT_W = OWN_SHORTS_CANVAS_SIZE + 4;
   const [focusedCardIndex, setFocusedCardIndex] = React.useState(0);
   const focusedCardIndexRef = React.useRef(0);
   const onRailScroll = React.useCallback(
@@ -6508,27 +6519,38 @@ function Stories24FeedRail({
           <button
             type="button"
             onClick={handleOwnShortsPress}
-            className="relative flex h-[72px] w-[52px] shrink-0 flex-col items-center justify-center"
+            className="relative flex shrink-0 items-center justify-center overflow-visible"
+            style={{ width: OWN_SHORTS_CANVAS_SIZE, height: Math.max(72, OWN_SHORTS_CANVAS_SIZE) }}
             aria-label={hasOwnActiveShorts ? 'View your Shorts' : 'Upload to Shorts'}
             title={hasOwnActiveShorts ? 'View your Shorts' : 'Upload to Shorts'}
           >
-            {hasOwnActiveShorts ? (
-              <span
-                className="relative flex h-[52px] w-[52px] items-center justify-center rounded-full p-0.5"
-                style={{ background: 'linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777)' }}
-              >
-                <span className="flex h-full w-full items-center justify-center rounded-full bg-black/85">
+            <span
+              className="relative flex items-center justify-center overflow-visible"
+              style={{ width: OWN_SHORTS_CANVAS_SIZE, height: OWN_SHORTS_CANVAS_SIZE }}
+            >
+              {hasOwnActiveShorts ? (
+                <span
+                  className="relative flex items-center justify-center rounded-full p-0.5"
+                  style={{
+                    width: OWN_SHORTS_CHIP_SIZE,
+                    height: OWN_SHORTS_CHIP_SIZE,
+                    background: 'linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777)',
+                  }}
+                >
+                  <span className="flex h-full w-full items-center justify-center rounded-full bg-black/85">
+                    <IoSparklesOutline className="h-[22px] w-[22px] text-white" />
+                  </span>
+                  <span className="absolute right-0.5 top-0.5 z-[2] h-2.5 w-2.5 rounded-full border border-[rgba(11,7,17,0.9)] bg-[#C084FC]" />
+                </span>
+              ) : (
+                <span
+                  className="flex items-center justify-center rounded-full border border-white/20 bg-white/[0.08]"
+                  style={{ width: OWN_SHORTS_CHIP_SIZE, height: OWN_SHORTS_CHIP_SIZE }}
+                >
                   <IoSparklesOutline className="h-[22px] w-[22px] text-white" />
                 </span>
-                <span className="absolute right-0.5 top-0.5 z-[2] h-2.5 w-2.5 rounded-full border border-[rgba(11,7,17,0.9)] bg-[#C084FC]" />
-              </span>
-            ) : (
-              <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full border border-white/20 bg-white/[0.08]">
-                <IoSparklesOutline className="h-[22px] w-[22px] text-white" />
-              </span>
-            )}
-            <span className="mt-1 max-w-[60px] truncate text-center text-[10px] font-bold text-white">
-              {hasOwnActiveShorts ? 'Your Shorts' : 'Add Shorts'}
+              )}
+              <OwnShortsCurvedLabel hasActiveShorts={hasOwnActiveShorts} />
             </span>
           </button>
           {displayCards.map(({ item }, slot) => {
@@ -6558,16 +6580,15 @@ function Stories24FeedRail({
                   ? stillRaw
                   : rewriteMediaUrlForClient(stillRaw)
                 : '';
+            const isLit = slot === litCardIndex;
             return (
               <div key={item.handle} className="flex shrink-0 items-center">
                 <button
                   type="button"
                   data-stories24-card={encodeURIComponent(item.handle)}
                   onClick={(e) => handleStoryCardTap(e, item)}
-                  className={`relative flex h-[72px] w-[220px] items-center overflow-hidden rounded-xl border-2 bg-[#03091B] px-2.5 py-2 text-left ${
-                    slot === litCardIndex ? 'border-transparent' : 'border-[#2A2A3C]'
-                  }`}
-                  style={slot === litCardIndex ? { background: STORIES24_LIT_BORDER } : undefined}
+                  className="relative flex h-[72px] w-[220px] items-center overflow-hidden rounded-xl border-2 border-transparent bg-[#03091B] px-2.5 py-2 text-left"
+                  style={{ background: isLit ? STORIES24_LIT_BORDER : STORIES24_CARD_BORDER }}
                 >
                   <span
                     className="pointer-events-none absolute inset-0"
@@ -6614,12 +6635,13 @@ function Stories24FeedRail({
               <button
                 type="button"
                 onClick={openViewAll}
-                className={`flex h-[72px] w-[220px] items-center justify-center overflow-hidden rounded-xl border-2 bg-[#03091B] text-[15px] font-bold text-white ${
-                  displayCards.length === litCardIndex ? 'border-transparent' : 'border-[#2A2A3C]'
-                }`}
-                style={
-                  displayCards.length === litCardIndex ? { background: STORIES24_LIT_BORDER } : undefined
-                }
+                className="flex h-[72px] w-[220px] items-center justify-center overflow-hidden rounded-xl border-2 border-transparent bg-[#03091B] text-[15px] font-bold text-white"
+                style={{
+                  background:
+                    displayCards.length === litCardIndex
+                      ? STORIES24_LIT_BORDER
+                      : STORIES24_CARD_BORDER,
+                }}
               >
                 View all
               </button>

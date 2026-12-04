@@ -144,9 +144,17 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
 
             if (isLaravelApiEnabled()) {
                 try {
+                    let uploadUri = uri;
+                    try {
+                        const { compressImageForUploadNative } = await import('../utils/transcodeVideoForUploadNative');
+                        const { AVATAR_IMAGE_MAX_EDGE } = await import('../utils/compressImageForUpload');
+                        uploadUri = await compressImageForUploadNative(uri, { maxEdge: AVATAR_IMAGE_MAX_EDGE });
+                    } catch {
+                        // Upload the picker URI if compress is unavailable.
+                    }
                     const upload = await uploadFileFromUri(
-                        uri,
-                        mimeType || 'image/jpeg',
+                        uploadUri,
+                        'image/jpeg',
                         fileName || 'profile-avatar.jpg',
                     );
                     nextAvatarUrl = upload.fileUrl || upload.url || '';

@@ -4,6 +4,11 @@ import {
     isMockMode,
 } from '../config/runtimeEnv';
 
+/** Debounce for place-search inputs (RN + web). */
+export const PLACE_SEARCH_DEBOUNCE_MS = 350;
+/** Minimum characters before hitting Laravel / Google Places. */
+export const PLACE_SEARCH_MIN_CHARS = 2;
+
 function buildPlacesUrl(path: string, params: Record<string, string>): string {
     // Resolve per call — RN module-load can race SourceCode.scriptURL / Metro host.
     const base = getApiBaseUrl().replace(/\/$/, '');
@@ -71,6 +76,30 @@ export type SearchLocationsOptions = {
     country?: string;
     region?: string;
 };
+
+const PLACE_SEARCH_SESSION_TTL_MS = 5 * 60 * 1000;
+const placeSearchSessionCache = new Map<string, { at: number; data: LocationSuggestion[] }>();
+const geocodeSessionCache = new Map<string, { at: number; data: GeocodedLocation | null }>();
+
+function normalizePlaceQuery(query: string): string {
+    return query.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function placeSearchSessionKey(
+    query: string,
+    limit: number,
+    mode: string,
+    scope?: SearchLocationsOptions,
+): string {
+    return [
+        normalizePlaceQuery(query),
+        String(limit),
+        mode,
+        scope?.level || '',
+        (scope?.country || '').trim().toLowerCase(),
+        (scope?.region || '').trim().toLowerCase(),
+    ].join('|');
+}
 
 /** Mirrors laravel `storage/app/data/locations.json` + popular Discover seeds for offline RN. */
 const LOCAL_GAZETTEER: LocationSuggestion[] = [
@@ -142,6 +171,14 @@ export async function searchLocations(
     scope?: SearchLocationsOptions
 ): Promise<LocationSuggestion[]> {
     const localInstant = searchLocalGazetteer(query, limit, mode);
+    const normalized = normalizePlaceQuery(query);
+
+    if (normalized.length < PLACE_SEARCH_MIN_CHARS) {
+        if (signal?.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+        }
+        return localInstant;
+    }
 
     // Mock mode only: keep local gazetteer. Live mode always hits Laravel Places
     // (public route) even if an earlier feed/auth failure set the session poison pill.
@@ -152,8 +189,17 @@ export async function searchLocations(
         return localInstant;
     }
 
+    const sessionKey = placeSearchSessionKey(query, limit, mode, scope);
+    const sessionHit = placeSearchSessionCache.get(sessionKey);
+    if (sessionHit && Date.now() - sessionHit.at < PLACE_SEARCH_SESSION_TTL_MS) {
+        if (signal?.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+        }
+        return sessionHit.data;
+    }
+
     const params: Record<string, string> = {
-        q: query,
+        q: query.trim(),
         limit: String(Math.min(Math.max(limit, 1), 20)),
         mode,
     };
@@ -186,13 +232,14 @@ export async function searchLocations(
         // Fallback: LocationController autocomplete (same Google key, simpler filters).
         if (results.length === 0 && !timeoutCtrl.signal.aborted && !signal?.aborted) {
             results = await fetchSuggestions('/locations/search', {
-                q: query,
+                q: query.trim(),
                 limit: params.limit,
                 mode,
             });
         }
         if (results.length > 0) {
             clearLaravelUnreachable();
+            placeSearchSessionCache.set(sessionKey, { at: Date.now(), data: results });
             return results;
         }
     } catch (e) {
@@ -227,6 +274,15 @@ export async function geocodeLocation(options: {
     const q = options.q?.trim() || '';
     if (!placeId && !q) return null;
 
+    const sessionKey = `geocode|${placeId}|${normalizePlaceQuery(q)}`;
+    const sessionHit = geocodeSessionCache.get(sessionKey);
+    if (sessionHit && Date.now() - sessionHit.at < PLACE_SEARCH_SESSION_TTL_MS) {
+        if (options.signal?.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+        }
+        return sessionHit.data;
+    }
+
     const params: Record<string, string> = {};
     if (placeId) params.place_id = placeId;
     if (q) params.q = q;
@@ -242,10 +298,11 @@ export async function geocodeLocation(options: {
             !Number.isFinite(data.latitude) ||
             !Number.isFinite(data.longitude)
         ) {
+            geocodeSessionCache.set(sessionKey, { at: Date.now(), data: null });
             return null;
         }
         clearLaravelUnreachable();
-        return {
+        const resolved: GeocodedLocation = {
             label: String(data.label || data.display_name || q || placeId),
             display_name: data.display_name ?? null,
             place_id: data.place_id ?? (placeId || null),
@@ -257,6 +314,8 @@ export async function geocodeLocation(options: {
             feed_level: data.feed_level ?? null,
             formatted_address: data.formatted_address ?? null,
         };
+        geocodeSessionCache.set(sessionKey, { at: Date.now(), data: resolved });
+        return resolved;
     } catch {
         return null;
     }

@@ -740,7 +740,17 @@ export function formatDiscoverShelfStoryBadge(
     return null;
 }
 
+const DISCOVER_ACTIVE_PLACES_TTL_MS = 45_000;
+let discoverActivePlacesCache: { at: number; data: DiscoverActivePlaces } | null = null;
+
 export async function loadDiscoverActivePlaces(): Promise<DiscoverActivePlaces> {
+    if (
+        discoverActivePlacesCache &&
+        Date.now() - discoverActivePlacesCache.at < DISCOVER_ACTIVE_PLACES_TTL_MS
+    ) {
+        return discoverActivePlacesCache.data;
+    }
+
     try {
         // Pull a wider window so we can skip image-less RSS/text rows when picking covers.
         const response = await fetchPostsPage(0, 80, ' ') as { items?: unknown };
@@ -807,7 +817,17 @@ export async function loadDiscoverActivePlaces(): Promise<DiscoverActivePlaces> 
             if (isStreet(local)) streets.push(local);
             else neighborhoods.push(local);
         }
-        return { cities, streets, neighborhoods, localSpots, sampleCounts, covers, headlines };
+        const data: DiscoverActivePlaces = {
+            cities,
+            streets,
+            neighborhoods,
+            localSpots,
+            sampleCounts,
+            covers,
+            headlines,
+        };
+        discoverActivePlacesCache = { at: Date.now(), data };
+        return data;
     } catch {
         return {
             cities: [],

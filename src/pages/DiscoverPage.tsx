@@ -14,7 +14,13 @@ import {
     IoSparklesOutline,
 } from 'react-icons/io5';
 import { useAuth } from '../context/Auth';
-import { searchLocations, searchLocalGazetteer, type LocationSuggestion } from '../api/locations';
+import {
+    PLACE_SEARCH_DEBOUNCE_MS,
+    PLACE_SEARCH_MIN_CHARS,
+    searchLocations,
+    searchLocalGazetteer,
+    type LocationSuggestion,
+} from '../api/locations';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import Avatar from '../components/Avatar';
 import { getPlaceFeedPickerOptions, resolvePlaceFeedSelection, type PlaceFeedSelection } from '../utils/pickPlaceFeedScope';
@@ -332,7 +338,7 @@ export default function DiscoverPage() {
 
     React.useEffect(() => {
         const q = query.trim();
-        if (q.length < 2) {
+        if (q.length < PLACE_SEARCH_MIN_CHARS) {
             setSuggestions([]);
             setLoading(false);
             return;
@@ -351,7 +357,7 @@ export default function DiscoverPage() {
             } finally {
                 if (!ctrl.signal.aborted) setLoading(false);
             }
-        }, 120);
+        }, PLACE_SEARCH_DEBOUNCE_MS);
         return () => {
             window.clearTimeout(id);
             ctrl.abort();

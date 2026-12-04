@@ -191,9 +191,18 @@ async function hostDmImageUrl(localUrl: string, hint?: { mime?: string; fileName
         throw new Error('Could not upload this file. Pick it again.');
     }
     const isVideo = dmMediaIsVideo(hint?.mime, hint?.fileName, trimmed);
+    let uploadUri = trimmed;
+    if (!isVideo) {
+        try {
+            const { compressImageForUploadNative } = await import('../utils/transcodeVideoForUploadNative');
+            uploadUri = await compressImageForUploadNative(trimmed, { maxEdge: 1080 });
+        } catch {
+            // Keep the original still if compress is unavailable.
+        }
+    }
     const upload = await uploadFileFromUri(
-        trimmed,
-        isVideo ? 'video/mp4' : hint?.mime && hint.mime.startsWith('image/') ? hint.mime : 'image/jpeg',
+        uploadUri,
+        isVideo ? 'video/mp4' : 'image/jpeg',
         isVideo
             ? hint?.fileName && /\.(mp4|mov|m4v|webm)$/i.test(hint.fileName)
                 ? hint.fileName
@@ -2757,7 +2766,17 @@ export default function MessagesScreen({ route, navigation }: any) {
             let avatarUrl: string | null = null;
             if (newGroupAvatarDataUrl) {
                 if (isLaravelApiEnabled()) {
-                    const upload = await uploadFileFromUri(newGroupAvatarDataUrl);
+                    let uploadUri = newGroupAvatarDataUrl;
+                    try {
+                        const { compressImageForUploadNative } = await import('../utils/transcodeVideoForUploadNative');
+                        const { AVATAR_IMAGE_MAX_EDGE } = await import('../utils/compressImageForUpload');
+                        uploadUri = await compressImageForUploadNative(newGroupAvatarDataUrl, {
+                            maxEdge: AVATAR_IMAGE_MAX_EDGE,
+                        });
+                    } catch {
+                        // Keep picker URI.
+                    }
+                    const upload = await uploadFileFromUri(uploadUri, 'image/jpeg');
                     avatarUrl = upload.fileUrl || upload.url || null;
                     if (!avatarUrl) {
                         throw new Error('Could not upload group photo');

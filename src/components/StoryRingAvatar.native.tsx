@@ -1,8 +1,15 @@
 import React from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
+import LinearGradient from 'react-native-linear-gradient';
 import Avatar from './Avatar.native';
-import { useHasUnseenStory } from '../hooks/useHasActiveStories';
-import { STORY_RING_GAP, STORY_RING_UNSEEN_COLOR, STORY_RING_WIDTH } from '../utils/storyRingNative';
+import { useStoryRingState } from '../hooks/useHasActiveStories';
+import {
+    STORY_GRADIENT_RING_COLORS,
+    STORY_GRADIENT_RING_END,
+    STORY_GRADIENT_RING_START,
+    STORY_RING_GAP,
+    STORY_RING_WIDTH,
+} from '../utils/storyRingNative';
 
 type Props = {
     handle: string;
@@ -14,13 +21,14 @@ type Props = {
     initialUnseen?: boolean;
     /** Inbox rows skip the per-row network probe and use `initialUnseen` + the viewed store. */
     probe?: boolean;
-    onPress?: (hasUnseenStory: boolean) => void;
+    /** Receives whether this author has active Shorts (opens player vs profile). */
+    onPress?: (hasStory: boolean) => void;
     onHasStoryChange?: (hasStory: boolean) => void;
 };
 
 /**
- * Profile photo with a thin white ring when there is an unviewed story.
- * The gap inside the ring stays clear so the surface behind the photo shows through.
+ * Profile photo with the Your Shorts violet→purple→pink ring when the author
+ * has active Shorts uploaded.
  */
 export default function StoryRingAvatar({
     handle,
@@ -34,34 +42,45 @@ export default function StoryRingAvatar({
     onPress,
     onHasStoryChange,
 }: Props) {
-    const hasUnseenStory = useHasUnseenStory(handle, {
+    const ring = useStoryRingState(handle, {
         viewerId,
         isCurrentUser,
         initialUnseen,
         enabled: probe,
         onHasStoryChange,
     });
+    const hasStory = ring.hasStory || (!probe && !!initialUnseen);
 
-    const photoSize = hasUnseenStory ? size - (STORY_RING_WIDTH + STORY_RING_GAP) * 2 : size;
+    const photoSize = hasStory ? size - (STORY_RING_WIDTH + STORY_RING_GAP) * 2 : size;
     const photo = <Avatar src={src} name={name} size={photoSize} hideBorder />;
 
-    // Border draws the white ring. The padding is the gap, left clear so the
-    // card or media behind the photo shows through.
-    const body = hasUnseenStory ? (
-        <View
+    const body = hasStory ? (
+        <LinearGradient
+            colors={[...STORY_GRADIENT_RING_COLORS]}
+            start={STORY_GRADIENT_RING_START}
+            end={STORY_GRADIENT_RING_END}
             style={[
                 styles.ring,
                 {
                     width: size,
                     height: size,
                     borderRadius: size / 2,
-                    borderWidth: STORY_RING_WIDTH,
-                    padding: STORY_RING_GAP,
+                    padding: STORY_RING_WIDTH,
                 },
             ]}
         >
-            {photo}
-        </View>
+            <View
+                style={[
+                    styles.ringInner,
+                    {
+                        borderRadius: Math.max(1, (size - STORY_RING_WIDTH * 2) / 2),
+                        padding: STORY_RING_GAP,
+                    },
+                ]}
+            >
+                {photo}
+            </View>
+        </LinearGradient>
     ) : (
         photo
     );
@@ -71,9 +90,9 @@ export default function StoryRingAvatar({
     return (
         <TouchableOpacity
             activeOpacity={0.85}
-            onPress={() => onPress(hasUnseenStory)}
+            onPress={() => onPress(hasStory)}
             accessibilityRole="button"
-            accessibilityLabel={hasUnseenStory ? `View ${name} stories` : `View ${name} profile`}
+            accessibilityLabel={hasStory ? `View ${name} Shorts` : `View ${name} profile`}
         >
             {body}
         </TouchableOpacity>
@@ -84,7 +103,13 @@ const styles = StyleSheet.create({
     ring: {
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'transparent',
-        borderColor: STORY_RING_UNSEEN_COLOR,
+    },
+    ringInner: {
+        flex: 1,
+        width: '100%',
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
+        backgroundColor: '#03091B',
     },
 });

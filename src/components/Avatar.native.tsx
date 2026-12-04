@@ -12,9 +12,9 @@ import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import type { AvatarProps } from './avatarProps';
 import { getAvatarInitials, resolveAvatarDimensions } from './avatarProps';
 
-/** White outline when there's an unviewed active story, subtle translucent otherwise. */
+/** Shorts-active outline (matches Your Shorts ring mid-stop), subtle translucent otherwise. */
 export const AVATAR_STORY_BORDER_WIDTH = 2;
-export const AVATAR_STORY_BORDER_COLOR = '#FFFFFF';
+export const AVATAR_STORY_BORDER_COLOR = '#7C3AED';
 export const AVATAR_IDLE_BORDER_COLOR = 'rgba(255, 255, 255, 0.15)';
 /**
  * Default color of the gap band between the avatar photo and the ring. Matches the

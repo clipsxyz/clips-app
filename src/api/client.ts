@@ -754,8 +754,16 @@ export async function updateAuthProfile(data: {
  */
 export async function uploadProfileAvatar(localUri: string, avatarStyle?: string) {
     const { uploadFileFromUri } = await import('../utils/uploadFileNative');
+    let uploadUri = localUri;
+    try {
+        const { compressImageForUploadNative } = await import('../utils/transcodeVideoForUploadNative');
+        const { AVATAR_IMAGE_MAX_EDGE } = await import('../utils/compressImageForUpload');
+        uploadUri = await compressImageForUploadNative(localUri, { maxEdge: AVATAR_IMAGE_MAX_EDGE });
+    } catch {
+        // Keep the capture export if FFmpeg compress is unavailable.
+    }
     const upload = await uploadFileFromUri(
-        localUri,
+        uploadUri,
         'image/jpeg',
         `avatar-${avatarStyle || 'original'}-${Date.now()}.jpg`,
     );
@@ -791,6 +799,9 @@ export type FeedCountRow = {
     filter?: string;
 };
 
+const FEED_COUNTS_CLIENT_TTL_MS = 30_000;
+const feedCountsClientCache = new Map<string, { at: number; data: Record<string, FeedCountRow> }>();
+
 /** Lightweight counts for Discover / Gazetteer One launcher rows. */
 export async function fetchFeedCounts(
     scopes: FeedCountScope[],
@@ -806,6 +817,12 @@ export async function fetchFeedCounts(
         .filter((row) => row.id && row.filter)
         .slice(0, 8);
     if (trimmed.length === 0) return {};
+
+    const cacheKey = trimmed.map((row) => `${row.id}:${row.filter.toLowerCase()}`).sort().join('|');
+    const hit = feedCountsClientCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < FEED_COUNTS_CLIENT_TTL_MS) {
+        return hit.data;
+    }
 
     try {
         const payload = await apiRequest('/posts/feed-counts', {
@@ -824,6 +841,7 @@ export async function fetchFeedCounts(
                 filter: typeof item.filter === 'string' ? item.filter : undefined,
             };
         }
+        feedCountsClientCache.set(cacheKey, { at: Date.now(), data: out });
         return out;
     } catch {
         return {};

@@ -651,6 +651,13 @@ class PostController extends Controller
             }
         }
 
+        $scopeKey = md5(json_encode($scopes) ?: '');
+        $cacheKey = 'feed_counts:v1:'.($userId ?: 'guest').':'.$scopeKey;
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && isset($cached['counts']) && is_array($cached['counts'])) {
+            return response()->json($cached);
+        }
+
         $recentSince = now()->subDays(14);
         $newSince = now()->subHours(48);
         $counts = [];
@@ -688,11 +695,14 @@ class PostController extends Controller
             ];
         }
 
-        return response()->json([
+        $payload = [
             'counts' => $counts,
             'window_days' => 14,
             'new_hours' => 48,
-        ]);
+        ];
+        Cache::put($cacheKey, $payload, now()->addSeconds(30));
+
+        return response()->json($payload);
     }
 
     /**

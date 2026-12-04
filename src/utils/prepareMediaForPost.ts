@@ -1,6 +1,11 @@
 import { uploadFile } from '../api/client';
 import { isMockMode } from '../api/apiMode';
 import { captureVideoFrameDataUrl } from './captureVideoFrame';
+import {
+  compressImageSourceForUpload,
+  UPLOAD_IMAGE_JPEG_QUALITY,
+  UPLOAD_IMAGE_MAX_EDGE,
+} from './compressImageForUpload';
 
 type MediaKind = 'image' | 'video' | 'text';
 
@@ -37,7 +42,7 @@ function needsHostedUpload(url: string): boolean {
   return !isHostedHttpUrl(value);
 }
 
-function extensionForMime(mime: string, fallback: 'jpg' | 'webm'): string {
+function extensionForMime(mime: string, fallback: 'jpg' | 'webm' | 'mp4'): string {
   const type = mime.toLowerCase();
   if (type.includes('png')) return 'png';
   if (type.includes('webp')) return 'webp';
@@ -65,6 +70,19 @@ async function urlToFile(mediaUrl: string, mediaType: 'image' | 'video'): Promis
   if (!mime || mime === 'application/octet-stream') {
     mime = mediaType === 'video' ? 'video/mp4' : 'image/jpeg';
   }
+
+  if (mediaType === 'image') {
+    try {
+      return await compressImageSourceForUpload(blob, {
+        maxEdge: UPLOAD_IMAGE_MAX_EDGE,
+        quality: UPLOAD_IMAGE_JPEG_QUALITY,
+        fileName: `image-${Date.now()}.jpg`,
+      });
+    } catch {
+      // Fall through to the original blob.
+    }
+  }
+
   const ext = extensionForMime(mime, mediaType === 'video' ? 'mp4' : 'jpg');
   return new File([blob], `${mediaType}-${Date.now()}.${ext}`, { type: mime });
 }

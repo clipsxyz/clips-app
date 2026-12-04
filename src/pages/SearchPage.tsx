@@ -17,7 +17,13 @@ import {
 } from 'react-icons/io5';
 import { useAuth } from '../context/Auth';
 import { unifiedSearch, type SearchSections } from '../api/search';
-import { searchLocations, searchLocalGazetteer, type LocationSuggestion } from '../api/locations';
+import {
+    PLACE_SEARCH_DEBOUNCE_MS,
+    PLACE_SEARCH_MIN_CHARS,
+    searchLocations,
+    searchLocalGazetteer,
+    type LocationSuggestion,
+} from '../api/locations';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import { hasPendingFollowRequest, isProfilePrivate } from '../api/privacy';
 import { confirmPrivateAccountFollow } from '../components/GazetteerSheetHost';
@@ -129,7 +135,7 @@ export default function SearchPage() {
 
     React.useEffect(() => {
         const q = searchQuery.trim();
-        if (!isPlaceSearchMode || q.length < 2) {
+        if (!isPlaceSearchMode || q.length < PLACE_SEARCH_MIN_CHARS) {
             setPlaceSuggestions([]);
             setPlaceSuggestionsLoading(false);
             return;
@@ -151,7 +157,7 @@ export default function SearchPage() {
                 .finally(() => {
                     if (!ctrl.signal.aborted) setPlaceSuggestionsLoading(false);
                 });
-        }, 120);
+        }, PLACE_SEARCH_DEBOUNCE_MS);
         return () => {
             ctrl.abort();
             window.clearTimeout(id);

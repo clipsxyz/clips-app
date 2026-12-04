@@ -13,8 +13,14 @@ use Illuminate\Support\Facades\Log;
 class GoogleMapsLocationService
 {
     public function __construct(
-        private readonly PlaceFeedLevelParser $feedLevelParser = new PlaceFeedLevelParser
+        private readonly PlaceFeedLevelParser $feedLevelParser = new PlaceFeedLevelParser,
+        private readonly ?LocationCacheService $locationCache = null,
     ) {
+    }
+
+    private function cache(): LocationCacheService
+    {
+        return $this->locationCache ?? app(LocationCacheService::class);
     }
 
     public function apiKey(): string
@@ -109,28 +115,56 @@ class GoogleMapsLocationService
             return null;
         }
 
-        try {
-            $response = Http::timeout(8)->get(
-                'https://maps.googleapis.com/maps/api/geocode/json',
-                array_merge($params, ['key' => $key])
-            );
-            if (!$response->ok()) {
-                return null;
+        $cache = $this->cache();
+        $placeId = isset($params['place_id']) ? trim((string) $params['place_id']) : '';
+        $address = isset($params['address']) ? (string) $params['address'] : '';
+        $normalized = $cache->normalizeQuery($address);
+        $cacheKey = $cache->makeKey(
+            'geocode',
+            $normalized,
+            $placeId !== '' ? $placeId : null
+        );
+
+        $payload = $cache->remember(
+            $cacheKey,
+            'geocode',
+            $placeId !== '' ? $placeId : null,
+            $normalized,
+            function () use ($params, $key) {
+                try {
+                    $response = Http::timeout(8)->get(
+                        'https://maps.googleapis.com/maps/api/geocode/json',
+                        array_merge($params, ['key' => $key])
+                    );
+                    if (! $response->ok()) {
+                        return null;
+                    }
+                    $body = $response->json();
+                    if (! is_array($body)) {
+                        return null;
+                    }
+                    $status = (string) ($body['status'] ?? '');
+                    // Cache successful + empty results to avoid repeat paid calls.
+                    if (! in_array($status, ['OK', 'ZERO_RESULTS'], true)) {
+                        return null;
+                    }
+
+                    return $body;
+                } catch (\Throwable $e) {
+                    Log::warning('google.geocode failed', ['error' => $e->getMessage()]);
+
+                    return null;
+                }
             }
-            $payload = $response->json();
-        } catch (\Throwable $e) {
-            Log::warning('google.geocode failed', ['error' => $e->getMessage()]);
+        );
 
-            return null;
-        }
-
-        if (!is_array($payload) || ($payload['status'] ?? '') !== 'OK') {
+        if (! is_array($payload) || ($payload['status'] ?? '') !== 'OK') {
             return null;
         }
 
         $results = is_array($payload['results'] ?? null) ? $payload['results'] : [];
         $first = $results[0] ?? null;
-        if (!is_array($first)) {
+        if (! is_array($first)) {
             return null;
         }
 
@@ -145,34 +179,55 @@ class GoogleMapsLocationService
     public function placeDetails(string $placeId): ?array
     {
         $key = $this->apiKey();
-        if ($key === '' || trim($placeId) === '') {
+        $placeId = trim($placeId);
+        if ($key === '' || $placeId === '') {
             return null;
         }
 
-        try {
-            $response = Http::timeout(8)->get(
-                'https://maps.googleapis.com/maps/api/place/details/json',
-                [
-                    'place_id' => $placeId,
-                    'fields' => 'place_id,name,formatted_address,geometry,address_component,type',
-                    'key' => $key,
-                ]
-            );
-            if (!$response->ok()) {
-                return null;
+        $cache = $this->cache();
+        $cacheKey = $cache->makeKey('details', '', $placeId, ['fields' => 'geometry']);
+
+        $payload = $cache->remember(
+            $cacheKey,
+            'details',
+            $placeId,
+            '',
+            function () use ($placeId, $key) {
+                try {
+                    $response = Http::timeout(8)->get(
+                        'https://maps.googleapis.com/maps/api/place/details/json',
+                        [
+                            'place_id' => $placeId,
+                            'fields' => 'place_id,name,formatted_address,geometry,address_component,type',
+                            'key' => $key,
+                        ]
+                    );
+                    if (! $response->ok()) {
+                        return null;
+                    }
+                    $body = $response->json();
+                    if (! is_array($body)) {
+                        return null;
+                    }
+                    $status = (string) ($body['status'] ?? '');
+                    if (! in_array($status, ['OK', 'ZERO_RESULTS', 'NOT_FOUND'], true)) {
+                        return null;
+                    }
+
+                    return $body;
+                } catch (\Throwable $e) {
+                    Log::warning('google.place_details failed', ['error' => $e->getMessage()]);
+
+                    return null;
+                }
             }
-            $payload = $response->json();
-        } catch (\Throwable $e) {
-            Log::warning('google.place_details failed', ['error' => $e->getMessage()]);
+        );
 
-            return null;
-        }
-
-        if (!is_array($payload) || ($payload['status'] ?? '') !== 'OK') {
+        if (! is_array($payload) || ($payload['status'] ?? '') !== 'OK') {
             return null;
         }
         $result = $payload['result'] ?? null;
-        if (!is_array($result)) {
+        if (! is_array($result)) {
             return null;
         }
 

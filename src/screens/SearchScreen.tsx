@@ -5,7 +5,13 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { unifiedSearch, type SearchSections } from '../api/search';
-import { searchLocations, searchLocalGazetteer, type LocationSuggestion } from '../api/locations';
+import {
+    PLACE_SEARCH_DEBOUNCE_MS,
+    PLACE_SEARCH_MIN_CHARS,
+    searchLocations,
+    searchLocalGazetteer,
+    type LocationSuggestion,
+} from '../api/locations';
 import { getPlaceFeedPickerOptions, resolvePlaceFeedSelection, type PlaceFeedSelection } from '../utils/pickPlaceFeedScope';
 import PlaceFeedScopePickerModal from '../components/PlaceFeedScopePickerModal.native';
 import { followOrRequest } from '../utils/followOrRequest';
@@ -122,7 +128,7 @@ const SearchScreen: React.FC = ({ navigation }: any) => {
 
     useEffect(() => {
         const q = searchQuery.trim();
-        if (!isPlaceSearchMode || q.length < 2) {
+        if (!isPlaceSearchMode || q.length < PLACE_SEARCH_MIN_CHARS) {
             setPlaceSuggestions([]);
             setPlaceSuggestionsLoading(false);
             return;
@@ -146,7 +152,7 @@ const SearchScreen: React.FC = ({ navigation }: any) => {
                 .finally(() => {
                     if (!ctrl.signal.aborted) setPlaceSuggestionsLoading(false);
                 });
-        }, 120);
+        }, PLACE_SEARCH_DEBOUNCE_MS);
         return () => {
             ctrl.abort();
             clearTimeout(id);

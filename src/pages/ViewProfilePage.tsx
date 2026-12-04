@@ -45,7 +45,11 @@ import {
   userHasStoriesByHandle,
   userHasUnviewedStoriesByHandle,
 } from '../api/stories';
-import { storyRingColor, storyRingVisible, type StoryRingState } from '../utils/storyRingNative';
+import {
+  SHORTS_INDICATOR_RING_COLORS,
+  storyRingVisible,
+  type StoryRingState,
+} from '../utils/storyRingNative';
 import { followOrRequest } from '../utils/followOrRequest';
 import {
   canSendMessage,
@@ -231,7 +235,7 @@ export default function ViewProfilePage() {
   const flagValue = isOwnProfile ? user?.countryFlag || '' : profileUser?.countryFlag || getFlagForHandle(profileUser?.handle || decodedHandle) || '';
   const accountType = String(profileUser?.accountType || (isOwnProfile ? user?.accountType : '') || '').toLowerCase();
   const ringVisible = storyRingVisible(storyRingState);
-  const ringColor = storyRingColor(storyRingState);
+  const shortsRingEdge = `linear-gradient(90deg, ${SHORTS_INDICATOR_RING_COLORS.join(', ')})`;
 
   const loadProfile = React.useCallback(async () => {
     if (!decodedHandle) return;
@@ -724,10 +728,15 @@ export default function ViewProfilePage() {
               else setMenuOpen(true);
             }}
             className="rounded-full"
-            style={ringVisible ? { boxShadow: `0 0 0 3px #020B26, 0 0 0 6px ${ringColor}` } : undefined}
+            style={ringVisible ? { padding: 1.5, background: shortsRingEdge } : undefined}
             aria-label="Profile photo"
           >
-            <Avatar src={avatarUrl} name={profileDisplayName} size={88} hideBorder={!ringVisible} />
+            <span
+              className="block rounded-full"
+              style={ringVisible ? { padding: 3, background: '#020B26' } : undefined}
+            >
+              <Avatar src={avatarUrl} name={profileDisplayName} size={ringVisible ? 79 : 88} hideBorder />
+            </span>
           </button>
           <h1 className="mt-2 w-full truncate text-center text-[22px] font-bold">{profileDisplayName}</h1>
           <div className="mt-1 flex items-center justify-center gap-1.5">
@@ -1019,7 +1028,7 @@ export default function ViewProfilePage() {
           onAddToStory={() => {
             const tapped = gridTap.post;
             setGridTap(null);
-            if (postIsLiveOnStories(tapped.id)) {
+            if (user?.id && postIsLiveOnStories(String(user.id), tapped.id)) {
               setAlert({ title: 'Already on Stories', message: STORY_SHARE_STILL_LIVE_MESSAGE, icon: 'info' });
               return;
             }

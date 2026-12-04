@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { gazetteerAlert } from '../utils/gazetteerAlertNative';
 import {
     ActivityIndicator,
@@ -11,7 +11,11 @@ import {
 import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { useAuth } from '../context/Auth';
-import { createStory, deleteStorySharedFromPost } from '../api/stories';
+import {
+    createStory,
+    deleteStorySharedFromPost,
+    fetchStoryGroupByHandle,
+} from '../api/stories';
 import { incrementShares } from '../api/posts';
 import {
     buildSharePostToStoriesPayload,
@@ -19,6 +23,7 @@ import {
     postIsLiveOnStories,
     rememberPostSharedToStories,
     STORY_SHARE_STILL_LIVE_MESSAGE,
+    syncLiveSharedPostsForUser,
 } from '../utils/sharePostToStories';
 import { uploadFileFromUri } from '../utils/uploadFileNative';
 import { emitStoriesRefresh } from '../utils/storiesRefreshNative';
@@ -53,8 +58,37 @@ export default function ShareToStoriesModal({
     const { user } = useAuth();
     const [isSharing, setIsSharing] = useState(false);
     const [isRemoving, setIsRemoving] = useState(false);
+    const [alreadyLive, setAlreadyLive] = useState(false);
     const textCaptureRef = useRef<ShareTextStoryCaptureHandle>(null);
-    const alreadyLive = Boolean(post?.id && postIsLiveOnStories(post.id));
+
+    // Re-sync from THIS viewer's Shorts only — never treat another account's share as ours.
+    useEffect(() => {
+        if (!visible || !post?.id || !user?.id) {
+            setAlreadyLive(false);
+            return;
+        }
+        const userId = String(user.id);
+        const postId = String(post.id);
+        let cancelled = false;
+        setAlreadyLive(postIsLiveOnStories(userId, postId));
+        void (async () => {
+            try {
+                const handle = String(user.handle || '').trim();
+                if (handle) {
+                    const group = await fetchStoryGroupByHandle(handle);
+                    syncLiveSharedPostsForUser(userId, group?.stories || []);
+                }
+            } catch {
+                // Keep whatever local lock we already had for this user.
+            }
+            if (!cancelled) {
+                setAlreadyLive(postIsLiveOnStories(userId, postId));
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [visible, post?.id, user?.id, user?.handle]);
 
     const resolveOverlayThumbUri = (targetPost: Post, payloadMediaUrl?: string, payloadMediaType?: 'image' | 'video', posterUrl?: string) => {
         if (posterUrl) return posterUrl;
@@ -102,7 +136,8 @@ export default function ShareToStoriesModal({
             return;
         }
 
-        if (postIsLiveOnStories(post.id)) {
+        if (postIsLiveOnStories(String(user.id), post.id)) {
+            setAlreadyLive(true);
             return;
         }
 
@@ -173,7 +208,7 @@ export default function ShareToStoriesModal({
                 thumbType: payload.mediaType === 'video' ? 'video' : 'image',
                 initialMessage: 'Sharing to Shorts...',
                 uploadingTitle: 'Preparing story...',
-                successTitle: 'The post is now live in Stories.',
+                successTitle: 'Shared to Shorts',
                 errorTitle: 'Story share failed',
             });
 
@@ -204,13 +239,16 @@ export default function ShareToStoriesModal({
                 // UI already updated optimistically
             }
 
-            rememberPostSharedToStories(post.id, created.expiresAt, created.id);
+            rememberPostSharedToStories(String(user.id), post.id, created.expiresAt, created.id);
+            setAlreadyLive(true);
             emitStoriesRefresh();
-            overlay.success('The post is now live in Stories.');
+            overlay.success('The post is now live in Shorts.');
+            gazetteerAlert('Shared to Shorts', 'The post is now live in Shorts.');
         } catch (e) {
             const message = e instanceof Error ? e.message : '';
             if (/already on your Stories/i.test(message)) {
-                rememberPostSharedToStories(post.id);
+                rememberPostSharedToStories(String(user.id), post.id);
+                setAlreadyLive(true);
                 if (overlay) overlay.dismiss();
                 gazetteerAlert('Already on Shorts', STORY_SHARE_STILL_LIVE_MESSAGE);
                 return;
@@ -218,9 +256,8 @@ export default function ShareToStoriesModal({
             console.error('Failed to share to stories:', e);
             if (overlay) {
                 overlay.error('Failed to share to Shorts. Please try again.');
-            } else {
-                gazetteerAlert('Shorts', 'Failed to share to Shorts. Please try again.');
             }
+            gazetteerAlert('Could not share', 'Failed to share to Shorts. Please try again.');
         } finally {
             setIsSharing(false);
         }
@@ -230,8 +267,9 @@ export default function ShareToStoriesModal({
         if (!post?.id || isRemoving) return;
         setIsRemoving(true);
         try {
-            await deleteStorySharedFromPost(post.id);
-            forgetPostSharedToStories(post.id);
+            await deleteStorySharedFromPost(post.id, user?.id ? String(user.id) : undefined);
+            if (user?.id) forgetPostSharedToStories(String(user.id), post.id);
+            setAlreadyLive(false);
             emitStoriesRefresh();
             gazetteerAlert('Removed', 'This card is no longer on your Shorts.');
             onClose();

@@ -1371,14 +1371,20 @@ export async function deleteStory(storyId: string): Promise<{ ok: boolean; share
  */
 export async function deleteStorySharedFromPost(
     postId: string,
+    ownerUserId?: string,
 ): Promise<{ ok: boolean; storyId?: string }> {
     const id = String(postId || '').trim();
     if (!id) throw new Error('Post id required');
+    const owner = String(ownerUserId || '').trim();
 
     const removeLocal = () => {
-        const match = stories.find(
-            (s) => String(s.sharedFromPost || '').trim() === id && s.expiresAt > Date.now(),
-        );
+        const match = stories.find((s) => {
+            if (String(s.sharedFromPost || '').trim() !== id) return false;
+            if (s.expiresAt <= Date.now()) return false;
+            // Never delete another viewer's Short from the local mock store.
+            if (owner && String(s.userId || '').trim() && String(s.userId) !== owner) return false;
+            return true;
+        });
         if (match) {
             stories = stories.filter((s) => s.id !== match.id);
             clearActiveStoryProbes();

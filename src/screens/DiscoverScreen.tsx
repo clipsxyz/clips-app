@@ -22,7 +22,13 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import LinearGradient from 'react-native-linear-gradient';
 import { useAuth } from '../context/Auth';
-import { searchLocations, searchLocalGazetteer, type LocationSuggestion } from '../api/locations';
+import {
+    PLACE_SEARCH_DEBOUNCE_MS,
+    PLACE_SEARCH_MIN_CHARS,
+    searchLocations,
+    searchLocalGazetteer,
+    type LocationSuggestion,
+} from '../api/locations';
 import { getPlaceFeedPickerOptions, resolvePlaceFeedSelection, type PlaceFeedSelection } from '../utils/pickPlaceFeedScope';
 import PlaceFeedScopePickerModal from '../components/PlaceFeedScopePickerModal.native';
 import Avatar from '../components/Avatar.native';
@@ -362,7 +368,7 @@ export default function DiscoverScreen({ navigation }: any) {
 
     useEffect(() => {
         const q = query.trim();
-        if (q.length < 2) {
+        if (q.length < PLACE_SEARCH_MIN_CHARS) {
             setSuggestions([]);
             setLoading(false);
             return;
@@ -382,7 +388,7 @@ export default function DiscoverScreen({ navigation }: any) {
             } finally {
                 if (!ctrl.signal.aborted) setLoading(false);
             }
-        }, 120);
+        }, PLACE_SEARCH_DEBOUNCE_MS);
         return () => {
             clearTimeout(id);
             ctrl.abort();

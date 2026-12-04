@@ -105,6 +105,50 @@ class StoryControllerTest extends TestCase
         $this->assertSame(1, Story::where('user_id', $user->id)->where('shared_from_post_id', $post->id)->count());
     }
 
+    public function test_different_users_can_share_the_same_card_to_their_own_shorts(): void
+    {
+        $author = User::factory()->create();
+        $viewerA = User::factory()->create();
+        $viewerB = User::factory()->create();
+        $post = Post::factory()->create([
+            'user_id' => $author->id,
+            'user_handle' => $author->handle,
+        ]);
+
+        Story::factory()->forUser($viewerA)->create([
+            'shared_from_post_id' => $post->id,
+            'shared_from_user_handle' => $post->user_handle,
+            'expires_at' => now()->addHours(12),
+        ]);
+
+        $shareB = $this->actingAs($viewerB, 'sanctum')
+            ->postJson('/api/stories', [
+                'media_url' => 'https://example.com/shared-by-b.jpg',
+                'media_type' => 'image',
+                'text' => 'Shared from feed',
+                'shared_from_post_id' => $post->id,
+                'shared_from_user_handle' => $post->user_handle,
+            ]);
+
+        $shareB->assertStatus(201)
+            ->assertJsonFragment([
+                'shared_from_post_id' => $post->id,
+            ]);
+
+        $this->assertSame(1, Story::where('user_id', $viewerA->id)->where('shared_from_post_id', $post->id)->count());
+        $this->assertSame(1, Story::where('user_id', $viewerB->id)->where('shared_from_post_id', $post->id)->count());
+
+        $blockedA = $this->actingAs($viewerA, 'sanctum')
+            ->postJson('/api/stories', [
+                'media_url' => 'https://example.com/shared-again-a.jpg',
+                'media_type' => 'image',
+                'text' => 'Shared from feed',
+                'shared_from_post_id' => $post->id,
+            ]);
+
+        $blockedA->assertStatus(409);
+    }
+
     public function test_can_share_the_same_card_again_after_the_story_expires(): void
     {
         $user = User::factory()->create();

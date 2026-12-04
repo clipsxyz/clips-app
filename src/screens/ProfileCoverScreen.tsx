@@ -120,9 +120,16 @@ export default function ProfileCoverScreen({ navigation }: any) {
 
             if (isLaravelApiEnabled()) {
                 try {
+                    let uploadUri = uri;
+                    try {
+                        const { compressImageForUploadNative } = await import('../utils/transcodeVideoForUploadNative');
+                        uploadUri = await compressImageForUploadNative(uri, { maxEdge: 1080 });
+                    } catch {
+                        // Upload the picker URI if compress is unavailable.
+                    }
                     const upload = await uploadFileFromUri(
-                        uri,
-                        mimeType || 'image/jpeg',
+                        uploadUri,
+                        'image/jpeg',
                         fileName || 'profile-cover.jpg',
                     );
                     nextCoverUrl = upload.fileUrl || upload.url || '';

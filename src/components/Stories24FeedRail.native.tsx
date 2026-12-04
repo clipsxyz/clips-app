@@ -58,21 +58,30 @@ import {
     STORY_GRADIENT_RING_END,
     STORY_GRADIENT_RING_START,
 } from '../utils/storyRingNative';
+import {
+    OWN_SHORTS_CANVAS_SIZE,
+    OWN_SHORTS_CHIP_SIZE,
+} from '../utils/ownShortsCurvedLabel';
+import OwnShortsCurvedLabel from './OwnShortsCurvedLabel.native';
 import { markStoryAsViewedLocal, markStoryViewed } from '../api/stories';
 import { getStoryViewedVersion, subscribeStoryViewed } from '../utils/storyViewedStore';
 /** Horizontal story chip: avatar left, caption or handle on the right. */
 const CARD_W = 220;
 const CARD_H = 72;
 const CARD_RADIUS = 12;
-/** Green, yellow, and pink. Only the card you have pulled to the front uses it. */
-const STORY_RAIL_LIT_BORDER = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
+/** Same violet → purple → pink ring as the Your Shorts chip. */
+const OWN_SHORTS_RING_COLORS = ['#A78BFA', '#7C3AED', '#DB2777'] as const;
+/** Front-slot card only — purple Shorts spectrum. */
+const STORY_RAIL_LIT_BORDER = OWN_SHORTS_RING_COLORS;
+/** Idle cards stay quiet until scrolled into the front slot. */
+const STORY_RAIL_CARD_BORDER = ['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.22)'] as const;
 const CARD_RING_WIDTH = 1;
 const CARD_RING_GAP = 2;
 const CARD_AVATAR_PHOTO = 36;
 const CARD_AVATAR_RING = CARD_AVATAR_PHOTO + (CARD_RING_WIDTH + CARD_RING_GAP) * 2;
 /** Own Shorts entry — matches Profile header sparkles chip. */
-const OWN_SHORTS_CHIP = 52;
-const OWN_SHORTS_SLOT_W = OWN_SHORTS_CHIP + 10;
+const OWN_SHORTS_CHIP = OWN_SHORTS_CHIP_SIZE;
+const OWN_SHORTS_SLOT_W = OWN_SHORTS_CANVAS_SIZE + 4;
 const UEFA_GLASS_BG = 'rgba(255,255,255,0.08)';
 const UEFA_GLASS_BORDER = 'rgba(255,255,255,0.18)';
 /** Card width plus the gap before the next card. Used to follow the front card while dragging. */
@@ -209,27 +218,27 @@ function OwnShortsRailChip({
                 accessibilityLabel={hasActiveShorts ? 'View your Shorts' : 'Upload to Shorts'}
                 style={styles.ownShortsBtn}
             >
-                {hasActiveShorts ? (
-                    <LinearGradient
-                        colors={['#A78BFA', '#7C3AED', '#DB2777']}
-                        start={{ x: 0, y: 0.5 }}
-                        end={{ x: 1, y: 0.5 }}
-                        style={styles.ownShortsRing}
-                    >
-                        <View style={styles.ownShortsInner}>
+                <View style={styles.ownShortsCanvas}>
+                    {hasActiveShorts ? (
+                        <LinearGradient
+                            colors={[...OWN_SHORTS_RING_COLORS]}
+                            start={{ x: 0, y: 0.5 }}
+                            end={{ x: 1, y: 0.5 }}
+                            style={styles.ownShortsRing}
+                        >
+                            <View style={styles.ownShortsInner}>
+                                <Icon name="sparkles-outline" size={22} color="#FFFFFF" />
+                            </View>
+                        </LinearGradient>
+                    ) : (
+                        <View style={styles.ownShortsGlass}>
                             <Icon name="sparkles-outline" size={22} color="#FFFFFF" />
                         </View>
-                    </LinearGradient>
-                ) : (
-                    <View style={styles.ownShortsGlass}>
-                        <Icon name="sparkles-outline" size={22} color="#FFFFFF" />
-                    </View>
-                )}
-                {hasActiveShorts ? <View style={styles.ownShortsBadge} /> : null}
+                    )}
+                    {hasActiveShorts ? <View style={styles.ownShortsBadge} /> : null}
+                    <OwnShortsCurvedLabel hasActiveShorts={hasActiveShorts} />
+                </View>
             </TouchableOpacity>
-            <Text style={styles.ownShortsLabel} numberOfLines={1}>
-                {hasActiveShorts ? 'Your Shorts' : 'Add Shorts'}
-            </Text>
         </View>
     );
 }
@@ -310,7 +319,7 @@ function StoryCard({
     return (
         <View ref={setCardRef} collapsable={false} style={morphHidden ? styles.cardMorphHidden : undefined}>
             <LinearGradient
-                colors={lit ? [...STORY_RAIL_LIT_BORDER] : ['#2A2A3C', '#2A2A3C']}
+                colors={lit ? [...STORY_RAIL_LIT_BORDER] : [...STORY_RAIL_CARD_BORDER]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.cardFrame}
@@ -1013,7 +1022,7 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                             colors={
                                 displayCards.length === litCardIndex
                                     ? [...STORY_RAIL_LIT_BORDER]
-                                    : ['#2A2A3C', '#2A2A3C']
+                                    : [...STORY_RAIL_CARD_BORDER]
                             }
                             start={{ x: 0, y: 0 }}
                             end={{ x: 1, y: 1 }}
@@ -1113,19 +1122,28 @@ const styles = StyleSheet.create({
         gap: 10,
         columnGap: 10,
         alignItems: 'center',
+        overflow: 'visible',
     },
     ownShortsSlot: {
         width: OWN_SHORTS_SLOT_W,
-        height: CARD_H,
+        height: Math.max(CARD_H, OWN_SHORTS_CANVAS_SIZE),
         alignItems: 'center',
         justifyContent: 'center',
-        paddingRight: 10,
+        overflow: 'visible',
     },
     ownShortsBtn: {
-        width: OWN_SHORTS_CHIP,
-        height: OWN_SHORTS_CHIP,
+        width: OWN_SHORTS_CANVAS_SIZE,
+        height: OWN_SHORTS_CANVAS_SIZE,
         alignItems: 'center',
         justifyContent: 'center',
+        overflow: 'visible',
+    },
+    ownShortsCanvas: {
+        width: OWN_SHORTS_CANVAS_SIZE,
+        height: OWN_SHORTS_CANVAS_SIZE,
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'visible',
     },
     ownShortsRing: {
         width: OWN_SHORTS_CHIP,
@@ -1152,8 +1170,8 @@ const styles = StyleSheet.create({
     },
     ownShortsBadge: {
         position: 'absolute',
-        top: 2,
-        right: 2,
+        top: (OWN_SHORTS_CANVAS_SIZE - OWN_SHORTS_CHIP) / 2 + 2,
+        right: (OWN_SHORTS_CANVAS_SIZE - OWN_SHORTS_CHIP) / 2 + 2,
         width: 9,
         height: 9,
         borderRadius: 4.5,
@@ -1161,14 +1179,6 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: 'rgba(11,7,17,0.9)',
         zIndex: 2,
-    },
-    ownShortsLabel: {
-        marginTop: 4,
-        color: '#FFFFFF',
-        fontSize: 10,
-        fontWeight: '700',
-        textAlign: 'center',
-        maxWidth: OWN_SHORTS_CHIP + 8,
     },
     cardWithRank: {
         flexDirection: 'row',

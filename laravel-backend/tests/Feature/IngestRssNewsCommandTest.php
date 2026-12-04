@@ -109,6 +109,69 @@ class IngestRssNewsCommandTest extends TestCase
         $this->assertSame($post->caption, $post->text_content);
     }
 
+    public function test_it_skips_cross_feed_duplicate_title_before_llm(): void
+    {
+        config()->set('gazetteer_news.feeds', [[
+            'key' => 'dublin',
+            'label' => 'Dublin Feed',
+            'url' => 'https://example.com/dup.xml',
+            'publisher' => 'Example News',
+            'location_hint' => 'Dublin, Ireland',
+        ]]);
+        config()->set('gazetteer_news.llm.url', 'https://llm.example.test/v1/chat/completions');
+        config()->set('gazetteer_news.llm.key', 'test-key');
+        config()->set('gazetteer_news.llm.model', 'gpt-test');
+
+        Http::fake([
+            'https://example.com/dup.xml' => Http::response(<<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Dup Feed</title>
+    <item>
+      <title>Dublin transport update - Example News</title>
+      <link>https://publisher.example/story-1?utm_campaign=a</link>
+      <guid>guid-a</guid>
+      <pubDate>Sun, 29 Nov 2026 13:00:00 GMT</pubDate>
+      <description>Traffic changes are planned across the city centre this week for Dublin buses.</description>
+    </item>
+    <item>
+      <title>Dublin transport update</title>
+      <link>https://publisher.example/story-1?utm_campaign=b</link>
+      <guid>guid-b</guid>
+      <pubDate>Sun, 29 Nov 2026 13:05:00 GMT</pubDate>
+      <description>Traffic changes are planned across the city centre this week for Dublin buses.</description>
+    </item>
+  </channel>
+</rss>
+XML, 200),
+            'https://llm.example.test/*' => Http::response([
+                'choices' => [[
+                    'message' => [
+                        'content' => json_encode([
+                            'summary' => 'A concise original summary of the Dublin story.',
+                            'location_label' => 'Dublin, Ireland',
+                            'location_local' => 'Dublin',
+                            'location_regional' => 'Dublin',
+                            'location_national' => 'Ireland',
+                            'country_iso2' => 'IE',
+                            'confidence' => 'high',
+                            'publisher' => 'Example News',
+                        ]),
+                    ],
+                ]],
+            ], 200),
+        ]);
+
+        $this->artisan('gazetteer:ingest-rss', ['--limit' => 2])->assertExitCode(0);
+
+        $this->assertDatabaseCount('posts', 1);
+        $llmCalls = collect(Http::recorded())
+            ->filter(fn (array $pair) => str_contains($pair[0]->url(), 'llm.example.test'))
+            ->count();
+        $this->assertSame(1, $llmCalls, 'Duplicate title/url should not call the LLM twice');
+    }
+
     public function test_google_news_rss_url_helper_builds_country_feeds(): void
     {
         $this->assertSame(

@@ -60,7 +60,7 @@ import { useAuth } from '../context/Auth';
 import HeaderPassportButton from '../components/HeaderPassportButton.native';
 import { getApiBaseUrl } from '../api/apiBaseUrl';
 import { describeFetchError } from '../api/httpClient';
-import { searchLocations } from '../api/locations';
+import { PLACE_SEARCH_DEBOUNCE_MS, PLACE_SEARCH_MIN_CHARS, searchLocations } from '../api/locations';
 import {
     fetchPostsPage,
     toggleFollowForPost,
@@ -87,10 +87,7 @@ import {
 import { isMockMode } from '../api/apiMode';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { getUnreadTotal } from '../api/messages';
-import { fetchStoryGroupByHandle, markStoryAsViewedLocal, markStoryViewed } from '../api/stories';
-import {
-    rememberLiveSharedPosts,
-} from '../utils/sharePostToStories';
+import { markStoryAsViewedLocal, markStoryViewed } from '../api/stories';
 import { getStoryViewedVersion, subscribeStoryViewed } from '../utils/storyViewedStore';
 import {
     connectSocket,
@@ -767,7 +764,7 @@ function PillTabs({
         const landmarkIntent = /^landmark\b/i.test(raw) || /\b(landmark|tower|bridge|monument|statue|temple|cathedral|museum|palace)\b/i.test(raw);
         const preferredType: 'location' | 'venue' | 'landmark' = venueIntent ? 'venue' : landmarkIntent ? 'landmark' : 'location';
         const q = (parsedVenue?.[1] || parsedLandmark?.[1] || raw).trim();
-        if (q.length < 2) {
+        if (q.length < PLACE_SEARCH_MIN_CHARS) {
             if (parsedVenue || parsedLandmark || preferredType === 'venue' || preferredType === 'landmark') {
                 const seedSource = preferredType === 'venue' ? fallbackVenues : fallbackLandmarks;
                 const seeded = seedSource.slice(0, 6).map((name) => ({
@@ -868,7 +865,7 @@ function PillTabs({
             } finally {
                 if (!cancelled && !ctrl.signal.aborted) setLoadingSuggestions(false);
             }
-        }, 220);
+        }, PLACE_SEARCH_DEBOUNCE_MS);
         return () => {
             cancelled = true;
             clearTimeout(timer);
@@ -3562,19 +3559,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             pinFeedScrollSoon();
             shareConfirmPostIdRef.current = post.id;
             setShareToStoriesPost(post);
-            const handle = user?.handle;
-            if (!handle) return;
-            // Refresh live-share map so the modal can offer Remove from Shorts when needed.
-            void (async () => {
-                try {
-                    const group = await fetchStoryGroupByHandle(handle);
-                    rememberLiveSharedPosts(group?.stories || []);
-                } catch {
-                    // Modal still works with the local live-share map.
-                }
-            })();
+            // ShareToStoriesModal syncs this viewer's live shares itself (per userId).
         },
-        [pinFeedScrollSoon, user?.handle],
+        [pinFeedScrollSoon],
     );
 
     const tryReclipPost = React.useCallback(

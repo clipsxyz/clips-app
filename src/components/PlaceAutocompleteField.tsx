@@ -1,7 +1,13 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { FiMapPin } from 'react-icons/fi';
-import { searchLocations, type LocationSuggestion, type SignupLocationLevel } from '../api/locations';
+import {
+    PLACE_SEARCH_DEBOUNCE_MS,
+    PLACE_SEARCH_MIN_CHARS,
+    searchLocations,
+    type LocationSuggestion,
+    type SignupLocationLevel,
+} from '../api/locations';
 import { composerFieldLabelFromSuggestion } from '../utils/composerPlaceFields';
 import {
     formatFeedLevelsLine,
@@ -116,7 +122,7 @@ export default function PlaceAutocompleteField({
             return;
         }
         const q = value.trim();
-        const minLen = signupLevel === 'country' ? 2 : 1;
+        const minLen = Math.max(PLACE_SEARCH_MIN_CHARS, signupLevel === 'country' ? 2 : PLACE_SEARCH_MIN_CHARS);
         if (q.length < minLen) {
             setSuggestions([]);
             setLoading(false);
@@ -159,7 +165,7 @@ export default function PlaceAutocompleteField({
             } finally {
                 if (!ctrl.signal.aborted) setLoading(false);
             }
-        }, useDiscoverSearch ? 120 : 200);
+        }, PLACE_SEARCH_DEBOUNCE_MS);
         return () => {
             clearTimeout(id);
             ctrl.abort();

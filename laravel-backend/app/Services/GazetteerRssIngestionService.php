@@ -181,6 +181,8 @@ class GazetteerRssIngestionService
         $skipped = 0;
         $scanned = 0;
         $accepted = 0;
+        /** @var array<string, true> */
+        $seenContentFingerprints = [];
 
         // Round-robin across feeds so a small --limit can mix Irish image cards
         // with global coverage and direct .mp4 video enclosures.
@@ -209,6 +211,27 @@ class GazetteerRssIngestionService
                     $dedupe = $this->dedupeKeys($feedItem);
                     if ($this->alreadyImported($dedupe)) {
                         $skipped++;
+                        continue;
+                    }
+
+                    $cheapSkip = $this->cheapSkipReasonBeforeLlm($feedItem);
+                    if ($cheapSkip !== null) {
+                        $skipped++;
+                        $items[] = [
+                            'title' => $feedItem['title'] ?? '',
+                            'status' => 'skipped',
+                            'reason' => $cheapSkip,
+                        ];
+                        continue;
+                    }
+
+                    if ($this->alreadySeenContent($feedItem, $seenContentFingerprints)) {
+                        $skipped++;
+                        $items[] = [
+                            'title' => $feedItem['title'] ?? '',
+                            'status' => 'skipped',
+                            'reason' => 'duplicate_content',
+                        ];
                         continue;
                     }
 
@@ -981,10 +1004,134 @@ class GazetteerRssIngestionService
      */
     private function dedupeKeys(array $feedItem): array
     {
+        $url = isset($feedItem['url']) ? (string) $feedItem['url'] : null;
+        $canonical = $url ? $this->canonicalUrlForDedupe($url) : null;
+
         return [
             'guid' => isset($feedItem['guid']) ? (string) $feedItem['guid'] : null,
-            'url' => isset($feedItem['url']) ? (string) $feedItem['url'] : null,
+            'url' => $canonical ?: $url,
         ];
+    }
+
+    /**
+     * Cheap rejects before Gemini — empty / truncated / ad-only rows.
+     *
+     * @param  array<string,mixed>  $feedItem
+     */
+    private function cheapSkipReasonBeforeLlm(array $feedItem): ?string
+    {
+        $title = $this->stripPublisherFromHeadline((string) ($feedItem['title'] ?? ''));
+        $titleNorm = $this->normalizeTitleFingerprint($title);
+        if ($titleNorm === '' || mb_strlen($titleNorm) < 12) {
+            return 'empty_or_truncated_title';
+        }
+
+        $body = trim((string) ($feedItem['description'] ?? '').' '.(string) ($feedItem['content_encoded'] ?? ''));
+        $body = preg_replace('/\s+/u', ' ', $body) ?? $body;
+        $combinedLen = mb_strlen($titleNorm) + mb_strlen($body);
+        if ($combinedLen < 28) {
+            return 'empty_or_truncated_text';
+        }
+
+        $lowerTitle = mb_strtolower($titleNorm);
+        foreach (['advertisement', 'sponsored content', 'newsletter signup'] as $blocked) {
+            if ($lowerTitle === $blocked || str_starts_with($lowerTitle, $blocked.' ')) {
+                return 'non_news_title';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Title + canonical URL + short body hash — catches cross-feed duplicates
+     * that share neither GUID nor exact source_url.
+     *
+     * @param  array<string,mixed>  $feedItem
+     * @param  array<string, true>  $seenFingerprints
+     */
+    private function alreadySeenContent(array $feedItem, array &$seenFingerprints): bool
+    {
+        $fingerprint = $this->contentFingerprint($feedItem);
+        if ($fingerprint !== '' && isset($seenFingerprints[$fingerprint])) {
+            return true;
+        }
+
+        $titleNorm = $this->normalizeTitleFingerprint(
+            $this->stripPublisherFromHeadline((string) ($feedItem['title'] ?? ''))
+        );
+        $canonicalUrl = $this->canonicalUrlForDedupe((string) ($feedItem['url'] ?? ''));
+
+        $exists = Post::withTrashed()
+            ->where('source_type', 'rss')
+            ->where(function ($query) use ($fingerprint, $titleNorm, $canonicalUrl) {
+                if ($fingerprint !== '') {
+                    $query->orWhere('source_metadata->content_fingerprint', $fingerprint);
+                }
+                if ($canonicalUrl !== null && $canonicalUrl !== '') {
+                    $query->orWhere('source_url', $canonicalUrl);
+                }
+                if ($titleNorm !== '' && mb_strlen($titleNorm) >= 16) {
+                    $query->orWhereRaw('lower(trim(source_title)) = ?', [$titleNorm]);
+                }
+            })
+            ->exists();
+
+        if ($fingerprint !== '') {
+            $seenFingerprints[$fingerprint] = true;
+        }
+
+        return $exists;
+    }
+
+    /**
+     * @param  array<string,mixed>  $feedItem
+     */
+    private function contentFingerprint(array $feedItem): string
+    {
+        $title = $this->normalizeTitleFingerprint(
+            $this->stripPublisherFromHeadline((string) ($feedItem['title'] ?? ''))
+        );
+        $url = $this->canonicalUrlForDedupe((string) ($feedItem['url'] ?? '')) ?: '';
+        $body = mb_strtolower(trim((string) ($feedItem['description'] ?? '')));
+        $body = preg_replace('/\s+/u', ' ', $body) ?? $body;
+        $body = mb_substr($body, 0, 280);
+        if ($title === '' && $url === '' && $body === '') {
+            return '';
+        }
+
+        return hash('sha256', $title.'|'.$url.'|'.$body);
+    }
+
+    private function normalizeTitleFingerprint(string $title): string
+    {
+        $lower = mb_strtolower(trim($title));
+        if ($lower === '') {
+            return '';
+        }
+        $stripped = preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $lower) ?? $lower;
+        $collapsed = preg_replace('/\s+/u', ' ', $stripped) ?? $stripped;
+
+        return trim($collapsed);
+    }
+
+    private function canonicalUrlForDedupe(string $url): ?string
+    {
+        $normalized = $this->normalizeUrl($url);
+        if ($normalized === null || $normalized === '') {
+            return null;
+        }
+
+        $parts = parse_url($normalized);
+        if (! is_array($parts) || empty($parts['host'])) {
+            return $normalized;
+        }
+
+        $scheme = strtolower((string) ($parts['scheme'] ?? 'https'));
+        $host = strtolower((string) $parts['host']);
+        $path = (string) ($parts['path'] ?? '/');
+        // Drop tracking query/fragment — same article, different utm_* still dedupes.
+        return $scheme.'://'.$host.($path === '' ? '/' : $path);
     }
 
     /**
@@ -1509,6 +1656,7 @@ class GazetteerRssIngestionService
                 'rss_media_type' => $mediaType,
                 'event_country_iso2' => $locationIso2 ?? ($classified['country_iso2'] ?? null),
                 'geo_confidence' => $classified['confidence'] ?? null,
+                'content_fingerprint' => $this->contentFingerprint($feedItem) ?: null,
             ],
             'link_preview' => $sourceUrl
                 ? [

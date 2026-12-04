@@ -491,7 +491,12 @@ export default function LoginPage() {
       if (profilePicture && /^data:/i.test(profilePicture)) {
         try {
           const blob = await (await fetch(profilePicture)).blob();
-          const file = new File([blob], 'profile-avatar.jpg', { type: blob.type || 'image/jpeg' });
+          const { compressImageSourceForUpload, AVATAR_IMAGE_MAX_EDGE, UPLOAD_IMAGE_JPEG_QUALITY } = await import('../utils/compressImageForUpload');
+          const file = await compressImageSourceForUpload(blob, {
+            maxEdge: AVATAR_IMAGE_MAX_EDGE,
+            quality: UPLOAD_IMAGE_JPEG_QUALITY,
+            fileName: 'profile-avatar.jpg',
+          });
           const uploaded = await uploadFile(file);
           const remote = String((uploaded as { fileUrl?: string; url?: string })?.fileUrl || (uploaded as { url?: string })?.url || '').trim();
           if (remote) {

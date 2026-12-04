@@ -13,6 +13,9 @@ import {
 } from '../utils/effectiveTextPostStyleNative';
 import { isTextCardStyleId, TEXT_CARD_STYLES } from '../utils/textCardStyles';
 import { formatProfileDisplayHandle } from '../utils/profileShareUrl';
+import { SHORTS_INDICATOR_RING_COLORS } from '../utils/storyRingNative';
+
+const SHORTS_EDGE = `linear-gradient(135deg, ${SHORTS_INDICATOR_RING_COLORS.join(', ')})`;
 
 export type ProfileGridTapOrigin = {
   top: number;
@@ -146,7 +149,7 @@ export default function ProfileGridTapCard({
           height: shown.height,
           borderRadius: outerRadius,
           padding: textFull ? 0 : ACTION_BORDER,
-          background: textFull ? '#000000' : 'linear-gradient(135deg, #22C55E, #FFD400, #FF4D9A)',
+          background: textFull ? '#000000' : SHORTS_EDGE,
         }}
       >
         <div className="relative h-full w-full overflow-hidden bg-black" style={{ borderRadius: innerRadius }}>
@@ -219,7 +222,7 @@ export default function ProfileGridTapCard({
           left: frame.left,
           width: frame.width,
           borderRadius: MEDIA_RADIUS,
-          background: 'linear-gradient(135deg, #22C55E, #FFD400, #FF4D9A)',
+          background: SHORTS_EDGE,
           opacity: actionsOn ? 1 : 0,
           pointerEvents: actionsOn ? 'auto' : 'none',
         }}

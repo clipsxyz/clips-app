@@ -236,32 +236,39 @@ export default function CreateCameraSheet({
         const height = video.videoHeight;
         if (!width || !height) return;
         setBusy(true);
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const context = canvas.getContext('2d');
-        if (!context) {
-            setBusy(false);
-            return;
-        }
-        if (facing === 'user') {
-            context.translate(width, 0);
-            context.scale(-1, 1);
-        }
-        context.drawImage(video, 0, 0, width, height);
-        canvas.toBlob(
-            (blob) => {
+        // Lazy import keeps the camera sheet light until a still is captured.
+        void import('../utils/compressImageForUpload').then(({ fitWithinMaxEdge, UPLOAD_IMAGE_JPEG_QUALITY }) => {
+            const sized = fitWithinMaxEdge(width, height);
+            const canvas = document.createElement('canvas');
+            canvas.width = sized.width;
+            canvas.height = sized.height;
+            const context = canvas.getContext('2d');
+            if (!context) {
                 setBusy(false);
-                if (!blob) {
-                    setError('Could not take the photo. Try again.');
-                    return;
-                }
-                stopStream();
-                onCaptureRef.current(new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' }));
-            },
-            'image/jpeg',
-            0.92,
-        );
+                return;
+            }
+            if (facing === 'user') {
+                context.translate(sized.width, 0);
+                context.scale(-1, 1);
+            }
+            context.drawImage(video, 0, 0, sized.width, sized.height);
+            canvas.toBlob(
+                (blob) => {
+                    setBusy(false);
+                    if (!blob) {
+                        setError('Could not take the photo. Try again.');
+                        return;
+                    }
+                    stopStream();
+                    onCaptureRef.current(new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' }));
+                },
+                'image/jpeg',
+                UPLOAD_IMAGE_JPEG_QUALITY,
+            );
+        }).catch(() => {
+            setBusy(false);
+            setError('Could not take the photo. Try again.');
+        });
     };
 
     const toggleRecording = () => {

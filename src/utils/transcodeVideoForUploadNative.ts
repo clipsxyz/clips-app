@@ -46,16 +46,21 @@ export async function transcodeVideoForUploadNative(
 
 /**
  * Downscale stills before upload so camera JPEGs stay under the Laravel payload cap.
- * Max edge 1080px; `-q:v 5` ≈ ~0.8 JPEG quality (lower q = higher quality for mjpeg).
+ * Default max edge 1080px; `-q:v 5` ≈ ~0.8 JPEG quality (lower q = higher quality for mjpeg).
+ * Avatars can pass a smaller maxEdge (e.g. 512).
  */
-export async function compressImageForUploadNative(inputUri: string): Promise<string> {
+export async function compressImageForUploadNative(
+    inputUri: string,
+    options?: { maxEdge?: number },
+): Promise<string> {
+    const maxEdge = Math.max(64, Math.min(4096, Math.round(options?.maxEdge ?? 1080)));
     const resolvedInput = await resolveLocalMediaUriForFfmpeg(inputUri);
     const inputPath = toFfmpegPath(resolvedInput);
     const outputPath = makeSiblingOutputPath(resolvedInput, 'upload', 'jpg');
     const command = [
         '-y',
         `-i "${inputPath}"`,
-        `-vf "scale='min(1080\\,iw)':'min(1080\\,ih)':force_original_aspect_ratio=decrease:flags=lanczos"`,
+        `-vf "scale='min(${maxEdge}\\,iw)':'min(${maxEdge}\\,ih)':force_original_aspect_ratio=decrease:flags=lanczos"`,
         '-q:v 5',
         `"${outputPath}"`,
     ].join(' ');

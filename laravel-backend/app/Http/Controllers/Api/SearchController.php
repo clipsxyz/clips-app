@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Models\Post;
+use App\Services\LocationCacheService;
 use App\Services\PlaceFeedLevelParser;
 use App\Services\PlaceSummaryService;
 use Illuminate\Http\Request;
@@ -604,6 +605,21 @@ class SearchController extends Controller
         ?string $types,
         ?string $countryIso
     ): ?array {
+        $cache = app(LocationCacheService::class);
+        $normalized = $cache->normalizeQuery($input);
+        $typesKey = ($types !== null && $types !== '') ? $types : 'all';
+        $countryKey = ($countryIso !== null && $countryIso !== '') ? strtolower($countryIso) : '';
+        $cacheKey = $cache->makeKey('autocomplete', $normalized, null, [
+            'types' => $typesKey,
+            'country' => $countryKey,
+            'source' => 'search',
+        ]);
+
+        $cached = $cache->get($cacheKey);
+        if (is_array($cached)) {
+            return (($cached['status'] ?? '') === 'OK') ? $cached : null;
+        }
+
         $query = [
             'input' => $input,
             'key' => $apiKey,
@@ -615,37 +631,48 @@ class SearchController extends Controller
             $query['components'] = 'country:'.strtolower($countryIso);
         }
 
+        $payload = null;
         try {
             $response = Http::timeout(6)->get(
                 'https://maps.googleapis.com/maps/api/place/autocomplete/json',
                 $query
             );
             if ($response->ok()) {
-                $payload = $response->json();
-                if (is_array($payload) && ($payload['status'] ?? '') === 'OK') {
-                    return $payload;
+                $body = $response->json();
+                if (is_array($body)) {
+                    $payload = $body;
                 }
             }
         } catch (\Throwable $_) {
             // Guzzle/cURL SSL errors on some Windows PHP installs — try stream fallback.
         }
 
-        $url = 'https://maps.googleapis.com/maps/api/place/autocomplete/json?'
-            .http_build_query($query);
-        $context = stream_context_create([
-            'http' => ['timeout' => 6],
-            'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
-        ]);
-        $body = @file_get_contents($url, false, $context);
-        if ($body === false) {
-            return null;
+        if ($payload === null) {
+            $url = 'https://maps.googleapis.com/maps/api/place/autocomplete/json?'
+                .http_build_query($query);
+            $context = stream_context_create([
+                'http' => ['timeout' => 6],
+                'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
+            ]);
+            $raw = @file_get_contents($url, false, $context);
+            if ($raw !== false) {
+                $decoded = json_decode($raw, true);
+                if (is_array($decoded)) {
+                    $payload = $decoded;
+                }
+            }
         }
-        $payload = json_decode($body, true);
-        if (! is_array($payload) || ($payload['status'] ?? '') !== 'OK') {
+
+        if (! is_array($payload)) {
             return null;
         }
 
-        return $payload;
+        $status = (string) ($payload['status'] ?? '');
+        if (in_array($status, ['OK', 'ZERO_RESULTS'], true)) {
+            $cache->put($cacheKey, 'autocomplete', null, $normalized, $payload);
+        }
+
+        return $status === 'OK' ? $payload : null;
     }
 }
 

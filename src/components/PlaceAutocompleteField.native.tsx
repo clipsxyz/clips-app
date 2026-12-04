@@ -11,7 +11,13 @@ import {
   type GestureResponderEvent,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import { searchLocations, searchLocalGazetteer, type LocationSuggestion } from '../api/locations';
+import {
+  PLACE_SEARCH_DEBOUNCE_MS,
+  PLACE_SEARCH_MIN_CHARS,
+  searchLocations,
+  searchLocalGazetteer,
+  type LocationSuggestion,
+} from '../api/locations';
 import {
   composerFieldLabelFromSuggestion,
   composerPlaceFieldsFromSuggestion,
@@ -106,7 +112,7 @@ export default function PlaceAutocompleteField({
       return;
     }
     const q = value.trim();
-    if (q.length < 2) {
+    if (q.length < PLACE_SEARCH_MIN_CHARS) {
       pickedRef.current = false;
       setSuggestions([]);
       setLoading(false);
@@ -142,7 +148,7 @@ export default function PlaceAutocompleteField({
       } finally {
         if (!ctrl.signal.aborted) setLoading(false);
       }
-    }, 120);
+    }, PLACE_SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(id);
       ctrl.abort();

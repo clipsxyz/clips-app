@@ -61,7 +61,8 @@ type CreatorMode = 'photo' | 'character';
 
 const CAPTURE_SIZE = 320;
 const PREVIEW_SIZE = 280;
-const EXPORT_SIZE = 720;
+/** Match avatar upload max edge — avoids shipping a larger canvas than we upload. */
+const EXPORT_SIZE = 512;
 const THUMB_SIZE = 56;
 
 function isPersistableAvatarUrl(url: string | undefined): url is string {
@@ -305,7 +306,7 @@ export default function AvatarCreatorScreen({ navigation }: any) {
             }
             const captured = await captureRef(previewRef, {
                 format: 'jpg',
-                quality: 0.92,
+                quality: 0.8,
                 result: 'tmpfile',
                 width: EXPORT_SIZE,
                 height: EXPORT_SIZE,

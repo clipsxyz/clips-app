@@ -1,7 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeEach } from 'vitest';
 import {
     buildSharePostToStoriesPayload,
+    clearLiveSharedPosts,
     clipShareTextForStories,
+    forgetPostSharedToStories,
+    postIsLiveOnStories,
+    rememberPostSharedToStories,
+    syncLiveSharedPostsForUser,
 } from './sharePostToStories';
 import type { Post } from '../types';
 
@@ -64,13 +69,54 @@ describe('buildSharePostToStoriesPayload', () => {
             userHandle: '@a',
             stats: { views: 0, likes: 0, comments: 0, shares: 0, reclips: 0 },
         } as Post;
-const payload = buildSharePostToStoriesPayload(post);
-          // True is what triggers the canvas path (see the `isTextOnlyShare` gating in
-          // buildSharePostToStoriesPayload, which strips mediaUrl and swaps in canvas
-          // rendering). This assertion was stale at `false`, which contradicted both this
-          // test's own name and the two assertions below it.
-          expect(payload.isTextOnlyShare).toBe(true);
-          expect(payload.mediaUrl).toBeUndefined();
-          expect(payload.shareText).toContain('caption');
+        const payload = buildSharePostToStoriesPayload(post);
+        // True is what triggers the canvas path (see the `isTextOnlyShare` gating in
+        // buildSharePostToStoriesPayload, which strips mediaUrl and swaps in canvas
+        // rendering). This assertion was stale at `false`, which contradicted both this
+        // test's own name and the two assertions below it.
+        expect(payload.isTextOnlyShare).toBe(true);
+        expect(payload.mediaUrl).toBeUndefined();
+        expect(payload.shareText).toContain('caption');
+    });
+});
+
+describe('per-user live Shorts share lock', () => {
+    beforeEach(() => {
+        clearLiveSharedPosts();
+    });
+
+    it('does not block a second viewer when another user already shared the card', () => {
+        rememberPostSharedToStories('user-a', 'post-1');
+        expect(postIsLiveOnStories('user-a', 'post-1')).toBe(true);
+        expect(postIsLiveOnStories('user-b', 'post-1')).toBe(false);
+    });
+
+    it('syncs only the current viewer stories and ignores other users', () => {
+        rememberPostSharedToStories('user-b', 'post-1');
+        syncLiveSharedPostsForUser('user-a', [
+            {
+                id: 'story-other',
+                userId: 'user-other',
+                sharedFromPost: 'post-1',
+                expiresAt: Date.now() + 60_000,
+            },
+            {
+                id: 'story-a',
+                userId: 'user-a',
+                sharedFromPost: 'post-2',
+                expiresAt: Date.now() + 60_000,
+            },
+        ]);
+        expect(postIsLiveOnStories('user-a', 'post-1')).toBe(false);
+        expect(postIsLiveOnStories('user-a', 'post-2')).toBe(true);
+        expect(postIsLiveOnStories('user-b', 'post-1')).toBe(true);
+    });
+
+    it('forget only clears the current viewer lock', () => {
+        rememberPostSharedToStories('user-a', 'post-1');
+        rememberPostSharedToStories('user-b', 'post-1');
+        forgetPostSharedToStories('user-a', 'post-1');
+        expect(postIsLiveOnStories('user-a', 'post-1')).toBe(false);
+        expect(postIsLiveOnStories('user-b', 'post-1')).toBe(true);
     });
 });

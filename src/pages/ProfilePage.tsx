@@ -4150,7 +4150,7 @@ export default function ProfilePage() {
             onAddToStory={() => {
               const tapped = gridTap.post;
               setGridTap(null);
-              if (postIsLiveOnStories(tapped.id)) {
+              if (user?.id && postIsLiveOnStories(String(user.id), tapped.id)) {
                 setSafetyAlert({
                   title: 'Already on Stories',
                   message: STORY_SHARE_STILL_LIVE_MESSAGE,

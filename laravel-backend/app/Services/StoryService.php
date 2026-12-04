@@ -6,7 +6,6 @@ use App\Models\Story;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class StoryService
@@ -122,16 +121,13 @@ class StoryService
         });
     }
 
+    /**
+     * Hook kept for story create/delete / follow-graph callers.
+     * Rail/paged/index responses are not application-cached (freshness over TTL);
+     * previous unused stories_rail / stories_paged / stories_index keys were removed.
+     */
     public static function forgetRailCacheForUser(?string $userId): void
     {
-        $id = trim((string) $userId);
-        if ($id === '') {
-            return;
-        }
-
-        Cache::forget('stories_rail:'.$id);
-        Cache::forget('stories_paged:'.$id);
-        Cache::forget('stories_index:'.$id);
-        Cache::increment('stories_rail_ver:'.$id);
+        // No-op: intentional — avoids writing dead cache keys that nothing reads.
     }
 }

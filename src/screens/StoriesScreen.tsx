@@ -794,8 +794,8 @@ export default function StoriesScreen({ route, navigation }: any) {
         setDeletingStory(true);
         try {
             const result = await deleteStory(storyId);
-            if (result.sharedFromPostId) {
-                forgetPostSharedToStories(result.sharedFromPostId);
+            if (result.sharedFromPostId && user?.id) {
+                forgetPostSharedToStories(String(user.id), result.sharedFromPostId);
             }
             const groups = storyGroupsRef.current;
             const groupIndex = currentGroupIndexRef.current;
@@ -845,7 +845,7 @@ export default function StoriesScreen({ route, navigation }: any) {
         } finally {
             setDeletingStory(false);
         }
-    }, [deleteConfirmStoryId, deletingStory]);
+    }, [deleteConfirmStoryId, deletingStory, user?.id]);
 
     const previousStory = () => {
         if (timerRef.current) {

@@ -64,7 +64,7 @@ export default function Avatar({
         : undefined;
 
     // White outline when there's an unviewed active story, subtle translucent otherwise.
-    const borderColor = hasStory ? '#FFFFFF' : 'rgba(255, 255, 255, 0.15)';
+    const borderColor = hasStory ? '#7C3AED' : 'rgba(255, 255, 255, 0.15)';
     // Opt-in squircle: overrides the `rounded-full` classes so the inner image and
     // the story ring share a matching rounded-square radius.
     const outerRadius = cornerRadius != null ? cornerRadius : undefined;

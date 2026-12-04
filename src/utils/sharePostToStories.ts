@@ -22,30 +22,74 @@ export const STORY_SHARE_STILL_LIVE_MESSAGE =
 
 type LiveShareEntry = { expiresAt: number; storyId?: string };
 
+/**
+ * Per-viewer lock: `${userId}::${postId}` → live Short.
+ * Must never be global on postId alone — another account sharing the same card
+ * must not block the current viewer (Screenshot_2026-12-03-14-31-15-88).
+ */
 const liveSharedPosts = new Map<string, LiveShareEntry>();
 
-/** Remember a card the viewer just put on Stories, until that story's 24 hours are up. */
+function liveShareKey(userId: string, postId: string): string | null {
+    const uid = String(userId || '').trim();
+    const pid = String(postId || '').trim();
+    if (!uid || !pid) return null;
+    return `${uid}::${pid}`;
+}
+
+function readEntry(userId: string, postId: string, now: number): LiveShareEntry | null {
+    const key = liveShareKey(userId, postId);
+    if (!key) return null;
+    const entry = liveSharedPosts.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt <= now) {
+        liveSharedPosts.delete(key);
+        return null;
+    }
+    return entry;
+}
+
+/** Drop every local “already on Shorts” lock (logout / account switch). */
+export function clearLiveSharedPosts(): void {
+    liveSharedPosts.clear();
+}
+
+/** Remember a card this viewer just put on Shorts, until that Short's 24 hours are up. */
 export function rememberPostSharedToStories(
+    userId: string,
     postId: string,
     expiresAt = Date.now() + 24 * 60 * 60 * 1000,
     storyId?: string,
 ): void {
-    const id = String(postId || '').trim();
-    if (!id) return;
-    const previous = liveSharedPosts.get(id);
+    const key = liveShareKey(userId, postId);
+    if (!key) return;
+    const previous = liveSharedPosts.get(key);
     const nextExpires = Math.max(previous?.expiresAt ?? 0, expiresAt);
     const nextStoryId = String(storyId || previous?.storyId || '').trim() || undefined;
-    liveSharedPosts.set(id, { expiresAt: nextExpires, storyId: nextStoryId });
+    liveSharedPosts.set(key, { expiresAt: nextExpires, storyId: nextStoryId });
 }
 
-export function rememberLiveSharedPosts(
-    stories: Array<{ id?: string; sharedFromPost?: string; expiresAt?: number }>,
+/**
+ * Replace this viewer's live shared-post locks from their own story group.
+ * Other users' Shorts must never be written into this map.
+ */
+export function syncLiveSharedPostsForUser(
+    userId: string,
+    stories: Array<{ id?: string; sharedFromPost?: string; expiresAt?: number; userId?: string }>,
     now = Date.now(),
 ): void {
+    const uid = String(userId || '').trim();
+    if (!uid) return;
+    const prefix = `${uid}::`;
+    for (const key of [...liveSharedPosts.keys()]) {
+        if (key.startsWith(prefix)) liveSharedPosts.delete(key);
+    }
     for (const story of stories) {
+        const owner = String(story.userId || uid).trim();
+        if (owner && owner !== uid) continue;
         const id = String(story.sharedFromPost || '').trim();
         if (!id || (story.expiresAt != null && story.expiresAt <= now)) continue;
         rememberPostSharedToStories(
+            uid,
             id,
             story.expiresAt ?? now + 24 * 60 * 60 * 1000,
             story.id,
@@ -53,35 +97,34 @@ export function rememberLiveSharedPosts(
     }
 }
 
-/** True while this viewer still has a live story of this newsfeed card. */
-export function postIsLiveOnStories(postId: string, now = Date.now()): boolean {
-    const id = String(postId || '').trim();
-    const entry = liveSharedPosts.get(id);
-    if (entry == null) return false;
-    if (entry.expiresAt <= now) {
-        liveSharedPosts.delete(id);
-        return false;
-    }
-    return true;
+/** @deprecated Prefer syncLiveSharedPostsForUser — kept for call-site compatibility. */
+export function rememberLiveSharedPosts(
+    userId: string,
+    stories: Array<{ id?: string; sharedFromPost?: string; expiresAt?: number; userId?: string }>,
+    now = Date.now(),
+): void {
+    syncLiveSharedPostsForUser(userId, stories, now);
 }
 
-/** Story id for a live shared newsfeed card, if known locally. */
-export function liveStoryIdForSharedPost(postId: string, now = Date.now()): string | undefined {
-    const id = String(postId || '').trim();
-    const entry = liveSharedPosts.get(id);
-    if (!entry) return undefined;
-    if (entry.expiresAt <= now) {
-        liveSharedPosts.delete(id);
-        return undefined;
-    }
-    return entry.storyId;
+/** True while this viewer still has a live Short of this newsfeed card. */
+export function postIsLiveOnStories(userId: string, postId: string, now = Date.now()): boolean {
+    return readEntry(userId, postId, now) != null;
 }
 
-/** Clear local “already on Shorts” lock after the viewer deletes that Short. */
-export function forgetPostSharedToStories(postId: string): void {
-    const id = String(postId || '').trim();
-    if (!id) return;
-    liveSharedPosts.delete(id);
+/** Story id for a live shared newsfeed card, if known locally for this viewer. */
+export function liveStoryIdForSharedPost(
+    userId: string,
+    postId: string,
+    now = Date.now(),
+): string | undefined {
+    return readEntry(userId, postId, now)?.storyId;
+}
+
+/** Clear local “already on Shorts” lock after this viewer deletes that Short. */
+export function forgetPostSharedToStories(userId: string, postId: string): void {
+    const key = liveShareKey(userId, postId);
+    if (!key) return;
+    liveSharedPosts.delete(key);
 }
 
 /** Stories API caps `text` at 500 — keep room for an ellipsis when clipping. */

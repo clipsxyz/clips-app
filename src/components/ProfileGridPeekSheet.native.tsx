@@ -43,6 +43,7 @@ import { setImageFullscreenLaunch } from '../utils/imageFullscreenLaunchNative';
 import { setScenesLaunchPayload } from '../utils/scenesLaunchNative';
 import { setScenesViewerActive } from '../utils/scenesViewerActiveNative';
 import { buildShareablePostUrl } from '../utils/shareUrls';
+import { SHORTS_INDICATOR_RING_COLORS } from '../utils/storyRingNative';
 
 export type ProfileGridTapOrigin = {
     x: number;
@@ -68,7 +69,7 @@ const ACTION_BORDER = 2;
 const MEDIA_RADIUS = 28;
 const TILE_RADIUS = 8;
 
-const SPECTRUM_EDGE = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
+const SPECTRUM_EDGE = SHORTS_INDICATOR_RING_COLORS;
 
 /** Solid frame for Boost. Profile keeps the spectrum gradient. */
 function FrameEdge({
@@ -104,9 +105,9 @@ function TileSpectrumEdge({ width, height, color }: { width: number; height: num
             <Defs>
                 {color ? null : (
                     <SvgGradient id="profileTileSpectrum" x1="0" y1="0" x2="1" y2="1">
-                        <Stop offset="0" stopColor="#22C55E" />
-                        <Stop offset="0.5" stopColor="#FFD400" />
-                        <Stop offset="1" stopColor="#FF4D9A" />
+                        <Stop offset="0" stopColor={SPECTRUM_EDGE[0]} />
+                        <Stop offset="0.5" stopColor={SPECTRUM_EDGE[1]} />
+                        <Stop offset="1" stopColor={SPECTRUM_EDGE[2]} />
                     </SvgGradient>
                 )}
                 <Mask id="profileTileOutside">

@@ -25,14 +25,14 @@ describe('storyRingState', () => {
 });
 
 describe('storyRingColor', () => {
-    it('maps unseen to white', () => {
+    it('maps unseen to the Shorts indicator purple', () => {
         expect(storyRingColor('unseen')).toBe(STORY_RING_UNSEEN_COLOR);
-        expect(STORY_RING_UNSEEN_COLOR).toBe('#FFFFFF');
+        expect(STORY_RING_UNSEEN_COLOR).toBe('#7C3AED');
     });
 
-    it('maps seen to white', () => {
+    it('maps seen to the Shorts indicator purple', () => {
         expect(storyRingColor('seen')).toBe(STORY_RING_SEEN_COLOR);
-        expect(STORY_RING_SEEN_COLOR).toBe('#FFFFFF');
+        expect(STORY_RING_SEEN_COLOR).toBe('#7C3AED');
     });
 
     it('maps none to the faint idle outline', () => {

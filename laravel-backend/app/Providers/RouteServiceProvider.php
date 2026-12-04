@@ -34,6 +34,13 @@ class RouteServiceProvider extends ServiceProvider
             return Limit::perMinute($perMinute)->by($request->user()?->id ?: $request->ip());
         });
 
+        // Protect Google Maps Places / Geocoding proxy routes from accidental loops / bots.
+        RateLimiter::for('location-search', function (Request $request) {
+            $perMinute = $this->app->environment('production') ? 60 : 300;
+
+            return Limit::perMinute($perMinute)->by($request->user()?->id ?: $request->ip());
+        });
+
         $this->routes(function () {
             Route::middleware('api')
                 ->prefix('api')
