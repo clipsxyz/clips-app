@@ -953,7 +953,7 @@ function PillTabs({
                                 ]}
                             >
                                 <LinearGradient
-                                    colors={['#22C55E', '#FFD400', '#FF4D9A']}
+                                    colors={['#A78BFA', '#7C3AED', '#DB2777']}
                                     start={{ x: 0, y: 0.5 }}
                                     end={{ x: 1, y: 0.5 }}
                                     style={styles.feedSwitchBadgeEdge}
@@ -981,9 +981,9 @@ function PillTabs({
                                 <Svg width={pillRippleSize.w} height={pillRippleSize.h}>
                                     <Defs>
                                         <SvgGradient id="feedLocPulseStroke" x1="0" y1="0" x2="1" y2="1">
-                                            <Stop offset="0" stopColor="#22C55E" />
-                                            <Stop offset="0.5" stopColor="#FFD400" />
-                                            <Stop offset="1" stopColor="#FF4D9A" />
+                                            <Stop offset="0" stopColor="#A78BFA" />
+                                            <Stop offset="0.5" stopColor="#7C3AED" />
+                                            <Stop offset="1" stopColor="#DB2777" />
                                         </SvgGradient>
                                     </Defs>
                                     <Rect
@@ -1059,8 +1059,8 @@ function PillTabs({
                                                     <Icon name="close" size={ox(24)} color={UCL_TEXT_PRIMARY} />
                                                 </TouchableOpacity>
                                             </View>
-                                            <Text style={styles.feedSwitchSheetGazetteer}>Gazetteer says</Text>
-                                            <Text style={styles.feedSwitchSheetTitle}>Switch feed</Text>
+                                            <Text style={styles.feedSwitchSheetGazetteer}>Switch feed</Text>
+                                            <Text style={styles.feedSwitchSheetTitle}>Choose a feed</Text>
                                             <Text style={styles.feedSwitchSheetSub}>
                                                 Following, Nearby, city, country, or Discover
                                             </Text>
@@ -1147,54 +1147,68 @@ function PillTabs({
                                                     </View>
                                                 ) : null}
                                                 {customLocation ? (
-                                                    <TouchableOpacity
-                                                        style={styles.feedSwitchMenuItem}
-                                                        onPress={() => {
-                                                            onClearCustom?.();
-                                                            setMenuOpen(false);
-                                                        }}
+                                                    <LinearGradient
+                                                        colors={['#A78BFA', '#7C3AED', '#DB2777']}
+                                                        start={{ x: 0, y: 0.5 }}
+                                                        end={{ x: 1, y: 0.5 }}
+                                                        style={styles.feedSwitchMenuEdge}
                                                     >
-                                                        <Icon name="home-outline" size={ox(22)} color={UCL_TEXT_PRIMARY} style={styles.feedSwitchListIcon} />
-                                                        <Text style={styles.feedSwitchMenuText}>Back to home feed</Text>
-                                                    </TouchableOpacity>
+                                                        <TouchableOpacity
+                                                            style={styles.feedSwitchMenuItem}
+                                                            onPress={() => {
+                                                                onClearCustom?.();
+                                                                setMenuOpen(false);
+                                                            }}
+                                                        >
+                                                            <Icon name="home-outline" size={ox(22)} color={UCL_TEXT_PRIMARY} style={styles.feedSwitchListIcon} />
+                                                            <Text style={styles.feedSwitchMenuText}>Back to home feed</Text>
+                                                        </TouchableOpacity>
+                                                    </LinearGradient>
                                                 ) : null}
                                                 {menuItems.map((item) => {
                                                     const sameLabel =
                                                         item.key !== 'discover' &&
                                                         item.label.trim().toLowerCase() === activeLabel.trim().toLowerCase();
                                                     const selected = item.key === activeFeedKey || (activeFeedKey == null && sameLabel);
-                                                    const rowColor = selected ? UCL_TEXT_ACTIVE : 'rgba(255,255,255,0.6)';
+                                                    const rowColor = selected ? '#E9D5FF' : 'rgba(255,255,255,0.75)';
                                                     return (
-                                                    <TouchableOpacity
+                                                    <LinearGradient
                                                         key={item.key}
-                                                        style={[
-                                                            styles.feedSwitchMenuItem,
-                                                            selected && styles.feedSwitchMenuItemActive,
-                                                        ]}
-                                                        onPress={() => {
-                                                            item.onPress();
-                                                            setMenuOpen(false);
-                                                        }}
-                                                        accessibilityRole="button"
-                                                        accessibilityState={{ selected }}
+                                                        colors={['#A78BFA', '#7C3AED', '#DB2777']}
+                                                        start={{ x: 0, y: 0.5 }}
+                                                        end={{ x: 1, y: 0.5 }}
+                                                        style={styles.feedSwitchMenuEdge}
                                                     >
-                                                        <Icon name={item.icon} size={ox(22)} color={rowColor} style={styles.feedSwitchListIcon} />
-                                                        <Text
+                                                        <TouchableOpacity
                                                             style={[
-                                                                styles.feedSwitchMenuText,
-                                                                selected
-                                                                    ? styles.feedSwitchMenuTextActive
-                                                                    : styles.feedSwitchMenuTextMuted,
+                                                                styles.feedSwitchMenuItem,
+                                                                selected && styles.feedSwitchMenuItemActive,
                                                             ]}
+                                                            onPress={() => {
+                                                                item.onPress();
+                                                                setMenuOpen(false);
+                                                            }}
+                                                            accessibilityRole="button"
+                                                            accessibilityState={{ selected }}
                                                         >
-                                                            {item.label}
-                                                        </Text>
-                                                        <View style={styles.feedSwitchMenuCheck}>
-                                                            {selected ? (
-                                                                <Icon name="checkmark-circle" size={ox(22)} color={UCL_TEXT_ACTIVE} />
-                                                            ) : null}
-                                                        </View>
-                                                    </TouchableOpacity>
+                                                            <Icon name={item.icon} size={ox(22)} color={rowColor} style={styles.feedSwitchListIcon} />
+                                                            <Text
+                                                                style={[
+                                                                    styles.feedSwitchMenuText,
+                                                                    selected
+                                                                        ? styles.feedSwitchMenuTextActive
+                                                                        : styles.feedSwitchMenuTextMuted,
+                                                                ]}
+                                                            >
+                                                                {item.label}
+                                                            </Text>
+                                                            <View style={styles.feedSwitchMenuCheck}>
+                                                                {selected ? (
+                                                                    <Icon name="checkmark-circle" size={ox(22)} color="#C084FC" />
+                                                                ) : null}
+                                                            </View>
+                                                        </TouchableOpacity>
+                                                    </LinearGradient>
                                                     );
                                                 })}
                                             </ScrollView>
@@ -1202,11 +1216,10 @@ function PillTabs({
                                     );
                                     return (
                                         <LinearGradient
-                                            colors={[...UCL_SHEET_GRADIENT]}
-                                            locations={[...UCL_SHEET_GRADIENT_LOCATIONS]}
-                                            start={{ x: 0.12, y: 0 }}
-                                            end={{ x: 0.88, y: 1 }}
-                                            style={styles.feedSwitchSheetCanvas}
+                                            colors={['#A78BFA', '#7C3AED', '#DB2777']}
+                                            start={{ x: 0, y: 0.5 }}
+                                            end={{ x: 1, y: 0.5 }}
+                                            style={styles.feedSwitchShortsEdge}
                                         >
                                             <View style={styles.feedSwitchSheetContent} collapsable={false}>
                                                 {sheetBody}
@@ -3603,17 +3616,35 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         }));
         try {
             const result = await reclipPost(userId, p.id, user.handle);
+            // In-place only: never refetch/prepend Following (or Discover) here — that
+            // replaces `pages` and snaps FlatList back to the Stories rail / top.
+            // The new reclip row shows on the next manual refresh or tab re-entry.
             if (result.originalPost && String(result.originalPost.id) === String(p.id)) {
-                updatePost(p.id, () => result.originalPost);
+                updatePost(p.id, (prev) => ({
+                    ...prev,
+                    ...result.originalPost,
+                    userReclipped: true,
+                    stats: {
+                        ...prev.stats,
+                        ...result.originalPost.stats,
+                        reclips:
+                            typeof result.originalPost.stats?.reclips === 'number'
+                                ? result.originalPost.stats.reclips
+                                : prev.stats.reclips,
+                    },
+                }));
             } else if (result.originalPost) {
                 updatePost(p.id, (prev) => ({
                     ...prev,
-                    stats: { ...prev.stats, reclips: result.originalPost.stats.reclips },
+                    userReclipped: true,
+                    stats: {
+                        ...prev.stats,
+                        reclips:
+                            typeof result.originalPost.stats?.reclips === 'number'
+                                ? result.originalPost.stats.reclips
+                                : prev.stats.reclips,
+                    },
                 }));
-            }
-            // Following feed should pick up your reclip on next load.
-            if (showFollowingFeed || currentFilter.toLowerCase() === 'discover') {
-                setReloadTick((t) => t + 1);
             }
         } catch (err: any) {
             console.warn('Reclip failed:', err);
@@ -3631,7 +3662,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 icon: 'alert',
             });
         }
-    }, [reclipConfirmPost, user, userId, updatePost, showFollowingFeed, currentFilter]);
+    }, [reclipConfirmPost, user, userId, updatePost]);
 
     useEffect(() => {
         if (user?.national) {
@@ -7377,35 +7408,33 @@ const styles = StyleSheet.create({
     },
     feedSwitchSheet: {
         alignSelf: 'center',
-        backgroundColor: UCL_CANVAS_NAVY,
+        backgroundColor: 'transparent',
         borderTopLeftRadius: 24,
         borderTopRightRadius: 24,
-        borderWidth: 1,
-        borderBottomWidth: 0,
-        borderColor: 'rgba(255,255,255,0.1)',
+        borderWidth: 0,
         maxHeight: '78%',
-        paddingTop: ox(4),
         overflow: 'hidden',
     },
-    feedSwitchSheetCanvas: {
-        backgroundColor: UCL_CANVAS_NAVY,
-        overflow: 'hidden',
-    },
-    feedSwitchSheetAmbient: {
-        ...StyleSheet.absoluteFill,
-        zIndex: 0,
+    feedSwitchShortsEdge: {
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        padding: 1.5,
     },
     feedSwitchSheetContent: {
         position: 'relative',
         zIndex: 1,
-        backgroundColor: 'transparent',
+        borderTopLeftRadius: 22.5,
+        borderTopRightRadius: 22.5,
+        overflow: 'hidden',
+        backgroundColor: '#0B0711',
+        paddingTop: ox(4),
     },
     feedSwitchSheetHandle: {
         alignSelf: 'center',
-        width: ox(44),
-        height: 5,
-        borderRadius: ox(3),
-        backgroundColor: 'rgba(255,255,255,0.28)',
+        width: ox(40),
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: '#C084FC',
         marginTop: ox(8),
         marginBottom: ox(6),
     },
@@ -7425,32 +7454,34 @@ const styles = StyleSheet.create({
         borderRadius: ox(20),
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'rgba(255,255,255,0.08)',
+        backgroundColor: 'rgba(124, 58, 237, 0.22)',
+        borderWidth: 1,
+        borderColor: 'rgba(196, 181, 253, 0.35)',
     },
     feedSwitchSheetGazetteer: {
         textAlign: 'center',
-        color: UCL_TEXT_ACTIVE,
-        fontSize: ox(13),
+        color: '#E9D5FF',
+        fontSize: ox(12),
         fontWeight: '600',
-        letterSpacing: ox(1.4),
+        letterSpacing: ox(1.2),
         textTransform: 'uppercase',
-        marginBottom: ox(12),
+        marginBottom: ox(10),
         paddingHorizontal: ox(20),
     },
     feedSwitchSheetTitle: {
         textAlign: 'center',
         color: UCL_TEXT_PRIMARY,
-        fontSize: ox(24),
+        fontSize: ox(18),
         fontWeight: '600',
         paddingHorizontal: ox(20),
     },
     feedSwitchSheetSub: {
         textAlign: 'center',
-        color: UCL_TEXT_SECONDARY,
-        fontSize: ox(15),
-        lineHeight: ox(22),
-        marginTop: ox(8),
-        marginBottom: ox(18),
+        color: '#E2E8F0',
+        fontSize: ox(14),
+        lineHeight: ox(20),
+        marginTop: ox(6),
+        marginBottom: ox(14),
         paddingHorizontal: ox(20),
     },
     feedSwitchSearchWrap: {
@@ -7461,9 +7492,9 @@ const styles = StyleSheet.create({
         paddingHorizontal: ox(14),
         paddingVertical: ox(12),
         borderRadius: ox(999),
-        borderWidth: 1.5,
-        borderColor: '#FFFFFF',
-        backgroundColor: 'transparent',
+        borderWidth: 1,
+        borderColor: 'rgba(196, 181, 253, 0.45)',
+        backgroundColor: 'rgba(124, 58, 237, 0.14)',
     },
     feedSwitchListIcon: { marginRight: ox(6) },
     feedSwitchSearchInput: {
@@ -7498,12 +7529,12 @@ const styles = StyleSheet.create({
         fontWeight: '600',
     },
     feedSwitchMenuTextActive: {
-        color: '#FFFFFF',
+        color: '#E9D5FF',
         fontWeight: '700',
     },
     feedSwitchMenuTextMuted: {
-        color: 'rgba(255,255,255,0.6)',
-        fontWeight: '500',
+        color: 'rgba(255,255,255,0.75)',
+        fontWeight: '600',
     },
     feedSwitchMenuCheck: {
         width: ox(22),
@@ -7516,30 +7547,35 @@ const styles = StyleSheet.create({
     },
     feedSwitchSheetScrollContent: {
         paddingBottom: ox(10),
+        paddingTop: ox(4),
     },
     feedSwitchSuggestionsWrap: {
         marginHorizontal: ox(16),
         marginBottom: ox(8),
         borderRadius: ox(12),
         borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.1)',
-        backgroundColor: 'rgba(0,0,0,0.2)',
+        borderColor: 'rgba(196, 181, 253, 0.3)',
+        backgroundColor: '#000000',
         overflow: 'hidden',
+    },
+    feedSwitchMenuEdge: {
+        marginHorizontal: ox(12),
+        marginBottom: ox(10),
+        borderRadius: 16,
+        padding: 1,
     },
     feedSwitchMenuItem: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: ox(16),
-        marginHorizontal: ox(12),
         paddingHorizontal: ox(12),
-        paddingVertical: ox(16),
+        paddingVertical: ox(15),
         minHeight: ox(52),
-        borderRadius: ox(14),
+        borderRadius: 15,
+        backgroundColor: '#000000',
     },
     feedSwitchMenuItemActive: {
-        backgroundColor: 'rgba(0, 242, 255, 0.16)',
-        borderWidth: 1,
-        borderColor: 'rgba(0, 242, 255, 0.9)',
+        backgroundColor: 'rgba(124, 58, 237, 0.28)',
     },
     errorContainer: {
         padding: ox(16),

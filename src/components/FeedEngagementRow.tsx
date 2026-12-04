@@ -158,7 +158,7 @@ export default function FeedEngagementRow({
                 >
                     {userReclipped ? (
                         <LinearGradient
-                            colors={['#22C55E', '#FFD400', '#FF4D9A']}
+                            colors={['#A78BFA', '#7C3AED', '#DB2777']}
                             start={{ x: 0, y: 0 }}
                             end={{ x: 1, y: 1 }}
                             style={styles.reclipGradientRing}

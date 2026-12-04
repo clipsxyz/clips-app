@@ -974,7 +974,7 @@ function PillTabs(props: {
             >
               {showFeedSwitchCue && !menuOpen ? (
                 <span
-                  className={`contribute-badge-pop pointer-events-none absolute bottom-full left-1/2 z-20 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-xl bg-gradient-to-r from-[#22C55E] via-[#FFD400] to-[#FF4D9A] p-[1.5px] ${showFeedSwitchBurst ? 'contribute-badge-burst' : ''}`}
+                  className={`contribute-badge-pop pointer-events-none absolute bottom-full left-1/2 z-20 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-xl bg-gradient-to-r from-[#A78BFA] via-[#7C3AED] to-[#DB2777] p-[1.5px] ${showFeedSwitchBurst ? 'contribute-badge-burst' : ''}`}
                 >
                   <span className="inline-flex items-center gap-1 rounded-[10px] bg-black px-2.5 py-1 text-[11px] font-bold text-white">
                     <FiMapPin className="h-3 w-3 text-white" />
@@ -1025,28 +1025,31 @@ function PillTabs(props: {
                   onClick={() => setMenuOpen(false)}
                 />
                 <div
-                  className="relative w-full max-w-[400px] overflow-hidden rounded-t-3xl border border-b-0 border-white/10 pb-[max(1rem,env(safe-area-inset-bottom))] animate-[feedSwitchSheetUp_280ms_cubic-bezier(0.22,1,0.36,1)_both]"
-                  style={{ background: 'linear-gradient(160deg, #03091B 0%, #071330 42%, #160830 78%, #0A051C 100%)' }}
+                  className="relative w-full max-w-[400px] overflow-hidden rounded-t-3xl p-[1.5px] animate-[feedSwitchSheetUp_280ms_cubic-bezier(0.22,1,0.36,1)_both]"
+                  style={{ backgroundImage: 'linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777)' }}
                 >
-                  <div className="relative z-10">
-                  <div className="mx-auto mt-2 mb-1.5 h-[5px] w-11 rounded-full bg-white/30" aria-hidden />
+                  <div
+                    className="relative z-10 rounded-t-[22.5px] pb-[max(1rem,env(safe-area-inset-bottom))]"
+                    style={{ backgroundColor: '#0B0711' }}
+                  >
+                  <div className="mx-auto mt-2 mb-1.5 h-1 w-10 rounded-full bg-[#C084FC]" aria-hidden />
                   <div className="relative flex min-h-10 items-center justify-end px-3">
                     <button
                       type="button"
                       aria-label="Close"
                       onClick={() => setMenuOpen(false)}
-                      className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white"
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[rgba(196,181,253,0.35)] bg-[rgba(124,58,237,0.22)] text-white"
                     >
                       <FiX className="h-6 w-6" strokeWidth={2.2} />
                     </button>
                   </div>
-                  <p className="mb-3 px-5 text-center text-[13px] font-semibold uppercase tracking-[1.4px] text-[#00F2FF]">
-                    Gazetteer says
-                  </p>
-                  <h3 className="px-5 text-center text-2xl font-semibold text-white">
+                  <p className="mb-2.5 px-5 text-center text-xs font-semibold uppercase tracking-[1.2px] text-[#E9D5FF]">
                     Switch feed
+                  </p>
+                  <h3 className="px-5 text-center text-lg font-semibold text-white">
+                    Choose a feed
                   </h3>
-                  <p className="mb-[18px] mt-2 px-5 text-center text-[15px] leading-[22px] text-[#D1E4FF]">
+                  <p className="mb-3.5 mt-1.5 px-5 text-center text-sm leading-5 text-[#E2E8F0]">
                     Following, Nearby, city, country, or Discover
                   </p>
                   <form
@@ -1056,7 +1059,7 @@ function PillTabs(props: {
                     }}
                     className="px-4"
                   >
-                    <div className="flex items-center gap-2 rounded-full border-[1.5px] border-white bg-transparent px-3.5 py-3">
+                    <div className="flex items-center gap-2 rounded-full border border-[rgba(196,181,253,0.45)] bg-[rgba(124,58,237,0.14)] px-3.5 py-3">
                       <FiSearch className="h-[18px] w-[18px] text-white" aria-hidden />
                       <input
                         type="text"
@@ -1126,39 +1129,49 @@ function PillTabs(props: {
                       </div>
                     )}
                     {props.customLocation && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          props.onClearCustom?.();
-                          setMenuOpen(false);
-                        }}
-                        className="mx-3 flex min-h-[52px] w-[calc(100%-1.5rem)] items-center gap-4 rounded-[14px] px-3 py-4 text-left text-lg font-semibold text-white"
+                      <div
+                        className="mx-3 mb-2.5 rounded-2xl p-px"
+                        style={{ backgroundImage: 'linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777)' }}
                       >
-                        <FiHome className="h-[22px] w-[22px] shrink-0" />
-                        <span className="min-w-0 flex-1 truncate">Back to home feed</span>
-                        <span className="h-[22px] w-[22px] shrink-0" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            props.onClearCustom?.();
+                            setMenuOpen(false);
+                          }}
+                          className="flex min-h-[52px] w-full items-center gap-4 rounded-[15px] bg-black px-3 py-4 text-left text-[15px] font-semibold text-white"
+                        >
+                          <FiHome className="h-[22px] w-[22px] shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">Back to home feed</span>
+                          <span className="h-[22px] w-[22px] shrink-0" />
+                        </button>
+                      </div>
                     )}
                     {menuItems.map((item) => {
                       const selected = item.key === activeFeedKey;
                       return (
-                        <button
+                        <div
                           key={item.key}
-                          type="button"
-                          onClick={item.onClick}
-                          aria-pressed={selected}
-                          className={`mx-3 flex min-h-[52px] w-[calc(100%-1.5rem)] items-center gap-4 rounded-[14px] px-3 py-4 text-left text-lg ${
-                            selected
-                              ? 'border border-[#00F2FF]/90 bg-[#00F2FF]/15 font-bold text-white'
-                              : 'font-medium text-white/60'
-                          }`}
+                          className="mx-3 mb-2.5 rounded-2xl p-px"
+                          style={{ backgroundImage: 'linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777)' }}
                         >
-                          <span className={`shrink-0 ${selected ? 'text-[#00F2FF]' : 'text-white/60'}`}>{item.icon}</span>
-                          <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                          <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center">
-                            {selected ? <FiCheck className="h-[22px] w-[22px] text-[#00F2FF]" /> : null}
-                          </span>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={item.onClick}
+                            aria-pressed={selected}
+                            className={`flex min-h-[52px] w-full items-center gap-4 rounded-[15px] px-3 py-4 text-left text-[15px] ${
+                              selected
+                                ? 'bg-[rgba(124,58,237,0.28)] font-bold text-[#E9D5FF]'
+                                : 'bg-black font-semibold text-white/75'
+                            }`}
+                          >
+                            <span className={`shrink-0 ${selected ? 'text-[#E9D5FF]' : 'text-white/75'}`}>{item.icon}</span>
+                            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                            <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center">
+                              {selected ? <FiCheck className="h-[22px] w-[22px] text-[#C084FC]" /> : null}
+                            </span>
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -4786,7 +4799,7 @@ function EngagementBar({
             {userReclipped ? (
               <div
                 className="p-[1.5px] rounded-full"
-                style={{ background: 'linear-gradient(135deg,#22C55E,#FFD400,#FF4D9A)' }}
+                style={{ background: 'linear-gradient(135deg,#A78BFA,#7C3AED,#DB2777)' }}
               >
                 <div className="w-6 h-6 rounded-full bg-black flex items-center justify-center">
                   <FiRepeat className="w-3.5 h-3.5 text-white" />

@@ -19,7 +19,7 @@ type Props = {
 
 /**
  * Lightweight location/radar pulse shown while a venue or custom place feed loads.
- * Outer ring: green → yellow → pink. Inner circles: white.
+ * Outer ring: Shorts spectrum (violet → purple → pink). Inner circles: white.
  */
 export default function FeedLocationScanningLoader({ placeLabel }: Props) {
     const reducedMotionEnabled = useReducedMotion();
@@ -89,9 +89,9 @@ export default function FeedLocationScanningLoader({ placeLabel }: Props) {
                     <Svg width={size} height={size}>
                         <Defs>
                             <SvgGradient id="scanOuterStroke" x1="0" y1="0" x2="1" y2="1">
-                                <Stop offset="0" stopColor="#22C55E" />
-                                <Stop offset="0.5" stopColor="#FFD400" />
-                                <Stop offset="1" stopColor="#FF4D9A" />
+                                <Stop offset="0" stopColor="#A78BFA" />
+                                <Stop offset="0.5" stopColor="#7C3AED" />
+                                <Stop offset="1" stopColor="#DB2777" />
                             </SvgGradient>
                         </Defs>
                         <Circle

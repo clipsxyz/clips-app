@@ -39,7 +39,7 @@ export default function OwnShortsCurvedLabel({ hasActiveShorts }: Props) {
         let raf = 0;
         const from = 42;
         const to = 2;
-        const duration = 920;
+        const duration = 2000;
         const start = performance.now();
 
         const tick = (now: number) => {

@@ -53,7 +53,7 @@ export default function OwnShortsCurvedLabel({ hasActiveShorts }: Props) {
             }
             progress.value = 0;
             progress.value = withTiming(1, {
-                duration: 920,
+                duration: 2000,
                 easing: Easing.out(Easing.cubic),
             });
         };
