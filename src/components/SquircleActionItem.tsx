@@ -14,6 +14,8 @@ type SquircleActionItemProps = {
     children: React.ReactNode;
     /** Warm pastel fill for the primary like badge. */
     highlight?: boolean;
+    /** Shorts-spectrum ring — used when the viewer has already reclipped. */
+    reclipped?: boolean;
     disabled?: boolean;
     buttonRef?: React.Ref<HTMLButtonElement>;
 };
@@ -25,28 +27,55 @@ export default function SquircleActionItem({
     onPress,
     children,
     highlight = false,
+    reclipped = false,
     disabled = false,
     buttonRef,
 }: SquircleActionItemProps) {
+    // Already-reclipped stays fully opaque so the active state stays readable.
+    const faded = disabled && !reclipped;
+    const locked = disabled || reclipped;
+
     return (
         <div className="flex flex-col items-center">
             <button
                 ref={buttonRef}
                 type="button"
                 aria-label={accessibilityLabel}
-                disabled={disabled}
+                aria-pressed={reclipped || undefined}
+                disabled={locked}
                 onClick={(e) => {
                     e.stopPropagation();
-                    if (!disabled) onPress();
+                    if (!locked) onPress();
                 }}
-                className={`flex h-11 w-11 items-center justify-center rounded-[13px] transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] active:scale-[0.86] disabled:cursor-not-allowed disabled:opacity-40 ${
-                    highlight ? 'bg-[#FFF5B8]' : 'bg-white'
+                className={`transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] active:scale-[0.86] disabled:cursor-not-allowed ${
+                    faded ? 'opacity-40' : ''
                 }`}
             >
-                {children}
+                {reclipped ? (
+                    <span
+                        className="flex h-11 w-11 items-center justify-center rounded-[13px] p-[2px]"
+                        style={{
+                            background: 'linear-gradient(135deg, #A78BFA, #7C3AED, #DB2777)',
+                        }}
+                    >
+                        <span className="flex h-full w-full items-center justify-center rounded-[11px] bg-[#0B0C0E]">
+                            {children}
+                        </span>
+                    </span>
+                ) : (
+                    <span
+                        className={`flex h-11 w-11 items-center justify-center rounded-[13px] ${
+                            highlight ? 'bg-[#FFF5B8]' : 'bg-white'
+                        }`}
+                    >
+                        {children}
+                    </span>
+                )}
             </button>
             <span
-                className="mt-[5px] text-center text-[12px] font-bold leading-none text-white"
+                className={`mt-[5px] text-center text-[12px] font-bold leading-none ${
+                    reclipped ? 'text-[#C084FC]' : 'text-white'
+                }`}
             >
                 {label}
             </span>

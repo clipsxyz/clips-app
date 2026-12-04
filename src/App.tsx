@@ -6041,6 +6041,7 @@ export const FeedCard = React.memo(function FeedCard({ post, onLike, onFollow, o
             userHandle: post.userHandle,
             currentUserHandle: user?.handle,
             isFollowing: !!post.isFollowing,
+            caption: displayCaption,
             authorAvatarUrl:
               (user?.handle === post.userHandle
                 ? user?.avatarUrl || (user as { avatar_url?: string } | null)?.avatar_url || post.avatarUrl

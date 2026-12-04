@@ -10,7 +10,6 @@ import {
   FiChevronLeft,
   FiChevronRight,
   FiBookmark,
-  FiBarChart2,
 } from 'react-icons/fi';
 import { getAvatarForHandle } from '../api/users';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
@@ -42,6 +41,8 @@ export type ImageFullscreenEngagement = {
   viewerAvatarUrl?: string;
   authorAvatarUrl?: string;
   viewerName?: string;
+  /** Post caption shown over the bottom scrim (X-style). */
+  caption?: string;
   onLike: () => void | Promise<void>;
   onComment: () => void;
   onReclip: () => void | Promise<void>;
@@ -106,11 +107,8 @@ export default function ImageFullscreenViewer({
   const [liked, setLiked] = React.useState(engagement?.userLiked ?? false);
   const [likes, setLikes] = React.useState(engagement?.likes ?? 0);
   const [comments, setComments] = React.useState(engagement?.comments ?? 0);
-  const [shares, setShares] = React.useState(engagement?.shares ?? 0);
   const [reclips, setReclips] = React.useState(engagement?.reclips ?? 0);
-  const [views, setViews] = React.useState(engagement?.views ?? 0);
   const [userReclipped, setUserReclipped] = React.useState(engagement?.userReclipped ?? false);
-  const [following, setFollowing] = React.useState(engagement?.isFollowing ?? false);
   const [chromeVisible, setChromeVisible] = React.useState(true);
   const [motionPhase, setMotionPhase] = React.useState<MotionPhase>('idle');
   const [viewport, setViewport] = React.useState({ w: 0, h: 0 });
@@ -140,20 +138,14 @@ export default function ImageFullscreenViewer({
     setLiked(engagement.userLiked);
     setLikes(engagement.likes);
     setComments(engagement.comments);
-    setShares(engagement.shares);
     setReclips(engagement.reclips);
-    setViews(engagement.views ?? 0);
     setUserReclipped(engagement.userReclipped);
-    setFollowing(engagement.isFollowing ?? false);
   }, [
     engagement?.userLiked,
     engagement?.likes,
     engagement?.comments,
-    engagement?.shares,
     engagement?.reclips,
-    engagement?.views,
     engagement?.userReclipped,
-    engagement?.isFollowing,
   ]);
 
   React.useEffect(() => {
@@ -165,7 +157,6 @@ export default function ImageFullscreenViewer({
       if (typeof d?.likes === 'number') setLikes(d.likes);
     };
     const onComment = () => setComments((c) => c + 1);
-    const onShare = () => setShares((s) => s + 1);
     const onReclip = (e: Event) => {
       const d = (e as CustomEvent).detail;
       if (typeof d?.reclips === 'number') setReclips(d.reclips);
@@ -174,12 +165,10 @@ export default function ImageFullscreenViewer({
     };
     window.addEventListener(`likeToggled-${pid}`, onLike as EventListener);
     window.addEventListener(`commentAdded-${pid}`, onComment);
-    window.addEventListener(`shareAdded-${pid}`, onShare);
     window.addEventListener(`reclipAdded-${pid}`, onReclip as EventListener);
     return () => {
       window.removeEventListener(`likeToggled-${pid}`, onLike as EventListener);
       window.removeEventListener(`commentAdded-${pid}`, onComment);
-      window.removeEventListener(`shareAdded-${pid}`, onShare);
       window.removeEventListener(`reclipAdded-${pid}`, onReclip as EventListener);
     };
   }, [isOpen, engagement?.postId]);
@@ -294,10 +283,6 @@ export default function ImageFullscreenViewer({
   const current = images[safeIndex];
   const hasMultiple = images.length > 1;
   const canReclip = engagement && engagement.userHandle !== engagement.currentUserHandle;
-  const isOwn =
-    Boolean(engagement?.userHandle) &&
-    Boolean(engagement?.currentUserHandle) &&
-    engagement!.userHandle === engagement!.currentUserHandle;
   const origin = originRectRef.current;
   const useMotionShell = Boolean(origin && hasOrigin);
 
@@ -439,68 +424,33 @@ export default function ImageFullscreenViewer({
             <FiX size={22} />
           </button>
 
-          {/* Author row. The close control stays up even when the rest of the chrome hides. */}
-          {engagement && (
-            <header
-              className="absolute top-0 left-0 right-0 z-40 flex items-center gap-1 pb-2 pl-14 pr-1.5 pt-[max(0.5rem,env(safe-area-inset-top))]"
+          {onMenu ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMenu();
+              }}
+              className="absolute right-3 z-50 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white"
               style={{
+                top: 'max(0.65rem, calc(env(safe-area-inset-top) + 0.4rem))',
                 opacity: showChrome ? 1 : 0,
                 transition: `opacity ${transitionMs}ms ${transitionEase}`,
                 pointerEvents: showChrome ? 'auto' : 'none',
-                background: 'rgba(0,0,0,0.72)',
               }}
-              onClick={(e) => e.stopPropagation()}
+              aria-label="More options"
             >
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                onClick={() => engagement.onVisitProfile?.()}
-                disabled={!engagement.onVisitProfile}
-              >
-                <Avatar src={authorAvatar} name={authorName} size={34} hideBorder />
-                <span className="min-w-0">
-                  <span className="block truncate text-[15px] font-bold text-white">{authorName}</span>
-                  <span className="block truncate text-[13px] text-[#8B98A5]">{authorAt}</span>
-                </span>
-              </button>
-
-              {!isOwn && engagement.onFollow ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void Promise.resolve(engagement.onFollow?.()).then(() => {
-                      setFollowing((f) => !f);
-                    });
-                  }}
-                  className="mr-1 shrink-0 rounded-lg border border-white/50 bg-transparent px-3.5 py-1.5 text-[13px] font-semibold leading-none text-white"
-                >
-                  {following ? 'Following' : 'Follow'}
-                </button>
-              ) : null}
-
-              {onMenu ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onMenu();
-                  }}
-                  className="flex h-10 w-10 items-center justify-center text-white"
-                  aria-label="More options"
-                >
-                  <FiMoreVertical size={20} strokeWidth={2.25} />
-                </button>
-              ) : null}
-            </header>
-          )}
+              <FiMoreVertical size={20} strokeWidth={2.25} />
+            </button>
+          ) : null}
 
           {showChrome && hasMultiple ? (
-            <div className="pointer-events-none absolute right-4 top-[max(3.25rem,calc(env(safe-area-inset-top)+2.75rem))] z-40 rounded-full bg-black/45 px-2 py-1 text-xs font-semibold text-white tabular-nums">
+            <div className="pointer-events-none absolute left-1/2 top-[max(1.1rem,calc(env(safe-area-inset-top)+0.85rem))] z-40 -translate-x-1/2 rounded-full bg-black/45 px-2 py-1 text-xs font-semibold text-white tabular-nums">
               {safeIndex + 1}/{images.length}
             </div>
           ) : null}
 
-          {/* Engagement + reply (X) */}
+          {/* Author + caption scrim, engagement pills, reply (X-style) */}
           {engagement && (
             <div
               className="absolute bottom-0 left-0 right-0 z-40"
@@ -508,84 +458,109 @@ export default function ImageFullscreenViewer({
                 opacity: showChrome ? 1 : 0,
                 transition: `opacity ${transitionMs}ms ${transitionEase}`,
                 pointerEvents: showChrome ? 'auto' : 'none',
+                background:
+                  'linear-gradient(to top, rgba(0,0,0,0.94) 0%, rgba(0,0,0,0.55) 55%, rgba(0,0,0,0) 100%)',
               }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between border-t border-white/10 px-4 py-3">
+              <div className="px-3.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-12">
                 <button
                   type="button"
-                  className="flex min-h-9 items-center gap-1.5 text-[#8B98A5]"
-                  onClick={engagement.onComment}
-                  aria-label="Reply"
+                  className="flex min-w-0 items-center gap-2.5 text-left"
+                  onClick={() => engagement.onVisitProfile?.()}
+                  disabled={!engagement.onVisitProfile}
                 >
-                  <FiMessageCircle size={20} strokeWidth={1.75} />
-                  <span className="text-[13px] tabular-nums">{compactCount(comments)}</span>
+                  <Avatar src={authorAvatar} name={authorName} size={36} hideBorder />
+                  <span className="min-w-0">
+                    <span className="block truncate text-[15px] font-bold text-white">{authorName}</span>
+                    <span className="block truncate text-[13px] text-white/60">{authorAt}</span>
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  className={`flex min-h-9 items-center gap-1.5 ${
-                    userReclipped ? 'text-[#00BA7C]' : 'text-[#8B98A5]'
-                  } ${!canReclip || userReclipped ? 'opacity-40' : ''}`}
-                  onClick={() => canReclip && !userReclipped && void engagement.onReclip()}
-                  disabled={!canReclip || userReclipped}
-                  aria-label="Reclip"
-                >
-                  <FiRepeat size={20} strokeWidth={1.75} />
-                  <span className="text-[13px] tabular-nums">{compactCount(reclips)}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`flex min-h-9 items-center gap-1.5 ${liked ? 'text-[#F91880]' : 'text-[#8B98A5]'}`}
-                  onClick={() => void engagement.onLike()}
-                  aria-pressed={liked}
-                  aria-label={liked ? 'Unlike' : 'Like'}
-                >
-                  <FiHeart
-                    size={20}
-                    className={liked ? 'fill-current' : undefined}
-                    strokeWidth={liked ? 0 : 1.75}
-                  />
-                  <span className="text-[13px] tabular-nums">{compactCount(likes)}</span>
-                </button>
-                <span className="flex min-h-9 items-center gap-1.5 text-[#8B98A5]" aria-label="Views">
-                  <FiBarChart2 size={20} strokeWidth={1.75} />
-                  <span className="text-[13px] tabular-nums">{compactCount(views || shares)}</span>
-                </span>
-                {engagement.onSave ? (
+
+                {engagement.caption && engagement.caption.trim().length > 0 ? (
+                  <p className="mt-2 line-clamp-3 text-[15px] leading-snug text-white/95">
+                    {engagement.caption.trim()}
+                  </p>
+                ) : null}
+
+                <div className="mt-3 flex items-center gap-2">
                   <button
                     type="button"
-                    className={`flex min-h-9 w-7 items-center justify-center ${
-                      engagement.isSaved ? 'text-[#1D9BF0]' : 'text-[#8B98A5]'
-                    }`}
-                    onClick={engagement.onSave}
-                    aria-label={engagement.isSaved ? 'Saved' : 'Save'}
+                    className="flex min-h-9 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.08] px-3.5 py-1.5 text-[#E7E9EA]"
+                    onClick={engagement.onComment}
+                    aria-label="Reply"
                   >
-                    <FiBookmark
-                      size={20}
-                      className={engagement.isSaved ? 'fill-current' : undefined}
-                      strokeWidth={1.75}
-                    />
+                    <FiMessageCircle size={17} strokeWidth={1.75} className="text-[#8B98A5]" />
+                    <span className="text-[13px] font-medium tabular-nums">{compactCount(comments)}</span>
                   </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="flex min-h-9 w-7 items-center justify-center text-[#8B98A5]"
-                  onClick={engagement.onShare}
-                  aria-label="Share"
-                >
-                  <FiShare2 size={20} strokeWidth={1.75} />
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    className={`flex min-h-9 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.08] px-3.5 py-1.5 ${
+                      userReclipped ? 'text-[#C084FC]' : 'text-[#E7E9EA]'
+                    } ${!canReclip ? 'opacity-40' : ''}`}
+                    onClick={() => canReclip && !userReclipped && void engagement.onReclip()}
+                    disabled={!canReclip || userReclipped}
+                    aria-label="Reclip"
+                    aria-pressed={userReclipped}
+                  >
+                    <FiRepeat size={17} strokeWidth={1.75} />
+                    <span className="text-[13px] font-medium tabular-nums">{compactCount(reclips)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`flex min-h-9 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.08] px-3.5 py-1.5 ${
+                      liked ? 'text-[#A78BFA]' : 'text-[#E7E9EA]'
+                    }`}
+                    onClick={() => void engagement.onLike()}
+                    aria-pressed={liked}
+                    aria-label={liked ? 'Unlike' : 'Like'}
+                  >
+                    <FiHeart
+                      size={17}
+                      className={liked ? 'fill-current' : undefined}
+                      strokeWidth={liked ? 0 : 1.75}
+                    />
+                    <span className="text-[13px] font-medium tabular-nums">{compactCount(likes)}</span>
+                  </button>
 
-              <div className="flex items-center gap-2.5 border-t border-white/10 px-3.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-2">
-                <Avatar src={viewerAvatar} name={engagement.viewerName || 'You'} size={32} hideBorder />
-                <button
-                  type="button"
-                  onClick={engagement.onComment}
-                  className="flex min-h-10 flex-1 items-center rounded-full bg-[#16181C] px-3.5 text-left"
-                >
-                  <span className="flex-1 text-[15px] text-[#8B98A5]">Post your reply</span>
-                </button>
+                  <span className="min-w-1 flex-1" />
+
+                  {engagement.onSave ? (
+                    <button
+                      type="button"
+                      className={`flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-white/[0.08] ${
+                        engagement.isSaved ? 'text-[#1D9BF0]' : 'text-[#8B98A5]'
+                      }`}
+                      onClick={engagement.onSave}
+                      aria-label={engagement.isSaved ? 'Saved' : 'Save'}
+                    >
+                      <FiBookmark
+                        size={18}
+                        className={engagement.isSaved ? 'fill-current' : undefined}
+                        strokeWidth={1.75}
+                      />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-white/[0.08] text-[#8B98A5]"
+                    onClick={engagement.onShare}
+                    aria-label="Share"
+                  >
+                    <FiShare2 size={18} strokeWidth={1.75} />
+                  </button>
+                </div>
+
+                <div className="mt-2.5 flex items-center gap-2.5">
+                  <Avatar src={viewerAvatar} name={engagement.viewerName || 'You'} size={32} hideBorder />
+                  <button
+                    type="button"
+                    onClick={engagement.onComment}
+                    className="flex min-h-10 flex-1 items-center rounded-full border border-white/12 bg-white/[0.08] px-3.5 text-left"
+                  >
+                    <span className="flex-1 text-[15px] text-[#8B98A5]">Post your reply</span>
+                  </button>
+                </div>
               </div>
             </div>
           )}

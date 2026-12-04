@@ -931,13 +931,14 @@ export default function ScenesViewer({
                 <SquircleActionItem
                     accessibilityLabel={activePost.userReclipped ? 'Already reclipped' : 'Reclip'}
                     label={formatRailCount(activePost.stats.reclips)}
-                    disabled={!canReclip}
+                    reclipped={activePost.userReclipped === true}
+                    disabled={!viewerHandle || isOwn}
                     onPress={() => { void handleReclip(); }}
                 >
                     <Icon
                         name="repeat"
                         size={21}
-                        color={activePost.userReclipped ? '#4ADE80' : '#0B0C0E'}
+                        color={activePost.userReclipped ? '#FFFFFF' : '#0B0C0E'}
                     />
                 </SquircleActionItem>
             </View>

@@ -3609,54 +3609,71 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         const p = reclipConfirmPost;
         setReclipConfirmPost(null);
         if (!p || !user) return;
+        const postId = String(p.id);
         const prevReclips = p.stats.reclips;
         const newReclips = prevReclips + 1;
+
+        const applyReclip = (base: Post, userReclipped: boolean, reclips: number, extra?: Partial<Post>) => {
+            const next: Post = {
+                ...base,
+                ...extra,
+                userReclipped,
+                stats: {
+                    ...base.stats,
+                    ...(extra?.stats || {}),
+                    reclips,
+                },
+            };
+            updatePost(postId, (prev) => ({
+                ...prev,
+                ...extra,
+                userReclipped,
+                stats: {
+                    ...prev.stats,
+                    ...(extra?.stats || {}),
+                    reclips,
+                },
+            }));
+            upsertLocalPost(next);
+            // Fullscreen stills read from this state + the bridge — without this the pill
+            // stays inactive and the count lags until the viewer is closed/reopened.
+            setImageFullscreenPost((prev) =>
+                prev && String(prev.id) === postId ? { ...prev, ...next } : prev,
+            );
+            return next;
+        };
+
         setReclipState(userId, p.id, true);
-        updatePost(p.id, (prev) => ({
-            ...prev,
-            userReclipped: true,
-            stats: { ...prev.stats, reclips: newReclips },
-        }));
+        applyReclip(p, true, newReclips);
         try {
             const result = await reclipPost(userId, p.id, user.handle);
             // In-place only: never refetch/prepend Following (or Discover) here — that
             // replaces `pages` and snaps FlatList back to the Stories rail / top.
             // The new reclip row shows on the next manual refresh or tab re-entry.
-            if (result.originalPost && String(result.originalPost.id) === String(p.id)) {
-                updatePost(p.id, (prev) => ({
-                    ...prev,
+            if (result.originalPost && String(result.originalPost.id) === postId) {
+                const settledReclips =
+                    typeof result.originalPost.stats?.reclips === 'number'
+                        ? result.originalPost.stats.reclips
+                        : newReclips;
+                applyReclip(p, true, settledReclips, {
                     ...result.originalPost,
-                    userReclipped: true,
                     stats: {
-                        ...prev.stats,
+                        ...p.stats,
                         ...result.originalPost.stats,
-                        reclips:
-                            typeof result.originalPost.stats?.reclips === 'number'
-                                ? result.originalPost.stats.reclips
-                                : prev.stats.reclips,
+                        reclips: settledReclips,
                     },
-                }));
+                });
             } else if (result.originalPost) {
-                updatePost(p.id, (prev) => ({
-                    ...prev,
-                    userReclipped: true,
-                    stats: {
-                        ...prev.stats,
-                        reclips:
-                            typeof result.originalPost.stats?.reclips === 'number'
-                                ? result.originalPost.stats.reclips
-                                : prev.stats.reclips,
-                    },
-                }));
+                const settledReclips =
+                    typeof result.originalPost.stats?.reclips === 'number'
+                        ? result.originalPost.stats.reclips
+                        : newReclips;
+                applyReclip(p, true, settledReclips);
             }
         } catch (err: any) {
             console.warn('Reclip failed:', err);
             setReclipState(userId, p.id, false);
-            updatePost(p.id, (prev) => ({
-                ...prev,
-                userReclipped: false,
-                stats: { ...prev.stats, reclips: prevReclips },
-            }));
+            applyReclip(p, false, prevReclips);
             setFeedGazetteerAlert({
                 title: 'Could not reclip',
                 message: isAbortLikeError(err)
@@ -5425,9 +5442,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             onReclip: async () => {
                 const p = imageFullscreenPostRef.current;
                 if (!p) return;
+                // Opens confirm sheet; confirmReclipPost applies optimistic fullscreen sync.
                 await tryReclipPost(p);
-                const refreshed = getLocalPostById(p.id);
-                if (refreshed) syncFullscreenPost(refreshed);
             },
             onShare: () => {
                 const p = imageFullscreenPostRef.current;

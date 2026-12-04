@@ -2399,10 +2399,11 @@ export default function ScenesModal({
                                                     : 'Reclip'
                                         }
                                         label={formatRailCount(reclips)}
-                                        disabled={post.userHandle === user?.handle || userReclipped || reclipBusy}
+                                        reclipped={userReclipped}
+                                        disabled={post.userHandle === user?.handle || reclipBusy}
                                         onPress={() => { void handleReclip(); }}
                                     >
-                                        <IoRepeat size={21} color={userReclipped ? '#4ADE80' : '#0B0C0E'} />
+                                        <IoRepeat size={21} color={userReclipped ? '#FFFFFF' : '#0B0C0E'} />
                                     </SquircleActionItem>
                                 </div>
 

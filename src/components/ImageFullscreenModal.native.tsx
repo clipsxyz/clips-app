@@ -25,6 +25,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PromotedBadge from './PromotedBadge.native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 import Video, { type VideoRef } from 'react-native-video';
 import type { Post } from '../types';
 import { collectFeedFullscreenSlides, type FullscreenSlide } from '../utils/feedImageFullscreen';
@@ -131,7 +132,7 @@ export default function ImageFullscreenModal({
     onSave,
     isSaved = false,
     onMenu,
-    onFollow,
+    onFollow: _onFollow,
     onVisitProfile,
 }: Props) {
     const { user } = useAuth();
@@ -350,12 +351,9 @@ export default function ImageFullscreenModal({
     const handle = post.userHandle || '';
     const name = displayNameFromHandle(handle);
     const handleLabel = atHandle(handle);
-    const isOwn = Boolean(user?.handle && handle && user.handle === handle);
-    const isFollowing = post.isFollowing === true;
     const authorAvatar = getAvatarForHandle(handle);
     const viewerAvatar = user?.avatarUrl || (user?.handle ? getAvatarForHandle(user.handle) : undefined);
 
-    const headerPadTop = insets.top + 6;
     const footerPadBottom = Math.max(insets.bottom, 12);
     /** Don't gate on chromeShown — that hid UI when HW layers ate sibling overlays. */
     const showChrome = chromeVisible && !closing;
@@ -397,7 +395,7 @@ export default function ImageFullscreenModal({
                     <View style={[styles.flex, styles.emptyRoot, { backgroundColor: '#000' }]}>
                         <StatusBar barStyle="light-content" backgroundColor="#000000" />
                         <Pressable
-                            style={[styles.iconBtn, { top: insets.top + 8, left: 8 }]}
+                            style={[styles.topFab, { top: insets.top + 8, left: 8 }]}
                             onPress={requestClose}
                             hitSlop={8}
                         >
@@ -519,6 +517,11 @@ export default function ImageFullscreenModal({
         </View>
     );
 
+    const topFabTop = insets.top + 10;
+    const likedColor = '#A78BFA';
+    const reclipColor = '#C084FC';
+    const muteColor = '#8B98A5';
+
     const chromeOverlay = showChrome ? (
         <View style={styles.chromeRoot} pointerEvents="box-none">
             <Pressable
@@ -527,7 +530,7 @@ export default function ImageFullscreenModal({
                 accessibilityLabel="Toggle controls"
             />
             <Pressable
-                style={[styles.closeFab, { top: insets.top + 10 }]}
+                style={[styles.topFab, { top: topFabTop, left: 12 }]}
                 onPress={requestClose}
                 hitSlop={10}
                 accessibilityLabel="Close fullscreen"
@@ -535,55 +538,20 @@ export default function ImageFullscreenModal({
                 <Icon name="close" size={ox(22)} color="#FFFFFF" />
             </Pressable>
 
-            <View
-                style={[styles.header, { paddingTop: headerPadTop, paddingLeft: 52 }]}
-                pointerEvents="box-none"
-            >
+            {onMenu ? (
                 <Pressable
-                    style={styles.authorBlock}
-                    onPress={onVisitProfile}
-                    disabled={!onVisitProfile}
+                    style={[styles.topFab, { top: topFabTop, right: 12 }]}
+                    onPress={onMenu}
+                    hitSlop={10}
+                    accessibilityLabel="More options"
                 >
-                    <Avatar src={authorAvatar} name={name} size={ox(34)} />
-                    <View style={styles.authorText}>
-                        <Text style={styles.authorName} numberOfLines={1}>
-                            {name}
-                        </Text>
-                        <Text style={styles.authorHandle} numberOfLines={1}>
-                            {handleLabel}
-                        </Text>
-                    </View>
+                    <Icon name="ellipsis-vertical" size={ox(20)} color="#FFFFFF" />
                 </Pressable>
-
-                {!isOwn && onFollow ? (
-                    <Pressable
-                        style={styles.followBtn}
-                        onPress={() => void onFollow()}
-                        hitSlop={6}
-                    >
-                        <Text style={styles.followBtnText}>
-                            {isFollowing ? 'Following' : 'Follow'}
-                        </Text>
-                    </Pressable>
-                ) : (
-                    <View style={styles.followSpacer} />
-                )}
-
-                {onMenu ? (
-                    <Pressable
-                        style={styles.iconBtnInline}
-                        onPress={onMenu}
-                        hitSlop={8}
-                        accessibilityLabel="More options"
-                    >
-                        <Icon name="ellipsis-vertical" size={ox(20)} color="#FFFFFF" />
-                    </Pressable>
-                ) : null}
-            </View>
+            ) : null}
 
             {hasCarousel ? (
                 <View
-                    style={[styles.carouselIndexBadge, { top: headerPadTop + 14 }]}
+                    style={[styles.carouselIndexBadge, { top: topFabTop + 8 }]}
                     pointerEvents="none"
                 >
                     <Text style={styles.carouselIndex}>
@@ -596,97 +564,135 @@ export default function ImageFullscreenModal({
                 style={[styles.chromeFooter, { paddingBottom: footerPadBottom }]}
                 pointerEvents="box-none"
             >
-                {post.isBoosted ? (
-                    <View style={styles.promotedRow}>
-                        <PromotedBadge />
-                    </View>
-                ) : null}
-                {displayCaption.length > 0 ? (
-                    <View style={styles.captionBlock}>
-                        <FeedCaptionText caption={displayCaption} />
-                    </View>
-                ) : null}
-                <View style={styles.engagementRow}>
+                <LinearGradient
+                    colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.94)']}
+                    locations={[0, 0.4, 1]}
+                    style={styles.footerScrim}
+                    pointerEvents="box-none"
+                >
+                    {post.isBoosted ? (
+                        <View style={styles.promotedRow}>
+                            <PromotedBadge />
+                        </View>
+                    ) : null}
+
                     <Pressable
-                        style={styles.engItem}
-                        onPress={onComment}
-                        hitSlop={8}
-                        accessibilityLabel="Reply"
+                        style={styles.authorBlock}
+                        onPress={onVisitProfile}
+                        disabled={!onVisitProfile}
                     >
-                        <Icon name="chatbubble-outline" size={ox(20)} color="#8B98A5" />
-                        <Text style={styles.engCount}>{compactCount(post.stats?.comments)}</Text>
+                        <Avatar src={authorAvatar} name={name} size={ox(36)} />
+                        <View style={styles.authorText}>
+                            <Text style={styles.authorName} numberOfLines={1}>
+                                {name}
+                            </Text>
+                            <Text style={styles.authorHandle} numberOfLines={1}>
+                                {handleLabel}
+                            </Text>
+                        </View>
                     </Pressable>
-                    <Pressable
-                        style={styles.engItem}
-                        onPress={() => void onReclip?.()}
-                        hitSlop={8}
-                        accessibilityLabel="Reclip"
-                    >
-                        <Icon
-                            name="repeat"
-                            size={ox(20)}
-                            color={post.userReclipped ? '#00BA7C' : '#8B98A5'}
-                        />
-                        <Text style={styles.engCount}>{compactCount(post.stats?.reclips)}</Text>
-                    </Pressable>
-                    <Pressable
-                        style={styles.engItem}
-                        onPress={() => void handleLikePress()}
-                        disabled={likeBusy}
-                        hitSlop={8}
-                        accessibilityLabel="Like"
-                    >
-                        <Icon
-                            name={post.userLiked ? 'heart' : 'heart-outline'}
-                            size={ox(20)}
-                            color={post.userLiked ? '#F91880' : '#8B98A5'}
-                        />
-                        <Text style={styles.engCount}>{compactCount(post.stats?.likes)}</Text>
-                    </Pressable>
-                    <View style={styles.engItem} pointerEvents="none">
-                        <Icon name="bar-chart-outline" size={ox(20)} color="#8B98A5" />
-                        <Text style={styles.engCount}>{compactCount(post.stats?.views)}</Text>
-                    </View>
-                    {onSave ? (
+
+                    {displayCaption.length > 0 ? (
+                        <View style={styles.captionBlock}>
+                            <FeedCaptionText caption={displayCaption} />
+                        </View>
+                    ) : null}
+
+                    <View style={styles.engagementRow}>
                         <Pressable
-                            style={styles.engIconOnly}
-                            onPress={onSave}
-                            hitSlop={8}
-                            accessibilityLabel={isSaved ? 'Saved' : 'Save'}
+                            style={styles.engPill}
+                            onPress={onComment}
+                            hitSlop={6}
+                            accessibilityLabel="Reply"
+                        >
+                            <Icon name="chatbubble-outline" size={ox(17)} color={muteColor} />
+                            <Text style={styles.engCount}>{compactCount(post.stats?.comments)}</Text>
+                        </Pressable>
+                        <Pressable
+                            style={styles.engPill}
+                            onPress={() => void onReclip?.()}
+                            hitSlop={6}
+                            accessibilityLabel="Reclip"
                         >
                             <Icon
-                                name={isSaved ? 'bookmark' : 'bookmark-outline'}
-                                size={ox(20)}
-                                color={isSaved ? '#1D9BF0' : '#8B98A5'}
+                                name="repeat"
+                                size={ox(17)}
+                                color={post.userReclipped ? reclipColor : muteColor}
                             />
+                            <Text
+                                style={[
+                                    styles.engCount,
+                                    post.userReclipped ? { color: reclipColor } : null,
+                                ]}
+                            >
+                                {compactCount(post.stats?.reclips)}
+                            </Text>
                         </Pressable>
-                    ) : null}
-                    <Pressable
-                        style={styles.engIconOnly}
-                        onPress={onShare}
-                        hitSlop={8}
-                        accessibilityLabel="Share"
-                    >
-                        <Icon name="share-outline" size={ox(20)} color="#8B98A5" />
-                    </Pressable>
-                </View>
+                        <Pressable
+                            style={styles.engPill}
+                            onPress={() => void handleLikePress()}
+                            disabled={likeBusy}
+                            hitSlop={6}
+                            accessibilityLabel="Like"
+                        >
+                            <Icon
+                                name={post.userLiked ? 'heart' : 'heart-outline'}
+                                size={ox(17)}
+                                color={post.userLiked ? likedColor : muteColor}
+                            />
+                            <Text
+                                style={[
+                                    styles.engCount,
+                                    post.userLiked ? { color: likedColor } : null,
+                                ]}
+                            >
+                                {compactCount(post.stats?.likes)}
+                            </Text>
+                        </Pressable>
 
-                <View style={styles.replyBar}>
-                    <Avatar
-                        src={viewerAvatar}
-                        name={user?.name || user?.handle || 'You'}
-                        size={ox(32)}
-                    />
-                    <Pressable style={styles.replyField} onPress={onComment}>
-                        <Text style={styles.replyPlaceholder}>Post your reply</Text>
-                    </Pressable>
-                </View>
+                        <View style={styles.engSpacer} />
+
+                        {onSave ? (
+                            <Pressable
+                                style={styles.engCircle}
+                                onPress={onSave}
+                                hitSlop={6}
+                                accessibilityLabel={isSaved ? 'Saved' : 'Save'}
+                            >
+                                <Icon
+                                    name={isSaved ? 'bookmark' : 'bookmark-outline'}
+                                    size={ox(18)}
+                                    color={isSaved ? '#1D9BF0' : muteColor}
+                                />
+                            </Pressable>
+                        ) : null}
+                        <Pressable
+                            style={styles.engCircle}
+                            onPress={onShare}
+                            hitSlop={6}
+                            accessibilityLabel="Share"
+                        >
+                            <Icon name="share-outline" size={ox(18)} color={muteColor} />
+                        </Pressable>
+                    </View>
+
+                    <View style={styles.replyBar}>
+                        <Avatar
+                            src={viewerAvatar}
+                            name={user?.name || user?.handle || 'You'}
+                            size={ox(32)}
+                        />
+                        <Pressable style={styles.replyField} onPress={onComment}>
+                            <Text style={styles.replyPlaceholder}>Post your reply</Text>
+                        </Pressable>
+                    </View>
+                </LinearGradient>
             </View>
         </View>
     ) : (
         <View style={styles.chromeRoot} pointerEvents="box-none">
             <Pressable
-                style={[styles.closeFab, { top: insets.top + 10 }]}
+                style={[styles.topFab, { top: topFabTop, left: 12 }]}
                 onPress={requestClose}
                 hitSlop={10}
                 accessibilityLabel="Close fullscreen"
@@ -717,7 +723,7 @@ export default function ImageFullscreenModal({
                         </Animated.View>
                         <View style={styles.chromeRoot} pointerEvents="box-none">
                             <Pressable
-                                style={[styles.closeFab, { top: insets.top + 10 }]}
+                                style={[styles.topFab, { top: insets.top + 10, left: 12 }]}
                                 onPress={requestClose}
                                 hitSlop={10}
                                 accessibilityLabel="Close fullscreen"
@@ -771,15 +777,8 @@ const styles = StyleSheet.create({
         zIndex: 20,
         elevation: 0,
     },
-    closeFabWrap: {
+    topFab: {
         position: 'absolute',
-        left: 12,
-        zIndex: 30,
-        elevation: 0,
-    },
-    closeFab: {
-        position: 'absolute',
-        left: 12,
         width: 40,
         height: 40,
         borderRadius: 20,
@@ -801,10 +800,6 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0,0,0,0.55)',
         zIndex: 25,
         elevation: 0,
-    },
-    headerCloseSpacer: {
-        width: 44,
-        height: 44,
     },
     chromeLayer: {
         ...StyleSheet.absoluteFill,
@@ -832,20 +827,6 @@ const styles = StyleSheet.create({
         width: '100%',
         height: '100%',
     },
-    header: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 6,
-        paddingBottom: 8,
-        gap: 4,
-        zIndex: 30,
-        elevation: 0,
-        backgroundColor: 'rgba(0,0,0,0.72)',
-    },
     chromeFooter: {
         position: 'absolute',
         left: 0,
@@ -853,38 +834,24 @@ const styles = StyleSheet.create({
         bottom: 0,
         zIndex: 30,
         elevation: 0,
-        backgroundColor: 'rgba(0,0,0,0.92)',
+    },
+    footerScrim: {
+        paddingTop: 48,
+        paddingHorizontal: 14,
     },
     promotedRow: {
-        paddingHorizontal: 16,
-        paddingTop: 12,
-    },
-    captionBlock: {
-        paddingHorizontal: 16,
-        paddingTop: 12,
         paddingBottom: 8,
     },
-    iconBtn: {
-        position: 'absolute',
-        width: 40,
-        height: 40,
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 40,
-    },
-    iconBtnInline: {
-        width: 44,
-        height: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
+    captionBlock: {
+        paddingTop: 8,
+        paddingBottom: 10,
     },
     authorBlock: {
-        flex: 1,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
+        gap: 10,
         minWidth: 0,
-        paddingRight: 6,
+        paddingRight: 4,
     },
     authorText: {
         flex: 1,
@@ -896,34 +863,14 @@ const styles = StyleSheet.create({
         fontWeight: '700',
     },
     authorHandle: {
-        color: '#8B98A5',
+        color: 'rgba(255,255,255,0.62)',
         fontSize: 13,
         fontWeight: '400',
         marginTop: 1,
     },
-    followBtn: {
-        minHeight: 32,
-        paddingHorizontal: 14,
-        borderRadius: 8,
-        backgroundColor: 'transparent',
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.5)',
-        marginRight: 2,
-    },
-    followBtnText: {
-        color: '#FFFFFF',
-        fontSize: 14,
-        fontWeight: '600',
-    },
-    followSpacer: {
-        width: 8,
-    },
     carouselIndexBadge: {
         position: 'absolute',
         alignSelf: 'center',
-        right: 16,
         zIndex: 41,
     },
     carouselIndex: {
@@ -939,46 +886,57 @@ const styles = StyleSheet.create({
     engagementRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 18,
-        paddingVertical: 10,
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: 'rgba(255,255,255,0.12)',
+        gap: 8,
+        paddingTop: 4,
+        paddingBottom: 10,
     },
-    engItem: {
+    engPill: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 5,
-        minHeight: 44,
-        paddingHorizontal: 2,
+        gap: 6,
+        minHeight: 36,
+        paddingHorizontal: 14,
+        paddingVertical: 7,
+        borderRadius: 999,
+        backgroundColor: 'rgba(255,255,255,0.08)',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255,255,255,0.12)',
     },
-    engIconOnly: {
-        minHeight: 44,
-        minWidth: 36,
+    engCircle: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
         alignItems: 'center',
         justifyContent: 'center',
+        backgroundColor: 'rgba(255,255,255,0.08)',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255,255,255,0.12)',
+    },
+    engSpacer: {
+        flex: 1,
+        minWidth: 4,
     },
     engCount: {
-        color: '#8B98A5',
+        color: '#E7E9EA',
         fontSize: 13,
-        fontWeight: '400',
+        fontWeight: '500',
         fontVariant: ['tabular-nums'],
     },
     replyBar: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
-        paddingHorizontal: 14,
-        paddingTop: 6,
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: 'rgba(255,255,255,0.12)',
+        paddingTop: 2,
+        paddingBottom: 2,
     },
     replyField: {
         flex: 1,
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#16181C',
+        backgroundColor: 'rgba(255,255,255,0.08)',
         borderRadius: 999,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255,255,255,0.12)',
         paddingLeft: 14,
         paddingRight: 14,
         minHeight: 40,

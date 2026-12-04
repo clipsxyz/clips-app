@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import LinearGradient from 'react-native-linear-gradient';
 
 export function formatRailCount(n: number | undefined): string {
     const v = Math.max(0, Number(n) || 0);
@@ -15,6 +16,8 @@ type SquircleActionItemProps = {
     children: React.ReactNode;
     /** Warm pastel fill for the primary like badge. */
     highlight?: boolean;
+    /** Shorts-spectrum ring — used when the viewer has already reclipped. */
+    reclipped?: boolean;
     disabled?: boolean;
 };
 
@@ -25,9 +28,12 @@ export default function SquircleActionItem({
     onPress,
     children,
     highlight = false,
+    reclipped = false,
     disabled = false,
 }: SquircleActionItemProps) {
     const scale = useRef(new Animated.Value(1)).current;
+    // Already-reclipped stays fully opaque so the active state stays readable.
+    const faded = disabled && !reclipped;
 
     const springTo = (toValue: number) => {
         Animated.spring(scale, {
@@ -38,23 +44,37 @@ export default function SquircleActionItem({
         }).start();
     };
 
+    const badge = reclipped ? (
+        <LinearGradient
+            colors={['#A78BFA', '#7C3AED', '#DB2777']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.reclipRing}
+        >
+            <View style={styles.reclipInner}>{children}</View>
+        </LinearGradient>
+    ) : (
+        <View style={[styles.badge, highlight ? styles.highlight : null]}>{children}</View>
+    );
+
     return (
         <View style={styles.col} pointerEvents="box-none">
             <Animated.View style={{ transform: [{ scale }] }}>
                 <Pressable
                     onPress={onPress}
                     onPressIn={() => {
-                        if (!disabled) springTo(0.86);
+                        if (!disabled && !reclipped) springTo(0.86);
                     }}
                     onPressOut={() => springTo(1)}
-                    disabled={disabled}
+                    disabled={disabled || reclipped}
                     accessibilityLabel={accessibilityLabel}
-                    style={[styles.badge, highlight ? styles.highlight : null, disabled ? styles.disabled : null]}
+                    accessibilityState={{ disabled: disabled || reclipped, selected: reclipped }}
+                    style={faded ? styles.disabled : null}
                 >
-                    {children}
+                    {badge}
                 </Pressable>
             </Animated.View>
-            <Text style={styles.label}>{label}</Text>
+            <Text style={[styles.label, reclipped ? styles.labelReclipped : null]}>{label}</Text>
         </View>
     );
 }
@@ -75,6 +95,22 @@ const styles = StyleSheet.create({
     highlight: {
         backgroundColor: '#FFF5B8',
     },
+    reclipRing: {
+        width: 44,
+        height: 44,
+        borderRadius: 13,
+        padding: 2,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    reclipInner: {
+        flex: 1,
+        alignSelf: 'stretch',
+        borderRadius: 11,
+        backgroundColor: '#0B0C0E',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     disabled: {
         opacity: 0.4,
     },
@@ -84,5 +120,8 @@ const styles = StyleSheet.create({
         fontSize: 12,
         fontWeight: '700',
         textAlign: 'center',
+    },
+    labelReclipped: {
+        color: '#C084FC',
     },
 });
