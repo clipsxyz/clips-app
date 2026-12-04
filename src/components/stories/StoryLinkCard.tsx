@@ -7,6 +7,7 @@ import {
     captionWithoutLinkUrl,
     extractFirstHttpUrl,
     fallbackLinkPreview,
+    isRichLinkPreview,
     linkAttachmentHostLabel,
 } from '../../utils/linkPreview';
 import {
@@ -228,12 +229,17 @@ export function StoryLinkStory({
 }) {
     const link = React.useMemo(() => extractFirstHttpUrl(text), [text]);
     const stored = initialPreview || undefined;
+    const storedIsRich = Boolean(stored && isRichLinkPreview(stored));
     const { preview: fetched, loading } = useLinkPreview(link || '', {
         debounceMs: 0,
-        enabled: Boolean(link) && !stored,
+        enabled: Boolean(link) && !storedIsRich,
     });
     if (!link) return null;
-    const preview = stored || fetched || (!loading ? fallbackLinkPreview(link) : null);
+    const preview =
+        (storedIsRich ? stored : null) ||
+        fetched ||
+        stored ||
+        (!loading ? fallbackLinkPreview(link) : null);
     const caption = captionWithoutLinkUrl(text, link);
     const canvas = storyLinkBrandForUrl(link).canvas;
 

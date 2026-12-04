@@ -47,11 +47,12 @@ export function pickStoryMediaUri(
 ): string | undefined {
     if (!story) return undefined;
     const raw = story as Record<string, unknown>;
+    // Do not read `url` / `preview_url` — those are link-preview page URLs and would
+    // make pasted-link Shorts paint as broken full-bleed Images in the viewer.
     const picked = firstMediaCandidate(
         raw.mediaUrl,
         raw.media_url,
         raw.uri,
-        raw.url,
         raw.file_path,
         raw.filePath,
         raw.path,

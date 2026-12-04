@@ -44,7 +44,7 @@ class LinkPreviewService
 
         $title = $this->cleanText($payload['title'] ?? null, 200);
         $description = $this->cleanText($payload['description'] ?? null, 300);
-        $image = $this->normalizeUrl((string) ($payload['image_url'] ?? $payload['imageUrl'] ?? ''));
+        $image = $this->normalizeClientImageUrl((string) ($payload['image_url'] ?? $payload['imageUrl'] ?? ''));
         $siteName = $this->cleanText($payload['site_name'] ?? $payload['siteName'] ?? null, 80);
         $video = $this->playableMediaUrl((string) ($payload['video_url'] ?? $payload['videoUrl'] ?? ''), $url);
         $isDirectVideo = $this->isDirectVideoUrl($url)
@@ -55,12 +55,51 @@ class LinkPreviewService
             'url' => $url,
             'title' => $title,
             'description' => $description,
-            'image_url' => $image && $this->isPublicHttpUrl($image) ? $image : null,
+            'image_url' => $image,
             'site_name' => $siteName,
             'source' => $this->sourceLabel($url, $siteName),
             'video_url' => $video ?? ($this->isDirectVideoUrl($url) ? $url : null),
             'is_direct_video' => $isDirectVideo,
         ]);
+    }
+
+    /**
+     * Accept a composer preview, keep proxied app thumbs, and re-scrape when the
+     * client only had a hostname / "Check out my Instagram" fallback.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>|null
+     */
+    public function acceptClientPayload(array $payload): ?array
+    {
+        $normalized = $this->normalizeClientPayload($payload);
+        if ($normalized === null) {
+            return null;
+        }
+
+        $host = strtolower((string) parse_url((string) $normalized['url'], PHP_URL_HOST));
+        $social = $this->isInstagramHost($host) || $this->isTikTokHost($host);
+        if ($social && $this->isSparseClientSocialPreview($normalized)) {
+            $fetched = $this->fetch((string) $normalized['url']);
+            if (is_array($fetched)) {
+                $normalized = $this->mergePreviewFields($normalized, $fetched) ?? $normalized;
+                $normalized = $this->finalizePreview($normalized);
+            }
+        } else {
+            $normalized = $this->proxyThumbnailIfNeeded($normalized);
+        }
+
+        return $this->toClientPayload($normalized);
+    }
+
+    /** True when a stored story preview still needs a real thumbnail scrape. */
+    public function previewNeedsEnrichment(?array $preview): bool
+    {
+        if (! is_array($preview) || empty($preview['url'])) {
+            return true;
+        }
+
+        return $this->isSparseClientSocialPreview($preview);
     }
 
     /**
@@ -509,7 +548,7 @@ class LinkPreviewService
         if ($preview === null) {
             return true;
         }
-        if (! empty($preview['image_url']) && $this->isPublicHttpUrl((string) $preview['image_url'])) {
+        if ($this->hasUsablePreviewImage($preview)) {
             return false;
         }
         $title = trim((string) ($preview['title'] ?? ''));
@@ -520,6 +559,48 @@ class LinkPreviewService
 
         return $this->isGenericInstagramTitle($title)
             && ($description === '' || $this->isGenericInstagramTitle($description) || strcasecmp($description, 'View on Instagram') === 0);
+    }
+
+    /** Instagram / TikTok client payloads with no real thumb still need a server scrape. */
+    private function isSparseClientSocialPreview(?array $preview): bool
+    {
+        if ($preview === null || empty($preview['url'])) {
+            return true;
+        }
+        if ($this->hasUsablePreviewImage($preview)) {
+            return false;
+        }
+        $host = strtolower((string) parse_url((string) $preview['url'], PHP_URL_HOST));
+        if ($this->isInstagramHost($host)) {
+            return $this->isSparseSocialPreview($preview);
+        }
+        if ($this->isTikTokHost($host)) {
+            return $this->isSparseTikTokPreview($preview);
+        }
+
+        return false;
+    }
+
+    private function hasUsablePreviewImage(?array $preview): bool
+    {
+        $image = is_array($preview) ? trim((string) ($preview['image_url'] ?? '')) : '';
+        if ($image === '') {
+            return false;
+        }
+        if ($this->isAppProxiedThumb($image)) {
+            return true;
+        }
+
+        return $this->isPublicHttpUrl($image);
+    }
+
+    private function isAppProxiedThumb(string $url): bool
+    {
+        if (preg_match('#^/storage/link-previews/#i', $url)) {
+            return true;
+        }
+
+        return (bool) preg_match('~/storage/link-previews/[^?\s#]+~i', $url);
     }
 
     private function isGenericInstagramTitle(string $title): bool
@@ -589,7 +670,7 @@ class LinkPreviewService
         if ($this->isGenericTikTokLanding($preview)) {
             return true;
         }
-        if (! empty($preview['image_url']) && $this->isPublicHttpUrl((string) $preview['image_url'])) {
+        if ($this->hasUsablePreviewImage($preview)) {
             $title = (string) ($preview['title'] ?? '');
             if ($title !== '' && ! $this->isGenericTikTokTitle($title)) {
                 return false;
@@ -1556,6 +1637,33 @@ class LinkPreviewService
         }
 
         return true;
+    }
+
+    /**
+     * Keep already-proxied `/storage/link-previews/*` thumbs (including LAN/dev hosts).
+     * Those fail {@see isPublicHttpUrl} but are safe app-local media.
+     */
+    private function normalizeClientImageUrl(string $raw): ?string
+    {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return null;
+        }
+
+        if (preg_match('~^/storage/link-previews/[^?\s#]+~i', $raw)) {
+            return explode('?', $raw, 2)[0];
+        }
+
+        if (preg_match('~https?://[^/\s]+(/storage/link-previews/[^?\s#]+)~i', $raw, $match)) {
+            return $match[1];
+        }
+
+        $image = $this->normalizeUrl($raw);
+        if ($image && $this->isPublicHttpUrl($image)) {
+            return $image;
+        }
+
+        return null;
     }
 
     private function cleanText(mixed $value, int $max): ?string

@@ -2219,13 +2219,13 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
      */
     const [heldVideoPostId, setHeldVideoPostId] = useState<string | null>(null);
     /**
-     * Feed under Scenes / image fullscreen, or the feed tab is not frontmost.
-     * A paused TextureView still outputs audio on this phone, so every card except the
-     * one held for resume is unmounted. The held card stays mounted but is forced silent.
+     * Full-screen overlays only (Scenes / image fullscreen). Tab blur (Boost / Search)
+     * must NOT unmount TextureViews — that leaves a black box and stuttering remount on
+     * return. Tab blur pauses via cleared audio focus while the settled surface stays up.
      * Comments-sheet suspend is owned by feedOverlayStoreNative (FeedPostMedia subscribes).
      */
     const feedPlaybackCovered =
-        !isFeedFocused || scenesViewerActive || Boolean(imageFullscreenPost);
+        scenesViewerActive || Boolean(imageFullscreenPost);
     const feedNativeVideoSuspended = feedPlaybackCovered;
     const [shareToStoriesPost, setShareToStoriesPost] = useState<Post | null>(null);
     /** Which confirm card is still waiting. Cleared once the viewer shares or cancels. */
@@ -4054,15 +4054,26 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         React.useCallback(() => {
             if (skipFeedFocusReloadRef.current) {
                 skipFeedFocusReloadRef.current = false;
-                return;
+                return () => {
+                    // Leaving Home (Boost / Search / Inbox): pause audio, keep TextureView.
+                    setFeedAudioFocusPostId(null);
+                    setFeedPreloadPostIds([]);
+                };
             }
-            // Scenes / image fullscreen blur Home. Reloading here replaced the in-memory
-            // Following list with page 1 and snapped the reader up several posts.
-            if (skipNextFocusReloadRef.current) {
-                skipNextFocusReloadRef.current = false;
-                return;
+            // Never quiet-reload on focus. Boost/Search/Inbox returns used to replace
+            // `pages`, jump scroll to the post above, and remount ExoPlayers into a
+            // black/stuttering frame. Pull-to-refresh and forceRefreshAt still reload.
+            skipNextFocusReloadRef.current = false;
+            const y = feedScrollYRef.current;
+            if (y > 40) {
+                requestAnimationFrame(() => {
+                    flatListRef.current?.scrollToOffset({ offset: y, animated: false });
+                });
             }
-            void reloadFeedFromStartRef.current({ quiet: true });
+            return () => {
+                setFeedAudioFocusPostId(null);
+                setFeedPreloadPostIds([]);
+            };
         }, []),
     );
 
@@ -5116,14 +5127,21 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             lastViewableVideoPostIdRef.current ?? getActiveFeedVideoPostId();
         if (!preferred) return;
         if (gainedFocus) {
-            // Tab return (Boost → Home): FlatList will not re-fire viewability, and freezeOnBlur
-            // leaves the settle-mounted player paused with the same active id. Re-evaluate now.
+            // Tab return (Boost → Home): keep the settled TextureView when possible and
+            // only restore audio focus — tearing down/remounting caused black + stutter.
+            const settled = getActiveFeedVideoPostId();
+            const preferredId = String(preferred);
+            if (settled && String(settled) === preferredId) {
+                setFeedAudioFocusPostId(preferredId);
+                notifyActiveFeedVideoListeners();
+                return;
+            }
             activeVideoPostIdRef.current = null;
             setActiveFeedVideoPostId(null);
             const t = setTimeout(() => {
                 if (feedAutoplayOverlayBlocks()) return;
                 if (!feedAutoplayAllowedRef.current) return;
-                scheduleActiveFeedVideoRef.current(String(preferred), true);
+                scheduleActiveFeedVideoRef.current(preferredId, true);
                 notifyActiveFeedVideoListeners();
             }, 0);
             return () => clearTimeout(t);

@@ -303,9 +303,10 @@ class StoryController extends Controller
         try {
             $fromClient = $request->input('link_preview');
             if (is_array($fromClient) && $fromClient !== []) {
-                $normalized = $previews->normalizeClientPayload($fromClient);
-                if ($normalized !== null) {
-                    return $previews->toClientPayload($normalized);
+                // Keep proxied thumbs (LAN /storage/…) and re-scrape sparse IG/TikTok fallbacks.
+                $accepted = $previews->acceptClientPayload($fromClient);
+                if ($accepted !== null) {
+                    return $accepted;
                 }
             }
 
@@ -1037,11 +1038,22 @@ class StoryController extends Controller
         }
 
         // Flat preview_* aliases so clients can read title/image without digging into JSON.
+        // Rewrite proxied thumbs onto this request host (LAN phones cannot load localhost).
         $preview = is_array($storyData['link_preview'] ?? null) ? $storyData['link_preview'] : null;
         if (is_array($preview)) {
+            $thumb = $preview['image_url'] ?? $preview['thumbnail_url'] ?? null;
+            if (is_string($thumb) && $thumb !== '') {
+                $rewritten = $this->publicMediaUrl($thumb);
+                if (is_string($rewritten) && $rewritten !== '') {
+                    $preview['image_url'] = $rewritten;
+                    $preview['thumbnail_url'] = $rewritten;
+                    $storyData['link_preview'] = $preview;
+                    $thumb = $rewritten;
+                }
+            }
             $storyData['preview_title'] = $preview['title'] ?? null;
             $storyData['preview_description'] = $preview['description'] ?? null;
-            $storyData['preview_image'] = $preview['image_url'] ?? $preview['thumbnail_url'] ?? null;
+            $storyData['preview_image'] = $thumb;
             $storyData['preview_site_name'] = $preview['site_name'] ?? $preview['source'] ?? null;
             $storyData['preview_url'] = $preview['url'] ?? null;
         }
@@ -1050,28 +1062,39 @@ class StoryController extends Controller
     }
 
     /**
-     * Older link Shorts may lack a stored preview — resolve once (cached) and persist
-     * so the next open paints the real card with no client-side Loading preview flash.
+     * Older / sparse link Shorts may lack a real thumbnail — resolve once (cached) and
+     * persist so the next open paints the card that create already showed.
      */
     private function ensureStoryLinkPreview(Story $story): void
     {
-        $existing = $story->link_preview;
-        if (is_array($existing) && ! empty($existing['url'])) {
+        $service = app(LinkPreviewService::class);
+        $existing = is_array($story->link_preview) ? $story->link_preview : null;
+        if (is_array($existing) && ! $service->previewNeedsEnrichment($existing)) {
             return;
         }
 
         $text = trim((string) ($story->text ?? ''));
-        if ($text === '' || ! preg_match('/https?:\/\//i', $text)) {
+        $fromPreviewUrl = is_array($existing) ? trim((string) ($existing['url'] ?? '')) : '';
+        if ($text === '' && $fromPreviewUrl === '') {
             return;
+        }
+        if ($text === '' || ! preg_match('/https?:\/\//i', $text)) {
+            if ($fromPreviewUrl === '' || ! preg_match('/https?:\/\//i', $fromPreviewUrl)) {
+                return;
+            }
+            $text = $fromPreviewUrl;
         }
 
         try {
-            $service = app(LinkPreviewService::class);
             $resolved = $service->previewFromText($text);
             if ($resolved === null) {
                 return;
             }
             $payload = $service->toClientPayload($resolved);
+            // Don't replace a richer stored card with a weaker scrape.
+            if (is_array($existing) && ! empty($existing['image_url']) && empty($payload['image_url'])) {
+                return;
+            }
             $story->link_preview = $payload;
             $story->saveQuietly();
         } catch (\Throwable $e) {

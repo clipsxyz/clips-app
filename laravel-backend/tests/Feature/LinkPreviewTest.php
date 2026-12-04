@@ -579,4 +579,68 @@ class LinkPreviewTest extends TestCase
             \App\Models\Story::find($response->json('id'))?->link_preview['title'] ?? null
         );
     }
+
+    public function test_client_lan_proxied_thumb_is_kept_on_story_store(): void
+    {
+        Http::preventStrayRequests();
+
+        $user = User::factory()->create();
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/stories', [
+                'text' => 'https://www.instagram.com/reel/keepThumb1/',
+                'link_preview' => [
+                    'url' => 'https://www.instagram.com/reel/keepThumb1/',
+                    'title' => 'Sunset reel',
+                    'description' => 'Golden hour',
+                    // Composer just scraped this via parse-link on a LAN handset.
+                    'image_url' => 'http://192.168.1.9:8000/storage/link-previews/abc123.jpg',
+                    'source' => 'Instagram',
+                    'site_name' => 'Instagram',
+                ],
+            ])
+            ->assertStatus(201);
+
+        // Response rewrites onto the request host for the phone; DB keeps the relative path.
+        $this->assertStringContainsString(
+            '/storage/link-previews/abc123.jpg',
+            (string) $response->json('link_preview.image_url')
+        );
+        $this->assertSame(
+            '/storage/link-previews/abc123.jpg',
+            \App\Models\Story::find($response->json('id'))?->link_preview['image_url'] ?? null
+        );
+    }
+
+    public function test_sparse_instagram_client_preview_is_rescraped_on_store(): void
+    {
+        Http::fake([
+            'https://www.instagram.com/*' => Http::response(
+                '<html><head>'
+                .'<meta property="og:title" content="Real caption">'
+                .'<meta property="og:image" content="https://scontent.cdninstagram.com/v/cover.jpg">'
+                .'</head></html>',
+                200
+            ),
+            'https://scontent.cdninstagram.com/*' => Http::response('fake-image-bytes', 200, ['Content-Type' => 'image/jpeg']),
+        ]);
+
+        $user = User::factory()->create();
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/stories', [
+                'text' => 'https://www.instagram.com/reel/sparse1/',
+                'link_preview' => [
+                    'url' => 'https://www.instagram.com/reel/sparse1/',
+                    'title' => 'Check out my Instagram reel',
+                    'description' => 'View on Instagram',
+                    'source' => 'Instagram',
+                ],
+            ])
+            ->assertStatus(201);
+
+        $this->assertSame('Real caption', $response->json('link_preview.title'));
+        $this->assertStringContainsString(
+            '/storage/link-previews/',
+            (string) $response->json('link_preview.image_url')
+        );
+    }
 }

@@ -824,7 +824,25 @@ function storyAvatarUrl(story: Story): string | undefined {
 }
 
 export function mapLaravelStoryToStory(story: any): StoryWithAvatar {
-    const mediaUrl = pickStoryMediaUri(story);
+    const linkPreviewEarly =
+        mapApiLinkPreview(story.link_preview ?? story.linkPreview) ||
+        mapApiLinkPreview({
+            url: story.preview_url || story.previewUrl,
+            title: story.preview_title || story.previewTitle,
+            description: story.preview_description || story.previewDescription,
+            image_url: story.preview_image || story.previewImage,
+            site_name: story.preview_site_name || story.previewSiteName,
+            source: story.preview_site_name || story.previewSiteName,
+        });
+    let mediaUrl = pickStoryMediaUri(story);
+    // Never treat a pasted share-page URL (or OG image alone) as story media.
+    if (mediaUrl && linkPreviewEarly?.url) {
+        const mediaNorm = String(mediaUrl).trim().replace(/\/$/, '');
+        const linkNorm = String(linkPreviewEarly.url).trim().replace(/\/$/, '');
+        if (mediaNorm.toLowerCase() === linkNorm.toLowerCase()) {
+            mediaUrl = undefined;
+        }
+    }
     const rawType = story.media_type || story.mediaType;
     const mediaType: Story['mediaType'] =
         rawType === 'video' || rawType === 'image'
@@ -845,7 +863,7 @@ export function mapLaravelStoryToStory(story: any): StoryWithAvatar {
         userHandle,
         mediaUrl: mediaUrl || undefined,
         mediaType,
-        text: story.text || undefined,
+        text: story.text || linkPreviewEarly?.url || undefined,
         textColor: story.text_color || undefined,
         textSize: story.text_size || undefined,
         location: story.location || undefined,
@@ -871,16 +889,7 @@ export function mapLaravelStoryToStory(story: any): StoryWithAvatar {
         isFollowing: story.is_following === true || story.isFollowing === true,
         sharedFromPost: story.shared_from_post_id || undefined,
         sharedFromUser: story.shared_from_user_handle || undefined,
-        linkPreview:
-            mapApiLinkPreview(story.link_preview ?? story.linkPreview) ||
-            mapApiLinkPreview({
-                url: story.preview_url || story.previewUrl,
-                title: story.preview_title || story.previewTitle,
-                description: story.preview_description || story.previewDescription,
-                image_url: story.preview_image || story.previewImage,
-                site_name: story.preview_site_name || story.previewSiteName,
-                source: story.preview_site_name || story.previewSiteName,
-            }),
+        linkPreview: linkPreviewEarly,
         // Real poster avatar from Laravel user relation. Never fall back to the mock
         // Unsplash seed map while live API is on — that injects wrong faces for real users.
         avatarUrl:

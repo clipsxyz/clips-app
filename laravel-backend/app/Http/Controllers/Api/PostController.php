@@ -1461,9 +1461,9 @@ class PostController extends Controller
             $previews = app(LinkPreviewService::class);
             $fromClient = $request->input('link_preview');
             if (is_array($fromClient) && $fromClient !== []) {
-                $normalized = $previews->normalizeClientPayload($fromClient);
-                if ($normalized !== null) {
-                    return $previews->toClientPayload($normalized);
+                $accepted = $previews->acceptClientPayload($fromClient);
+                if ($accepted !== null) {
+                    return $accepted;
                 }
             }
 

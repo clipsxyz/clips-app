@@ -35,9 +35,8 @@ import LinearGradient from 'react-native-linear-gradient';
 import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
 import StoriesPopIcon from '../components/StoriesPopIcon.native';
 import StoryViewerMedia from '../components/stories/StoryViewerMedia.native';
-import { getStoryTextContent } from '../utils/storyTextStyleNative';
 import { profileShareHandleFromText } from '../utils/profileShareStory';
-import { extractFirstHttpUrl } from '../utils/linkPreview';
+import { isPastedLinkStory } from '../utils/storyPastedLink';
 import StorySharedPostViewer from '../components/stories/StorySharedPostViewer.native';
 import StoryProfileCard from '../components/stories/StoryProfileCard.native';
 import GazetteerMenuSheet from '../components/GazetteerMenuSheet.native';
@@ -1598,6 +1597,10 @@ export default function StoriesScreen({ route, navigation }: any) {
 
     const isCurrentStoryVideo = isStoryVideo(currentStory, originalPost);
     const currentStoryText = getStoryOverlayText(currentStory);
+    // Pasted-link Shorts: the centered card must stay tappable. Full-width edge
+    // zones (35% each) were eating those presses and only advancing the playlist.
+    const pastedLinkStory = isPastedLinkStory(currentStory);
+    const storyEdgeTapWidth = pastedLinkStory ? width * 0.12 : width * 0.35;
     const storyMetadataItems = buildStoryMetadataItems(currentStory, originalPost);
     const sharedCredit = shouldShowSharedStoryCredit(
         currentStory,
@@ -1740,8 +1743,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                                     pointerEvents={
                                         currentStory.sharedFromPost ||
                                         !!profileShareHandle ||
-                                        (!currentStory.mediaUrl &&
-                                            !!extractFirstHttpUrl(getStoryTextContent(currentStory)))
+                                        pastedLinkStory
                                             ? 'box-none'
                                             : 'none'
                                     }
@@ -1777,6 +1779,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                                             paused={paused || isHoldingToPause || !!deliveryFx}
                                             authorAvatar={currentGroup.avatarUrl}
                                             authorName={currentGroup.userHandle}
+                                            onOpenLink={openStoryLink}
                                             onViewProfile={(handle) => {
                                                 closeStories();
                                                 setTimeout(() => {
@@ -1792,7 +1795,10 @@ export default function StoriesScreen({ route, navigation }: any) {
 
                     {/* Instagram: tap left/right edges to step Shorts (keep clear of header + bottom bar). */}
                     <Pressable
-                        style={[styles.tapZoneLeft, { top: insets.top + 56, bottom: 110 }]}
+                        style={[
+                            styles.tapZoneLeft,
+                            { top: insets.top + 56, bottom: 110, width: storyEdgeTapWidth },
+                        ]}
                         onPress={handleTapPrevious}
                         onLongPress={pauseForHold}
                         onPressOut={releaseHold}
@@ -1801,7 +1807,10 @@ export default function StoriesScreen({ route, navigation }: any) {
                         accessibilityLabel="Previous Short"
                     />
                     <Pressable
-                        style={[styles.tapZoneRight, { top: insets.top + 56, bottom: 110 }]}
+                        style={[
+                            styles.tapZoneRight,
+                            { top: insets.top + 56, bottom: 110, width: storyEdgeTapWidth },
+                        ]}
                         onPress={handleTapNext}
                         onLongPress={pauseForHold}
                         onPressOut={releaseHold}

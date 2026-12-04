@@ -22,9 +22,14 @@ export function storyTextFontSize(size?: string): number {
 
 export function getStoryTextContent(story: Story | undefined): string {
     if (!story) return '';
-    return (
-        (story.text || (story as { text_content?: string }).text_content || '').trim()
-    );
+    const direct = (
+        story.text ||
+        (story as { text_content?: string }).text_content ||
+        ''
+    ).trim();
+    if (direct) return direct;
+    // Older / partial payloads may only keep the URL on linkPreview.
+    return (story.linkPreview?.url || '').trim();
 }
 
 export function getTextStoryStyle(story: Story, originalPost?: Post | null) {

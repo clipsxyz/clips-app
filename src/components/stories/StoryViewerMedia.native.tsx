@@ -19,10 +19,11 @@ import { profileShareHandleFromText } from '../../utils/profileShareStory';
 import { useLinkPreview } from '../../hooks/useLinkPreview';
 import {
     captionWithoutLinkUrl,
-    extractFirstHttpUrl,
     fallbackLinkPreview,
+    isRichLinkPreview,
 } from '../../utils/linkPreview';
 import { storyLinkBrandForUrl } from '../../utils/storyLinkBrand';
+import { isPastedLinkStory, storyPastedLinkUrl } from '../../utils/storyPastedLink';
 
 type Props = {
     story: Story;
@@ -31,12 +32,43 @@ type Props = {
     authorAvatar?: string;
     authorName?: string;
     onViewProfile?: (handle: string) => void;
+    /** Opens a pasted-link Short through the host confirm sheet. */
+    onOpenLink?: (url: string) => void;
 };
 
 /** Regular (non–shared-post) story media: video, image, or text-only template. */
-export default function StoryViewerMedia({ story, isMuted, paused, authorAvatar, authorName, onViewProfile }: Props) {
+export default function StoryViewerMedia({
+    story,
+    isMuted,
+    paused,
+    authorAvatar,
+    authorName,
+    onViewProfile,
+    onOpenLink,
+}: Props) {
     const text = getStoryTextContent(story);
+    const linkUrl = storyPastedLinkUrl(story);
     const mediaUri = pickStoryMediaUri(story) || story.mediaUrl;
+    const [videoFailed, setVideoFailed] = useState(false);
+
+    useEffect(() => {
+        setVideoFailed(false);
+    }, [story.id, mediaUri]);
+
+    // Link Shorts before media: a share-page URL must not paint as a broken Image.
+    if (isPastedLinkStory(story) && linkUrl) {
+        return (
+            <StoryLinkStory
+                url={linkUrl}
+                caption={captionWithoutLinkUrl(text, linkUrl)}
+                story={story}
+                authorAvatar={authorAvatar}
+                authorName={authorName || story.userHandle}
+                onOpenLink={onOpenLink}
+            />
+        );
+    }
+
     const videoSource = storyVideoSource(mediaUri);
     const stillUri = pickStoryPosterUri(story) || resolveStoryMediaUrl(story.videoPosterUrl);
     const posterSource =
@@ -48,11 +80,6 @@ export default function StoryViewerMedia({ story, isMuted, paused, authorAvatar,
         (!isVideo ? resolveStoryMediaUrl(mediaUri) : undefined) ||
         posterUri;
     const hasMedia = !!videoSource || !!posterSource || !!imageUri;
-    const [videoFailed, setVideoFailed] = useState(false);
-
-    useEffect(() => {
-        setVideoFailed(false);
-    }, [story.id, mediaUri]);
 
     if (hasMedia && isVideo && videoSource && !videoFailed) {
         return (
@@ -98,19 +125,6 @@ export default function StoryViewerMedia({ story, isMuted, paused, authorAvatar,
         );
     }
 
-    const linkUrl = text ? extractFirstHttpUrl(text) : undefined;
-    if (linkUrl) {
-        return (
-            <StoryLinkStory
-                url={linkUrl}
-                caption={captionWithoutLinkUrl(text, linkUrl)}
-                story={story}
-                authorAvatar={authorAvatar}
-                authorName={authorName || story.userHandle}
-            />
-        );
-    }
-
     if (text) {
         const { gradientColors, color, fontSize } = getTextStoryStyle(story);
         return (
@@ -135,20 +149,27 @@ function StoryLinkStory({
     story,
     authorAvatar,
     authorName,
+    onOpenLink,
 }: {
     url: string;
     caption: string;
     story: Story;
     authorAvatar?: string;
     authorName?: string;
+    onOpenLink?: (url: string) => void;
 }) {
     const stored = story.linkPreview;
-    // Only scrape when an older story has no persisted preview.
+    // Refetch when create only left a sparse Instagram/TikTok chip (no thumb).
+    const storedIsRich = Boolean(stored && isRichLinkPreview(stored));
     const { preview: fetched, loading } = useLinkPreview(url, {
         debounceMs: 0,
-        enabled: !stored,
+        enabled: !storedIsRich,
     });
-    const preview = stored || fetched || (!loading ? fallbackLinkPreview(url) : null);
+    const preview =
+        (storedIsRich ? stored : null) ||
+        fetched ||
+        stored ||
+        (!loading ? fallbackLinkPreview(url) : null);
     const { color, fontSize } = getTextStoryStyle(story);
     const canvas = storyLinkBrandForUrl(url).canvas;
 
@@ -172,6 +193,7 @@ function StoryLinkStory({
                         brandUrl={url}
                         authorAvatar={authorAvatar}
                         authorName={authorName}
+                        onOpenLink={onOpenLink}
                     />
                 ) : (
                     <StoryLinkCardSkeleton url={url} />

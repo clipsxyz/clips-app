@@ -27,7 +27,7 @@ import { FEED_TEXT_CARD_FONT_WEB, feedTextCardType } from '../utils/textCardFeed
 import { StoryLinkStory } from '../components/stories/StoryLinkCard';
 import StoryProfileShareCard from '../components/stories/StoryProfileShareCard';
 import { profileShareHandleFromText } from '../utils/profileShareStory';
-import { extractFirstHttpUrl } from '../utils/linkPreview';
+import { isPastedLinkStory, storyPastedLinkUrl } from '../utils/storyPastedLink';
 import { siblingJpegFromVideoUrl } from '../utils/postMedia';
 import { toggleFollow, fetchFollowing } from '../api/client';
 import { appendMessage } from '../api/messages';
@@ -2029,6 +2029,9 @@ export default function StoriesPage() {
         || (((currentStory as any)?.mediaItems || []).find((m: any) => m?.type === 'text')?.text)
         || ''
     ).trim();
+    // Keep the centered link card tappable — wide edge hit areas were stealing Visit presses.
+    const pastedLinkStory = isPastedLinkStory(currentStory);
+    const storyEdgeTapClass = pastedLinkStory ? 'w-[12%]' : 'w-[30%]';
     const profileShareHandle = currentStory?.mediaType === 'video'
         ? null
         : profileShareHandleFromText(currentStoryText);
@@ -2129,14 +2132,14 @@ export default function StoriesPage() {
                             type="button"
                             data-story-edge="prev"
                             aria-label="Previous Short"
-                            className="absolute inset-y-0 left-0 z-30 w-[30%] cursor-pointer bg-transparent"
+                            className={`absolute inset-y-0 left-0 z-30 cursor-pointer bg-transparent ${storyEdgeTapClass}`}
                             onClick={(e) => handleStoryEdgeTap('prev', e)}
                         />
                         <button
                             type="button"
                             data-story-edge="next"
                             aria-label="Next Short"
-                            className="absolute inset-y-0 right-0 z-30 w-[30%] cursor-pointer bg-transparent"
+                            className={`absolute inset-y-0 right-0 z-30 cursor-pointer bg-transparent ${storyEdgeTapClass}`}
                             onClick={(e) => handleStoryEdgeTap('next', e)}
                         />
                         <div
@@ -2392,6 +2395,26 @@ export default function StoriesPage() {
                                             />
                                         );
                                     }
+                                    const pastedLink = storyPastedLinkUrl(currentStory);
+                                    if (pastedLinkStory && pastedLink) {
+                                        return (
+                                            <StoryLinkStory
+                                                text={currentStoryText || pastedLink}
+                                                authorAvatar={currentGroup?.avatarUrl}
+                                                authorName={currentGroup?.userHandle}
+                                                textColor={
+                                                    currentStory?.textStyle?.color ||
+                                                    currentStory?.textColor ||
+                                                    '#ffffff'
+                                                }
+                                                fontSize={storyTextFontSize(
+                                                    currentStory?.textStyle?.size || currentStory?.textSize,
+                                                )}
+                                                initialPreview={currentStory?.linkPreview}
+                                            />
+                                        );
+                                    }
+
                                     if (currentStory?.mediaUrl) {
                                         return currentStory.mediaType === 'video' ? (
                                             <video
@@ -2427,27 +2450,6 @@ export default function StoriesPage() {
                                                 alt=""
                                                 className="w-full h-full object-cover select-none"
                                                 draggable={false}
-                                            />
-                                        );
-                                    }
-                                    
-
-                                    const pastedLink = currentStoryText ? extractFirstHttpUrl(currentStoryText) : undefined;
-                                    if (pastedLink && !currentStory?.mediaUrl && !currentStory?.sharedFromPost) {
-                                        return (
-                                            <StoryLinkStory
-                                                text={currentStoryText}
-                                                authorAvatar={currentGroup?.avatarUrl}
-                                                authorName={currentGroup?.userHandle}
-                                                textColor={
-                                                    currentStory?.textStyle?.color ||
-                                                    currentStory?.textColor ||
-                                                    '#ffffff'
-                                                }
-                                                fontSize={storyTextFontSize(
-                                                    currentStory?.textStyle?.size || currentStory?.textSize,
-                                                )}
-                                                initialPreview={currentStory?.linkPreview}
                                             />
                                         );
                                     }

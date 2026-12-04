@@ -7,7 +7,7 @@ import { showToast } from '../utils/toast';
 import { showUploadOverlay } from '../utils/uploadOverlay';
 import PostLinkPreviewCard from '../components/PostLinkPreviewCard';
 import { useLinkPreview } from '../hooks/useLinkPreview';
-import { extractFirstHttpUrl, fallbackLinkPreview } from '../utils/linkPreview';
+import { extractFirstHttpUrl, fallbackLinkPreview, isRichLinkPreview } from '../utils/linkPreview';
 import { STORY_LINK_SHARE_CANVAS_CSS } from '../utils/discoverAmbientPalette';
 
 export default function StoryLinkCreatePage() {
@@ -72,7 +72,7 @@ export default function StoryLinkCreatePage() {
                 undefined,
                 'public',
                 undefined,
-                fetchedPreview || undefined,
+                isRichLinkPreview(fetchedPreview) ? fetchedPreview : undefined,
             );
             window.dispatchEvent(new CustomEvent('storyCreated', { detail: { userHandle: user.handle } }));
             overlay.success('Your story is live for 24 hours.');

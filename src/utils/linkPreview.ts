@@ -1,4 +1,5 @@
 import type { LinkPreview, Post } from '../types';
+import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 
 const URL_RE = /https?:\/\/[^\s<>"']+/i;
 const BARE_HOST_RE =
@@ -162,6 +163,20 @@ export function linkPreviewNeedsInstagramPlaceholder(preview: LinkPreview): bool
     return preview.source.toLowerCase() === 'instagram' || isInstagramUrl(preview.url);
 }
 
+/** Rich enough to persist on create — hostname / Instagram prompt fallbacks must not block a server scrape. */
+export function isRichLinkPreview(preview?: LinkPreview | null): boolean {
+    if (!preview?.url) return false;
+    if ((preview.imageUrl || '').trim()) return true;
+    if (linkPreviewPlaysInlineVideo(preview)) return true;
+    const title = (preview.title || '').trim().toLowerCase();
+    if (!title) return false;
+    if (title === 'instagram' || title === 'tiktok' || title === 'link') return false;
+    if (/^check out my instagram/.test(title)) return false;
+    const host = linkAttachmentHostLabel(preview.url).toLowerCase();
+    if (title === host || title === `www.${host}`) return false;
+    return true;
+}
+
 export function linkAttachmentHostLabel(url?: string | null): string {
     if (!url) return 'instagram.com';
     try {
@@ -185,7 +200,7 @@ export function mapApiLinkPreview(raw: any): LinkPreview | undefined {
     const source =
         pickPreviewString(raw.source, raw.site_name, raw.siteName, raw.preview_site_name, raw.previewSiteName) ||
         'Link';
-    const imageUrl = pickPreviewString(
+    const imageUrlRaw = pickPreviewString(
         raw.image_url,
         raw.imageUrl,
         raw.preview_image,
@@ -193,6 +208,10 @@ export function mapApiLinkPreview(raw: any): LinkPreview | undefined {
         raw.thumbnail_url,
         raw.thumbnailUrl,
     );
+    // LAN phones cannot load localhost thumbs baked in at scrape time.
+    const imageUrl = imageUrlRaw
+        ? resolvePublicMediaUrl(imageUrlRaw) || imageUrlRaw
+        : undefined;
     const videoUrlRaw = pickPreviewString(raw.video_url, raw.videoUrl);
     const videoUrl = videoUrlRaw && isDirectVideoUrl(videoUrlRaw) ? videoUrlRaw : undefined;
     const isDirectVideo =

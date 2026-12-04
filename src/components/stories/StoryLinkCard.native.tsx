@@ -4,7 +4,8 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import Avatar from '../Avatar.native';
 import type { LinkPreview } from '../../types';
-import { linkAttachmentHostLabel } from '../../utils/linkPreview';
+import { linkAttachmentHostLabel, mediaRequestHeaders } from '../../utils/linkPreview';
+import { resolvePublicMediaUrl } from '../../api/apiBaseUrl';
 import {
     storyLinkBrandForUrl,
     storyLinkFaviconUrl,
@@ -28,6 +29,8 @@ type Props = {
     brandUrl?: string;
     authorAvatar?: string;
     authorName?: string;
+    /** Host confirm sheet (StoriesScreen). Falls back to Linking.openURL. */
+    onOpenLink?: (url: string) => void;
 };
 
 /** Publisher from og:site_name. Falls back to the hostname when the page has no site name. */
@@ -101,11 +104,16 @@ export default function StoryLinkCard({
     brandUrl,
     authorAvatar,
     authorName,
+    onOpenLink,
 }: Props) {
     const [imageFailed, setImageFailed] = useState(false);
+    const imageUri = preview.imageUrl
+        ? resolvePublicMediaUrl(preview.imageUrl) || preview.imageUrl
+        : undefined;
+    const imageHeaders = imageUri ? mediaRequestHeaders(imageUri) : undefined;
     useEffect(() => {
         setImageFailed(false);
-    }, [preview.imageUrl]);
+    }, [imageUri]);
 
     const brandTarget = brandUrl || preview.url;
     const host = linkAttachmentHostLabel(preview.url);
@@ -118,7 +126,7 @@ export default function StoryLinkCard({
     const showDescription = Boolean(description) && description.toLowerCase() !== title.toLowerCase();
     const publisher = newsName || publisherName(preview.siteName, preview.source, host);
     const showPublisher = publisher.toLowerCase() !== title.toLowerCase();
-    const showImage = Boolean(preview.imageUrl) && !imageFailed;
+    const showImage = Boolean(imageUri) && !imageFailed;
     const brand = storyLinkBrandForUrl(brandTarget);
     const portraitThumb = brand.id === 'instagram' || brand.id === 'tiktok';
     const platformPill =
@@ -137,7 +145,10 @@ export default function StoryLinkCard({
 
     return (
         <Pressable
-            onPress={() => void openStoryUrl(preview.url)}
+            onPress={() => {
+                if (onOpenLink) onOpenLink(preview.url || brandTarget);
+                else void openStoryUrl(preview.url || brandTarget);
+            }}
             accessibilityRole="link"
             accessibilityLabel={titleIsHost ? `Open ${host}` : title}
             style={[styles.card, { borderColor: brand.accent }]}
@@ -148,10 +159,14 @@ export default function StoryLinkCard({
                 end={{ x: 0.5, y: 1 }}
                 style={[styles.column, !showImage && styles.columnPad]}
             >
-                {showImage ? (
+                {showImage && imageUri ? (
                     <View style={styles.thumbWrap}>
                         <Image
-                            source={{ uri: preview.imageUrl }}
+                            source={
+                                imageHeaders
+                                    ? { uri: imageUri, headers: imageHeaders }
+                                    : { uri: imageUri }
+                            }
                             style={[styles.thumb, portraitThumb ? styles.thumbPortrait : null]}
                             resizeMode="cover"
                             // RN cover focuses center; taller frame keeps faces in-shot for 4:5 / 9:16.

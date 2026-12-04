@@ -289,7 +289,15 @@ function MainTabs() {
         />
       )}
     >
-      <Tab.Screen name="Home" component={HomeTabStack} options={{ title: 'Home' }} />
+      <Tab.Screen
+        name="Home"
+        component={HomeTabStack}
+        options={{
+          title: 'Home',
+          // freezeOnBlur detaches Android TextureViews → black MP4 after Boost → Home.
+          freezeOnBlur: false,
+        }}
+      />
       <Tab.Screen
         name="Boost"
         component={BoostTabStack}

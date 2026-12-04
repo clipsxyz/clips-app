@@ -23,6 +23,7 @@ import { hapticLight, hapticSuccess } from '../utils/hapticsNative';
 import {
   extractFirstHttpUrl,
   fallbackLinkPreview,
+  isRichLinkPreview,
 } from '../utils/linkPreview';
 import { ox } from '../constants/nativeOpticalScale';
 import { navigateMainTab } from '../navigation/mainTabs';
@@ -88,9 +89,9 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
           size: 'medium',
           background: STORY_LINK_SHARE_CANVAS_CSS,
         },
-        // Only send a fully resolved composer preview. A hostname-only fallback would
-        // short-circuit Laravel's scrape and persist a weak card.
-        linkPreview: fetchedPreview || undefined,
+        // Only send a rich composer preview (real thumb / title). Sparse Instagram
+        // chips must not short-circuit Laravel's scrape into a permanent fallback card.
+        linkPreview: isRichLinkPreview(fetchedPreview) ? fetchedPreview : undefined,
       });
       hapticSuccess();
       navigateMainTab(navigation, 'Home', { forceRefreshAt: Date.now() });
