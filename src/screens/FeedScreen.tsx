@@ -1968,7 +1968,8 @@ onBlock={onBlockUser}
             (b as { isFollowRequested?: boolean }).isFollowRequested &&
         a.stats.likes === b.stats.likes &&
         a.stats.comments === b.stats.comments &&
-        a.stats.views === b.stats.views &&
+        // Views bump alone must NOT remount the card — recordFeedView patches pages
+        // while an MP4 is playing and that re-render/shuttered ExoPlayer in Following.
         a.stats.reclips === b.stats.reclips &&
         a.stats.shares === b.stats.shares &&
         a.mediaUrl === b.mediaUrl &&
@@ -2347,6 +2348,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const flatForRenderRef = useRef<FeedListRow[]>([]);
     /** Scroll Y captured when opening Scenes — restored on return to avoid jump. */
     const scenesReturnScrollYRef = useRef<number | null>(null);
+    /**
+     * Overlay routes (Scenes / image fullscreen) blur the feed. Skip the quiet
+     * focus-reload once so returning does not replace `pages` and jump the list.
+     */
+    const skipNextFocusReloadRef = useRef(false);
     const suppressFeedViewabilityRef = useRef(false);
     const pendingFeedScrollRestoreRef = useRef<number | null>(null);
     const pendingStories24CollapseRef = useRef<Stories24RailReturnPayload | null>(null);
@@ -4050,13 +4056,21 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 skipFeedFocusReloadRef.current = false;
                 return;
             }
+            // Scenes / image fullscreen blur Home. Reloading here replaced the in-memory
+            // Following list with page 1 and snapped the reader up several posts.
+            if (skipNextFocusReloadRef.current) {
+                skipNextFocusReloadRef.current = false;
+                return;
+            }
             void reloadFeedFromStartRef.current({ quiet: true });
         }, []),
     );
 
     const applyScenesPostUpdates = React.useCallback((updates: Post[]) => {
         if (!updates.length) return;
-        const pinnedY = feedScrollYRef.current;
+        // Prefer the pre-Scenes anchor: while Scenes is open Android can emit a bogus
+        // contentOffset 0 under the modal and poison feedScrollYRef.
+        const pinnedY = scenesReturnScrollYRef.current ?? feedScrollYRef.current;
         setPages((prev) =>
             prev.map((page) =>
                 page.map((p) => {
@@ -5407,7 +5421,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             onClose: () => {
                 imageFullscreenOpenRef.current = false;
                 imageFullscreenOpenIdRef.current = null;
-                const y = feedScrollYRef.current;
+                const y = scenesReturnScrollYRef.current ?? feedScrollYRef.current;
+                scenesReturnScrollYRef.current = null;
                 setImageFullscreenPost(null);
                 setImageFullscreenStartIndex(0);
                 restoreFeedVideoAfterOverlay();
@@ -5957,6 +5972,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                               }
                             : mergedPost;
                         captureOverlayVideoResume(opened);
+                        scenesReturnScrollYRef.current = feedScrollYRef.current;
+                        skipNextFocusReloadRef.current = true;
                         imageFullscreenOpenRef.current = true;
                         imageFullscreenOpenIdRef.current = String(opened.id);
                         imageFullscreenPostRef.current = opened;
@@ -6019,6 +6036,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                               }
                             : mergedPost;
                         scenesReturnScrollYRef.current = feedScrollYRef.current;
+                        skipNextFocusReloadRef.current = true;
                         // Mark Scenes active before navigate — Feed often stays "focused"
                         // under fullScreenModal and would otherwise re-arm ExoPlayer.
                         setScenesViewerActive(true);
@@ -6422,6 +6440,15 @@ onVisitProfile={() =>
                     // reader back and don't record that 0 as their real position.
                     if (anchor != null && anchor > 120 && y < 24) {
                         holdLoadMoreScrollAnchor();
+                        return;
+                    }
+                    // Ignore offset noise while a full-screen overlay covers the list —
+                    // Android often reports 0 under fullScreenModal and that used to
+                    // wipe the restore anchor for Following MP4 return.
+                    if (
+                        scenesViewerActiveRef.current ||
+                        imageFullscreenOpenRef.current
+                    ) {
                         return;
                     }
                     feedScrollYRef.current = y;
