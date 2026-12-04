@@ -240,6 +240,7 @@ import {
     buildStories24RailItems,
     consumeStories24FeedScrollRestore,
     orderStories24RailItems,
+    reviveStoryRingsForRailItems,
     consumeStories24RailReturn,
     persistStories24RailOpenHandle,
     buildStories24StoryNavParams,
@@ -2552,7 +2553,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             } catch {
                 /* The organic rail still shows when delivery is unavailable. */
             }
-            setStories24Items(sponsored ? placeSponsoredStory(items, sponsored) : items);
+            const next = sponsored ? placeSponsoredStory(items, sponsored) : items;
+            reviveStoryRingsForRailItems(next);
+            setStories24Items(next);
         })();
     }, [user?.id, user?.handle, user?.avatarUrl, railFilter]);
 

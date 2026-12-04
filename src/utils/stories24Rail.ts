@@ -1,6 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fetchFollowedUsersStoryGroups } from '../api/stories';
-import { isHandleStoryRingSeen, isStoryMarkedViewed, storyHasViewed } from './storyViewedStore';
+import {
+    isHandleStoryRingSeen,
+    isStoryMarkedViewed,
+    reviveStoryRingForHandle,
+    storyHasViewed,
+} from './storyViewedStore';
 import { getFollowedUsers, posts as localPosts } from '../api/posts';
 import { getAvatarForHandle } from '../api/users';
 import { formatTextOnlyFeedByline } from './feedTextBubble';
@@ -130,6 +135,20 @@ export function stories24RailItemIsSeen(item: Stories24RailItem): boolean {
  * Instagram tray order: your story stays first, unwatched accounts follow in
  * their current order, and fully watched accounts move to the back.
  */
+/**
+ * Re-light avatar rings after a rail network refresh finds authors with unwatched Shorts.
+ * Only call from async reload paths — not from render or viewedVersion effects.
+ */
+export function reviveStoryRingsForRailItems(items: Stories24RailItem[]): void {
+    for (const item of items) {
+        if (isStories24AddYoursHandle(item.handle)) continue;
+        if (stories24RailItemIsSeen(item)) continue;
+        // Only revive when the handle was latched "seen" from an earlier watch.
+        if (!isHandleStoryRingSeen(item.handle)) continue;
+        reviveStoryRingForHandle(item.handle);
+    }
+}
+
 export function orderStories24RailItems(
     items: Stories24RailItem[],
     viewerHandle?: string | null,

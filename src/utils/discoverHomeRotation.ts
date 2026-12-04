@@ -73,12 +73,12 @@ export const DISCOVER_DEFAULT_COVER =
 
 /**
  * Curated landmark / cityscape covers shared by every shelf.
- * Prefer well-known Unsplash ids that load reliably on-device.
+ * Mix of Unsplash + Wikimedia so every featured city/spot stays distinct and loadable.
  */
 export const DISCOVER_DESTINATION_COVERS: Record<string, string> = {
-    dublin: 'https://images.unsplash.com/photo-1549918864-48ac5253c9b3?auto=format&fit=crop&w=720&q=70',
-    madrid: 'https://images.unsplash.com/photo-1539037116277-4db20889f2d5?auto=format&fit=crop&w=720&q=70',
-    spain: 'https://images.unsplash.com/photo-1539037116277-4db20889f2d5?auto=format&fit=crop&w=720&q=70',
+    dublin: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Ha%27penny_Bridge.jpg/960px-Ha%27penny_Bridge.jpg',
+    madrid: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fc/Puerta_de_Alcal%C3%A1_%28Madrid%29_02.jpg/960px-Puerta_de_Alcal%C3%A1_%28Madrid%29_02.jpg',
+    spain: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fc/Puerta_de_Alcal%C3%A1_%28Madrid%29_02.jpg/960px-Puerta_de_Alcal%C3%A1_%28Madrid%29_02.jpg',
     rome: 'https://images.unsplash.com/photo-1552832230-c0197dd311b5?auto=format&fit=crop&w=720&q=70',
     italy: 'https://images.unsplash.com/photo-1552832230-c0197dd311b5?auto=format&fit=crop&w=720&q=70',
     tokyo: 'https://images.unsplash.com/photo-1540959733332-eab4deabeeaf?auto=format&fit=crop&w=720&q=70',
@@ -99,26 +99,26 @@ export const DISCOVER_DESTINATION_COVERS: Record<string, string> = {
     toronto: 'https://images.unsplash.com/photo-1517935706615-2717063c2225?auto=format&fit=crop&w=720&q=70',
     canada: 'https://images.unsplash.com/photo-1517935706615-2717063c2225?auto=format&fit=crop&w=720&q=70',
     'los angeles': 'https://images.unsplash.com/photo-1534190760961-74e8c1c5c3da?auto=format&fit=crop&w=720&q=70',
-    barcelona: 'https://images.unsplash.com/photo-1583422407596-f4fad5d70b03?auto=format&fit=crop&w=720&q=70',
+    barcelona: 'https://images.unsplash.com/photo-1516483638261-f4dbaf036963?auto=format&fit=crop&w=720&q=70',
     lisbon: 'https://images.unsplash.com/photo-1555881400-74d7acaacd8b?auto=format&fit=crop&w=720&q=70',
     vienna: 'https://images.unsplash.com/photo-1516550893923-42d28e5677af?auto=format&fit=crop&w=720&q=70',
     prague: 'https://images.unsplash.com/photo-1541849546-216549ae216d?auto=format&fit=crop&w=720&q=70',
-    ireland: 'https://images.unsplash.com/photo-1549918864-48ac5253c9b3?auto=format&fit=crop&w=720&q=70',
-    cork: 'https://images.unsplash.com/photo-1549918864-48ac5253c9b3?auto=format&fit=crop&w=720&q=70',
-    galway: 'https://images.unsplash.com/photo-1549918864-48ac5253c9b3?auto=format&fit=crop&w=720&q=70',
-    'temple bar': 'https://images.unsplash.com/photo-1515542622106-78bda8ba0e5b?auto=format&fit=crop&w=720&q=70',
-    'grafton street': 'https://images.unsplash.com/photo-1528729829865-c7e7b2e39b0c?auto=format&fit=crop&w=720&q=70',
-    "o'connell street": 'https://images.unsplash.com/photo-1549918864-48ac5253c9b3?auto=format&fit=crop&w=720&q=70',
+    ireland: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Ha%27penny_Bridge.jpg/960px-Ha%27penny_Bridge.jpg',
+    cork: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Ha%27penny_Bridge.jpg/960px-Ha%27penny_Bridge.jpg',
+    galway: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Ha%27penny_Bridge.jpg/960px-Ha%27penny_Bridge.jpg',
+    'temple bar': 'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/34/The_Temple_Bar%2C_Dublin.jpg/960px-The_Temple_Bar%2C_Dublin.jpg',
+    'grafton street': 'https://images.unsplash.com/photo-1467269204594-9661b134dd2b?auto=format&fit=crop&w=720&q=70',
+    "o'connell street": 'https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/O%27Connell_Street%2C_Dublin.jpg/960px-O%27Connell_Street%2C_Dublin.jpg',
     'times square': 'https://images.unsplash.com/photo-1534430480872-3498386e7856?auto=format&fit=crop&w=720&q=70',
     'hollywood boulevard': 'https://images.unsplash.com/photo-1534190760961-74e8c1c5c3da?auto=format&fit=crop&w=720&q=70',
     'santa monica pier': 'https://images.unsplash.com/photo-1515896769750-31548aa180ed?auto=format&fit=crop&w=720&q=70',
     'golden gate bridge': 'https://images.unsplash.com/photo-1501594907352-04cda38ebc29?auto=format&fit=crop&w=720&q=70',
-    'venice beach': 'https://images.unsplash.com/photo-1515896769750-31548aa180ed?auto=format&fit=crop&w=720&q=70',
+    'venice beach': 'https://images.unsplash.com/photo-1500375592092-40eb2168fd21?auto=format&fit=crop&w=720&q=70',
     california: 'https://images.unsplash.com/photo-1534190760961-74e8c1c5c3da?auto=format&fit=crop&w=720&q=70',
     shibuya: 'https://images.unsplash.com/photo-1542051841857-5f90071e7989?auto=format&fit=crop&w=720&q=70',
-    'la rambla': 'https://images.unsplash.com/photo-1583422407596-f4fad5d70b03?auto=format&fit=crop&w=720&q=70',
-    'camden market': 'https://images.unsplash.com/photo-1513635269975-59663e0ac1ad?auto=format&fit=crop&w=720&q=70',
-    montmartre: 'https://images.unsplash.com/photo-1502602898657-3e91760cbb34?auto=format&fit=crop&w=720&q=70',
+    'la rambla': 'https://images.unsplash.com/photo-1516483638261-f4dbaf036963?auto=format&fit=crop&w=720&q=70',
+    'camden market': 'https://images.unsplash.com/photo-1526129318478-62ed807ebdf9?auto=format&fit=crop&w=720&q=70',
+    montmartre: 'https://images.unsplash.com/photo-1499856871958-5b9627545d1a?auto=format&fit=crop&w=720&q=70',
 };
 
 /** Soft violet fallbacks when a cover image is missing or fails. */
@@ -664,7 +664,8 @@ function rememberHeadline(headlines: Record<string, string>, place: string, head
 
 /**
  * Ordered cover candidates for a shelf card:
- * feed thumb → curated city → curated region/country → shared default.
+ * curated city → feed thumb → curated region/country → shared default.
+ * Curated landmarks win so shelves never show Colosseum-on-Temple-Bar mismatches.
  * Cards walk this list on Image onError so one bad URL never becomes a purple blank.
  */
 export function buildDiscoverCoverCandidates(
@@ -682,12 +683,12 @@ export function buildDiscoverCoverCandidates(
         out.push(value);
     };
     if (key) {
-        push(covers?.[key]);
         push(DISCOVER_DESTINATION_COVERS[key]);
+        push(covers?.[key]);
     }
     if (regionKey) {
-        push(covers?.[regionKey]);
         push(DISCOVER_DESTINATION_COVERS[regionKey]);
+        push(covers?.[regionKey]);
     }
     push(DISCOVER_DEFAULT_COVER);
     return out;

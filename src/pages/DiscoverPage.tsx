@@ -73,12 +73,14 @@ function DiscoverDestinationShelfCard({
     coverCandidates,
     headline,
     storyBadge,
+    hero = false,
     onClick,
 }: {
     destination: DiscoverDestination;
     coverCandidates: string[];
     headline?: string;
     storyBadge: string | null;
+    hero?: boolean;
     onClick: () => void;
 }) {
     const [coverIndex, setCoverIndex] = React.useState(0);
@@ -96,69 +98,84 @@ function DiscoverDestinationShelfCard({
         <button
             type="button"
             onClick={onClick}
-            className="relative h-[152px] w-[118px] shrink-0 overflow-hidden rounded-[14px] border border-[rgba(216,180,254,0.22)] text-left"
+            className={`shrink-0 rounded-[18px] p-[1.5px] text-left ${
+                hero ? 'w-[168px]' : 'w-[122px]'
+            }`}
             style={{
-                backgroundImage: showCover || showHeadlineFallback
-                    ? undefined
-                    : `linear-gradient(145deg, ${fallbackColors[0]}, ${fallbackColors[1]})`,
-                backgroundColor: '#1E1344',
+                backgroundImage: 'linear-gradient(135deg, #A78BFA, #7C3AED, #DB2777)',
             }}
             aria-label={`Open ${destination.city} live feed`}
         >
-            {showCover ? (
-                <img
-                    key={activeCover}
-                    src={activeCover}
-                    alt=""
-                    className="absolute inset-0 h-full w-full object-cover"
-                    onError={() => {
-                        // Advance to next candidate; past the end → headline / gradient (no throw).
-                        try {
-                            setCoverIndex((prev) =>
-                                prev + 1 < coverCandidates.length
-                                    ? prev + 1
-                                    : coverCandidates.length,
-                            );
-                        } catch {
-                            setCoverIndex(coverCandidates.length);
-                        }
+            <span
+                className={`relative block overflow-hidden rounded-[16.5px] ${
+                    hero ? 'h-[214px]' : 'h-[156px]'
+                }`}
+                style={{
+                    backgroundImage: showCover || showHeadlineFallback
+                        ? undefined
+                        : `linear-gradient(145deg, ${fallbackColors[0]}, ${fallbackColors[1]})`,
+                    backgroundColor: '#120B28',
+                }}
+            >
+                {showCover ? (
+                    <img
+                        key={activeCover}
+                        src={activeCover}
+                        alt=""
+                        className="absolute inset-0 h-full w-full object-cover"
+                        onError={() => {
+                            // Advance to next candidate; past the end → headline / gradient (no throw).
+                            try {
+                                setCoverIndex((prev) =>
+                                    prev + 1 < coverCandidates.length
+                                        ? prev + 1
+                                        : coverCandidates.length,
+                                );
+                            } catch {
+                                setCoverIndex(coverCandidates.length);
+                            }
+                        }}
+                    />
+                ) : showHeadlineFallback ? (
+                    <span
+                        className="absolute inset-0 px-2.5 pb-12 pt-8"
+                        style={{
+                            backgroundImage: 'linear-gradient(145deg, #120B28, #1E1344, #2E1065)',
+                        }}
+                    >
+                        <span className="mb-1.5 block text-[9px] font-bold uppercase tracking-wide text-[rgba(196,181,253,0.85)]">
+                            Latest post
+                        </span>
+                        <span className="block text-[11px] font-semibold leading-[15px] text-[rgba(245,243,255,0.92)]">
+                            {headline}
+                        </span>
+                    </span>
+                ) : null}
+                <span
+                    className="absolute inset-0"
+                    style={{
+                        backgroundImage:
+                            'linear-gradient(180deg, transparent 12%, rgba(8,6,18,0.62) 50%, rgba(4,2,12,0.96) 100%)',
                     }}
                 />
-            ) : showHeadlineFallback ? (
-                <span
-                    className="absolute inset-0 px-2.5 pb-12 pt-8"
-                    style={{
-                        backgroundImage: 'linear-gradient(145deg, #120B28, #1E1344, #2E1065)',
-                    }}
-                >
-                    <span className="mb-1.5 block text-[9px] font-bold uppercase tracking-wide text-[rgba(196,181,253,0.85)]">
-                        Latest post
+                <span className="absolute right-2 top-2 flex max-w-[132px] items-center gap-1.5 rounded-full border border-[rgba(167,139,250,0.45)] bg-[rgba(15,10,26,0.82)] px-2.5 py-1 text-[10px] font-bold tracking-wide text-[rgba(245,243,255,0.95)]">
+                    <span className="discover-shelf-pulse-dot h-2 w-2 shrink-0 rounded-full bg-[#34D399] shadow-[0_0_8px_rgba(167,139,250,0.95)]" />
+                    <span className="truncate">{storyBadge || 'news feed'}</span>
+                </span>
+                <span className="absolute bottom-2.5 left-2.5 right-2.5">
+                    <span
+                        className={`block truncate font-bold text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.65)] ${
+                            hero ? 'text-[15px] font-extrabold' : 'text-[13px]'
+                        }`}
+                    >
+                        {destination.city}
                     </span>
-                    <span className="block text-[11px] font-semibold leading-[15px] text-[rgba(245,243,255,0.92)]">
-                        {headline}
+                    <span className="mt-0.5 block truncate text-[10px] font-medium text-slate-200/90 [text-shadow:0_1px_3px_rgba(0,0,0,0.55)]">
+                        {destination.country}
                     </span>
-                </span>
-            ) : null}
-            <span
-                className="absolute inset-0"
-                style={{
-                    backgroundImage:
-                        'linear-gradient(180deg, transparent 28%, rgba(10,8,18,0.42) 58%, rgba(10,8,18,0.88) 100%)',
-                }}
-            />
-            <span className="absolute right-2 top-2 flex max-w-[102px] items-center gap-1 rounded-full border border-white/28 bg-[rgba(15,8,32,0.72)] px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[#F5F3FF]">
-                <span className="discover-pulse-dot h-1.5 w-1.5 shrink-0 rounded-full bg-white" />
-                <span className="truncate">{storyBadge || 'news feed'}</span>
-            </span>
-            <span className="absolute bottom-2.5 left-2 right-2">
-                <span className="block truncate text-[13px] font-bold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.45)]">
-                    {destination.city}
-                </span>
-                <span className="mt-0.5 block truncate text-[10px] font-medium text-slate-200/90 [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]">
-                    {destination.country}
-                </span>
-                <span className="mt-0.5 block truncate text-[10px] font-semibold text-[#1877F2] [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]">
-                    ↪ {feedCue}
+                    <span className="mt-1 block truncate text-[11px] font-bold text-[#DDD6FE] [text-shadow:0_1px_3px_rgba(0,0,0,0.55)]">
+                        ↪ {feedCue}
+                    </span>
                 </span>
             </span>
         </button>
@@ -561,6 +578,9 @@ export default function DiscoverPage() {
                 .discover-pulse-dot {
                     animation: discover-pulse-dot 1.8s ease-in-out infinite;
                 }
+                .discover-shelf-pulse-dot {
+                    animation: discover-pulse-dot 1.8s ease-in-out infinite;
+                }
             `}</style>
             <div
                 className={`flex min-h-0 flex-1 flex-col px-5 ${keyboardOpen ? 'justify-start' : 'justify-between'}`}
@@ -739,7 +759,7 @@ export default function DiscoverPage() {
                                 <h2 id="discover-search-title" className="text-[17px] font-bold text-white">
                                     Explore location feeds
                                 </h2>
-                                <p className="mt-0.5 text-xs font-semibold leading-4 text-[#A78BFA]">
+                                <p className="mt-0.5 text-xs font-semibold leading-4 text-white">
                                     Live local news & social feeds worldwide
                                 </p>
                             </div>
@@ -879,6 +899,7 @@ export default function DiscoverPage() {
                                                             coverCandidates={coverCandidates}
                                                             headline={headline}
                                                             storyBadge={storyBadge}
+                                                            hero={row.id === 'trending'}
                                                             onClick={() => {
                                                                 selectPopularCity(destination.city);
                                                                 setSearchModalOpen(false);

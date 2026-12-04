@@ -201,6 +201,26 @@ export function isHandleStoryRingSeen(handle?: string | null): boolean {
     return setHasHandle(seenHandles, handle);
 }
 
+/**
+ * Re-light avatar rings when this author posts new Shorts after a prior watch.
+ * Removes the handle-level "fully seen" latch and marks them unseen again.
+ */
+export function reviveStoryRingForHandle(handle?: string | null): void {
+    const key = exactKey(handle);
+    if (!key) return;
+    let changed = false;
+    if (seenHandles.delete(key)) changed = true;
+    if (!unseenHandles.has(key)) {
+        unseenHandles.add(key);
+        changed = true;
+    }
+    if (changed) {
+        // Defer persist — scroll/feed remounts can revive many handles at once.
+        emit();
+        persist();
+    }
+}
+
 export function storyHasViewed(story: { id?: string; hasViewed?: boolean; has_viewed?: boolean }): boolean {
     if (story.hasViewed === true || story.has_viewed === true) return true;
     return isStoryMarkedViewed(story.id);

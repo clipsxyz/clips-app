@@ -8,6 +8,7 @@ import {
     markStoryAsViewed,
     rememberUnseenStory,
     resetStoryViewedStore,
+    reviveStoryRingForHandle,
     storyHasViewed,
     subscribeStoryViewed,
 } from './storyViewedStore';
@@ -44,10 +45,18 @@ describe('storyViewedStore', () => {
         expect(seen.length).toBeGreaterThan(0);
     });
 
-    it('does not restore an unseen ring after the handle was marked seen', () => {
+    it('ignores stale rememberUnseenStory after the handle was marked seen', () => {
         markStoryAsViewed('story-c', 'cara@galway');
         rememberUnseenStory('cara@galway', true);
         expect(hasUnseenStory('cara@galway')).toBe(false);
+    });
+
+    it('re-lights the ring when reviveStoryRingForHandle sees new Shorts', () => {
+        markStoryAsViewed('story-c2', 'cara@galway');
+        expect(hasUnseenStory('cara@galway')).toBe(false);
+        reviveStoryRingForHandle('cara@galway');
+        expect(isHandleStoryRingSeen('cara@galway')).toBe(false);
+        expect(hasUnseenStory('cara@galway')).toBe(true);
     });
 
     it('does not treat every Gazetteer@ place as the same watched story', () => {

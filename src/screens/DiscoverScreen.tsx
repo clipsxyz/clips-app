@@ -75,7 +75,7 @@ const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 const AVATAR = ox(68);
 const AVATAR_RING_COLOR = 'rgba(255, 255, 255, 0.22)';
 
-function DiscoverPulseDot() {
+function DiscoverPulseDot({ shelf }: { shelf?: boolean }) {
     const opacity = useRef(new Animated.Value(0.45)).current;
     useEffect(() => {
         const loop = Animated.loop(
@@ -97,7 +97,11 @@ function DiscoverPulseDot() {
         loop.start();
         return () => loop.stop();
     }, [opacity]);
-    return <Animated.View style={[styles.promptPulseDot, { opacity }]} />;
+    return (
+        <Animated.View
+            style={[shelf ? styles.shelfPulseDot : styles.promptPulseDot, { opacity }]}
+        />
+    );
 }
 
 function DiscoverDestinationShelfCard({
@@ -105,12 +109,14 @@ function DiscoverDestinationShelfCard({
     coverCandidates,
     headline,
     storyBadge,
+    hero = false,
     onPress,
 }: {
     destination: DiscoverDestination;
     coverCandidates: string[];
     headline?: string;
     storyBadge: string | null;
+    hero?: boolean;
     onPress: () => void;
 }) {
     const [coverIndex, setCoverIndex] = useState(0);
@@ -126,80 +132,80 @@ function DiscoverDestinationShelfCard({
 
     return (
         <TouchableOpacity
-            style={styles.shelfCard}
+            style={hero ? styles.shelfCardHero : styles.shelfCard}
             onPress={onPress}
             activeOpacity={0.88}
             accessibilityRole="button"
             accessibilityLabel={`Open ${destination.city} live feed`}
         >
-            <View style={styles.shelfCardMedia}>
-                {showCover ? (
-                    <Image
-                        key={activeCover}
-                        source={{ uri: activeCover }}
-                        style={StyleSheet.absoluteFill}
-                        resizeMode="cover"
-                        onError={() => {
-                            // Advance to next candidate; past the end → headline / gradient (no throw).
-                            try {
-                                setCoverIndex((prev) =>
-                                    prev + 1 < coverCandidates.length
-                                        ? prev + 1
-                                        : coverCandidates.length,
-                                );
-                            } catch {
-                                setCoverIndex(coverCandidates.length);
-                            }
-                        }}
-                    />
-                ) : showHeadlineFallback ? (
+            <LinearGradient
+                colors={['#A78BFA', '#7C3AED', '#DB2777']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={hero ? styles.shelfCardRingHero : styles.shelfCardRing}
+            >
+                <View style={hero ? styles.shelfCardMediaHero : styles.shelfCardMedia}>
+                    {showCover ? (
+                        <Image
+                            key={activeCover}
+                            source={{ uri: activeCover }}
+                            style={StyleSheet.absoluteFill}
+                            resizeMode="cover"
+                            onError={() => {
+                                // Advance to next candidate; past the end → headline / gradient (no throw).
+                                try {
+                                    setCoverIndex((prev) =>
+                                        prev + 1 < coverCandidates.length
+                                            ? prev + 1
+                                            : coverCandidates.length,
+                                    );
+                                } catch {
+                                    setCoverIndex(coverCandidates.length);
+                                }
+                            }}
+                        />
+                    ) : showHeadlineFallback ? (
+                        <LinearGradient
+                            colors={['#120B28', '#1E1344', '#2E1065']}
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 1 }}
+                            style={[StyleSheet.absoluteFill, styles.shelfHeadlineFallback]}
+                        >
+                            <Text style={styles.shelfHeadlineKicker}>Latest post</Text>
+                            <Text style={styles.shelfHeadlineText} numberOfLines={4}>
+                                {headline}
+                            </Text>
+                        </LinearGradient>
+                    ) : (
+                        <LinearGradient
+                            colors={fallbackColors}
+                            start={{ x: 0.1, y: 0 }}
+                            end={{ x: 0.9, y: 1 }}
+                            style={StyleSheet.absoluteFill}
+                        />
+                    )}
                     <LinearGradient
-                        colors={['#120B28', '#1E1344', '#2E1065']}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 1 }}
-                        style={[StyleSheet.absoluteFill, styles.shelfHeadlineFallback]}
-                    >
-                        <Text style={styles.shelfHeadlineKicker}>Latest post</Text>
-                        <Text style={styles.shelfHeadlineText} numberOfLines={4}>
-                            {headline}
+                        colors={['transparent', 'rgba(8, 6, 18, 0.62)', 'rgba(4, 2, 12, 0.96)']}
+                        locations={[0.12, 0.5, 1]}
+                        style={styles.shelfCardScrim}
+                    />
+                    <View style={styles.shelfStoryBadge}>
+                        <DiscoverPulseDot shelf />
+                        <Text style={styles.shelfStoryBadgeText}>{storyBadge || 'news feed'}</Text>
+                    </View>
+                    <View style={styles.shelfCardCopy}>
+                        <Text style={hero ? styles.shelfCardTitleHero : styles.shelfCardTitle} numberOfLines={1}>
+                            {destination.city}
                         </Text>
-                    </LinearGradient>
-                ) : (
-                    <LinearGradient
-                        colors={fallbackColors}
-                        start={{ x: 0.1, y: 0 }}
-                        end={{ x: 0.9, y: 1 }}
-                        style={StyleSheet.absoluteFill}
-                    />
-                )}
-                <LinearGradient
-                    colors={['transparent', 'rgba(10, 8, 18, 0.42)', 'rgba(10, 8, 18, 0.88)']}
-                    locations={[0.28, 0.58, 1]}
-                    style={styles.shelfCardScrim}
-                />
-                {storyBadge ? (
-                    <View style={styles.shelfStoryBadge}>
-                        <DiscoverPulseDot />
-                        <Text style={styles.shelfStoryBadgeText}>{storyBadge}</Text>
+                        <Text style={styles.shelfCardSubtitle} numberOfLines={1}>
+                            {destination.country}
+                        </Text>
+                        <Text style={styles.shelfCardFeedCue} numberOfLines={1}>
+                            ↪ {feedCue}
+                        </Text>
                     </View>
-                ) : (
-                    <View style={styles.shelfStoryBadge}>
-                        <DiscoverPulseDot />
-                        <Text style={styles.shelfStoryBadgeText}>news feed</Text>
-                    </View>
-                )}
-                <View style={styles.shelfCardCopy}>
-                    <Text style={styles.shelfCardTitle} numberOfLines={1}>
-                        {destination.city}
-                    </Text>
-                    <Text style={styles.shelfCardSubtitle} numberOfLines={1}>
-                        {destination.country}
-                    </Text>
-                    <Text style={styles.shelfCardFeedCue} numberOfLines={1}>
-                        ↪ {feedCue}
-                    </Text>
                 </View>
-            </View>
+            </LinearGradient>
         </TouchableOpacity>
     );
 }
@@ -932,6 +938,7 @@ export default function DiscoverScreen({ navigation }: any) {
                                                             coverCandidates={coverCandidates}
                                                             headline={headline}
                                                             storyBadge={storyBadge}
+                                                            hero={row.id === 'trending'}
                                                             onPress={() => {
                                                                 selectPopularCity(destination.city);
                                                                 setSearchModalOpen(false);
@@ -1247,7 +1254,7 @@ const styles = StyleSheet.create({
     },
     searchModalSubtitle: {
         marginTop: ox(3),
-        color: '#A78BFA',
+        color: '#FFFFFF',
         fontSize: ox(12),
         fontWeight: '600',
         lineHeight: ox(16),
@@ -1307,16 +1314,32 @@ const styles = StyleSheet.create({
         gap: ox(10),
     },
     shelfCard: {
-        width: ox(118),
+        width: ox(122),
+    },
+    shelfCardHero: {
+        width: ox(168),
+    },
+    shelfCardRing: {
+        borderRadius: 18,
+        padding: 1.5,
+    },
+    shelfCardRingHero: {
+        borderRadius: 18,
+        padding: 1.5,
     },
     shelfCardMedia: {
-        width: ox(118),
-        height: ox(152),
-        borderRadius: ox(14),
+        width: '100%',
+        height: ox(156),
+        borderRadius: 16.5,
         overflow: 'hidden',
-        backgroundColor: '#1E1344',
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(216,180,254,0.22)',
+        backgroundColor: '#120B28',
+    },
+    shelfCardMediaHero: {
+        width: '100%',
+        height: ox(214),
+        borderRadius: 16.5,
+        overflow: 'hidden',
+        backgroundColor: '#120B28',
     },
     shelfCardScrim: {
         ...StyleSheet.absoluteFill,
@@ -1345,20 +1368,31 @@ const styles = StyleSheet.create({
         position: 'absolute',
         top: ox(8),
         right: ox(8),
-        maxWidth: ox(102),
+        maxWidth: ox(132),
         flexDirection: 'row',
         alignItems: 'center',
         gap: ox(5),
-        paddingHorizontal: ox(7),
-        paddingVertical: ox(3),
+        paddingHorizontal: ox(9),
+        paddingVertical: ox(5),
         borderRadius: ox(999),
-        backgroundColor: 'rgba(15, 8, 32, 0.72)',
+        backgroundColor: 'rgba(15, 10, 26, 0.82)',
         borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.28)',
+        borderColor: 'rgba(167, 139, 250, 0.45)',
+    },
+    shelfPulseDot: {
+        width: ox(8),
+        height: ox(8),
+        borderRadius: ox(4),
+        backgroundColor: '#34D399',
+        shadowColor: '#A78BFA',
+        shadowOpacity: 0.95,
+        shadowRadius: 5,
+        shadowOffset: { width: 0, height: 0 },
+        elevation: 3,
     },
     shelfStoryBadgeText: {
         flexShrink: 1,
-        color: '#F5F3FF',
+        color: 'rgba(245, 243, 255, 0.95)',
         fontSize: ox(10),
         fontWeight: '700',
         letterSpacing: 0.12,
@@ -1366,37 +1400,46 @@ const styles = StyleSheet.create({
     },
     shelfCardCopy: {
         position: 'absolute',
-        left: ox(9),
-        right: ox(9),
-        bottom: ox(9),
+        left: ox(10),
+        right: ox(10),
+        bottom: ox(10),
     },
     shelfCardTitle: {
         color: '#FFFFFF',
         fontSize: ox(13),
         fontWeight: '700',
         includeFontPadding: false,
-        textShadowColor: 'rgba(0,0,0,0.45)',
+        textShadowColor: 'rgba(0,0,0,0.65)',
         textShadowOffset: { width: 0, height: 1 },
-        textShadowRadius: 3,
+        textShadowRadius: 4,
+    },
+    shelfCardTitleHero: {
+        color: '#FFFFFF',
+        fontSize: ox(15),
+        fontWeight: '800',
+        includeFontPadding: false,
+        textShadowColor: 'rgba(0,0,0,0.65)',
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 4,
     },
     shelfCardSubtitle: {
-        marginTop: ox(1),
-        color: 'rgba(226, 232, 240, 0.9)',
+        marginTop: ox(2),
+        color: 'rgba(226, 232, 240, 0.92)',
         fontSize: ox(10),
         fontWeight: '500',
         includeFontPadding: false,
-        textShadowColor: 'rgba(0,0,0,0.4)',
+        textShadowColor: 'rgba(0,0,0,0.55)',
         textShadowOffset: { width: 0, height: 1 },
-        textShadowRadius: 2,
+        textShadowRadius: 3,
     },
     shelfCardFeedCue: {
-        marginTop: ox(3),
-        color: '#1877F2',
-        fontSize: ox(10),
-        fontWeight: '600',
+        marginTop: ox(4),
+        color: '#DDD6FE',
+        fontSize: ox(11),
+        fontWeight: '700',
         includeFontPadding: false,
-        textShadowColor: 'rgba(0,0,0,0.4)',
+        textShadowColor: 'rgba(0,0,0,0.55)',
         textShadowOffset: { width: 0, height: 1 },
-        textShadowRadius: 2,
+        textShadowRadius: 3,
     },
 });
