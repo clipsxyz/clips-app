@@ -237,6 +237,76 @@ video {
   animation: stories-pop-orbit 2.4s linear infinite;
 }
 
+/* Shorts viewer — Instagram cube turn when skipping to another user */
+@keyframes story-user-slide-out-left {
+  from {
+    transform: perspective(1200px) translateX(0) rotateY(0deg);
+    opacity: 1;
+  }
+  to {
+    transform: perspective(1200px) translateX(-42%) rotateY(-78deg);
+    opacity: 0.55;
+  }
+}
+
+@keyframes story-user-slide-out-right {
+  from {
+    transform: perspective(1200px) translateX(0) rotateY(0deg);
+    opacity: 1;
+  }
+  to {
+    transform: perspective(1200px) translateX(42%) rotateY(78deg);
+    opacity: 0.55;
+  }
+}
+
+@keyframes story-user-slide-in-right {
+  from {
+    transform: perspective(1200px) translateX(42%) rotateY(78deg);
+    opacity: 0.55;
+  }
+  to {
+    transform: perspective(1200px) translateX(0) rotateY(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes story-user-slide-in-left {
+  from {
+    transform: perspective(1200px) translateX(-42%) rotateY(-78deg);
+    opacity: 0.55;
+  }
+  to {
+    transform: perspective(1200px) translateX(0) rotateY(0deg);
+    opacity: 1;
+  }
+}
+
+.story-user-slide-out-left,
+.story-user-slide-out-right,
+.story-user-slide-in-right,
+.story-user-slide-in-left {
+  transform-origin: center center;
+  transform-style: preserve-3d;
+  will-change: transform, opacity;
+}
+
+.story-user-slide-out-left {
+  animation: story-user-slide-out-left 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.story-user-slide-out-right {
+  animation: story-user-slide-out-right 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.story-user-slide-in-right {
+  animation: story-user-slide-in-right 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.story-user-slide-in-left {
+  animation: story-user-slide-in-left 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 .stories-pop-sparkle {
   position: absolute;
   left: 50%;

@@ -25,6 +25,7 @@ import Animated, {
     runOnJS,
     useAnimatedStyle,
     useSharedValue,
+    withSpring,
     withTiming,
 } from 'react-native-reanimated';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -49,6 +50,7 @@ import StoryInsightsSheet from '../components/stories/StoryInsightsSheet.native'
 import StoryBottomBar from '../components/stories/StoryBottomBar.native';
 import StoryViewerHeader from '../components/stories/StoryViewerHeader.native';
 import StoryTextOverlay from '../components/stories/StoryTextOverlay.native';
+import { firstUnviewedStoryIndex } from '../utils/storyViewerNav';
 import {
     gazetteerHeader,
     UCL_TEXT_ACTIVE,
@@ -270,6 +272,9 @@ export default function StoriesScreen({ route, navigation }: any) {
     const dismissingRef = useRef(false);
     const dismissProgress = useSharedValue(0);
     const screenHSv = useSharedValue(Dimensions.get('window').height);
+    /** Finger-follow cube between users (Instagram-style). */
+    const cubeX = useSharedValue(0);
+    const userSkippingRef = useRef(false);
 
     const dismissShellStyle = useAnimatedStyle(() => {
         const p = dismissProgress.value;
@@ -281,9 +286,55 @@ export default function StoriesScreen({ route, navigation }: any) {
     const dismissBackdropStyle = useAnimatedStyle(() => ({
         opacity: interpolate(dismissProgress.value, [0, 1], [1, 0]),
     }));
+    /** Current user's face — rotates like a cube as the finger drags. */
+    const cubeCurrentStyle = useAnimatedStyle(() => {
+        const p = cubeX.value / Math.max(1, width);
+        return {
+            flex: 1,
+            backfaceVisibility: 'hidden' as const,
+            transform: [
+                { perspective: width * 2.4 },
+                { translateX: cubeX.value * 0.5 },
+                { rotateY: `${-p * 90}deg` },
+                { translateX: -cubeX.value * 0.15 },
+            ],
+        };
+    });
+    /** Next user face (enters from the right on swipe-left). */
+    const cubeNextStyle = useAnimatedStyle(() => {
+        const p = cubeX.value / Math.max(1, width);
+        return {
+            ...StyleSheet.absoluteFill,
+            opacity: cubeX.value < 0 ? Math.min(1, Math.abs(p) * 1.4) : 0,
+            backfaceVisibility: 'hidden' as const,
+            transform: [
+                { perspective: width * 2.4 },
+                { translateX: width + cubeX.value * 0.5 },
+                { rotateY: `${90 + p * 90}deg` },
+                { translateX: cubeX.value * 0.15 },
+            ],
+        };
+    });
+    /** Previous user face (enters from the left on swipe-right). */
+    const cubePrevStyle = useAnimatedStyle(() => {
+        const p = cubeX.value / Math.max(1, width);
+        return {
+            ...StyleSheet.absoluteFill,
+            opacity: cubeX.value > 0 ? Math.min(1, Math.abs(p) * 1.4) : 0,
+            backfaceVisibility: 'hidden' as const,
+            transform: [
+                { perspective: width * 2.4 },
+                { translateX: -width + cubeX.value * 0.5 },
+                { rotateY: `${-90 + p * 90}deg` },
+                { translateX: cubeX.value * 0.15 },
+            ],
+        };
+    });
     const progressRef = useRef(0);
     /** Set while a hold-to-pause is active so the release doesn't also count as a tap. */
     const holdActiveRef = useRef(false);
+    /** After a horizontal swipe, ignore the finger-up as an edge tap. */
+    const swipeSuppressUntilRef = useRef(0);
     const holdClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const timerRef = useRef<NodeJS.Timeout | null>(null);
     const currentStoryIndexRef = useRef(0);
@@ -931,6 +982,67 @@ export default function StoriesScreen({ route, navigation }: any) {
         }
     };
 
+    /** Jump straight to another author's playlist (horizontal swipe). */
+    const commitUserSkip = useCallback((direction: 'next' | 'prev') => {
+        const groups = storyGroupsRef.current;
+        const groupIndex = currentGroupIndexRef.current;
+        if (direction === 'next') {
+            if (groupIndex >= groups.length - 1) return;
+            const nextGroupIndex = groupIndex + 1;
+            const nextGroup = groups[nextGroupIndex];
+            const nextIndex = firstUnviewedStoryIndex(nextGroup?.stories);
+            currentGroupIndexRef.current = nextGroupIndex;
+            currentStoryIndexRef.current = nextIndex;
+            setCurrentGroupIndex(nextGroupIndex);
+            setCurrentStoryIndex(nextIndex);
+        } else {
+            if (groupIndex <= 0) return;
+            const prevGroupIndex = groupIndex - 1;
+            const prevGroup = groups[prevGroupIndex];
+            const prevIndex = firstUnviewedStoryIndex(prevGroup?.stories);
+            currentGroupIndexRef.current = prevGroupIndex;
+            currentStoryIndexRef.current = prevIndex;
+            setCurrentGroupIndex(prevGroupIndex);
+            setCurrentStoryIndex(prevIndex);
+        }
+        setProgress(0);
+        progressRef.current = 0;
+    }, []);
+
+    const skipToAdjacentUser = useCallback(
+        (direction: 'next' | 'prev') => {
+            if (userSkippingRef.current || dismissingRef.current) return;
+            const groups = storyGroupsRef.current;
+            const groupIndex = currentGroupIndexRef.current;
+            if (direction === 'next' && groupIndex >= groups.length - 1) {
+                cubeX.value = 0;
+                closeStories();
+                return;
+            }
+            if (direction === 'prev' && groupIndex <= 0) {
+                cubeX.value = withSpring(0, { damping: 28, stiffness: 280 });
+                return;
+            }
+
+            userSkippingRef.current = true;
+            swipeSuppressUntilRef.current = Date.now() + 420;
+            if (timerRef.current) {
+                clearInterval(timerRef.current);
+                timerRef.current = null;
+            }
+            commitUserSkip(direction);
+            // Face already rotated off-screen — snap the new user in at rest.
+            cubeX.value = 0;
+            userSkippingRef.current = false;
+            startProgress();
+        },
+        [commitUserSkip, cubeX],
+    );
+
+    const suppressEdgeTapFromSwipe = useCallback(() => {
+        swipeSuppressUntilRef.current = Date.now() + 420;
+    }, []);
+
     const finalizeCloseNavigation = useCallback(() => {
         setViewingStories(false);
         setProgress(0);
@@ -1009,11 +1121,15 @@ export default function StoriesScreen({ route, navigation }: any) {
 
     const handleTapPrevious = () => {
         if (holdActiveRef.current) return;
+        if (Date.now() < swipeSuppressUntilRef.current) return;
+        if (userSkippingRef.current) return;
         previousStory();
     };
 
     const handleTapNext = () => {
         if (holdActiveRef.current) return;
+        if (Date.now() < swipeSuppressUntilRef.current) return;
+        if (userSkippingRef.current) return;
         nextStory();
     };
 
@@ -1546,92 +1662,153 @@ export default function StoriesScreen({ route, navigation }: any) {
             <Animated.View style={[styles.storyViewer, dismissShellStyle]}>
             {/* Progress bars — absolute so the full-bleed media layer can't paint over
                 them, and offset below the status-bar/notch inset. */}
-            <View style={[styles.progressContainer, { paddingTop: insets.top + 4 }]}>
-                {currentGroup?.stories.map((_, index) => (
-                    <View key={index} style={styles.progressBarContainer}>
-                        <View style={[styles.progressBar, { width: `${index < currentStoryIndex ? 100 : index === currentStoryIndex ? progress : 0}%` }]} />
+            {/* One thin segment per Short in the current author's playlist. */}
+            <View
+                style={[styles.progressContainer, { paddingTop: insets.top + 4 }]}
+                pointerEvents="none"
+                accessibilityRole="progressbar"
+                accessibilityLabel={`Short ${currentStoryIndex + 1} of ${currentGroup?.stories.length || 0}`}
+            >
+                {currentGroup?.stories.map((story, index) => (
+                    <View key={story.id || index} style={styles.progressBarContainer}>
+                        <View
+                            style={[
+                                styles.progressBar,
+                                {
+                                    width: `${
+                                        index < currentStoryIndex
+                                            ? 100
+                                            : index === currentStoryIndex
+                                              ? progress
+                                              : 0
+                                    }%`,
+                                },
+                            ]}
+                        />
                     </View>
                 ))}
             </View>
 
-            {/* Story content */}
+            {/* Story content — tap left/right steps Shorts; swipe cubes to the next user */}
             {currentStory && currentGroup && (
                 <>
                     <StorySwipeLayer
                         enabled={!showInlineReplyComposer && !deliveryFx && !showStoryProfileCard}
                         style={styles.mediaLayer}
-                        onSwipeLeft={nextStory}
-                        onSwipeRight={previousStory}
-                        onHoldStart={pauseForHold}
-                        onHoldEnd={releaseHold}
+                        cubeX={cubeX}
+                        screenWidth={width}
+                        canSwipeNext={true}
+                        canSwipePrev={currentGroupIndex > 0}
+                        onSwipeLeft={() => skipToAdjacentUser('next')}
+                        onSwipeRight={() => skipToAdjacentUser('prev')}
+                        onSwipeClaimed={suppressEdgeTapFromSwipe}
                     >
-                        {/* Tap zones live beneath the media (which is pointerEvents="none"),
-                            so the Android TextureView can't swallow them. Left 30% = previous,
-                            right 30% = next; the center is left free for cards. */}
-                        <Pressable
-                            style={styles.tapZoneLeft}
-                            onPress={handleTapPrevious}
-                            accessibilityRole="button"
-                            accessibilityLabel="Previous story"
-                        />
-                        <Pressable
-                            style={styles.tapZoneRight}
-                            onPress={handleTapNext}
-                            accessibilityRole="button"
-                            accessibilityLabel="Next story"
-                        />
-                        <View
-                            style={StyleSheet.absoluteFill}
-                            pointerEvents={
-                                currentStory.sharedFromPost ||
-                                !!profileShareHandle ||
-                                (!currentStory.mediaUrl &&
-                                    !!extractFirstHttpUrl(getStoryTextContent(currentStory)))
-                                    ? 'box-none'
-                                    : 'none'
-                            }
-                        >
-                            {currentStory.sharedFromPost ? (
-                                suspendStoryMedia ? (
-                                    <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} />
-                                ) : (
-                                <StorySharedPostViewer
-                                    story={currentStory}
-                                    originalPost={originalPost}
-                                    sharedPostFetchFailed={sharedPostFetchFailed}
-                                    isMuted={isMuted}
-                                    paused={paused || isHoldingToPause || !!deliveryFx}
-                                    onOpenModal={() => {
-                                        setPaused(true);
-                                        setShowSharedPostModal(true);
-                                    }}
-                                    onOpenProfile={(handle) => {
-                                        closeStories();
-                                        setTimeout(() => {
-                                            navigation.navigate('ViewProfile', { handle });
-                                        }, 100);
-                                    }}
-                                />
-                                )
-                            ) : suspendStoryMedia ? (
-                                <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} />
-                            ) : (
-                                <StoryViewerMedia
-                                    story={currentStory}
-                                    isMuted={isMuted}
-                                    paused={paused || isHoldingToPause || !!deliveryFx}
-                                    authorAvatar={currentGroup.avatarUrl}
-                                    authorName={currentGroup.userHandle}
-                                    onViewProfile={(handle) => {
-                                        closeStories();
-                                        setTimeout(() => {
-                                            navigation.navigate('ViewProfile', { handle });
-                                        }, 100);
-                                    }}
-                                />
-                            )}
+                        <View style={styles.cubeStage}>
+                            {storyGroups[currentGroupIndex + 1] ? (
+                                <Animated.View style={cubeNextStyle} pointerEvents="none">
+                                    <View style={styles.cubeAdjacentFace}>
+                                        <Avatar
+                                            src={storyGroups[currentGroupIndex + 1].avatarUrl}
+                                            name={(storyGroups[currentGroupIndex + 1].userHandle || '').split('@')[0]}
+                                            size="xl"
+                                            hasStory
+                                        />
+                                        <Text style={styles.cubeAdjacentHandle}>
+                                            {storyGroups[currentGroupIndex + 1].userHandle}
+                                        </Text>
+                                    </View>
+                                </Animated.View>
+                            ) : null}
+                            {storyGroups[currentGroupIndex - 1] ? (
+                                <Animated.View style={cubePrevStyle} pointerEvents="none">
+                                    <View style={styles.cubeAdjacentFace}>
+                                        <Avatar
+                                            src={storyGroups[currentGroupIndex - 1].avatarUrl}
+                                            name={(storyGroups[currentGroupIndex - 1].userHandle || '').split('@')[0]}
+                                            size="xl"
+                                            hasStory
+                                        />
+                                        <Text style={styles.cubeAdjacentHandle}>
+                                            {storyGroups[currentGroupIndex - 1].userHandle}
+                                        </Text>
+                                    </View>
+                                </Animated.View>
+                            ) : null}
+                            <Animated.View style={cubeCurrentStyle}>
+                                <View
+                                    style={StyleSheet.absoluteFill}
+                                    pointerEvents={
+                                        currentStory.sharedFromPost ||
+                                        !!profileShareHandle ||
+                                        (!currentStory.mediaUrl &&
+                                            !!extractFirstHttpUrl(getStoryTextContent(currentStory)))
+                                            ? 'box-none'
+                                            : 'none'
+                                    }
+                                >
+                                    {currentStory.sharedFromPost ? (
+                                        suspendStoryMedia ? (
+                                            <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} />
+                                        ) : (
+                                        <StorySharedPostViewer
+                                            story={currentStory}
+                                            originalPost={originalPost}
+                                            sharedPostFetchFailed={sharedPostFetchFailed}
+                                            isMuted={isMuted}
+                                            paused={paused || isHoldingToPause || !!deliveryFx}
+                                            onOpenModal={() => {
+                                                setPaused(true);
+                                                setShowSharedPostModal(true);
+                                            }}
+                                            onOpenProfile={(handle) => {
+                                                closeStories();
+                                                setTimeout(() => {
+                                                    navigation.navigate('ViewProfile', { handle });
+                                                }, 100);
+                                            }}
+                                        />
+                                        )
+                                    ) : suspendStoryMedia ? (
+                                        <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} />
+                                    ) : (
+                                        <StoryViewerMedia
+                                            story={currentStory}
+                                            isMuted={isMuted}
+                                            paused={paused || isHoldingToPause || !!deliveryFx}
+                                            authorAvatar={currentGroup.avatarUrl}
+                                            authorName={currentGroup.userHandle}
+                                            onViewProfile={(handle) => {
+                                                closeStories();
+                                                setTimeout(() => {
+                                                    navigation.navigate('ViewProfile', { handle });
+                                                }, 100);
+                                            }}
+                                        />
+                                    )}
+                                </View>
+                            </Animated.View>
                         </View>
                     </StorySwipeLayer>
+
+                    {/* Instagram: tap left/right edges to step Shorts (keep clear of header + bottom bar). */}
+                    <Pressable
+                        style={[styles.tapZoneLeft, { top: insets.top + 56, bottom: 110 }]}
+                        onPress={handleTapPrevious}
+                        onLongPress={pauseForHold}
+                        onPressOut={releaseHold}
+                        delayLongPress={220}
+                        accessibilityRole="button"
+                        accessibilityLabel="Previous Short"
+                    />
+                    <Pressable
+                        style={[styles.tapZoneRight, { top: insets.top + 56, bottom: 110 }]}
+                        onPress={handleTapNext}
+                        onLongPress={pauseForHold}
+                        onPressOut={releaseHold}
+                        delayLongPress={220}
+                        accessibilityRole="button"
+                        accessibilityLabel="Next Short"
+                    />
 
                     <View
                         style={[styles.headerFadeWrap, isHoldingToPause && styles.headerFadeHidden]}
@@ -2211,6 +2388,23 @@ const styles = StyleSheet.create({
     mediaLayer: {
         ...StyleSheet.absoluteFill,
     },
+    cubeStage: {
+        flex: 1,
+        backgroundColor: '#000000',
+        overflow: 'hidden',
+    },
+    cubeAdjacentFace: {
+        ...StyleSheet.absoluteFill,
+        backgroundColor: '#0B0711',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 12,
+    },
+    cubeAdjacentHandle: {
+        color: '#FFFFFF',
+        fontSize: 16,
+        fontWeight: '600',
+    },
     profileCardHost: {
         position: 'absolute',
         top: 72,
@@ -2242,14 +2436,15 @@ const styles = StyleSheet.create({
     },
     progressBarContainer: {
         flex: 1,
-        height: 3,
-        backgroundColor: 'rgba(255, 255, 255, 0.3)',
-        borderRadius: ox(2),
+        height: 2.5,
+        backgroundColor: 'rgba(255, 255, 255, 0.28)',
+        borderRadius: 999,
         overflow: 'hidden',
     },
     progressBar: {
         height: '100%',
         backgroundColor: '#FFFFFF',
+        borderRadius: 999,
     },
     storyImage: {
         width: width,
@@ -2449,16 +2644,16 @@ const styles = StyleSheet.create({
     tapZoneLeft: {
         position: 'absolute',
         left: 0,
-        top: 0,
-        bottom: 0,
-        width: width * 0.3,
+        width: width * 0.35,
+        zIndex: 40,
+        elevation: 40,
     },
     tapZoneRight: {
         position: 'absolute',
         right: 0,
-        top: 0,
-        bottom: 0,
-        width: width * 0.3,
+        width: width * 0.35,
+        zIndex: 40,
+        elevation: 40,
     },
     storyTagPill: {
         position: 'absolute',

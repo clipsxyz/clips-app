@@ -1,117 +1,106 @@
-import React, { useRef } from 'react';
-import { View, PanResponder, StyleSheet, type ViewProps } from 'react-native';
+import React, { useMemo, useRef } from 'react';
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { type SharedValue, runOnJS, withSpring } from 'react-native-reanimated';
 
-const SWIPE_THRESHOLD = 40;
-/** Long enough that a normal tap doesn't trigger hold-to-pause. */
-const HOLD_DELAY_MS = 220;
+const SWIPE_THRESHOLD = 56;
+const CLAIM_DX = 16;
 
-type Props = ViewProps & {
+type Props = {
     enabled: boolean;
+    /** Pixel drag for the cube face (−width…width). Driven by the finger. */
+    cubeX: SharedValue<number>;
+    screenWidth: number;
+    canSwipeNext: boolean;
+    canSwipePrev: boolean;
     onSwipeLeft: () => void;
     onSwipeRight: () => void;
-    onHoldStart?: () => void;
-    onHoldEnd?: () => void;
+    onSwipeClaimed?: () => void;
+    style?: StyleProp<ViewStyle>;
     children: React.ReactNode;
 };
 
 /**
- * Horizontal swipe + hold-to-pause.
- * Do NOT claim the responder on touch start — that steals taps from shared-post cards
- * (and loses to Android TextureView). Only claim after a clear horizontal move.
+ * Finger-follow cube pan between users (Instagram-style).
+ * Edge taps for within-user Shorts live in the parent as overlay Pressables
+ * so Watch / share buttons in the center stay tappable.
  */
 export default function StorySwipeLayer({
     enabled,
+    cubeX,
+    screenWidth,
+    canSwipeNext,
+    canSwipePrev,
     onSwipeLeft,
     onSwipeRight,
-    onHoldStart,
-    onHoldEnd,
-    children,
+    onSwipeClaimed,
     style,
-    ...rest
+    children,
 }: Props) {
-    const startX = useRef<number | null>(null);
-    const startY = useRef<number | null>(null);
-    const enabledRef = useRef(enabled);
     const onSwipeLeftRef = useRef(onSwipeLeft);
     const onSwipeRightRef = useRef(onSwipeRight);
-    const onHoldStartRef = useRef(onHoldStart);
-    const onHoldEndRef = useRef(onHoldEnd);
-    const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const holdingRef = useRef(false);
-    enabledRef.current = enabled;
+    const onSwipeClaimedRef = useRef(onSwipeClaimed);
     onSwipeLeftRef.current = onSwipeLeft;
     onSwipeRightRef.current = onSwipeRight;
-    onHoldStartRef.current = onHoldStart;
-    onHoldEndRef.current = onHoldEnd;
+    onSwipeClaimedRef.current = onSwipeClaimed;
 
-    const clearHoldTimer = () => {
-        if (holdTimerRef.current) {
-            clearTimeout(holdTimerRef.current);
-            holdTimerRef.current = null;
-        }
-    };
+    const fireSwipeLeft = () => onSwipeLeftRef.current();
+    const fireSwipeRight = () => onSwipeRightRef.current();
+    const fireSwipeClaimed = () => onSwipeClaimedRef.current?.();
 
-    const endHold = () => {
-        clearHoldTimer();
-        if (!holdingRef.current) return;
-        holdingRef.current = false;
-        onHoldEndRef.current?.();
-    };
-
-    const beginHoldTimer = () => {
-        if (!enabledRef.current) return;
-        clearHoldTimer();
-        holdTimerRef.current = setTimeout(() => {
-            holdTimerRef.current = null;
-            if (!enabledRef.current) return;
-            holdingRef.current = true;
-            onHoldStartRef.current?.();
-        }, HOLD_DELAY_MS);
-    };
-
-    const panResponder = useRef(
-        PanResponder.create({
-            onStartShouldSetPanResponder: () => false,
-            onStartShouldSetPanResponderCapture: () => false,
-            onMoveShouldSetPanResponder: (_, g) =>
-                enabledRef.current && Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy),
-            onMoveShouldSetPanResponderCapture: (_, g) =>
-                enabledRef.current && Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy),
-            onPanResponderGrant: (_, gesture) => {
-                clearHoldTimer();
-                startX.current = gesture.x0;
-                startY.current = gesture.y0;
-            },
-            onPanResponderRelease: (_, gesture) => {
-                endHold();
-                if (startX.current == null || startY.current == null) return;
-                const dx = gesture.moveX - startX.current;
-                const dy = gesture.moveY - startY.current;
-                startX.current = null;
-                startY.current = null;
-                if (Math.abs(dx) < SWIPE_THRESHOLD || Math.abs(dx) < Math.abs(dy)) return;
-                if (dx < 0) onSwipeLeftRef.current();
-                else onSwipeRightRef.current();
-            },
-            onPanResponderTerminate: () => {
-                endHold();
-                startX.current = null;
-                startY.current = null;
-            },
-        }),
-    ).current;
+    const pan = useMemo(
+        () =>
+            Gesture.Pan()
+                .enabled(enabled)
+                .activeOffsetX([-CLAIM_DX, CLAIM_DX])
+                .failOffsetY([-28, 28])
+                .onStart(() => {
+                    'worklet';
+                    runOnJS(fireSwipeClaimed)();
+                })
+                .onUpdate((e) => {
+                    'worklet';
+                    if (!enabled) return;
+                    const max = screenWidth;
+                    let next = e.translationX;
+                    if (!canSwipeNext && next < 0) next *= 0.18;
+                    if (!canSwipePrev && next > 0) next *= 0.18;
+                    cubeX.value = Math.max(-max, Math.min(max, next));
+                })
+                .onEnd((e) => {
+                    'worklet';
+                    runOnJS(fireSwipeClaimed)();
+                    const dx = e.translationX;
+                    const goNext = dx < -SWIPE_THRESHOLD && canSwipeNext;
+                    const goPrev = dx > SWIPE_THRESHOLD && canSwipePrev;
+                    if (goNext) {
+                        cubeX.value = withSpring(
+                            -screenWidth,
+                            { damping: 26, stiffness: 220, overshootClamping: true },
+                            (finished) => {
+                                if (finished) runOnJS(fireSwipeLeft)();
+                            },
+                        );
+                    } else if (goPrev) {
+                        cubeX.value = withSpring(
+                            screenWidth,
+                            { damping: 26, stiffness: 220, overshootClamping: true },
+                            (finished) => {
+                                if (finished) runOnJS(fireSwipeRight)();
+                            },
+                        );
+                    } else {
+                        cubeX.value = withSpring(0, { damping: 28, stiffness: 280 });
+                    }
+                }),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [enabled, canSwipeNext, canSwipePrev, screenWidth, cubeX],
+    );
 
     return (
-        <View
-            style={[styles.fill, style]}
-            {...rest}
-            onTouchStart={() => beginHoldTimer()}
-            onTouchEnd={() => endHold()}
-            onTouchCancel={() => endHold()}
-            {...(enabled ? panResponder.panHandlers : {})}
-        >
-            {children}
-        </View>
+        <GestureDetector gesture={pan}>
+            <Animated.View style={[styles.fill, style]}>{children}</Animated.View>
+        </GestureDetector>
     );
 }
 

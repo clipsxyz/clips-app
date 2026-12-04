@@ -43,6 +43,7 @@ import {
     STORIES24_LOADING_HOLD_MS,
     STORIES24_SPLASH_EXIT_MS,
 } from '../utils/stories24Rail';
+import { firstUnviewedStoryIndex } from '../utils/storyViewerNav';
 
 function storyHandleKey(handle?: string | null): string {
     return (handle || '').replace(/^@/, '').trim().toLowerCase();
@@ -575,6 +576,8 @@ export default function StoriesPage() {
     const holdPauseActiveRef = React.useRef(false);
     /** Finger-up after a hold or a swipe must not also count as a next/previous tap. */
     const suppressStoryTapUntilRef = React.useRef(0);
+    const userSkippingRef = React.useRef(false);
+    const [userSlideClass, setUserSlideClass] = React.useState('');
 
     // Keep ref in sync with state
     React.useEffect(() => {
@@ -1052,17 +1055,20 @@ export default function StoriesPage() {
         closeStories();
     }
 
-    // Swipe gesture handlers (horizontal drag to change story)
-    const SWIPE_THRESHOLD_PX = 40; // Minimum horizontal movement
+    // Swipe = skip to another user. Edge taps = step Shorts within the current user.
+    const SWIPE_THRESHOLD_PX = 48;
+    const SWIPE_AXIS_RATIO = 1.15;
 
     function handleSwipeStart(e: React.TouchEvent | React.MouseEvent) {
-        if (!viewingStories) return;
+        if (!viewingStories || userSkippingRef.current) return;
         const target = e.target as HTMLElement;
-        const isEdgeTap = !!target.closest('[data-story-edge]');
-        const isInteractiveArea = !isEdgeTap && !!target.closest(
-            '[data-story-interactive],button,input,textarea,select,a,[role="button"],[contenteditable="true"]'
+        // Never start a skip-user swipe on Watch / share / reply / other controls.
+        const isInteractiveArea = !!target.closest(
+            '[data-story-interactive],button,input,textarea,select,a,[role="button"],[contenteditable="true"]',
         );
         if (isInteractiveArea) {
+            swipeStartXRef.current = null;
+            swipeStartYRef.current = null;
             return;
         }
         const point = 'touches' in e ? e.touches[0] : (e as React.MouseEvent);
@@ -1071,7 +1077,7 @@ export default function StoriesPage() {
     }
 
     function handleSwipeEnd(e: React.TouchEvent | React.MouseEvent) {
-        if (!viewingStories) return;
+        if (!viewingStories || userSkippingRef.current) return;
         if (swipeStartXRef.current === null || swipeStartYRef.current === null) return;
 
         const point = 'changedTouches' in e ? e.changedTouches[0] : (e as React.MouseEvent);
@@ -1081,18 +1087,18 @@ export default function StoriesPage() {
         swipeStartXRef.current = null;
         swipeStartYRef.current = null;
 
-        // Only consider primarily horizontal swipes
-        if (Math.abs(dx) < SWIPE_THRESHOLD_PX || Math.abs(dx) < Math.abs(dy)) {
+        // Primarily horizontal swipes only — vertical scrolls / accidental drags ignore.
+        if (Math.abs(dx) < SWIPE_THRESHOLD_PX || Math.abs(dx) < Math.abs(dy) * SWIPE_AXIS_RATIO) {
             return;
         }
 
-        suppressStoryTap();
+        suppressStoryTap(420);
         if (dx < 0) {
-            // Swipe left -> next story (within same user, or next user if at end)
-            nextStory();
-        } else if (dx > 0) {
-            // Swipe right -> previous story (within same user, or previous user if at start)
-            previousStory();
+            // Swipe left -> skip remaining Shorts; open next user's first unviewed.
+            skipToAdjacentUser('next');
+        } else {
+            // Swipe right -> previous user.
+            skipToAdjacentUser('prev');
         }
     }
 
@@ -1107,7 +1113,7 @@ export default function StoriesPage() {
     function handleStoryEdgeTap(direction: 'next' | 'prev', e: React.MouseEvent) {
         e.stopPropagation();
         e.preventDefault();
-        if (storyTapSuppressed()) return;
+        if (storyTapSuppressed() || userSkippingRef.current) return;
         if (direction === 'next') nextStory();
         else previousStory();
     }
@@ -1273,34 +1279,68 @@ export default function StoriesPage() {
         }
     }
 
+    /** Jump to another author's playlist (horizontal swipe). Lands on first unviewed Short. */
+    function commitUserSkip(direction: 'next' | 'prev') {
+        const groups = storyGroupsRef.current;
+        const groupIndex = currentGroupIndexRef.current;
+        if (direction === 'next') {
+            if (groupIndex >= groups.length - 1) {
+                closeStories();
+                return;
+            }
+            const nextGroupIndex = groupIndex + 1;
+            const nextIndex = firstUnviewedStoryIndex(groups[nextGroupIndex]?.stories);
+            currentGroupIndexRef.current = nextGroupIndex;
+            currentStoryIndexRef.current = nextIndex;
+            setCurrentGroupIndex(nextGroupIndex);
+            setCurrentStoryIndex(nextIndex);
+        } else {
+            if (groupIndex <= 0) return;
+            const prevGroupIndex = groupIndex - 1;
+            const prevIndex = firstUnviewedStoryIndex(groups[prevGroupIndex]?.stories);
+            currentGroupIndexRef.current = prevGroupIndex;
+            currentStoryIndexRef.current = prevIndex;
+            setCurrentGroupIndex(prevGroupIndex);
+            setCurrentStoryIndex(prevIndex);
+        }
+        resetStoryPlayback();
+    }
+
+    function skipToAdjacentUser(direction: 'next' | 'prev') {
+        if (userSkippingRef.current) return;
+        const groups = storyGroupsRef.current;
+        const groupIndex = currentGroupIndexRef.current;
+        if (direction === 'next' && groupIndex >= groups.length - 1) {
+            closeStories();
+            return;
+        }
+        if (direction === 'prev' && groupIndex <= 0) return;
+
+        userSkippingRef.current = true;
+        suppressStoryTap(480);
+        const outClass =
+            direction === 'next' ? 'story-user-slide-out-left' : 'story-user-slide-out-right';
+        const inClass =
+            direction === 'next' ? 'story-user-slide-in-right' : 'story-user-slide-in-left';
+        setUserSlideClass(outClass);
+        window.setTimeout(() => {
+            commitUserSkip(direction);
+            setUserSlideClass(inClass);
+            window.setTimeout(() => {
+                setUserSlideClass('');
+                userSkippingRef.current = false;
+            }, 220);
+        }, 200);
+    }
+
     // Navigate to next user's stories (Instagram style - skip remaining stories from current user)
     function nextUserStories() {
-        if (currentGroupIndex < storyGroups.length - 1) {
-            setCurrentGroupIndex(currentGroupIndex + 1);
-            setCurrentStoryIndex(0);
-            setProgress(0);
-            setIsMuted(getGlobalVideoMuted());
-            elapsedTimeRef.current = 0;
-            setPaused(false);
-            pausedRef.current = false;
-        } else {
-            // At the end of all stories, close
-            closeStories();
-        }
+        skipToAdjacentUser('next');
     }
 
     // Navigate to previous user's stories (Instagram style)
     function previousUserStories() {
-        if (currentGroupIndex > 0) {
-            setCurrentGroupIndex(currentGroupIndex - 1);
-            const prevGroup = storyGroups[currentGroupIndex - 1];
-            setCurrentStoryIndex(prevGroup?.stories.length - 1 || 0);
-            setProgress(0);
-            setIsMuted(getGlobalVideoMuted());
-            elapsedTimeRef.current = 0;
-            setPaused(false);
-            pausedRef.current = false;
-        }
+        skipToAdjacentUser('prev');
     }
 
     // Handle reaction (like/emoji) with local optimistic update.
@@ -2046,14 +2086,18 @@ export default function StoriesPage() {
         return (
             <>
                 <div className="fixed inset-0 z-50 bg-black">
-                    {/* Progress bars for each story - Instagram style */}
-                    <div className="absolute top-0 left-0 right-0 z-50 px-2 pt-2 pb-1">
+                    {/* Thin segmented progress — one segment per Short for this author */}
+                    <div
+                        className="pointer-events-none absolute top-0 left-0 right-0 z-50 px-2 pt-2 pb-1"
+                        role="progressbar"
+                        aria-label={`Short ${currentStoryIndex + 1} of ${currentGroup.stories.length}`}
+                    >
                         <div className="flex gap-1">
                             {currentGroup.stories.map((story, idx) => {
                                 const width = idx < currentStoryIndex ? 100 : idx === currentStoryIndex ? progress : 0;
                                 return (
-                                    <div key={story.id} className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/30">
-                                        <div className="h-full bg-white" style={{ width: `${width}%` }} />
+                                    <div key={story.id} className="h-[2.5px] flex-1 overflow-hidden rounded-full bg-white/30">
+                                        <div className="h-full rounded-full bg-white" style={{ width: `${width}%` }} />
                                     </div>
                                 );
                             })}
@@ -2084,18 +2128,20 @@ export default function StoriesPage() {
                         <button
                             type="button"
                             data-story-edge="prev"
-                            aria-label="Previous story"
+                            aria-label="Previous Short"
                             className="absolute inset-y-0 left-0 z-30 w-[30%] cursor-pointer bg-transparent"
                             onClick={(e) => handleStoryEdgeTap('prev', e)}
                         />
                         <button
                             type="button"
                             data-story-edge="next"
-                            aria-label="Next story"
+                            aria-label="Next Short"
                             className="absolute inset-y-0 right-0 z-30 w-[30%] cursor-pointer bg-transparent"
                             onClick={(e) => handleStoryEdgeTap('next', e)}
                         />
-                        <div className="pointer-events-none relative z-20 w-full h-full flex items-center justify-center stories-media-surface">
+                        <div
+                            className={`pointer-events-none relative z-20 flex h-full w-full items-center justify-center stories-media-surface ${userSlideClass}`}
+                        >
                             <div className="relative w-full h-full overflow-hidden bg-black">
                                 {(() => {
                                     if (currentStory?.sharedFromPost && !originalPost && !sharedPostFetchFailed) {

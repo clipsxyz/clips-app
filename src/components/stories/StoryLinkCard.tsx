@@ -106,6 +106,7 @@ export function StoryLinkCard({
             href={preview.url}
             target="_blank"
             rel="noopener noreferrer"
+            data-story-interactive
             aria-label={titleIsHost ? `Open ${host}` : title}
             onClick={(event) => event.stopPropagation()}
             className="block w-full overflow-hidden rounded-[22px] border bg-[#1E293B] no-underline"
@@ -238,6 +239,7 @@ export function StoryLinkStory({
 
     return (
         <div
+            data-story-interactive
             className="pointer-events-auto relative flex h-full w-full items-center justify-center"
             style={{
                 background: `linear-gradient(160deg, ${canvas[0]} 0%, ${canvas[1]} 48%, ${canvas[2]} 100%)`,
