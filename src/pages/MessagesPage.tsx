@@ -4173,7 +4173,10 @@ export default function MessagesPage() {
                                 >
                                     <span
                                         className="flex h-10 w-10 items-center justify-center rounded-[12px] p-0.5"
-                                        style={{ background: 'linear-gradient(135deg, #22C55E, #FFD400, #FF4D9A)' }}
+                                        style={{
+                                            background:
+                                                'linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777)',
+                                        }}
                                     >
                                         <span className="flex h-full w-full items-center justify-center rounded-[10px] bg-black text-[#F5F5F5]">
                                             <FiCamera className="h-[22px] w-[22px]" />

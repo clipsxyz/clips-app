@@ -55,6 +55,11 @@ import {
     stories24RailItemIsSeen,
     storyGroupAsRailItem,
 } from '../utils/stories24Rail';
+import {
+    STORY_GRADIENT_RING_COLORS,
+    STORY_GRADIENT_RING_END,
+    STORY_GRADIENT_RING_START,
+} from '../utils/storyRingNative';
 import StoryInsightsOverview from '../components/StoryInsightsOverview.native';
 import { storyInsightRowStats, summarizeStoryInsights } from '../utils/storyInsightsAnalytics';
 import type { StoryGroup } from '../types';
@@ -1441,15 +1446,14 @@ export default function InboxScreen({ navigation, route }: any) {
                     contentContainerStyle={styles.storiesRail}
                 >
                     {orderedStoryGroups.map((group) => {
-                        const hasUnviewed = !stories24RailItemIsSeen(storyGroupAsRailItem(group));
-                        const ring = (
-                            <View style={styles.storyRingInner}>
-                                <Avatar
-                                    src={group.avatarUrl || getAvatarForHandle(group.userHandle)}
-                                    name={group.userHandle}
-                                    size={ox(48)}
-                                />
-                            </View>
+                        const allViewed = stories24RailItemIsSeen(storyGroupAsRailItem(group));
+                        const avatar = (
+                            <Avatar
+                                src={group.avatarUrl || getAvatarForHandle(group.userHandle)}
+                                name={group.userHandle}
+                                size={ox(48)}
+                                hideBorder
+                            />
                         );
                         return (
                             <TouchableOpacity
@@ -1457,17 +1461,17 @@ export default function InboxScreen({ navigation, route }: any) {
                                 style={styles.storyRailItem}
                                 onPress={() => openFollowedStoryFromRail(group)}
                             >
-                                {hasUnviewed ? (
+                                {allViewed ? (
+                                    <View style={styles.storyRingSeen}>{avatar}</View>
+                                ) : (
                                     <LinearGradient
-                                        colors={['#FFFFFF', '#FFFFFF', '#FFFFFF']}
-                                        start={{ x: 0, y: 1 }}
-                                        end={{ x: 1, y: 0 }}
+                                        colors={[...STORY_GRADIENT_RING_COLORS]}
+                                        start={STORY_GRADIENT_RING_START}
+                                        end={STORY_GRADIENT_RING_END}
                                         style={styles.storyRing}
                                     >
-                                        {ring}
+                                        <View style={styles.storyRingInner}>{avatar}</View>
                                     </LinearGradient>
-                                ) : (
-                                    <View style={[styles.storyRing, styles.storyRingSeen]}>{ring}</View>
                                 )}
                                 <Text style={styles.storyRailLabel} numberOfLines={1}>
                                     {group.userHandle}
@@ -2301,9 +2305,6 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    storyRingSeen: {
-        backgroundColor: '#FFFFFF',
-    },
     storyRingInner: {
         width: '100%',
         height: '100%',
@@ -2312,6 +2313,15 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         overflow: 'hidden',
+    },
+    storyRingSeen: {
+        width: ox(56),
+        height: ox(56),
+        borderRadius: ox(28),
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
+        backgroundColor: '#000',
     },
     storyRailLabel: {
         maxWidth: ox(72),

@@ -20,6 +20,10 @@ import { bottomSheet } from '../utils/swalBottomSheet';
 import { showToast } from '../utils/toast';
 import { getFollowedUsers } from '../api/posts';
 import type { StoryGroup } from '../types';
+import {
+    stories24RailItemIsSeen,
+    storyGroupAsRailItem,
+} from '../utils/stories24Rail';
 import { toggleFollow, acceptFollowRequest, denyFollowRequest } from '../api/client';
 import { fetchUserProfile } from '../api/client';
 import { describeFetchError } from '../api/httpClient';
@@ -1334,18 +1338,39 @@ export default function InboxPage() {
                                 className="flex flex-col items-center gap-1 flex-shrink-0"
                             >
                                 <div className="relative">
-                                    {/* Story ring */}
-                                    <div
-                                        className="h-14 w-14 rounded-full bg-white p-px"
-                                    >
-                                        <div className="w-full h-full rounded-full bg-black flex items-center justify-center overflow-hidden">
+                                    {(() => {
+                                        const allViewed = stories24RailItemIsSeen(
+                                            storyGroupAsRailItem(group),
+                                        );
+                                        const avatar = (
                                             <Avatar
                                                 name={group.userHandle}
                                                 src={group.avatarUrl}
                                                 size="md"
+                                                hideBorder
                                             />
-                                        </div>
-                                    </div>
+                                        );
+                                        if (allViewed) {
+                                            return (
+                                                <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-full bg-black">
+                                                    {avatar}
+                                                </div>
+                                            );
+                                        }
+                                        return (
+                                            <div
+                                                className="h-14 w-14 rounded-full p-px"
+                                                style={{
+                                                    background:
+                                                        'linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777)',
+                                                }}
+                                            >
+                                                <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-black">
+                                                    {avatar}
+                                                </div>
+                                            </div>
+                                        );
+                                    })()}
                                 </div>
                                 <span className="max-w-[72px] text-[11px] text-gray-300 truncate">
                                     {group.userHandle}

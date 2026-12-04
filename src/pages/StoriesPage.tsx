@@ -39,6 +39,10 @@ import { GLOBAL_VIDEO_MUTED_EVENT, getGlobalVideoMuted, setGlobalVideoMuted } fr
 import StoriesPopIcon from '../components/StoriesPopIcon';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import GazetteerMenuSheet from '../components/GazetteerMenuSheet';
+import {
+    STORIES24_LOADING_HOLD_MS,
+    STORIES24_SPLASH_EXIT_MS,
+} from '../utils/stories24Rail';
 
 function storyHandleKey(handle?: string | null): string {
     return (handle || '').replace(/^@/, '').trim().toLowerCase();
@@ -344,18 +348,65 @@ export default function StoriesPage() {
     const [viewingStories, setViewingStories] = React.useState(false);
 
     const stories24ContentReady = !loading && viewingStories;
-    // Open the story as soon as it is ready. The extra wait left the phone on
-    // "Opening stories" and the next-story taps never reached the viewer.
+    // Snappy Shorts splash (~480ms vibe + short exit) — never a multi-second roadblock.
     const feedCardHasNothingToPlay =
         skipStories24RailReturn &&
         !loading &&
         !viewingStories &&
         !storyGroups.some((group) => (group.stories || []).some(storyHasRenderableMedia));
+    const [stories24HoldMinReady, setStories24HoldMinReady] = React.useState(false);
+    const [stories24SplashExiting, setStories24SplashExiting] = React.useState(false);
+    const [stories24SplashDone, setStories24SplashDone] = React.useState(false);
+
+    React.useEffect(() => {
+        const shouldHold =
+            stories24OpenFromFeedRail &&
+            (Boolean(openUserHandle) || skipStories24RailReturn) &&
+            !feedCardHasNothingToPlay;
+        if (!shouldHold) {
+            setStories24HoldMinReady(false);
+            setStories24SplashExiting(false);
+            setStories24SplashDone(false);
+            return;
+        }
+        setStories24HoldMinReady(false);
+        setStories24SplashExiting(false);
+        setStories24SplashDone(false);
+        const t = window.setTimeout(() => setStories24HoldMinReady(true), STORIES24_LOADING_HOLD_MS);
+        return () => window.clearTimeout(t);
+    }, [
+        feedCardHasNothingToPlay,
+        openUserHandle,
+        skipStories24RailReturn,
+        stories24OpenFromFeedRail,
+        location.key,
+    ]);
+
+    // Wait for the vibe hold + content, then play-to-pop out.
+    const stories24SplashCanExit =
+        stories24OpenFromFeedRail &&
+        (Boolean(openUserHandle) || skipStories24RailReturn) &&
+        stories24ContentReady &&
+        stories24HoldMinReady &&
+        !feedCardHasNothingToPlay;
+
+    React.useEffect(() => {
+        // Do not depend on stories24SplashExiting — flipping it true used to re-run
+        // this effect, clear the dismiss timeout, and leave the splash stuck forever.
+        if (!stories24SplashCanExit || stories24SplashDone) return;
+        setStories24SplashExiting(true);
+        const t = window.setTimeout(() => {
+            setStories24SplashDone(true);
+            setStories24SplashExiting(false);
+        }, STORIES24_SPLASH_EXIT_MS);
+        return () => window.clearTimeout(t);
+    }, [stories24SplashCanExit, stories24SplashDone]);
+
     const showStories24HoldScreen =
         stories24OpenFromFeedRail &&
-        (openUserHandle || skipStories24RailReturn) &&
-        !stories24ContentReady &&
-        !feedCardHasNothingToPlay;
+        (Boolean(openUserHandle) || skipStories24RailReturn) &&
+        !feedCardHasNothingToPlay &&
+        !stories24SplashDone;
     const openingStill = storyOpenStill(
         (location.state as { previewThumb?: string } | null)?.previewThumb,
     );
@@ -1882,7 +1933,7 @@ export default function StoriesPage() {
                 className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-black px-6"
                 role="status"
                 aria-live="polite"
-                aria-label="Opening stories"
+                aria-label="Opening Shorts"
             >
                 <div className="absolute inset-0 bg-gradient-to-b from-black to-[#23104F]" />
                 {openingStill ? (
@@ -1890,8 +1941,8 @@ export default function StoriesPage() {
                 ) : null}
                 <div className="absolute inset-0 bg-black/25" />
                 <div className="relative z-[2] flex flex-col items-center text-center max-w-sm">
-                    <StoriesPopIcon size={80} />
-                    <p className="mt-6 text-sm font-medium text-white/70">Opening stories…</p>
+                    <StoriesPopIcon size={80} exiting={stories24SplashExiting} />
+                    <p className="mt-6 text-sm font-medium text-white/70">Opening Shorts…</p>
                     <p className="mt-1 text-[11px] text-white/35">Shorts</p>
                 </div>
             </div>
@@ -1904,7 +1955,7 @@ export default function StoriesPage() {
                 className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-black px-6"
                 role="status"
                 aria-live="polite"
-                aria-label="Opening story"
+                aria-label="Opening Short"
             >
                 <div className="absolute inset-0 bg-gradient-to-b from-black to-[#23104F]" />
                 {openingStill ? (
@@ -1912,8 +1963,8 @@ export default function StoriesPage() {
                 ) : null}
                 <div className="absolute inset-0 bg-black/25" />
                 <div className="relative z-[2] flex flex-col items-center text-center max-w-sm">
-                    <div className="w-10 h-10 border-2 border-[#3d9b8f] border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-                    <p className="text-sm font-medium text-white/70">Opening story...</p>
+                    <StoriesPopIcon size={72} />
+                    <p className="mt-6 text-sm font-medium text-white/70">Opening Short…</p>
                 </div>
             </div>
         );
@@ -2350,6 +2401,7 @@ export default function StoriesPage() {
                                                 fontSize={storyTextFontSize(
                                                     currentStory?.textStyle?.size || currentStory?.textSize,
                                                 )}
+                                                initialPreview={currentStory?.linkPreview}
                                             />
                                         );
                                     }
@@ -3880,7 +3932,7 @@ export default function StoriesPage() {
             <div className="fixed inset-0 z-50 bg-black flex items-center justify-center">
                 <div className="text-center">
                     <div className="w-10 h-10 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
-                    <p className="text-sm text-gray-300">{autoOpeningStory ? 'Opening story...' : 'Closing story...'}</p>
+                    <p className="text-sm text-gray-300">{autoOpeningStory ? 'Opening Short…' : 'Closing Short…'}</p>
                 </div>
             </div>
         );

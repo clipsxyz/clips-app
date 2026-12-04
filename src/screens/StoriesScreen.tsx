@@ -76,6 +76,7 @@ import { emitStoriesRefresh } from '../utils/storiesRefreshNative';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import {
     STORIES24_LOADING_HOLD_MS,
+    STORIES24_SPLASH_EXIT_MS,
     clearStories24RailOpenHandle,
     readStories24RailOpenHandle,
 } from '../utils/stories24Rail';
@@ -193,10 +194,13 @@ export default function StoriesScreen({ route, navigation }: any) {
     /**
      * Solo mode: only play this author's playlist, then close straight back.
      * Requested by the feed "View stories" action (`soloMode` / `targetHandle`).
+     * Never treat a Shorts-rail open as solo — stale merged route params used to
+     * keep `soloMode`/`targetHandle` and bounce straight back to the feed.
      */
     const soloModeRequested =
-        soloMode === true ||
-        (typeof targetHandle === 'string' && targetHandle.trim().length > 0);
+        fromStories24Rail !== true &&
+        (soloMode === true ||
+            (typeof targetHandle === 'string' && targetHandle.trim().length > 0));
     const soloHandleKey = String(targetHandle || normalizedOpenUserHandle || '')
         .replace(/^@/, '')
         .trim()
@@ -209,6 +213,8 @@ export default function StoriesScreen({ route, navigation }: any) {
     const [viewingStories, setViewingStories] = useState(false);
     const [stories24OpenFromFeedRail, setStories24OpenFromFeedRail] = useState(fromStories24Rail === true);
     const [stories24HoldMinReady, setStories24HoldMinReady] = useState(false);
+    const [stories24SplashExiting, setStories24SplashExiting] = useState(false);
+    const [stories24SplashDone, setStories24SplashDone] = useState(false);
     /** True once a solo request has been resolved (played or fallen through) so the overlay can't hang. */
     const [soloResolved, setSoloResolved] = useState(false);
     const loadGenRef = useRef(0);
@@ -498,18 +504,41 @@ export default function StoriesScreen({ route, navigation }: any) {
     useEffect(() => {
         if (!stories24OpenFromFeedRail || !normalizedOpenUserHandle) {
             setStories24HoldMinReady(false);
+            setStories24SplashExiting(false);
+            setStories24SplashDone(false);
             return;
         }
         setStories24HoldMinReady(false);
+        setStories24SplashExiting(false);
+        setStories24SplashDone(false);
         const t = setTimeout(() => setStories24HoldMinReady(true), STORIES24_LOADING_HOLD_MS);
         return () => clearTimeout(t);
     }, [forceRefreshAt, stories24OpenFromFeedRail, normalizedOpenUserHandle]);
 
     const stories24ContentReady = !loading && viewingStories;
+    // Wait for the vibe hold + content, then play-to-pop out.
+    const stories24SplashCanExit =
+        stories24OpenFromFeedRail &&
+        !!normalizedOpenUserHandle &&
+        stories24ContentReady &&
+        stories24HoldMinReady;
+
+    useEffect(() => {
+        // Do not depend on stories24SplashExiting — flipping it true used to re-run
+        // this effect, clear the dismiss timeout, and leave the splash stuck forever.
+        if (!stories24SplashCanExit || stories24SplashDone) return;
+        setStories24SplashExiting(true);
+        const t = setTimeout(() => {
+            setStories24SplashDone(true);
+            setStories24SplashExiting(false);
+        }, STORIES24_SPLASH_EXIT_MS);
+        return () => clearTimeout(t);
+    }, [stories24SplashCanExit, stories24SplashDone]);
+
     const showStories24HoldScreen =
         stories24OpenFromFeedRail &&
         !!normalizedOpenUserHandle &&
-        (!stories24ContentReady || !stories24HoldMinReady);
+        !stories24SplashDone;
 
     useEffect(() => {
         setLoading(true);
@@ -539,10 +568,15 @@ export default function StoriesScreen({ route, navigation }: any) {
                     (g.userHandle || '').replace(/^@/, '').trim().toLowerCase() === soloHandleKey,
             );
             if (soloTarget && soloTarget.stories && soloTarget.stories.length > 0) {
-                startViewingStories(soloTarget, openStoryId);
+                void startViewingStories(soloTarget, openStoryId);
             } else if (user?.id) {
                 setSoloResolved(true);
-                finalizeCloseNavigation();
+                // Give a beat so a transient empty load can settle; avoid an instant pop
+                // that feels like the Shorts viewer "snapped" shut.
+                setTimeout(() => {
+                    if (dismissingRef.current) return;
+                    finalizeCloseNavigation();
+                }, 350);
             }
             return;
         }
@@ -551,8 +585,21 @@ export default function StoriesScreen({ route, navigation }: any) {
             const targetGroup = storyGroups.find(
                 (g) => (g.userHandle || '').replace(/^@/, '').trim().toLowerCase() === lookup,
             );
-            if (targetGroup) {
-                startViewingStories(targetGroup, openStoryId);
+            if (targetGroup && targetGroup.stories && targetGroup.stories.length > 0) {
+                void startViewingStories(targetGroup, openStoryId);
+                return;
+            }
+            // Rail open: missing/expired author — play the next rail handle instead of
+            // bouncing home.
+            if (stories24OpenFromFeedRail) {
+                const nextPlayable = storyGroups.find(
+                    (g) =>
+                        (g.userHandle || '').replace(/^@/, '').trim().toLowerCase() !== lookup &&
+                        (g.stories || []).length > 0,
+                );
+                if (nextPlayable) {
+                    void startViewingStories(nextPlayable);
+                }
             }
         }
         // finalizeCloseNavigation is declared below; it's a stable useCallback.
@@ -565,6 +612,7 @@ export default function StoriesScreen({ route, navigation }: any) {
         soloHandleKey,
         loading,
         viewingStories,
+        stories24OpenFromFeedRail,
         user?.id,
     ]);
 
@@ -717,7 +765,13 @@ export default function StoriesScreen({ route, navigation }: any) {
                     : group.stories || [];
         if (!stories || stories.length === 0) return;
 
-        const groupIndex = storyGroups.findIndex(g => g.userId === group.userId);
+        const handleKey = (group.userHandle || '').replace(/^@/, '').trim().toLowerCase();
+        let groupIndex = storyGroups.findIndex((g) => g.userId && g.userId === group.userId);
+        if (groupIndex === -1 && handleKey) {
+            groupIndex = storyGroups.findIndex(
+                (g) => (g.userHandle || '').replace(/^@/, '').trim().toLowerCase() === handleKey,
+            );
+        }
         if (groupIndex === -1) return;
 
         setStoryGroups(prev => {
@@ -1410,14 +1464,14 @@ export default function StoriesScreen({ route, navigation }: any) {
             <StoriesOpeningCover>
                 {showStories24HoldScreen ? (
                     <>
-                        <StoriesPopIcon size={ox(80)} />
-                        <Text style={styles.storiesOpeningText}>Opening stories…</Text>
+                        <StoriesPopIcon size={ox(80)} exiting={stories24SplashExiting} />
+                        <Text style={styles.storiesOpeningText}>Opening Shorts…</Text>
                         <Text style={styles.stories24HoldSubtext}>Shorts</Text>
                     </>
                 ) : fromProfile ? (
                     <>
-                        <ActivityIndicator size="large" color="#FFFFFF" />
-                        <Text style={styles.storiesOpeningText}>Opening story...</Text>
+                        <StoriesPopIcon size={ox(72)} />
+                        <Text style={styles.storiesOpeningText}>Opening Short…</Text>
                     </>
                 ) : (
                     <ActivityIndicator size="large" color="#FFFFFF" />

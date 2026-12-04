@@ -14,23 +14,26 @@ import {
     OWN_SHORTS_CANVAS_SIZE,
     ownShortsArcPath,
     ownShortsCurvedLabel,
+    ownShortsPinPosition,
 } from '../utils/ownShortsCurvedLabel';
+import Stories24MapPinIcon from './Stories24MapPinIcon.native';
 
 const AnimatedTextPath = Animated.createAnimatedComponent(TextPath);
+const PIN_SIZE = 9;
 
 type Props = {
     hasActiveShorts: boolean;
 };
 
 /**
- * Curved “YOUR SHORTS / ADD SHORTS” label that sweeps outward from the bottom-left
- * along the outside of the Shorts chip ring (Instagram “YOUR MOOD” style).
+ * Curved “YOUR SHORTS” label with the white location pin as the last glyph on the arc.
  */
 export default function OwnShortsCurvedLabel({ hasActiveShorts }: Props) {
     const reactId = useId().replace(/:/g, '');
     const pathId = `own-shorts-arc-${reactId}`;
     const label = ownShortsCurvedLabel(hasActiveShorts);
     const arcD = useMemo(() => ownShortsArcPath(), []);
+    const pinPos = useMemo(() => ownShortsPinPosition(OWN_SHORTS_CANVAS_SIZE, undefined, PIN_SIZE), []);
     const progress = useSharedValue(1);
 
     useEffect(() => {
@@ -62,7 +65,6 @@ export default function OwnShortsCurvedLabel({ hasActiveShorts }: Props) {
     }, [label, progress]);
 
     const animatedProps = useAnimatedProps(() => ({
-        // High offset keeps the glyphs near the path start, then rides the arc upward.
         startOffset: `${interpolate(progress.value, [0, 1], [42, 2])}%`,
     }));
 
@@ -91,6 +93,9 @@ export default function OwnShortsCurvedLabel({ hasActiveShorts }: Props) {
                     </AnimatedTextPath>
                 </Text>
             </Svg>
+            <View style={[styles.pin, { left: pinPos.left, top: pinPos.top }]}>
+                <Stories24MapPinIcon size={PIN_SIZE} color="#FFFFFF" />
+            </View>
         </Animated.View>
     );
 }
@@ -105,5 +110,10 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 3,
+    },
+    pin: {
+        position: 'absolute',
+        width: PIN_SIZE,
+        height: PIN_SIZE,
     },
 });

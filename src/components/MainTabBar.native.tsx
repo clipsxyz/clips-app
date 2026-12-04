@@ -88,11 +88,13 @@ export default function MainTabBar({
 
         const onPress = () => {
           if (route.name === 'Create') {
-            navigation.emit({
+            const event = navigation.emit({
               type: 'tabPress',
               target: route.key,
               canPreventDefault: true,
             });
+            // Never switch to the empty Create tab placeholder — open InstantCreate only.
+            event.preventDefault();
             onCreatePress?.();
             return;
           }

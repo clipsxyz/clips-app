@@ -252,35 +252,225 @@ class LinkPreviewTest extends TestCase
         Http::fake([
             'https://www.tiktok.com/oembed*' => Http::response([
                 'title' => 'A TikTok',
+                'author_name' => 'creator',
                 'provider_name' => 'TikTok',
                 'thumbnail_url' => 'https://p16.tiktokcdn.com/cover.jpeg',
             ], 200),
             'https://www.tiktok.com/@user/video/123' => Http::response('<html></html>', 200),
+            'https://p16.tiktokcdn.com/*' => Http::response('fake-image-bytes', 200, ['Content-Type' => 'image/jpeg']),
         ]);
 
         $preview = (new LinkPreviewService)->fetch('https://www.tiktok.com/@user/video/123');
 
         $this->assertSame('A TikTok', $preview['title']);
-        $this->assertSame('https://p16.tiktokcdn.com/cover.jpeg', $preview['image_url']);
+        $this->assertSame('@creator', $preview['description']);
+        $this->assertNotNull($preview['image_url']);
         $this->assertNull($preview['video_url']);
         $this->assertFalse($preview['is_direct_video']);
     }
 
-    public function test_instagram_does_not_scrape_instagram_html(): void
+    public function test_tiktok_short_link_follows_redirect_before_oembed(): void
     {
         Http::fake([
-            'https://graph.facebook.com/*' => Http::response(['error' => ['message' => 'denied']], 400),
-            'https://www.instagram.com/*' => Http::response('<html><head><meta property="og:title" content="should not use"></head></html>', 200),
+            'https://vm.tiktok.com/*' => Http::response('', 302, [
+                'Location' => 'https://www.tiktok.com/@gazetteer/video/7123456789?_t=ZP-abc&_r=1',
+            ]),
+            'https://www.tiktok.com/oembed*' => Http::response([
+                'title' => 'Dublin night walk',
+                'author_name' => 'gazetteer',
+                'provider_name' => 'TikTok',
+                'thumbnail_url' => 'https://p16.tiktokcdn.com/short-cover.jpeg',
+            ], 200),
+            'https://p16.tiktokcdn.com/*' => Http::response('fake-image-bytes', 200, ['Content-Type' => 'image/jpeg']),
+        ]);
+
+        $preview = (new LinkPreviewService)->fetch('https://vm.tiktok.com/ZMdeadbeef/');
+
+        $this->assertSame('Dublin night walk', $preview['title']);
+        $this->assertSame('@gazetteer', $preview['description']);
+        $this->assertSame('TikTok', $preview['source']);
+        $this->assertSame('https://www.tiktok.com/@gazetteer/video/7123456789', $preview['url']);
+        Http::assertSent(fn ($request) => str_starts_with($request->url(), 'https://www.tiktok.com/oembed')
+            && str_contains(urldecode($request->url()), 'https://www.tiktok.com/@gazetteer/video/7123456789')
+            && ! str_contains(urldecode($request->url()), '_t='));
+    }
+
+    public function test_tiktok_mobile_v_html_and_query_params_normalize_before_oembed(): void
+    {
+        Http::fake([
+            'https://www.tiktok.com/oembed*' => Http::response([
+                'title' => 'Mobile share clip',
+                'author_name' => 'mobilecreator',
+                'provider_name' => 'TikTok',
+                'thumbnail_url' => 'https://p16.tiktokcdn.com/mobile-cover.jpeg',
+            ], 200),
+            'https://p16.tiktokcdn.com/*' => Http::response('fake-image-bytes', 200, ['Content-Type' => 'image/jpeg']),
+        ]);
+
+        $preview = (new LinkPreviewService)->fetch(
+            'https://m.tiktok.com/v/7987654321.html?_d=abc&share_app_id=123'
+        );
+
+        $this->assertSame('Mobile share clip', $preview['title']);
+        $this->assertSame('@mobilecreator', $preview['description']);
+        $this->assertSame('https://www.tiktok.com/video/7987654321', $preview['url']);
+        Http::assertSent(fn ($request) => str_starts_with($request->url(), 'https://www.tiktok.com/oembed')
+            && str_contains(urldecode($request->url()), 'https://www.tiktok.com/video/7987654321'));
+    }
+
+    public function test_tiktok_generic_landing_copy_is_not_kept_as_preview(): void
+    {
+        Http::fake([
+            'https://www.tiktok.com/oembed*' => Http::response([
+                'title' => 'Visit TikTok to discover videos!',
+                'author_name' => 'TikTok',
+                'provider_name' => 'TikTok',
+                'thumbnail_url' => '',
+            ], 200),
+            'https://www.tiktok.com/@user/video/55*' => Http::response(
+                '<html><head>'
+                .'<meta property="og:title" content="Watch, follow, and discover more trending content.">'
+                .'<meta property="og:description" content="Visit TikTok to discover videos!">'
+                .'<title>TikTok - Make Your Day</title>'
+                .'</head><body></body></html>',
+                200
+            ),
+        ]);
+
+        $preview = (new LinkPreviewService)->fetch('https://www.tiktok.com/@user/video/55');
+
+        $this->assertSame('TikTok', $preview['source']);
+        $this->assertNull($preview['title']);
+        $this->assertNull($preview['description']);
+        $this->assertNull($preview['image_url']);
+        $this->assertSame('https://www.tiktok.com/@user/video/55', $preview['url']);
+    }
+
+    public function test_tiktok_consent_redirect_still_extracts_video_id(): void
+    {
+        Http::fake([
+            'https://vm.tiktok.com/*' => Http::response('', 302, [
+                'Location' => 'https://www.tiktok.com/consent?redirect=https%3A%2F%2Fwww.tiktok.com%2F%40gazetteer%2Fvideo%2F7001112223',
+            ]),
+            'https://www.tiktok.com/consent*' => Http::response('', 302, [
+                'Location' => 'https://www.tiktok.com/@gazetteer/video/7001112223?is_from_webapp=1',
+            ]),
+            'https://www.tiktok.com/oembed*' => Http::response([
+                'title' => 'After consent',
+                'author_name' => 'gazetteer',
+                'provider_name' => 'TikTok',
+                'thumbnail_url' => 'https://p16.tiktokcdn.com/consent-cover.jpeg',
+            ], 200),
+            'https://p16.tiktokcdn.com/*' => Http::response('fake-image-bytes', 200, ['Content-Type' => 'image/jpeg']),
+        ]);
+
+        $preview = (new LinkPreviewService)->fetch('https://vm.tiktok.com/ZMconsent1/');
+
+        $this->assertSame('After consent', $preview['title']);
+        $this->assertSame('https://www.tiktok.com/@gazetteer/video/7001112223', $preview['url']);
+    }
+
+    public function test_tiktok_rejects_homepage_title_and_uses_embedded_json(): void
+    {
+        Http::fake([
+            'https://www.tiktok.com/oembed*' => Http::response(['error' => 'bad url'], 400),
+            'https://www.tiktok.com/@user/video/99*' => Http::response(
+                '<html><head><title>TikTok - Make Your Day</title>'
+                .'<meta property="og:title" content="TikTok - Make Your Day">'
+                .'</head><body>'
+                .'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
+                .'{"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{'
+                .'"desc":"Real caption from page",'
+                .'"author":{"uniqueId":"realcreator"},'
+                .'"video":{"cover":"https://p16.tiktokcdn.com/embedded-cover.jpeg"}'
+                .'}}}}}'
+                .'</script></body></html>',
+                200
+            ),
+            'https://p16.tiktokcdn.com/*' => Http::response('fake-image-bytes', 200, ['Content-Type' => 'image/jpeg']),
+        ]);
+
+        $preview = (new LinkPreviewService)->fetch('https://www.tiktok.com/@user/video/99');
+
+        $this->assertSame('Real caption from page', $preview['title']);
+        $this->assertSame('@realcreator', $preview['description']);
+        $this->assertNotNull($preview['image_url']);
+    }
+
+    public function test_instagram_title_and_engagement_description_are_polished(): void
+    {
+        Http::fake([
+            'https://www.instagram.com/*' => Http::response(
+                '<html><head>'
+                .'<meta property="og:title" content="Virgin Media News on Instagram: “Storm hits Dublin coast”">'
+                .'<meta property="og:description" content="308 likes, 60 comments - virginmedianewsireland on December 3, 2026">'
+                .'<meta property="og:image" content="https://scontent.cdninstagram.com/v/ig-cover.jpg">'
+                .'<meta property="og:site_name" content="Instagram">'
+                .'</head></html>',
+                200,
+                ['Content-Type' => 'text/html']
+            ),
+            'https://scontent.cdninstagram.com/*' => Http::response('fake-image-bytes', 200, ['Content-Type' => 'image/jpeg']),
+        ]);
+
+        $preview = (new LinkPreviewService)->fetch('https://www.instagram.com/p/igPolish1/');
+
+        $this->assertSame('Storm hits Dublin coast', $preview['title']);
+        $this->assertSame('@virginmedianewsireland', $preview['description']);
+        $this->assertSame('Instagram', $preview['source']);
+        $this->assertNotNull($preview['image_url']);
+    }
+
+    public function test_instagram_scrapes_og_and_json_ld_with_bot_user_agent(): void
+    {
+        Http::fake([
+            'https://www.instagram.com/*' => Http::response(
+                '<html><head>'
+                .'<meta property="og:title" content="Sunset over Dublin">'
+                .'<meta property="og:description" content="@gazetteer">'
+                .'<meta property="og:image" content="https://scontent.cdninstagram.com/v/cover.jpg">'
+                .'<meta property="og:site_name" content="Instagram">'
+                .'<script type="application/ld+json">'
+                .'{"@type":"SocialMediaPosting","author":{"name":"gazetteer"},"caption":"Sunset over Dublin","image":"https://scontent.cdninstagram.com/v/cover.jpg"}'
+                .'</script>'
+                .'</head></html>',
+                200,
+                ['Content-Type' => 'text/html']
+            ),
+            'https://scontent.cdninstagram.com/*' => Http::response('fake-image-bytes', 200, ['Content-Type' => 'image/jpeg']),
         ]);
 
         $preview = (new LinkPreviewService)->fetch('https://www.instagram.com/p/abc123/');
 
         $this->assertSame('Instagram', $preview['source']);
+        $this->assertSame('Sunset over Dublin', $preview['title']);
+        $this->assertSame('@gazetteer', $preview['description']);
+        $this->assertNotNull($preview['image_url']);
+        $this->assertStringContainsString('/storage/link-previews/', (string) $preview['image_url']);
+        $this->assertFalse($preview['is_direct_video']);
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'instagram.com/p/abc123')
+            && str_contains((string) $request->header('User-Agent')[0], 'facebookexternalhit'));
+    }
+
+    public function test_instagram_private_or_login_wall_keeps_generic_fallback(): void
+    {
+        Http::fake([
+            'https://www.instagram.com/*' => Http::response(
+                '<html><head>'
+                .'<meta property="og:title" content="Instagram">'
+                .'<meta property="og:description" content="Create an account or log in to Instagram">'
+                .'<title>Instagram</title>'
+                .'</head></html>',
+                200
+            ),
+        ]);
+
+        $preview = (new LinkPreviewService)->fetch('https://www.instagram.com/p/private1/');
+
+        $this->assertSame('Instagram', $preview['source']);
         $this->assertSame('Check out my Instagram post', $preview['title']);
         $this->assertSame('View on Instagram', $preview['description']);
         $this->assertNull($preview['image_url']);
-        $this->assertFalse($preview['is_direct_video']);
-        Http::assertNotSent(fn ($request) => str_contains((string) parse_url($request->url(), PHP_URL_HOST), 'instagram.com'));
     }
 
     public function test_instagram_oembed_uses_facebook_graph_when_configured(): void
@@ -298,6 +488,7 @@ class LinkPreviewTest extends TestCase
                 'thumbnail_url' => 'https://scontent.cdninstagram.com/thumb.jpg',
                 'provider_name' => 'Instagram',
             ], 200),
+            'https://scontent.cdninstagram.com/*' => Http::response('fake-image-bytes', 200, ['Content-Type' => 'image/jpeg']),
             'https://www.instagram.com/*' => Http::response('should not scrape', 200),
         ]);
 
@@ -305,8 +496,35 @@ class LinkPreviewTest extends TestCase
 
         $this->assertSame('A reel', $preview['title']);
         $this->assertSame('Instagram', $preview['source']);
-        $this->assertSame('https://scontent.cdninstagram.com/thumb.jpg', $preview['image_url']);
-        Http::assertNotSent(fn ($request) => str_contains((string) parse_url($request->url(), PHP_URL_HOST), 'instagram.com'));
+        $this->assertNotNull($preview['image_url']);
+        $this->assertStringContainsString('/storage/link-previews/', (string) $preview['image_url']);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'instagram.com/reel'));
+    }
+
+    public function test_twitter_oembed_merges_author_and_og_image(): void
+    {
+        Http::fake([
+            'https://publish.twitter.com/oembed*' => Http::response([
+                'author_name' => 'Gazetteer',
+                'provider_name' => 'Twitter',
+                'html' => '<blockquote>Hello from X</blockquote>',
+            ], 200),
+            'https://x.com/*' => Http::response(
+                '<html><head>'
+                .'<meta property="og:title" content="Hello from X">'
+                .'<meta property="og:image" content="https://pbs.twimg.com/media/demo.jpg">'
+                .'<meta property="og:site_name" content="X">'
+                .'</head></html>',
+                200
+            ),
+        ]);
+
+        $preview = (new LinkPreviewService)->fetch('https://x.com/gazetteer/status/123');
+
+        $this->assertSame('X', $preview['source']);
+        $this->assertSame('Hello from X', $preview['title']);
+        $this->assertSame('Gazetteer', $preview['description']);
+        $this->assertSame('https://pbs.twimg.com/media/demo.jpg', $preview['image_url']);
     }
 
     public function test_parse_link_endpoint_returns_oembed_thumbnail_and_title(): void
@@ -323,16 +541,18 @@ class LinkPreviewTest extends TestCase
                 'thumbnail_url' => 'https://scontent.cdninstagram.com/cover.jpg',
                 'provider_name' => 'Instagram',
             ], 200),
+            'https://scontent.cdninstagram.com/*' => Http::response('fake-image-bytes', 200, ['Content-Type' => 'image/jpeg']),
         ]);
 
         $user = User::factory()->create();
-        $this->actingAs($user, 'sanctum')
+        $response = $this->actingAs($user, 'sanctum')
             ->getJson('/api/v1/parse-link?url='.urlencode('https://www.instagram.com/reel/parse1/'))
             ->assertOk()
             ->assertJsonPath('title', 'Sunset reel')
-            ->assertJsonPath('thumbnail_url', 'https://scontent.cdninstagram.com/cover.jpg')
-            ->assertJsonPath('image_url', 'https://scontent.cdninstagram.com/cover.jpg')
             ->assertJsonPath('source', 'Instagram');
+
+        $this->assertStringContainsString('/storage/link-previews/', (string) $response->json('thumbnail_url'));
+        $this->assertStringContainsString('/storage/link-previews/', (string) $response->json('image_url'));
     }
 
     public function test_creating_a_story_persists_link_preview_from_body(): void

@@ -24,6 +24,8 @@ type Props = {
     preview: LinkPreview;
     /** Shown immediately, before Open Graph fields arrive. */
     loading?: boolean;
+    /** Prefer this URL for TikTok/IG branding when it differs from preview.url. */
+    brandUrl?: string;
     authorAvatar?: string;
     authorName?: string;
 };
@@ -95,7 +97,8 @@ function AuthorMark({ avatar, name }: { avatar?: string; name?: string }) {
 /** Centered link card. Every mark, title, and action stays in this column. */
 export default function StoryLinkCard({
     preview,
-    loading = false,
+    loading: _loading = false,
+    brandUrl,
     authorAvatar,
     authorName,
 }: Props) {
@@ -104,19 +107,31 @@ export default function StoryLinkCard({
         setImageFailed(false);
     }, [preview.imageUrl]);
 
+    const brandTarget = brandUrl || preview.url;
     const host = linkAttachmentHostLabel(preview.url);
-    const newsName = storyLinkNewsName(preview.url);
+    const newsName = storyLinkNewsName(brandTarget);
     const rawTitle = (preview.title || '').trim();
     const titleIsHost = !rawTitle || rawTitle.toLowerCase() === host.toLowerCase();
-    const slugHeadline = titleIsHost ? storyLinkSlugHeadline(preview.url) : '';
+    const slugHeadline = titleIsHost ? storyLinkSlugHeadline(brandTarget) : '';
     const title = !titleIsHost ? rawTitle : slugHeadline || newsName || host;
     const description = (preview.description || '').trim();
     const showDescription = Boolean(description) && description.toLowerCase() !== title.toLowerCase();
     const publisher = newsName || publisherName(preview.siteName, preview.source, host);
     const showPublisher = publisher.toLowerCase() !== title.toLowerCase();
     const showImage = Boolean(preview.imageUrl) && !imageFailed;
-    const brand = storyLinkBrandForUrl(preview.url);
-    const ctaLabel = newsName && !showImage ? 'Read Article' : brand.cta;
+    const brand = storyLinkBrandForUrl(brandTarget);
+    const portraitThumb = brand.id === 'instagram' || brand.id === 'tiktok';
+    const platformPill =
+        brand.id === 'tiktok'
+            ? 'TikTok'
+            : RAIL_BRAND_LABEL[brand.id] || (showPublisher ? publisher : '');
+    // TikTok links always keep Watch on TikTok — never fall back to Visit Website / Read Article.
+    const ctaLabel =
+        brand.id === 'tiktok'
+            ? brand.cta
+            : newsName && !showImage
+              ? 'Read Article'
+              : brand.cta;
     const cardColors =
         brand.id === 'default' ? ['#334155', CARD_BASE] : [brand.accent, CARD_BASE];
 
@@ -134,25 +149,48 @@ export default function StoryLinkCard({
                 style={[styles.column, !showImage && styles.columnPad]}
             >
                 {showImage ? (
-                    <Image
-                        source={{ uri: preview.imageUrl }}
-                        style={styles.thumb}
-                        resizeMode="cover"
-                        onError={() => setImageFailed(true)}
+                    <View style={styles.thumbWrap}>
+                        <Image
+                            source={{ uri: preview.imageUrl }}
+                            style={[styles.thumb, portraitThumb ? styles.thumbPortrait : null]}
+                            resizeMode="cover"
+                            // RN cover focuses center; taller frame keeps faces in-shot for 4:5 / 9:16.
+                            onError={() => setImageFailed(true)}
+                        />
+                        {platformPill ? (
+                            <View style={styles.platformBadge}>
+                                <Icon
+                                    name={brand.logo && brand.logo.startsWith('logo-') ? brand.logo : 'link-outline'}
+                                    size={ox(11)}
+                                    color="#FFFFFF"
+                                />
+                                <Text style={styles.platformBadgeText}>{platformPill}</Text>
+                            </View>
+                        ) : null}
+                    </View>
+                ) : null}
+                {!showImage ? (
+                    <SiteLogo
+                        url={preview.url}
+                        fallbackIcon={brand.logo || 'link-outline'}
+                        accent={brand.id === 'default' ? '#FFFFFF' : brand.accent}
                     />
                 ) : null}
-                <SiteLogo
-                    url={preview.url}
-                    fallbackIcon={brand.logo || 'link-outline'}
-                    accent={brand.id === 'default' ? '#FFFFFF' : brand.accent}
-                />
-                <AuthorMark avatar={authorAvatar} name={authorName} />
-                {showPublisher && newsName ? (
+                {/* Avatar fallback only when the post is private/deleted (no thumbnail). */}
+                {!showImage ? <AuthorMark avatar={authorAvatar} name={authorName} /> : null}
+                {showPublisher && newsName && !showImage ? (
                     <Text style={styles.kicker} numberOfLines={1}>
                         {newsName}
                     </Text>
                 ) : null}
-                <Text style={[styles.title, showPublisher && newsName ? styles.titleAfterKicker : null]} numberOfLines={2}>
+                <Text
+                    style={[
+                        styles.title,
+                        showPublisher && newsName && !showImage ? styles.titleAfterKicker : null,
+                        showImage ? styles.titleAfterThumb : null,
+                    ]}
+                    numberOfLines={2}
+                >
                     {title}
                 </Text>
                 {showDescription ? (
@@ -160,12 +198,11 @@ export default function StoryLinkCard({
                         {description}
                     </Text>
                 ) : null}
-                {showPublisher && !newsName ? (
+                {showPublisher && !newsName && !showImage ? (
                     <Text style={styles.host} numberOfLines={1}>
                         {publisher}
                     </Text>
                 ) : null}
-                {loading ? <Text style={styles.hint}>Loading preview</Text> : null}
                 <View style={styles.cta} accessibilityRole="button" accessibilityLabel={ctaLabel}>
                     <Icon
                         name={
@@ -185,6 +222,16 @@ export default function StoryLinkCard({
     );
 }
 
+const RAIL_BRAND_LABEL: Record<string, string> = {
+    tiktok: 'TikTok',
+    instagram: 'Instagram',
+    youtube: 'YouTube',
+    twitter: 'X',
+    facebook: 'Facebook',
+    reddit: 'Reddit',
+    linkedin: 'LinkedIn',
+};
+
 const styles = StyleSheet.create({
     card: {
         width: '100%',
@@ -202,11 +249,40 @@ const styles = StyleSheet.create({
     columnPad: {
         paddingTop: ox(18),
     },
+    thumbWrap: {
+        width: '100%',
+        marginBottom: ox(14),
+        position: 'relative',
+        backgroundColor: CARD_BASE,
+    },
     thumb: {
         width: '100%',
-        height: ox(148),
-        marginBottom: ox(16),
+        height: ox(168),
         backgroundColor: CARD_BASE,
+    },
+    thumbPortrait: {
+        // ~4:5 framing so Instagram/TikTok covers aren't cropped like 16:9.
+        height: ox(236),
+    },
+    platformBadge: {
+        position: 'absolute',
+        top: ox(10),
+        left: ox(10),
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(4),
+        paddingHorizontal: ox(7),
+        paddingVertical: ox(3),
+        borderRadius: ox(999),
+        backgroundColor: 'rgba(0,0,0,0.55)',
+    },
+    platformBadgeText: {
+        color: '#FFFFFF',
+        fontSize: ox(10),
+        fontWeight: '700',
+    },
+    titleAfterThumb: {
+        marginTop: ox(2),
     },
     logoWell: {
         width: ox(44),
@@ -279,12 +355,6 @@ const styles = StyleSheet.create({
         fontSize: ox(13),
         fontWeight: '600',
         textAlign: 'center',
-    },
-    hint: {
-        marginTop: ox(6),
-        color: 'rgba(255,255,255,0.6)',
-        fontSize: ox(12),
-        fontWeight: '600',
     },
     cta: {
         marginTop: ox(14),

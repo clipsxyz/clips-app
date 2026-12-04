@@ -32,9 +32,8 @@ import Animated, {
 import CachedImage from './CachedImage.native';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
-import Stories24MapPinIcon from './Stories24MapPinIcon.native';
-import FeedPlusIcon from './FeedPlusIcon.native';
 import Avatar from './Avatar.native';
+import GazetteerMenuSheet from './GazetteerMenuSheet.native';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { storyRailLinkLabel } from '../utils/storyLinkBrand';
 import { UCL_SHEET_GRADIENT, UCL_SHEET_GRADIENT_LOCATIONS } from '../theme/gazetteerAmbientNative';
@@ -215,7 +214,7 @@ function OwnShortsRailChip({
                 onPress={measureAndPress}
                 activeOpacity={0.88}
                 accessibilityRole="button"
-                accessibilityLabel={hasActiveShorts ? 'View your Shorts' : 'Upload to Shorts'}
+                accessibilityLabel="Your Shorts"
                 style={styles.ownShortsBtn}
             >
                 <View style={styles.ownShortsCanvas}>
@@ -672,6 +671,8 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
     const cardRefs = useRef<Record<string, View | null>>({});
     /** Last card rect used to open a story — Android collapse fallback when measure fails. */
     const lastOpenRectByHandleRef = useRef<Record<string, CardRect>>({});
+    const [ownShortsMenuOpen, setOwnShortsMenuOpen] = useState(false);
+    const ownShortsPressRectRef = useRef<CardRect | null>(null);
 
     useEffect(() => {
         const sub = AppState.addEventListener('change', (next) => {
@@ -911,12 +912,20 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
         onOpenStory(item, railHandles);
     };
 
-    const handleOwnShortsPress = (_rect: CardRect) => {
-        if (ownStoryItem) {
-            handleStoryCardPress(ownStoryItem, _rect);
-            return;
-        }
-        onAddYours();
+    const handleOwnShortsPress = (rect: CardRect) => {
+        ownShortsPressRectRef.current = rect;
+        setOwnShortsMenuOpen(true);
+    };
+
+    const viewOwnShorts = () => {
+        if (!ownStoryItem) return;
+        const rect = ownShortsPressRectRef.current || {
+            x: 0,
+            y: 0,
+            width: OWN_SHORTS_CHIP,
+            height: OWN_SHORTS_CHIP,
+        };
+        handleStoryCardPress(ownStoryItem, rect);
     };
 
     const openViewAll = () => {
@@ -957,22 +966,26 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
 
     return (
         <View collapsable={false} style={styles.root}>
-            <View style={styles.headerRow}>
-                <View style={styles.headerTitle}>
-                    <Stories24MapPinIcon size={16} color="#FFFFFF" />
-                    <Text style={styles.railTitle}>Shorts</Text>
-                </View>
-                <TouchableOpacity
-                    style={styles.addYoursPill}
-                    onPress={onAddYours}
-                    activeOpacity={0.85}
-                    accessibilityRole="button"
-                    accessibilityLabel="Add yours"
-                >
-                    <FeedPlusIcon size={12} color="#FFFFFF" strokeWidth={2.5} />
-                    <Text style={styles.addYoursPillText}>Add yours</Text>
-                </TouchableOpacity>
-            </View>
+            <GazetteerMenuSheet
+                visible={ownShortsMenuOpen}
+                tone="shorts"
+                title="Your Shorts"
+                subtitle="View what you posted, or add a new one."
+                cancelLabel="Cancel"
+                onDismiss={() => setOwnShortsMenuOpen(false)}
+                options={[
+                    {
+                        label: 'View',
+                        icon: 'eye-outline',
+                        onPress: viewOwnShorts,
+                    },
+                    {
+                        label: 'Add',
+                        icon: 'add-circle-outline',
+                        onPress: onAddYours,
+                    },
+                ]}
+            />
             <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -1079,42 +1092,6 @@ export default Stories24FeedRail;
 const styles = StyleSheet.create({
     root: {
         paddingVertical: 4,
-    },
-    headerRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 16,
-        marginBottom: 12,
-    },
-    headerTitle: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        columnGap: 6,
-        flexShrink: 1,
-    },
-    railTitle: {
-        color: '#FFFFFF',
-        fontSize: 17,
-        fontWeight: '400',
-        letterSpacing: 0.2,
-    },
-    addYoursPill: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        columnGap: 6,
-        marginLeft: 12,
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.45)',
-        backgroundColor: 'rgba(255,255,255,0.08)',
-    },
-    addYoursPillText: {
-        color: '#FFFFFF',
-        fontSize: 13,
-        fontWeight: '600',
     },
     scrollContent: {
         paddingLeft: 12,

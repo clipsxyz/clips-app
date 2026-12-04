@@ -142,8 +142,13 @@ function StoryLinkStory({
     authorAvatar?: string;
     authorName?: string;
 }) {
-    const { preview: fetched, loading } = useLinkPreview(url, { debounceMs: 0 });
-    const preview = fetched || fallbackLinkPreview(url);
+    const stored = story.linkPreview;
+    // Only scrape when an older story has no persisted preview.
+    const { preview: fetched, loading } = useLinkPreview(url, {
+        debounceMs: 0,
+        enabled: !stored,
+    });
+    const preview = stored || fetched || (!loading ? fallbackLinkPreview(url) : null);
     const { color, fontSize } = getTextStoryStyle(story);
     const canvas = storyLinkBrandForUrl(url).canvas;
 
@@ -161,14 +166,33 @@ function StoryLinkStory({
                         {caption}
                     </Text>
                 ) : null}
-                <StoryLinkCard
-                    preview={preview}
-                    loading={loading && !fetched}
-                    authorAvatar={authorAvatar}
-                    authorName={authorName}
-                />
+                {preview ? (
+                    <StoryLinkCard
+                        preview={preview}
+                        brandUrl={url}
+                        authorAvatar={authorAvatar}
+                        authorName={authorName}
+                    />
+                ) : (
+                    <StoryLinkCardSkeleton url={url} />
+                )}
             </View>
         </LinearGradient>
+    );
+}
+
+/** Dark shimmer while an older link Short has no stored preview yet. */
+function StoryLinkCardSkeleton({ url }: { url: string }) {
+    const brand = storyLinkBrandForUrl(url);
+    return (
+        <View style={[styles.skeletonCard, { borderColor: brand.accent }]} accessibilityLabel="Loading link preview">
+            <View style={styles.skeletonThumb} />
+            <View style={styles.skeletonLineWide} />
+            <View style={styles.skeletonLineNarrow} />
+            <View style={styles.skeletonCta}>
+                <Text style={styles.skeletonCtaText}>{brand.cta}</Text>
+            </View>
+        </View>
     );
 }
 
@@ -198,5 +222,46 @@ const styles = StyleSheet.create({
         marginBottom: 16,
         fontWeight: '700',
         textAlign: 'center',
+    },
+    skeletonCard: {
+        width: '100%',
+        borderRadius: 22,
+        overflow: 'hidden',
+        borderWidth: 1,
+        backgroundColor: '#111827',
+        alignItems: 'center',
+        paddingBottom: 18,
+    },
+    skeletonThumb: {
+        width: '100%',
+        height: 200,
+        backgroundColor: '#1F2937',
+        marginBottom: 16,
+    },
+    skeletonLineWide: {
+        width: '72%',
+        height: 14,
+        borderRadius: 7,
+        backgroundColor: '#374151',
+        marginBottom: 10,
+    },
+    skeletonLineNarrow: {
+        width: '48%',
+        height: 12,
+        borderRadius: 6,
+        backgroundColor: '#2A3441',
+        marginBottom: 16,
+    },
+    skeletonCta: {
+        marginTop: 4,
+        borderRadius: 999,
+        backgroundColor: '#FFFFFF',
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+    },
+    skeletonCtaText: {
+        color: '#111827',
+        fontSize: 14,
+        fontWeight: '700',
     },
 });

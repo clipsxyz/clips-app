@@ -8,6 +8,7 @@ import { GiGreekTemple } from 'react-icons/gi';
 import { LuFlame, LuPlus } from 'react-icons/lu';
 import { VscLiveShare } from 'react-icons/vsc';
 import AddToStorySheet from './components/AddToStorySheet';
+import GazetteerMenuSheet from './components/GazetteerMenuSheet';
 import ProfileGridTapCard, { type ProfileGridTapOrigin } from './components/ProfileGridTapCard';
 import FeedPostNewsTicker from './components/FeedPostNewsTicker';
 import FeedTextOnlyCard from './components/FeedTextOnlyCard';
@@ -1824,7 +1825,9 @@ function PostHeader({
     </>
   ) : null;
 
-  const showShortsRing = hasAnyStory || hasStory;
+  // Colored ring only while this author still has Shorts the viewer hasn't watched
+  // (own profile: `hasStory` is "any active Short"; others: unviewed only).
+  const showShortsRing = hasStory;
   const feedAvatar = (
     <span
       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-transparent"
@@ -6420,6 +6423,7 @@ function Stories24FeedRail({
 
   const { user } = useAuth();
   const [addToStoryOpen, setAddToStoryOpen] = React.useState(false);
+  const [ownShortsMenuOpen, setOwnShortsMenuOpen] = React.useState(false);
   const viewerHandleKey = (user?.handle || '').trim().toLowerCase();
   const orderedItems = React.useMemo(
     () => orderStories24RailItems(stories24Items, user?.handle),
@@ -6471,14 +6475,15 @@ function Stories24FeedRail({
   if (stories24Items.length === 0) return null;
 
   const handleOwnShortsPress = () => {
-    if (ownStoryItem) {
-      const railHandles = stories24Items
-        .map((item) => item.handle)
-        .filter((handle) => handle && !isStories24AddYoursHandle(handle));
-      openStoryFromRail(ownStoryItem, railHandles);
-      return;
-    }
-    setAddToStoryOpen(true);
+    setOwnShortsMenuOpen(true);
+  };
+
+  const viewOwnShorts = () => {
+    if (!ownStoryItem) return;
+    const railHandles = stories24Items
+      .map((item) => item.handle)
+      .filter((handle) => handle && !isStories24AddYoursHandle(handle));
+    openStoryFromRail(ownStoryItem, railHandles);
   };
 
   const openViewAll = () => {
@@ -6497,21 +6502,27 @@ function Stories24FeedRail({
 
   return (
     <div className="w-full py-1">
-      <div className="mb-3 flex w-full items-center justify-between px-4">
-        <h3 className="flex min-w-0 items-center gap-1.5 text-[17px] font-normal tracking-[0.2px] text-white">
-          <FiMapPin className="h-4 w-4 shrink-0 text-white" aria-hidden />
-          <span>Shorts</span>
-        </h3>
-        <button
-          type="button"
-          onClick={() => setAddToStoryOpen(true)}
-          className="ml-3 inline-flex items-center gap-1.5 rounded-full border border-white/45 bg-white/[0.08] px-3 py-1.5 text-[13px] font-semibold text-white"
-        >
-          <FiPlus className="h-3 w-3" />
-          <span>Add yours</span>
-        </button>
-      </div>
       <AddToStorySheet visible={addToStoryOpen} onDismiss={() => setAddToStoryOpen(false)} />
+      <GazetteerMenuSheet
+        visible={ownShortsMenuOpen}
+        tone="shorts"
+        title="Your Shorts"
+        subtitle="View what you posted, or add a new one."
+        cancelLabel="Cancel"
+        onDismiss={() => setOwnShortsMenuOpen(false)}
+        options={[
+          {
+            label: 'View',
+            icon: <FiEye className="h-5 w-5" />,
+            onPress: viewOwnShorts,
+          },
+          {
+            label: 'Add',
+            icon: <FiPlus className="h-5 w-5" />,
+            onPress: () => setAddToStoryOpen(true),
+          },
+        ]}
+      />
       <div
         className="flex items-center gap-2.5 overflow-x-auto scrollbar-hide pl-3 pr-4"
         onScroll={onRailScroll}
@@ -6521,8 +6532,8 @@ function Stories24FeedRail({
             onClick={handleOwnShortsPress}
             className="relative flex shrink-0 items-center justify-center overflow-visible"
             style={{ width: OWN_SHORTS_CANVAS_SIZE, height: Math.max(72, OWN_SHORTS_CANVAS_SIZE) }}
-            aria-label={hasOwnActiveShorts ? 'View your Shorts' : 'Upload to Shorts'}
-            title={hasOwnActiveShorts ? 'View your Shorts' : 'Upload to Shorts'}
+            aria-label="Your Shorts"
+            title="Your Shorts"
           >
             <span
               className="relative flex items-center justify-center overflow-visible"

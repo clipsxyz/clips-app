@@ -70,7 +70,7 @@ video {
   }
 }
 
-/* Stories 24 open hold — share-sheet Stories icon pop */
+/* Stories / Shorts open splash — rings, orbit sparkle, mini reel cards */
 @keyframes stories-pop-pulse {
   0%,
   100% {
@@ -81,15 +81,204 @@ video {
   }
 }
 
+@keyframes stories-pop-glow {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: translate(-50%, -50%) scale(0.88);
+  }
+  50% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(1.22);
+  }
+}
+
+@keyframes stories-pop-ring {
+  0% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(0.78);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.7);
+  }
+}
+
+@keyframes stories-pop-orbit {
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes stories-pop-card-in {
+  0% {
+    opacity: 0;
+    scale: 0.55;
+  }
+  100% {
+    opacity: 0.9;
+    scale: 1;
+  }
+}
+
+@keyframes stories-pop-exit {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.32);
+  }
+}
+
+.stories-pop-stage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stories-pop-stage--exit {
+  animation: stories-pop-exit 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.stories-pop-glow {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(167, 139, 250, 0.7) 0%, rgba(219, 39, 119, 0.4) 45%, transparent 72%);
+  animation: stories-pop-glow 0.96s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.stories-pop-ring-base {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  border: 2.5px solid #a78bfa;
+  opacity: 0.32;
+  pointer-events: none;
+}
+
+.stories-pop-ring-base--1 {
+  border-color: #7c3aed;
+  opacity: 0.26;
+}
+
+.stories-pop-ring-base--2 {
+  border-color: #db2777;
+  opacity: 0.2;
+}
+
+.stories-pop-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 9999px;
+  border: 3px solid #7c3aed;
+  pointer-events: none;
+  animation: stories-pop-ring 0.72s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.stories-pop-ring--0 {
+  border-color: #a78bfa;
+}
+
+.stories-pop-ring--1 {
+  border-color: #7c3aed;
+}
+
+.stories-pop-ring--2 {
+  border-color: #db2777;
+}
+
+.stories-pop-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  background: linear-gradient(135deg, #2e1065 0%, #7c3aed 52%, #db2777 100%);
+  box-shadow: 0 4px 16px rgba(124, 58, 237, 0.45);
+  pointer-events: none;
+  animation: stories-pop-card-in 0.42s cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+
+.stories-pop-card-ticks {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  right: 5px;
+  display: flex;
+  gap: 2px;
+}
+
+.stories-pop-card-ticks i {
+  flex: 1;
+  height: 2px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.stories-pop-card-ticks i:nth-child(2) {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.stories-pop-orbit {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  animation: stories-pop-orbit 2.4s linear infinite;
+}
+
+.stories-pop-sparkle {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  margin-top: -6px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #ffffff, #f5d0fe, #db2777);
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.95);
+}
+
 .stories-pop-icon {
-  animation: stories-pop-pulse 0.9s ease-in-out infinite;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  position: relative;
+  z-index: 4;
+  animation: stories-pop-pulse 0.56s ease-in-out infinite;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
   border: 3px solid #ffffff;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .stories-pop-stage--exit,
+  .stories-pop-glow,
+  .stories-pop-ring,
+  .stories-pop-card,
+  .stories-pop-orbit,
   .stories-pop-icon {
-    animation: none;
+    animation: none !important;
+  }
+
+  .stories-pop-glow {
+    opacity: 0.5;
+    transform: translate(-50%, -50%);
+  }
+
+  .stories-pop-card {
+    opacity: 0.75;
+  }
+
+  .stories-pop-orbit {
+    display: none;
   }
 }
 

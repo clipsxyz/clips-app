@@ -171,25 +171,29 @@ export function linkAttachmentHostLabel(url?: string | null): string {
     }
 }
 
+function pickPreviewString(...values: unknown[]): string | undefined {
+    for (const value of values) {
+        if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return undefined;
+}
+
 export function mapApiLinkPreview(raw: any): LinkPreview | undefined {
     if (!raw || typeof raw !== 'object') return undefined;
-    const url = typeof raw.url === 'string' ? raw.url.trim() : '';
+    const url = pickPreviewString(raw.url, raw.preview_url, raw.previewUrl);
     if (!url) return undefined;
     const source =
-        (typeof raw.source === 'string' && raw.source.trim()) ||
-        (typeof raw.site_name === 'string' && raw.site_name.trim()) ||
-        (typeof raw.siteName === 'string' && raw.siteName.trim()) ||
+        pickPreviewString(raw.source, raw.site_name, raw.siteName, raw.preview_site_name, raw.previewSiteName) ||
         'Link';
-    const imageUrl =
-        (typeof raw.image_url === 'string' && raw.image_url.trim()) ||
-        (typeof raw.imageUrl === 'string' && raw.imageUrl.trim()) ||
-        (typeof raw.thumbnail_url === 'string' && raw.thumbnail_url.trim()) ||
-        (typeof raw.thumbnailUrl === 'string' && raw.thumbnailUrl.trim()) ||
-        undefined;
-    const videoUrlRaw =
-        (typeof raw.video_url === 'string' && raw.video_url.trim()) ||
-        (typeof raw.videoUrl === 'string' && raw.videoUrl.trim()) ||
-        undefined;
+    const imageUrl = pickPreviewString(
+        raw.image_url,
+        raw.imageUrl,
+        raw.preview_image,
+        raw.previewImage,
+        raw.thumbnail_url,
+        raw.thumbnailUrl,
+    );
+    const videoUrlRaw = pickPreviewString(raw.video_url, raw.videoUrl);
     const videoUrl = videoUrlRaw && isDirectVideoUrl(videoUrlRaw) ? videoUrlRaw : undefined;
     const isDirectVideo =
         raw.is_direct_video === true ||
@@ -198,21 +202,36 @@ export function mapApiLinkPreview(raw: any): LinkPreview | undefined {
         isDirectVideoUrl(url);
     return {
         url,
-        title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined,
-        description:
-            typeof raw.description === 'string' && raw.description.trim()
-                ? raw.description.trim()
-                : undefined,
+        title: pickPreviewString(raw.title, raw.preview_title, raw.previewTitle),
+        description: pickPreviewString(
+            raw.description,
+            raw.preview_description,
+            raw.previewDescription,
+        ),
         imageUrl,
-        siteName:
-            typeof raw.site_name === 'string' && raw.site_name.trim()
-                ? raw.site_name.trim()
-                : typeof raw.siteName === 'string' && raw.siteName.trim()
-                    ? raw.siteName.trim()
-                    : undefined,
+        siteName: pickPreviewString(
+            raw.site_name,
+            raw.siteName,
+            raw.preview_site_name,
+            raw.previewSiteName,
+        ),
         source,
         isDirectVideo,
         videoUrl: videoUrl || (isDirectVideoUrl(url) ? url : undefined),
+    };
+}
+
+/** Snake_case payload for `stories.link_preview` / `posts.link_preview` create bodies. */
+export function linkPreviewToApiPayload(preview: LinkPreview): Record<string, unknown> {
+    return {
+        url: preview.url,
+        title: preview.title || null,
+        description: preview.description || null,
+        image_url: preview.imageUrl || null,
+        site_name: preview.siteName || preview.source || null,
+        source: preview.source || 'Link',
+        is_direct_video: preview.isDirectVideo === true,
+        video_url: preview.videoUrl || null,
     };
 }
 

@@ -133,6 +133,7 @@ export async function publishTextStory24(options: {
         fontFamily?: string;
     };
     audience?: 'public' | 'close_friends' | 'only_me';
+    linkPreview?: import('../types').LinkPreview;
 }): Promise<Story> {
     const textStyle = options.textStyle;
     return createStory(
@@ -153,5 +154,7 @@ export async function publishTextStory24(options: {
         options.venue || options.landmark,
         undefined, // videoPosterUrl
         options.audience ?? 'public',
+        undefined, // scheduledAt
+        options.linkPreview,
     );
 }

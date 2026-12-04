@@ -43,7 +43,7 @@ export function trackPickerCallback<T extends (...args: any[]) => void>(callback
     }) as T;
 }
 
-/** Create, composer, and capture screens keep their place when the app resumes. */
+/** Create, composer, capture, and Shorts screens keep their place when the app resumes. */
 export const DISCOVER_REENTRY_FLOW_ROUTES = new Set([
     'InstantCreate',
     'CreateComposer',
@@ -55,4 +55,39 @@ export const DISCOVER_REENTRY_FLOW_ROUTES = new Set([
     'TextOnlyPostDetails',
     'Story24Composer',
     'Clip',
+    // Shorts / Stories viewer — getCurrentRoute() can still report Feed under a modal.
+    'Stories',
+    'StoryViewer',
+    'Scenes',
+    'ImageFullscreenModal',
+    'Messages',
+    'PostDetail',
+    'ViewProfile',
 ]);
+
+type NavRouteLike = {
+    name?: string;
+    state?: NavStateLike;
+};
+
+type NavStateLike = {
+    index?: number;
+    routes?: NavRouteLike[];
+} | null | undefined;
+
+/** True when the focused leaf route or any ancestor is a protected flow screen. */
+export function navigationStateHasFlowRoute(state: NavStateLike): boolean {
+    if (!state || !Array.isArray(state.routes) || state.routes.length === 0) {
+        return false;
+    }
+    for (const route of state.routes) {
+        const name = typeof route?.name === 'string' ? route.name : '';
+        if (name && DISCOVER_REENTRY_FLOW_ROUTES.has(name)) {
+            return true;
+        }
+        if (route?.state && navigationStateHasFlowRoute(route.state)) {
+            return true;
+        }
+    }
+    return false;
+}

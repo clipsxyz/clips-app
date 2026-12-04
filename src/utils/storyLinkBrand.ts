@@ -33,7 +33,8 @@ type BrandRule = StoryLinkBrandTheme & {
 const BRANDS: BrandRule[] = [
     {
         id: 'tiktok',
-        hosts: ['tiktok.com'],
+        // Short links (vm/vt) must match explicitly; hostMatches also covers *.tiktok.com.
+        hosts: ['tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com'],
         background: '#121212',
         accent: '#25F4EE',
         surface: '#1C2424',

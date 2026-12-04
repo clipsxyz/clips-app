@@ -21,6 +21,8 @@ const CARD_BASE = '#1E293B';
 type CardProps = {
     preview: LinkPreview;
     loading?: boolean;
+    /** Prefer this URL for TikTok/IG branding when it differs from preview.url. */
+    brandUrl?: string;
     authorAvatar?: string;
     authorName?: string;
 };
@@ -62,7 +64,8 @@ function SiteLogo({ url, accent }: { url: string; accent: string }) {
 /** Centered link card, matching the phone story. */
 export function StoryLinkCard({
     preview,
-    loading = false,
+    loading: _loading = false,
+    brandUrl,
     authorAvatar,
     authorName,
 }: CardProps) {
@@ -71,19 +74,31 @@ export function StoryLinkCard({
         setImageFailed(false);
     }, [preview.imageUrl]);
 
+    const brandTarget = brandUrl || preview.url;
     const host = linkAttachmentHostLabel(preview.url);
-    const newsName = storyLinkNewsName(preview.url);
+    const newsName = storyLinkNewsName(brandTarget);
     const rawTitle = (preview.title || '').trim();
     const titleIsHost = !rawTitle || rawTitle.toLowerCase() === host.toLowerCase();
-    const slugHeadline = titleIsHost ? storyLinkSlugHeadline(preview.url) : '';
+    const slugHeadline = titleIsHost ? storyLinkSlugHeadline(brandTarget) : '';
     const title = !titleIsHost ? rawTitle : slugHeadline || newsName || host;
     const description = (preview.description || '').trim();
     const showDescription = Boolean(description) && description.toLowerCase() !== title.toLowerCase();
     const publisher = newsName || publisherName(preview.siteName, preview.source, host);
     const showPublisher = publisher.toLowerCase() !== title.toLowerCase();
     const showImage = Boolean(preview.imageUrl) && !imageFailed;
-    const brand = storyLinkBrandForUrl(preview.url);
-    const ctaLabel = newsName && !showImage ? 'Read Article' : brand.cta;
+    const brand = storyLinkBrandForUrl(brandTarget);
+    const portraitThumb = brand.id === 'instagram' || brand.id === 'tiktok';
+    const platformPill =
+        brand.id === 'tiktok'
+            ? 'TikTok'
+            : PLATFORM_PILL[brand.id] || (showPublisher ? publisher : '');
+    // TikTok links always keep Watch on TikTok — never fall back to Visit Website / Read Article.
+    const ctaLabel =
+        brand.id === 'tiktok'
+            ? brand.cta
+            : newsName && !showImage
+              ? 'Read Article'
+              : brand.cta;
     const cardTop = brand.id === 'default' ? '#334155' : brand.accent;
 
     return (
@@ -101,27 +116,44 @@ export function StoryLinkCard({
                 style={{ background: `linear-gradient(180deg, ${cardTop} 0%, ${CARD_BASE} 100%)` }}
             >
                 {showImage ? (
-                    <img
-                        src={preview.imageUrl}
-                        alt=""
-                        className="mb-4 h-[148px] w-full object-cover"
-                        onError={() => setImageFailed(true)}
-                    />
-                ) : null}
-                <SiteLogo url={preview.url} accent={brand.id === 'default' ? '#FFFFFF' : brand.accent} />
-                <span className="flex h-[72px] w-[72px] items-center justify-center rounded-full bg-white p-px">
-                    <span className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full bg-[#1E293B] p-[3px]">
-                        <Avatar src={authorAvatar} name={authorName || 'User'} size={58} hideBorder />
+                    <span className="relative mb-3.5 block w-full bg-[#1E293B]">
+                        <img
+                            src={preview.imageUrl}
+                            alt=""
+                            className={`w-full object-cover ${portraitThumb ? 'h-[236px] object-top' : 'h-[168px] object-center'}`}
+                            onError={() => setImageFailed(true)}
+                        />
+                        {platformPill ? (
+                            <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">
+                                {platformPill}
+                            </span>
+                        ) : null}
                     </span>
-                </span>
-                {showPublisher && newsName ? (
+                ) : null}
+                {!showImage ? (
+                    <SiteLogo url={preview.url} accent={brand.id === 'default' ? '#FFFFFF' : brand.accent} />
+                ) : null}
+                {/* Avatar fallback only when the post is private/deleted (no thumbnail). */}
+                {!showImage ? (
+                    <span
+                        className="flex h-[72px] w-[72px] items-center justify-center rounded-full p-px"
+                        style={{
+                            background: 'linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777)',
+                        }}
+                    >
+                        <span className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full bg-[#1E293B] p-[3px]">
+                            <Avatar src={authorAvatar} name={authorName || 'User'} size={58} hideBorder />
+                        </span>
+                    </span>
+                ) : null}
+                {showPublisher && newsName && !showImage ? (
                     <span className="mt-3 max-w-full truncate px-[18px] text-center text-[12px] font-extrabold tracking-[1.1px] text-white">
                         {newsName}
                     </span>
                 ) : null}
                 <span
                     className={`line-clamp-2 max-w-full px-[18px] text-center text-[17px] font-bold leading-[22px] text-white ${
-                        showPublisher && newsName ? 'mt-1' : 'mt-3'
+                        showPublisher && newsName && !showImage ? 'mt-1' : showImage ? 'mt-0.5' : 'mt-3'
                     }`}
                 >
                     {title}
@@ -131,13 +163,10 @@ export function StoryLinkCard({
                         {description}
                     </span>
                 ) : null}
-                {showPublisher && !newsName ? (
+                {showPublisher && !newsName && !showImage ? (
                     <span className="mt-1 max-w-full truncate px-[18px] text-center text-[13px] font-semibold text-white/70">
                         {publisher}
                     </span>
-                ) : null}
-                {loading ? (
-                    <span className="mt-1.5 text-[12px] font-semibold text-white/60">Loading preview</span>
                 ) : null}
                 <span className="mt-3.5 inline-flex items-center rounded-full bg-white px-3.5 py-2 text-[14px] font-bold text-gray-900">
                     <FiExternalLink className="mr-1.5 h-4 w-4" aria-hidden />
@@ -148,6 +177,37 @@ export function StoryLinkCard({
     );
 }
 
+const PLATFORM_PILL: Record<string, string> = {
+    tiktok: 'TikTok',
+    instagram: 'Instagram',
+    youtube: 'YouTube',
+    twitter: 'X',
+    facebook: 'Facebook',
+    reddit: 'Reddit',
+    linkedin: 'LinkedIn',
+};
+
+/** Dark shimmer while an older link Short has no stored preview yet. */
+function StoryLinkCardSkeleton({ url }: { url: string }) {
+    const brand = storyLinkBrandForUrl(url);
+    return (
+        <div
+            className="w-full overflow-hidden rounded-[22px] border bg-[#111827]"
+            style={{ borderColor: brand.accent }}
+            aria-label="Loading link preview"
+        >
+            <div className="mb-4 h-[200px] w-full animate-pulse bg-[#1F2937]" />
+            <div className="mx-auto mb-2.5 h-3.5 w-[72%] animate-pulse rounded-full bg-[#374151]" />
+            <div className="mx-auto mb-4 h-3 w-[48%] animate-pulse rounded-full bg-[#2A3441]" />
+            <div className="mb-[18px] flex justify-center">
+                <span className="inline-flex items-center rounded-full bg-white px-3.5 py-2 text-[14px] font-bold text-gray-900">
+                    {brand.cta}
+                </span>
+            </div>
+        </div>
+    );
+}
+
 /** Full-screen link story: site canvas, optional note, then the card. */
 export function StoryLinkStory({
     text,
@@ -155,17 +215,24 @@ export function StoryLinkStory({
     authorName,
     textColor = '#ffffff',
     fontSize = 17,
+    initialPreview,
 }: {
     text: string;
     authorAvatar?: string;
     authorName?: string;
     textColor?: string;
     fontSize?: number;
+    /** Persisted `story.linkPreview` from the API — paints the real card on frame 1. */
+    initialPreview?: LinkPreview | null;
 }) {
     const link = React.useMemo(() => extractFirstHttpUrl(text), [text]);
-    const { preview: fetched, loading } = useLinkPreview(link || '', { debounceMs: 0 });
+    const stored = initialPreview || undefined;
+    const { preview: fetched, loading } = useLinkPreview(link || '', {
+        debounceMs: 0,
+        enabled: Boolean(link) && !stored,
+    });
     if (!link) return null;
-    const preview = fetched || fallbackLinkPreview(link);
+    const preview = stored || fetched || (!loading ? fallbackLinkPreview(link) : null);
     const caption = captionWithoutLinkUrl(text, link);
     const canvas = storyLinkBrandForUrl(link).canvas;
 
@@ -185,12 +252,16 @@ export function StoryLinkStory({
                         {caption}
                     </p>
                 ) : null}
-                <StoryLinkCard
-                    preview={preview}
-                    loading={loading && !fetched}
-                    authorAvatar={authorAvatar}
-                    authorName={authorName}
-                />
+                {preview ? (
+                    <StoryLinkCard
+                        preview={preview}
+                        brandUrl={link}
+                        authorAvatar={authorAvatar}
+                        authorName={authorName}
+                    />
+                ) : (
+                    <StoryLinkCardSkeleton url={link} />
+                )}
             </div>
         </div>
     );

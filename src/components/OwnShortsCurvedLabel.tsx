@@ -1,23 +1,27 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
+import { FiMapPin } from 'react-icons/fi';
 import {
     OWN_SHORTS_CANVAS_SIZE,
     ownShortsArcPath,
     ownShortsCurvedLabel,
+    ownShortsPinPosition,
 } from '../utils/ownShortsCurvedLabel';
+
+const PIN_SIZE = 9;
 
 type Props = {
     hasActiveShorts: boolean;
 };
 
 /**
- * Web curved “YOUR SHORTS / ADD SHORTS” label — SVG textPath entrance along the
- * outside of the Shorts chip ring (matches native OwnShortsCurvedLabel).
+ * Web curved “YOUR SHORTS” label with the white location pin as the last glyph on the arc.
  */
 export default function OwnShortsCurvedLabel({ hasActiveShorts }: Props) {
     const reactId = useId().replace(/:/g, '');
     const pathId = `own-shorts-arc-${reactId}`;
     const label = ownShortsCurvedLabel(hasActiveShorts);
     const arcD = useMemo(() => ownShortsArcPath(), []);
+    const pinPos = useMemo(() => ownShortsPinPosition(OWN_SHORTS_CANVAS_SIZE, undefined, PIN_SIZE), []);
     const [offset, setOffset] = useState('2%');
     const [opacity, setOpacity] = useState(1);
 
@@ -53,28 +57,32 @@ export default function OwnShortsCurvedLabel({ hasActiveShorts }: Props) {
     }, [label]);
 
     return (
-        <svg
-            aria-hidden
-            width={OWN_SHORTS_CANVAS_SIZE}
-            height={OWN_SHORTS_CANVAS_SIZE}
-            viewBox={`0 0 ${OWN_SHORTS_CANVAS_SIZE} ${OWN_SHORTS_CANVAS_SIZE}`}
+        <span
             className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-visible"
-            style={{ zIndex: 3 }}
+            style={{ zIndex: 3, width: OWN_SHORTS_CANVAS_SIZE, height: OWN_SHORTS_CANVAS_SIZE, opacity }}
+            aria-hidden
         >
-            <defs>
-                <path id={pathId} d={arcD} fill="none" />
-            </defs>
-            <text
-                fill="#FFFFFF"
-                fontSize="8.5"
-                fontWeight="700"
-                letterSpacing="1.4"
-                style={{ opacity }}
+            <svg
+                width={OWN_SHORTS_CANVAS_SIZE}
+                height={OWN_SHORTS_CANVAS_SIZE}
+                viewBox={`0 0 ${OWN_SHORTS_CANVAS_SIZE} ${OWN_SHORTS_CANVAS_SIZE}`}
+                className="absolute inset-0 overflow-visible"
             >
-                <textPath href={`#${pathId}`} xlinkHref={`#${pathId}`} startOffset={offset}>
-                    {label}
-                </textPath>
-            </text>
-        </svg>
+                <defs>
+                    <path id={pathId} d={arcD} fill="none" />
+                </defs>
+                <text fill="#FFFFFF" fontSize="8.5" fontWeight="700" letterSpacing="1.4">
+                    <textPath href={`#${pathId}`} xlinkHref={`#${pathId}`} startOffset={offset}>
+                        {label}
+                    </textPath>
+                </text>
+            </svg>
+            <span
+                className="absolute text-white"
+                style={{ left: pinPos.left, top: pinPos.top, width: PIN_SIZE, height: PIN_SIZE }}
+            >
+                <FiMapPin className="h-full w-full" strokeWidth={2.25} />
+            </span>
+        </span>
     );
 }

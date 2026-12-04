@@ -1004,6 +1004,7 @@ class StoryController extends Controller
     private function presentStory(Story $story, bool $hasViewer, bool $includeViewers = false, array $followingIds = []): array
     {
         $this->ensureStoryPublicMedia($story);
+        $this->ensureStoryLinkPreview($story);
 
         $storyData = $story->toArray();
         unset($storyData['views']);
@@ -1035,7 +1036,50 @@ class StoryController extends Controller
             $storyData['unique_viewers'] = $this->uniqueViewerCount($story);
         }
 
+        // Flat preview_* aliases so clients can read title/image without digging into JSON.
+        $preview = is_array($storyData['link_preview'] ?? null) ? $storyData['link_preview'] : null;
+        if (is_array($preview)) {
+            $storyData['preview_title'] = $preview['title'] ?? null;
+            $storyData['preview_description'] = $preview['description'] ?? null;
+            $storyData['preview_image'] = $preview['image_url'] ?? $preview['thumbnail_url'] ?? null;
+            $storyData['preview_site_name'] = $preview['site_name'] ?? $preview['source'] ?? null;
+            $storyData['preview_url'] = $preview['url'] ?? null;
+        }
+
         return $storyData;
+    }
+
+    /**
+     * Older link Shorts may lack a stored preview — resolve once (cached) and persist
+     * so the next open paints the real card with no client-side Loading preview flash.
+     */
+    private function ensureStoryLinkPreview(Story $story): void
+    {
+        $existing = $story->link_preview;
+        if (is_array($existing) && ! empty($existing['url'])) {
+            return;
+        }
+
+        $text = trim((string) ($story->text ?? ''));
+        if ($text === '' || ! preg_match('/https?:\/\//i', $text)) {
+            return;
+        }
+
+        try {
+            $service = app(LinkPreviewService::class);
+            $resolved = $service->previewFromText($text);
+            if ($resolved === null) {
+                return;
+            }
+            $payload = $service->toClientPayload($resolved);
+            $story->link_preview = $payload;
+            $story->saveQuietly();
+        } catch (\Throwable $e) {
+            \Log::info('stories.present link_preview_backfill_failed', [
+                'story_id' => $story->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**

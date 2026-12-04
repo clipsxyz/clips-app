@@ -38,7 +38,11 @@ import CreateScreen from './src/screens/CreateScreen';
 import InstantCreateScreen from './src/screens/InstantCreateScreen';
 import ReportPostSheetHost from './src/components/ReportPostSheet.native';
 import { GAZETTEER_ABYSS } from './src/theme/gazetteerAmbientNative';
-import { DISCOVER_REENTRY_FLOW_ROUTES, externalHandoffActive } from './src/utils/discoverReentryGuard';
+import {
+  DISCOVER_REENTRY_FLOW_ROUTES,
+  externalHandoffActive,
+  navigationStateHasFlowRoute,
+} from './src/utils/discoverReentryGuard';
 import GalleryPreviewScreen from './src/screens/GalleryPreviewScreen';
 import InstantFiltersScreen from './src/screens/InstantFiltersScreen';
 import TextOnlyCreateScreen from './src/screens/TextOnlyCreateScreen';
@@ -368,6 +372,11 @@ function DiscoverReentry() {
         // system sheet (screen recorder, permission) that only flashes the activity.
         const moduleReady = typeof NativeModules.UserLeaveHint?.consume === 'function';
         if (!moduleReady && awayFor < 2500) return;
+        // Prefer the full stack: fullScreenModal Create/Shorts can leave
+        // getCurrentRoute() stuck on Feed underneath, which used to yank users
+        // back to Discover mid-open.
+        const rootState = navigationRef.getRootState?.() ?? navigationRef.getState?.();
+        if (navigationStateHasFlowRoute(rootState as never)) return;
         const name = navigationRef.getCurrentRoute()?.name;
         if (!name || DISCOVER_REENTRY_HOLD.has(name) || DISCOVER_REENTRY_FLOW_ROUTES.has(name)) return;
         if (!userLeft) return;
@@ -511,16 +520,20 @@ function App(): React.JSX.Element {
                 (route.params as { fromStories24Rail?: boolean } | undefined)?.fromStories24Rail,
               );
               // Stories 24 uses the same card push/pop as passport PostDetail.
+              // Disable interactive dismiss so the opening tap/swipe cannot pop
+              // the viewer straight back to the feed.
               if (fromStories24) {
                 return {
                   contentStyle: { backgroundColor: '#000000' },
                   animation: 'default' as const,
+                  gestureEnabled: false,
                 };
               }
               return {
                 presentation: 'fullScreenModal' as const,
                 contentStyle: { backgroundColor: '#000000' },
                 animation: 'default' as const,
+                gestureEnabled: false,
               };
             }}
           />
@@ -531,6 +544,7 @@ function App(): React.JSX.Element {
               presentation: 'fullScreenModal',
               contentStyle: { backgroundColor: '#000000' },
               animation: 'default',
+              gestureEnabled: false,
             }}
           />
           <Stack.Screen
@@ -541,23 +555,32 @@ function App(): React.JSX.Element {
               animation: 'fade_from_bottom',
               animationDuration: 200,
               contentStyle: { backgroundColor: '#000000' },
+              gestureEnabled: false,
             }}
           />
           <Stack.Screen name="ViewProfile" component={ViewProfileScreen} />
           <Stack.Screen
             name="CreateComposer"
             component={CreateScreen}
-            options={{ presentation: 'modal' }}
+            options={{ presentation: 'modal', gestureEnabled: false }}
           />
           <Stack.Screen
             name="InstantCreate"
             component={InstantCreateScreen}
-            options={{ presentation: 'fullScreenModal' }}
+            options={{
+              presentation: 'fullScreenModal',
+              // Opening Create from the tab bar used to inherit the press as a
+              // dismiss swipe and snap straight back to Home.
+              gestureEnabled: false,
+            }}
           />
           <Stack.Screen
             name="CreatePost"
             component={InstantCreateScreen}
-            options={{ presentation: 'fullScreenModal' }}
+            options={{
+              presentation: 'fullScreenModal',
+              gestureEnabled: false,
+            }}
           />
           <Stack.Screen
             name="GalleryPreview"
@@ -572,12 +595,12 @@ function App(): React.JSX.Element {
           <Stack.Screen
             name="TextOnlyCreate"
             component={TextOnlyCreateScreen}
-            options={{ presentation: 'fullScreenModal' }}
+            options={{ presentation: 'fullScreenModal', gestureEnabled: false }}
           />
           <Stack.Screen
             name="StoryLinkCreate"
             component={StoryLinkCreateScreen}
-            options={{ presentation: 'fullScreenModal' }}
+            options={{ presentation: 'fullScreenModal', gestureEnabled: false }}
           />
           <Stack.Screen
             name="TextOnlyPostDetails"

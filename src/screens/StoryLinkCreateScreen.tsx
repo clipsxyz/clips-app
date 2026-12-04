@@ -88,6 +88,9 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
           size: 'medium',
           background: STORY_LINK_SHARE_CANVAS_CSS,
         },
+        // Only send a fully resolved composer preview. A hostname-only fallback would
+        // short-circuit Laravel's scrape and persist a weak card.
+        linkPreview: fetchedPreview || undefined,
       });
       hapticSuccess();
       navigateMainTab(navigation, 'Home', { forceRefreshAt: Date.now() });
@@ -96,7 +99,7 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
     } finally {
       setIsSubmitting(false);
     }
-  }, [caption, navigation, resolvedUrl, user]);
+  }, [caption, fetchedPreview, navigation, resolvedUrl, user]);
 
   return (
     <View style={styles.root}>

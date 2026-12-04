@@ -129,6 +129,11 @@ import {
     setDmSentBubblePreference,
     type DmSentBubbleStyle,
 } from '../constants/dmImessageTheme.native';
+import {
+    STORY_GRADIENT_RING_COLORS,
+    STORY_GRADIENT_RING_END,
+    STORY_GRADIENT_RING_START,
+} from '../utils/storyRingNative';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import { siblingJpegFromVideoUrl } from '../utils/postMedia';
 import { toFileUri } from '../utils/ffmpegNative';
@@ -4024,9 +4029,9 @@ export default function MessagesScreen({ route, navigation }: any) {
                                     style={styles.composerCameraBtn}
                                 >
                                     <LinearGradient
-                                        colors={['#22C55E', '#FFD400', '#FF4D9A']}
-                                        start={{ x: 0, y: 0 }}
-                                        end={{ x: 1, y: 1 }}
+                                        colors={[...STORY_GRADIENT_RING_COLORS]}
+                                        start={STORY_GRADIENT_RING_START}
+                                        end={STORY_GRADIENT_RING_END}
                                         style={styles.composerCameraEdge}
                                     >
                                         <View style={styles.composerCameraFace}>

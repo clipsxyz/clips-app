@@ -343,6 +343,11 @@ export type Story = {
   audience?: 'public' | 'close_friends' | 'only_me';
   /** Viewer already follows this story's author. */
   isFollowing?: boolean;
+  /**
+   * Link card resolved at story creation (`stories.link_preview`).
+   * Prefer this in the viewer so the thumbnail card paints on frame 1.
+   */
+  linkPreview?: LinkPreview;
 };
 
 export type StoryGroup = {

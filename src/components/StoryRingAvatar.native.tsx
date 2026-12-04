@@ -9,7 +9,9 @@ import {
     STORY_GRADIENT_RING_START,
     STORY_RING_GAP,
     STORY_RING_WIDTH,
+    storyRingVisible,
 } from '../utils/storyRingNative';
+import { isHandleStoryRingSeen } from '../utils/storyViewedStore';
 
 type Props = {
     handle: string;
@@ -27,8 +29,8 @@ type Props = {
 };
 
 /**
- * Profile photo with the Your Shorts violet→purple→pink ring when the author
- * has active Shorts uploaded.
+ * Profile photo with the Shorts violet→purple→pink ring only while this author
+ * still has Shorts the viewer has not watched.
  */
 export default function StoryRingAvatar({
     handle,
@@ -50,11 +52,14 @@ export default function StoryRingAvatar({
         onHasStoryChange,
     });
     const hasStory = ring.hasStory || (!probe && !!initialUnseen);
+    const showRing = probe
+        ? storyRingVisible(ring.state)
+        : !!initialUnseen && !isHandleStoryRingSeen(handle);
 
-    const photoSize = hasStory ? size - (STORY_RING_WIDTH + STORY_RING_GAP) * 2 : size;
+    const photoSize = showRing ? size - (STORY_RING_WIDTH + STORY_RING_GAP) * 2 : size;
     const photo = <Avatar src={src} name={name} size={photoSize} hideBorder />;
 
-    const body = hasStory ? (
+    const body = showRing ? (
         <LinearGradient
             colors={[...STORY_GRADIENT_RING_COLORS]}
             start={STORY_GRADIENT_RING_START}

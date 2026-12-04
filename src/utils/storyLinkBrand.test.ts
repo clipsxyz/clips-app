@@ -45,6 +45,10 @@ describe('storyLinkBrandForUrl', () => {
         expect(storyLinkBrandForUrl('https://www.rte.ie/news/').canvas[1]).toBe('#123044');
         expect(storyLinkBrandForUrl('https://www.tiktok.com/t/abc').canvas[0]).toBe('#050505');
         expect(storyLinkBrandForUrl('https://www.tiktok.com/t/abc').cta).toBe('Watch on TikTok');
+        expect(storyLinkBrandForUrl('https://vm.tiktok.com/Zabc').id).toBe('tiktok');
+        expect(storyLinkBrandForUrl('https://vm.tiktok.com/Zabc').cta).toBe('Watch on TikTok');
+        expect(storyLinkBrandForUrl('https://vt.tiktok.com/Zabc').id).toBe('tiktok');
+        expect(storyLinkBrandForUrl('https://vt.tiktok.com/Zabc').cta).toBe('Watch on TikTok');
         expect(storyLinkBrandForUrl('https://youtu.be/abc').cta).toBe('Watch on YouTube');
         expect(storyLinkBrandForUrl('https://www.rte.ie/news/').cta).toBe('Read on RTÉ');
         expect(storyLinkBrandForUrl('https://news.sky.com/story/live').cta).toBe('Read on Sky News');

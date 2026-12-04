@@ -2,9 +2,9 @@
  * Instagram-style avatar ring states, driven by the viewer's relationship to a handle's
  * active stories.
  *
- * - `unseen` — the handle has active stories the viewer has NOT watched: a thin white ring.
- * - `seen`   — the handle has active stories and the viewer has watched them: the same white ring.
- * - `none`   — no active stories: the ring is hidden (or drawn as a faint idle outline).
+ * - `unseen` — active stories the viewer has NOT watched: colored Shorts spectrum ring.
+ * - `seen`   — active stories the viewer has already watched: no colored ring.
+ * - `none`   — no active stories: no colored ring (idle avatar outline only).
  *
  * Kept free of React Native imports so it can be unit-tested in a bare Node/jsdom
  * environment (importing `Avatar.native` would pull in the native module chain).
@@ -16,12 +16,12 @@ export const SHORTS_INDICATOR_RING_COLORS = ['#A78BFA', '#7C3AED', '#DB2777'] as
 
 /** Unseen ring: Shorts indicator spectrum (solid fallback for non-gradient strokes). */
 export const STORY_RING_UNSEEN_COLOR = SHORTS_INDICATOR_RING_COLORS[1];
-/** Seen ring: same Shorts indicator (has Shorts uploaded). */
-export const STORY_RING_SEEN_COLOR = SHORTS_INDICATOR_RING_COLORS[1];
+/** Seen: no colored Shorts ring — reuse the idle outline if a stroke is needed. */
+export const STORY_RING_SEEN_COLOR = 'rgba(255, 255, 255, 0.15)';
 /** No-stories ring: the faint idle outline used for plain avatars. Mirrors `AVATAR_IDLE_BORDER_COLOR`. */
 export const STORY_RING_NONE_COLOR = 'rgba(255, 255, 255, 0.15)';
 
-/** Gradient stroke for Shorts-active avatars (feed header, rail, etc.). */
+/** Gradient stroke for unviewed Shorts avatars (feed header, rail, etc.). */
 export const STORY_GRADIENT_RING_COLORS = SHORTS_INDICATOR_RING_COLORS;
 export const STORY_GRADIENT_RING_START = { x: 0, y: 0.5 } as const;
 export const STORY_GRADIENT_RING_END = { x: 1, y: 0.5 } as const;
@@ -48,7 +48,7 @@ export function storyRingColor(state: StoryRingState): string {
     }
 }
 
-/** Whether a ring should be painted at all. `none` collapses to the idle outline. */
+/** Colored Shorts ring only while the viewer still has unwatched stories. */
 export function storyRingVisible(state: StoryRingState): boolean {
-    return state !== 'none';
+    return state === 'unseen';
 }

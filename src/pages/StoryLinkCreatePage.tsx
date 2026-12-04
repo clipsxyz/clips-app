@@ -71,6 +71,8 @@ export default function StoryLinkCreatePage() {
                 undefined,
                 undefined,
                 'public',
+                undefined,
+                fetchedPreview || undefined,
             );
             window.dispatchEvent(new CustomEvent('storyCreated', { detail: { userHandle: user.handle } }));
             overlay.success('Your story is live for 24 hours.');

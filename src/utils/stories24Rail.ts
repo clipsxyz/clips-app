@@ -37,7 +37,10 @@ export type Stories24RailItem = {
 
 /** RN AsyncStorage key — keep in sync with web `clips:stories24OpenedFromRailHandle` semantics. */
 export const STORIES24_FROM_RAIL_HANDLE_KEY = 'clips:rn:stories24OpenedFromRailHandle';
-export const STORIES24_LOADING_HOLD_MS = 2600;
+/** Minimum Shorts splash time so the Stories vibe can play (~2–3s). */
+export const STORIES24_LOADING_HOLD_MS = 2500;
+/** Play-badge pop/fade into the story frame once hold + content are ready. */
+export const STORIES24_SPLASH_EXIT_MS = 180;
 /** Card → fullscreen expand before navigating to Stories (Threads-style spring morph). */
 export const STORIES24_EXPAND_MS = 420;
 /** Fullscreen → card shrink (Apple TV decelerate into tile). */
@@ -238,6 +241,9 @@ export function buildStories24StoryNavParams(
     railHandles: string[];
     previewThumb?: string;
     previewVideoUrl?: string;
+    /** Clear stale solo params that React Navigation may merge from a prior open. */
+    soloMode: false;
+    targetHandle: undefined;
 } {
     return {
         openUserHandle: item.handle,
@@ -245,6 +251,8 @@ export function buildStories24StoryNavParams(
         railHandles,
         previewThumb: item.thumb,
         previewVideoUrl: item.previewVideoUrl,
+        soloMode: false,
+        targetHandle: undefined,
     };
 }
 

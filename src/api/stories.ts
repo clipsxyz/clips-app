@@ -1,4 +1,4 @@
-import type { Story, StoryGroup, StickerOverlay, StoryViewerIdentity } from '../types';
+import type { LinkPreview, Story, StoryGroup, StickerOverlay, StoryViewerIdentity } from '../types';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import { getAvatarForHandle } from './users';
 import {
@@ -11,6 +11,7 @@ import {
     markStoryAsViewed as rememberStoryViewedLocal,
     storyHasViewed,
 } from '../utils/storyViewedStore';
+import { linkPreviewToApiPayload, mapApiLinkPreview } from '../utils/linkPreview';
 
 let lastStoriesLoadSource: 'api-paged' | 'api-user' | 'mock' = 'mock';
 export function getLastStoriesLoadSource(): 'api-paged' | 'api-user' | 'mock' {
@@ -870,6 +871,16 @@ export function mapLaravelStoryToStory(story: any): StoryWithAvatar {
         isFollowing: story.is_following === true || story.isFollowing === true,
         sharedFromPost: story.shared_from_post_id || undefined,
         sharedFromUser: story.shared_from_user_handle || undefined,
+        linkPreview:
+            mapApiLinkPreview(story.link_preview ?? story.linkPreview) ||
+            mapApiLinkPreview({
+                url: story.preview_url || story.previewUrl,
+                title: story.preview_title || story.previewTitle,
+                description: story.preview_description || story.previewDescription,
+                image_url: story.preview_image || story.previewImage,
+                site_name: story.preview_site_name || story.previewSiteName,
+                source: story.preview_site_name || story.previewSiteName,
+            }),
         // Real poster avatar from Laravel user relation. Never fall back to the mock
         // Unsplash seed map while live API is on — that injects wrong faces for real users.
         avatarUrl:
@@ -1179,6 +1190,7 @@ export async function createStory(
     videoPosterUrl?: string, // Still for Stories 24 rail thumbs
     audience: 'public' | 'close_friends' | 'only_me' = 'public',
     scheduledAt?: string,
+    linkPreview?: LinkPreview,
 ): Promise<Story> {
     const buildMockStory = async (): Promise<Story> => {
         await delay();
@@ -1221,6 +1233,7 @@ export async function createStory(
             userReaction: undefined,
             sharedFromPost,
             sharedFromUser,
+            linkPreview: linkPreview || undefined,
         };
 
         if (!scheduledAt) {
@@ -1276,6 +1289,7 @@ export async function createStory(
                 audience: audience || 'public',
                 scheduled_at: scheduledAt || undefined,
                 scheduledAt: scheduledAt || undefined,
+                link_preview: linkPreview ? linkPreviewToApiPayload(linkPreview) : undefined,
             }),
         });
 
@@ -1314,6 +1328,8 @@ export async function createStory(
             userReaction: response.user_reaction || undefined,
             sharedFromPost: response.shared_from_post_id || sharedFromPost || undefined,
             sharedFromUser: response.shared_from_user_handle || sharedFromUser || undefined,
+            linkPreview:
+                mapApiLinkPreview(response.link_preview ?? response.linkPreview) || linkPreview || undefined,
         };
 
           const isScheduled = response.status === 'scheduled' || !!scheduledAt;
