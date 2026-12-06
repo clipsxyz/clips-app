@@ -276,11 +276,13 @@ class PostController extends Controller
         }
 
         $author = $post->user;
-        // Curated / digest posts often have an empty author profile location. Fall back to
-        // the post's event place tags so regional/country client guards keep LA under CA/USA.
-        $local = $author->location_local ?: $post->location_local;
-        $regional = $author->location_regional ?: $post->location_regional;
-        $national = $author->location_national ?: $post->location_national;
+        // Never treat a check-in / recovered place tag as the author's passport — that
+        // pushed California media into Dublin when post tags were IE and userLocal was
+        // filled from location_local. Curated RSS may still inherit the story place.
+        $usePostPlace = (bool) ($post->is_curated ?? false);
+        $local = $author->location_local ?: ($usePostPlace ? $post->location_local : null);
+        $regional = $author->location_regional ?: ($usePostPlace ? $post->location_regional : null);
+        $national = $author->location_national ?: ($usePostPlace ? $post->location_national : null);
 
         if (is_array($postData['user'] ?? null)) {
             // camelCase: what transformLaravelPost reads from the nested author.
@@ -652,7 +654,8 @@ class PostController extends Controller
         }
 
         $scopeKey = md5(json_encode($scopes) ?: '');
-        $cacheKey = 'feed_counts:v1:'.($userId ?: 'guest').':'.$scopeKey;
+        // v2: region needles no longer inherit parent-country aliases (NY ≠ USA).
+        $cacheKey = 'feed_counts:v2:'.($userId ?: 'guest').':'.$scopeKey;
         $cached = Cache::get($cacheKey);
         if (is_array($cached) && isset($cached['counts']) && is_array($cached['counts'])) {
             return response()->json($cached);

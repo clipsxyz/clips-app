@@ -465,6 +465,8 @@ class Post extends Model
         if (LocationHierarchy::isCountry($needle) || LocationHierarchy::isRegion($needle)) {
             $needles = LocationHierarchy::needlesForLocationFilter($needle);
 
+            // Author passport OR structured post place tags (not venue/label — avoids
+            // tourist check-ins pulling an Irish author onto Spain). Curated RSS last.
             return $query->where(function ($outer) use ($needles, $curatedMatch, $applyLocationNeedles) {
                 $outer->whereHas('user', function ($uq) use ($needles, $applyLocationNeedles) {
                     $uq->where(function ($profile) use ($needles, $applyLocationNeedles) {
@@ -475,7 +477,16 @@ class Post extends Model
                             'location_iso2',
                         ]);
                     });
-                })->orWhere($curatedMatch);
+                })
+                    ->orWhere(function ($postPlace) use ($needles, $applyLocationNeedles) {
+                        $applyLocationNeedles($postPlace, $needles, [
+                            'location_national',
+                            'location_regional',
+                            'location_local',
+                            'location_iso2',
+                        ]);
+                    })
+                    ->orWhere($curatedMatch);
             });
         }
 

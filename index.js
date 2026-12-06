@@ -39,6 +39,8 @@ import { name as appName } from './app.json';
 import messaging from '@react-native-firebase/messaging';
 import { handleBackgroundPush } from './src/services/pushPayloadNative';
 
+// Keep yellow LogBox banners off splash/feed — they occlude the UI in dev.
+LogBox.ignoreAllLogs(true);
 LogBox.ignoreLogs([
   'Sending `onAnimatedValueUpdate`',
   'Invalid prop `parent` supplied to `React.Fragment`',

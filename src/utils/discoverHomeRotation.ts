@@ -229,12 +229,13 @@ function destinationCountryFor(city: string): string {
 }
 
 /**
- * Destination Launcher / shelf cities: active feed places first, then curated globals.
- * Launcher uses ~6; empty-search shelves can request up to 10.
+ * Destination Launcher / shelf cities: signed-in home first, then active feed places,
+ * then curated globals. Never lead with a foreign default (e.g. Dublin) for a CA user.
  */
 export function buildDiscoverDestinations(
     places: DiscoverActivePlaces,
     limit = 6,
+    userPlace?: DiscoverUserPlaceHint | null,
 ): DiscoverDestination[] {
     const cap = Math.max(5, Math.min(10, limit));
     const out: DiscoverDestination[] = [];
@@ -254,6 +255,11 @@ export function buildDiscoverDestinations(
             sampleCount: Math.max(0, sampleCount),
         });
     };
+
+    const homeLocal = String(userPlace?.local || '').trim();
+    const homeRegional = String(userPlace?.regional || '').trim();
+    if (homeLocal) push(homeLocal, places.sampleCounts?.[homeLocal.toLowerCase()] || 0);
+    if (homeRegional) push(homeRegional, places.sampleCounts?.[homeRegional.toLowerCase()] || 0);
 
     for (const place of tally(places.cities || [])) {
         if (out.length >= cap) break;
@@ -493,12 +499,25 @@ function placeKeysOverlap(a?: string | null, b?: string | null): boolean {
 }
 
 function spotMatchesUserHome(
-    spot: { regional?: string | null; national?: string | null; region?: string; country?: string },
+    spot: {
+        name?: string;
+        regional?: string | null;
+        national?: string | null;
+        region?: string;
+        country?: string;
+    },
     user: DiscoverUserPlaceHint,
 ): 'region' | 'country' | null {
     const spotRegional = spot.regional || spot.region || '';
     const spotNational = spot.national || spot.country || '';
-    if (placeKeysOverlap(spotRegional, user.regional) || placeKeysOverlap(spotRegional, user.local)) {
+    const spotName = spot.name || '';
+    // Name covers street/neighborhood strings that lack region/country metadata.
+    if (
+        placeKeysOverlap(spotRegional, user.regional) ||
+        placeKeysOverlap(spotRegional, user.local) ||
+        placeKeysOverlap(spotName, user.local) ||
+        placeKeysOverlap(spotName, user.regional)
+    ) {
         return 'region';
     }
     if (
@@ -521,12 +540,27 @@ function pickHomeAwareSpot(
     tick: number,
     blocked: Set<string>,
 ): string | null {
-    const feedSpots = (places.localSpots && places.localSpots.length > 0)
-        ? places.localSpots
-        : [
-            ...(places.streets || []).map((name) => ({ name })),
-            ...(places.neighborhoods || []).map((name) => ({ name })),
-        ];
+    const feedSpots: DiscoverLocalSpot[] =
+        places.localSpots && places.localSpots.length > 0
+            ? places.localSpots
+            : [
+                  // Same shape as DiscoverLocalSpot / spotMatchesUserHome — name is the
+                  // home-match key when regional/national were never recorded on the feed row.
+                  ...(places.streets || []).map(
+                      (name): DiscoverLocalSpot => ({
+                          name,
+                          regional: undefined,
+                          national: undefined,
+                      }),
+                  ),
+                  ...(places.neighborhoods || []).map(
+                      (name): DiscoverLocalSpot => ({
+                          name,
+                          regional: undefined,
+                          national: undefined,
+                      }),
+                  ),
+              ];
 
     const regionFeed = feedSpots.filter(
         (spot) => spotMatchesUserHome(spot, user) === 'region' && !blocked.has(normalizePlaceKey(spot.name)),
@@ -902,9 +936,11 @@ export function formatDiscoverFeedBadge(row?: FeedCountRow | null): string | nul
         const n = fresh > 99 ? '99+' : String(fresh);
         return fresh === 1 ? '1 new' : `${n} new`;
     }
+    // Hide the pill when empty — never show a phantom count.
     if (total <= 0) return null;
     const n = total > 99 ? '99+' : String(total);
-    return total === 1 ? '1 story' : `${n} stories`;
+    // These counts are location feed posts (same as feed-counts / byLocation), not Shorts.
+    return total === 1 ? '1 post' : `${n} posts`;
 }
 
 /** Compact secondary line under the destination city (live count preferred, else country). */
@@ -915,7 +951,7 @@ export function formatDiscoverDestinationCue(
     const badge = formatDiscoverFeedBadge(countRow);
     if (badge) return badge;
     if (destination.sampleCount > 0) {
-        return destination.sampleCount === 1 ? '1 story' : `${destination.sampleCount} stories`;
+        return destination.sampleCount === 1 ? '1 post' : `${destination.sampleCount} posts`;
     }
     return destination.country;
 }
@@ -955,17 +991,11 @@ export async function loadDiscoverPromptCounts(
         .filter((scope) => Boolean(scope.filter));
     const fromApi = await fetchFeedCounts(scopes);
     const fromSample = discoverPromptCountsFromSample(prompts, sampleCounts);
+    // Sample is fallback only when the API omitted a scope (network/error).
+    // A real API zero must win — otherwise empty places keep a stale sample badge.
     const out: Record<string, FeedCountRow> = { ...fromSample };
     for (const [id, row] of Object.entries(fromApi)) {
-        const apiCount = Math.max(0, Number(row?.count) || 0);
-        const apiNew = Math.max(0, Number(row?.new_count) || 0);
-        if (apiCount > 0 || apiNew > 0) {
-            out[id] = row;
-            continue;
-        }
-        if (!out[id]) {
-            out[id] = row;
-        }
+        out[id] = row;
     }
     return out;
 }

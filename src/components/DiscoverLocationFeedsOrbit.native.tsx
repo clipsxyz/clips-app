@@ -11,8 +11,17 @@ import {
 } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
+import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { ox } from '../constants/nativeOpticalScale';
 import Avatar from './Avatar';
+
+function usableHubAvatarUri(raw?: string | null): string | undefined {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (!trimmed) return undefined;
+    if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(trimmed)) return undefined;
+    const resolved = (resolvePublicMediaUrl(trimmed) || trimmed).trim();
+    return resolved || undefined;
+}
 
 /** Same spectrum as the Create-tab “Add Yours” badge border. */
 const ADD_YOURS_RING_COLORS = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
@@ -31,6 +40,8 @@ type Props = {
     viewerAvatarUrl?: string | null;
     viewerName?: string | null;
     viewerHandle?: string | null;
+    /** Home place under the avatar (never the featured orbit city). */
+    viewerHomeLabel?: string | null;
 };
 
 function buildTopScaleInterpolation(spin: Animated.Value, index: number, count: number) {
@@ -148,6 +159,7 @@ export default function DiscoverLocationFeedsOrbit({
     viewerAvatarUrl,
     viewerName,
     viewerHandle,
+    viewerHomeLabel,
 }: Props) {
     const [reduceMotion, setReduceMotion] = useState(false);
     const spin = useRef(new Animated.Value(0)).current;
@@ -243,11 +255,15 @@ export default function DiscoverLocationFeedsOrbit({
     const featured = orbitLocations[0];
     const hubName =
         (viewerName || viewerHandle || '').replace(/^@/, '').split('@')[0]?.trim() || 'You';
-    const showViewerAvatar = Boolean(viewerAvatarUrl || viewerName || viewerHandle);
+    const hubLabel =
+        String(viewerHomeLabel || '').trim() ||
+        hubName;
+    const hubAvatarUri = usableHubAvatarUri(viewerAvatarUrl);
+    const showViewerAvatar = Boolean(hubAvatarUri || viewerName || viewerHandle);
 
     const handleExplore = () => {
         if (onExplore) onExplore();
-        else onSelectLocation(featured.city);
+        else onSelectLocation(hubLabel || featured.city);
     };
 
     return (
@@ -277,11 +293,11 @@ export default function DiscoverLocationFeedsOrbit({
                         onPress={handleExplore}
                         activeOpacity={0.9}
                         accessibilityRole="button"
-                        accessibilityLabel={`Open ${featured.city} location feed`}
+                        accessibilityLabel={`Open ${hubLabel} location feed`}
                     >
                         {showViewerAvatar ? (
                             <Avatar
-                                src={viewerAvatarUrl || undefined}
+                                src={hubAvatarUri}
                                 name={hubName}
                                 handle={viewerHandle || undefined}
                                 size={ox(36)}
@@ -291,7 +307,7 @@ export default function DiscoverLocationFeedsOrbit({
                             <Icon name="location" size={ox(26)} color="#FFFFFF" />
                         )}
                         <Text style={styles.hubLabel} numberOfLines={1}>
-                            {featured.city}
+                            {hubLabel}
                         </Text>
                     </TouchableOpacity>
                     <Animated.View
@@ -369,8 +385,6 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: '#000000',
-        borderWidth: 1.5,
-        borderColor: '#FFFFFF',
         zIndex: 2,
         paddingHorizontal: ox(6),
         gap: ox(2),

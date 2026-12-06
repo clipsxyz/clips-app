@@ -13,7 +13,6 @@ import { resolvePostThumbnail } from '../api/collections';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import { mediaItemsEqual } from '../utils/feedPostCompareNative';
 import { formatViewCount } from '../utils/feedPostNewsTicker';
-import { siblingJpegFromVideoUrl } from '../utils/postMedia';
 import { isTextCardStyleId, TEXT_CARD_STYLES } from '../utils/textCardStyles';
 import LinearGradient from 'react-native-linear-gradient';
 import CachedImage from './CachedImage.native';
@@ -68,17 +67,9 @@ function resolveGridImageUri(post: Post): string | undefined {
         if (!uri || looksLikeVideoUri(uri)) continue;
         return uri;
     }
-    const videoCandidates = [
-        extra.video_url,
-        extra.videoUrl,
-        extra.media_url,
-        post.mediaUrl,
-        item?.url,
-    ];
-    for (const raw of videoCandidates) {
-        const jpeg = siblingJpegFromVideoUrl(raw);
-        if (jpeg) return rewriteMediaUrlForClient(jpeg) || jpeg;
-    }
+    // Do not invent clip.jpg from clip.mp4 — recovered uploads often use a different
+    // poster basename, so a guessed sibling 404s and leaves a blank tile. Fall through
+    // to the play-badge placeholder instead.
     return undefined;
 }
 

@@ -1,6 +1,15 @@
 import React from 'react';
 import { IoLocation } from 'react-icons/io5';
+import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import Avatar from './Avatar';
+
+function usableHubAvatarUri(raw?: string | null): string | undefined {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (!trimmed) return undefined;
+    if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(trimmed)) return undefined;
+    if (trimmed.startsWith('data:')) return trimmed;
+    return rewriteMediaUrlForClient(trimmed) || trimmed;
+}
 
 export type OrbitLocationCard = {
     city: string;
@@ -16,6 +25,8 @@ type Props = {
     viewerAvatarUrl?: string | null;
     viewerName?: string | null;
     viewerHandle?: string | null;
+    /** Home place under the avatar (never the featured orbit city). */
+    viewerHomeLabel?: string | null;
 };
 
 const ORBIT_MS = 18000;
@@ -96,6 +107,7 @@ export default function DiscoverLocationFeedsOrbit({
     viewerAvatarUrl,
     viewerName,
     viewerHandle,
+    viewerHomeLabel,
 }: Props) {
     const orbitLocations = React.useMemo(
         () => (locations || []).filter((item) => item.city.trim().length > 0).slice(0, 6),
@@ -113,10 +125,12 @@ export default function DiscoverLocationFeedsOrbit({
     const count = orbitLocations.length;
     const hubName =
         (viewerName || viewerHandle || '').replace(/^@/, '').split('@')[0]?.trim() || 'You';
-    const showViewerAvatar = Boolean(viewerAvatarUrl || viewerName || viewerHandle);
+    const hubLabel = String(viewerHomeLabel || '').trim() || hubName;
+    const hubAvatarUri = usableHubAvatarUri(viewerAvatarUrl);
+    const showViewerAvatar = Boolean(hubAvatarUri || viewerName || viewerHandle);
     const handleExplore = () => {
         if (onExplore) onExplore();
-        else onSelectLocation(featured.city);
+        else onSelectLocation(hubLabel || featured.city);
     };
 
     return (
@@ -164,12 +178,12 @@ export default function DiscoverLocationFeedsOrbit({
                 <button
                     type="button"
                     onClick={handleExplore}
-                    className="relative z-[2] flex h-[72px] w-[72px] flex-col items-center justify-center gap-0.5 rounded-full border-[1.5px] border-white bg-black px-1.5"
-                    aria-label={`Open ${featured.city} location feed`}
+                    className="relative z-[2] flex h-[72px] w-[72px] flex-col items-center justify-center gap-0.5 rounded-full bg-black px-1.5"
+                    aria-label={`Open ${hubLabel} location feed`}
                 >
                     {showViewerAvatar ? (
                         <Avatar
-                            src={viewerAvatarUrl || undefined}
+                            src={hubAvatarUri}
                             name={hubName}
                             handle={viewerHandle || undefined}
                             size={36}
@@ -179,7 +193,7 @@ export default function DiscoverLocationFeedsOrbit({
                         <IoLocation size={26} className="text-white" />
                     )}
                     <span className="max-w-[60px] truncate text-[9px] font-extrabold text-white">
-                        {featured.city}
+                        {hubLabel}
                     </span>
                 </button>
                 <div className="discover-feeds-orbit-arm absolute inset-0">

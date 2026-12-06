@@ -42,7 +42,16 @@ export default function Avatar({
     const { dim, fontSize } = resolveAvatarDimensions(size);
     const initials = getAvatarInitials(name);
     const [imageFailed, setImageFailed] = useState(false);
-    const resolvedSrc = src ? resolvePublicMediaUrl(src) || src : undefined;
+    // Never pass an empty/whitespace URI into Image — RN warns and shows LogBox.
+    const resolvedSrc = (() => {
+        const raw = typeof src === 'string' ? src.trim() : '';
+        if (!raw) return undefined;
+        const resolved = (resolvePublicMediaUrl(raw) || raw).trim();
+        if (!resolved) return undefined;
+        // Video paths occasionally leak into avatar fields; Image rejects them.
+        if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(resolved)) return undefined;
+        return resolved;
+    })();
     useEffect(() => {
         setImageFailed(false);
     }, [resolvedSrc]);

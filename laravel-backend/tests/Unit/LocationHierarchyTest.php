@@ -53,10 +53,20 @@ class LocationHierarchyTest extends TestCase
         $this->assertContains('california', $needles);
         $this->assertContains('los angeles', $needles);
         $this->assertContains('san francisco', $needles);
-        $this->assertContains('us', $needles);
+        // Region filters stay regional — do not inherit USA/US country aliases.
+        $this->assertNotContains('us', $needles);
+        $this->assertNotContains('usa', $needles);
+        $this->assertNotContains('united states', $needles);
         // Must not treat California feed as Canada.
         $this->assertNotContains('toronto', $needles);
         $this->assertNotContains('canada', $needles);
+
+        $nyNeedles = array_map('strtolower', LocationHierarchy::needlesForLocationFilter('New York'));
+        $this->assertContains('new york', $nyNeedles);
+        $this->assertContains('brooklyn', $nyNeedles);
+        $this->assertNotContains('us', $nyNeedles);
+        $this->assertNotContains('usa', $nyNeedles);
+        $this->assertNotContains('united states', $nyNeedles);
 
         $usaNeedles = array_map('strtolower', LocationHierarchy::needlesForLocationFilter('USA'));
         $this->assertContains('los angeles', $usaNeedles);

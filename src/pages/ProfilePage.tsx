@@ -22,7 +22,7 @@ import { formatViewCount } from '../utils/feedPostNewsTicker';
 import { getPostBodyText, getTextOnlyBackgroundColor, getTextOnlyTextColor, isTextOnlyPost, isVideoPost } from '../utils/effectiveTextPostStyleNative';
 import { isTextCardStyleId, TEXT_CARD_STYLES } from '../utils/textCardStyles';
 import { nextHandleAfterNameChange, normalizeHandle as handleKey } from '../utils/gazetteerHandle';
-import { postHasVideoMedia, siblingJpegFromVideoUrl } from '../utils/postMedia';
+import { postHasVideoMedia } from '../utils/postMedia';
 import ProfileGridTapCard, { type ProfileGridTapOrigin } from '../components/ProfileGridTapCard';
 import ShareToStoriesModal from '../components/ShareToStoriesModal';
 import ShareModal from '../components/ShareModal';
@@ -138,9 +138,8 @@ function draftVisual(draft: Draft): { uri: string; type: 'image' | 'video'; post
 function profileGridImage(post: Post): string | undefined {
   const still = resolvePostThumbnail(post);
   if (still) return rewriteMediaUrlForClient(still);
-  const item = (post.mediaItems || []).find((entry) => entry?.type === 'image' || entry?.type === 'video');
-  const jpeg = siblingJpegFromVideoUrl(item?.url || post.mediaUrl);
-  return jpeg ? rewriteMediaUrlForClient(jpeg) : undefined;
+  // Don't guess clip.jpg from clip.mp4 — missing posters use the play placeholder.
+  return undefined;
 }
 
 const PROFILE_CARD_IMAGES = {

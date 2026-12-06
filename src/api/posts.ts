@@ -1225,8 +1225,9 @@ export function hasExplicitFollowState(
   return Object.keys(follows).some((k) => k.toLowerCase() === lower);
 }
 
-function normFollowHandle(handle: string | undefined): string {
-  return String(handle || '')
+function normFollowHandle(handle: string | null | undefined): string {
+  if (handle == null) return '';
+  return String(handle)
     .trim()
     .replace(/^@+/, '')
     .toLowerCase();
@@ -1514,7 +1515,9 @@ function rewriteMediaUrlForNetwork(url: string): string {
   return resolvePublicMediaUrl(url) || url;
 }
 
-function laravelBoostFields(response: any): Pick<Post, 'isBoosted' | 'boostFeedType'> {
+function laravelBoostFields(
+  response: any,
+): Pick<Post, 'isBoosted' | 'boostFeedType' | 'boostSpendEur'> {
   const until = response?.boosted_until || response?.boostedUntil;
   let isBoosted = Boolean(response?.is_boosted ?? response?.isBoosted);
   if (until) {
@@ -1645,9 +1648,25 @@ export function transformLaravelPost(response: any): Post {
 
   const normalizedLocations = resolveAuthorLocations({
     userHandle: response.user_handle || response.userHandle,
-    userLocal: response.user?.local || response.userLocal || response.location_local || response.locationLocal,
-    userRegional: response.user?.regional || response.userRegional || response.location_regional || response.locationRegional,
-    userNational: response.user?.national || response.userNational || response.location_national || response.locationNational,
+    // Author passport only — never fall back to post place tags (check-ins ≠ home city).
+    userLocal:
+      response.user?.local ||
+      response.user?.location_local ||
+      response.userLocal ||
+      response.user_local ||
+      existing?.userLocal,
+    userRegional:
+      response.user?.regional ||
+      response.user?.location_regional ||
+      response.userRegional ||
+      response.user_regional ||
+      existing?.userRegional,
+    userNational:
+      response.user?.national ||
+      response.user?.location_national ||
+      response.userNational ||
+      response.user_national ||
+      existing?.userNational,
   });
 
   const rawAvatar =
@@ -2285,20 +2304,37 @@ function authorCityMatchesQuery(p: Post, query: string): boolean {
   return authorCityFields(p).some((field) => locationFieldMatchesQuery(field, query));
 }
 
+/** Structured post place tags only (not venue/landmark/label — tourist tags stay off country feeds). */
+function postPlaceTagFields(p: Post): string[] {
+  return [p.locationLocal, p.locationRegional, p.locationNational, (p as { locationIso2?: string }).locationIso2]
+    .map((v) => (v || '').trim())
+    .filter(Boolean);
+}
+
+function postPlaceTagsMatchQuery(p: Post, query: string): boolean {
+  return postPlaceTagFields(p).some((field) => locationFieldMatchesQuery(field, query));
+}
+
 function postMatchesCountryFeed(p: Post, query: string): boolean {
   const country = resolveCountryKey(query) ?? query.trim().toLowerCase();
   const aliases = countryAliases(query);
   if (aliases.some((alias) => authorProfileMatchesQuery(p, alias))) {
     return true;
   }
+  // Recovered / place-tagged posts: match Ireland even when the author passport is California.
+  if (aliases.some((alias) => postPlaceTagsMatchQuery(p, alias))) {
+    return true;
+  }
   const cities = COUNTRY_CITIES[country] ?? COUNTRY_CITIES[query] ?? [];
-  if (cities.some((city) => authorCityMatchesQuery(p, city))) {
+  if (cities.some((city) => authorCityMatchesQuery(p, city) || postPlaceTagsMatchQuery(p, city))) {
     return true;
   }
   // United States → California → Los Angeles containment.
   return cities.some((child) => {
     const regionCities = REGION_CITIES[child];
-    return !!regionCities?.some((city) => authorCityMatchesQuery(p, city));
+    return !!regionCities?.some(
+      (city) => authorCityMatchesQuery(p, city) || postPlaceTagsMatchQuery(p, city),
+    );
   });
 }
 
@@ -2308,8 +2344,11 @@ function postMatchesRegionFeed(p: Post, query: string): boolean {
   if (aliases.some((alias) => authorCityMatchesQuery(p, alias) || authorProfileMatchesQuery(p, alias))) {
     return true;
   }
+  if (aliases.some((alias) => postPlaceTagsMatchQuery(p, alias))) {
+    return true;
+  }
   const cities = REGION_CITIES[region] ?? [];
-  return cities.some((city) => authorCityMatchesQuery(p, city));
+  return cities.some((city) => authorCityMatchesQuery(p, city) || postPlaceTagsMatchQuery(p, city));
 }
 
 const FEED_TEXT_CARD_STYLE_IDS = TEXT_CARD_STYLE_OPTIONS.map((o) => o.id);

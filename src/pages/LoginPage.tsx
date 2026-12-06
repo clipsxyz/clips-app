@@ -652,26 +652,91 @@ export default function LoginPage() {
       }
       setLoginError('Login succeeded but the server did not return a user session.');
     } catch (err: any) {
-      // Live Laravel: seeded users are not in localStorage. Do not treat a miss as "backend down".
+      const msg = String(err?.message || 'Login failed');
+      const isConnection =
+        err?.name === 'ConnectionRefused' ||
+        msg === 'CONNECTION_REFUSED' ||
+        msg.includes('Failed to fetch') ||
+        msg.includes('ERR_CONNECTION_REFUSED');
+
+      // Live Laravel: on auth miss, recreate from browser-cached signup (DB wipe recovery).
       if (!isMockMode()) {
-        const msg = String(err?.message || 'Login failed');
-        const isConnection =
-          err?.name === 'ConnectionRefused' ||
-          msg === 'CONNECTION_REFUSED' ||
-          msg.includes('Failed to fetch') ||
-          msg.includes('ERR_CONNECTION_REFUSED');
         if (isConnection) {
           setLoginError('Cannot reach the server. Check Laravel is running and try again.');
-        } else {
-          setLoginError('Invalid email or password.');
+          return;
         }
+        try {
+          const key = loginEmail.trim().toLowerCase().replace(/^@/, '');
+          const localReg = getLocalRegistrations();
+          let stored = localReg[key];
+          if (!stored || stored.password !== loginPassword) {
+            stored = undefined as unknown as typeof stored;
+            for (const [storedKey, record] of Object.entries(localReg)) {
+              if (!record || record.password !== loginPassword) continue;
+              const u = record.userData || {};
+              const email = String(u.email || storedKey || '').trim().toLowerCase();
+              const handle = String(u.handle || '').trim().toLowerCase().replace(/^@/, '');
+              if (key === email || key === handle) {
+                stored = record;
+                break;
+              }
+            }
+          }
+          if (stored && stored.password === loginPassword) {
+            const u = stored.userData || {};
+            const email = String(u.email || loginEmail).trim();
+            if (email.includes('@')) {
+              const displayName = String(u.name || email.split('@')[0] || 'User');
+              const handle = String(
+                u.handle ||
+                  buildGazetteerHandle(displayName, String(u.regional || u.local || 'Unknown')),
+              );
+              const apiResponse = await registerUser({
+                username: String(handle.split('@')[0] || email.split('@')[0] || 'user').replace(
+                  /[^a-zA-Z0-9_]/g,
+                  '_',
+                ),
+                email,
+                password: loginPassword,
+                displayName,
+                handle,
+                locationLocal: String(u.local || ''),
+                locationRegional: String(u.regional || ''),
+                locationNational: String(u.national || ''),
+                accountType:
+                  u.accountType === 'business' || u.accountType === 'personal'
+                    ? u.accountType
+                    : 'personal',
+                isBusiness: u.accountType === 'business',
+              });
+              if (apiResponse?.token) await persistAuthToken(apiResponse.token);
+              const mapped = mapLaravelUserToAppFields(apiResponse?.user || {});
+              login({
+                id: mapped.id || u.id,
+                name: mapped.name || displayName,
+                email,
+                handle: mapped.handle || handle,
+                local: mapped.local || u.local || '',
+                regional: mapped.regional || u.regional || '',
+                national: mapped.national || u.national || '',
+                avatarUrl: mapped.avatarUrl || u.avatarUrl,
+                is_private: mapped.is_private ?? u.is_private ?? false,
+                accountType: mapped.accountType || u.accountType || 'personal',
+              });
+              saveLocalRegistration(email, loginPassword, { ...u, ...mapped, email, password: '' });
+              nav(getPostAuthRedirect(), { replace: true });
+              return;
+            }
+          }
+        } catch {
+          // fall through to invalid
+        }
+        setLoginError(
+          'Invalid email or password. After the local DB reset, Sign up again — or use barry@cork / password123.',
+        );
         return;
       }
 
-      const isConnectionError =
-        err?.message === 'CONNECTION_REFUSED' ||
-        err?.name === 'ConnectionRefused' ||
-        err?.message?.includes('Failed to fetch');
       const key = loginEmail.trim().toLowerCase();
       const localReg = getLocalRegistrations();
       const stored = localReg[key];
@@ -692,7 +757,7 @@ export default function LoginPage() {
         }
       } catch (_) {}
 
-      if (isConnectionError) {
+      if (isConnection) {
         setLoginError('Backend unavailable. Use Sign up to create an account, or log in with one you created here.');
       } else {
         setLoginError('Invalid email or password.');

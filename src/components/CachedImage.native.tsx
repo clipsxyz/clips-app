@@ -23,13 +23,29 @@ export type CachedImageProps = ImageProps & {
 
 export default function CachedImage(props: CachedImageProps) {
     const { source, pointerEvents, ...rest } = props;
-    const image = <Image {...rest} source={cachedSource(source)} fadeDuration={0} />;
+    const safeSource = cachedSource(source);
+    // Avoid RN LogBox: "source.uri should not be an empty string".
+    if (!hasUsableSource(safeSource)) {
+        return pointerEvents ? <View style={rest.style} pointerEvents={pointerEvents} /> : null;
+    }
+    const image = <Image {...rest} source={safeSource} fadeDuration={0} />;
     if (!pointerEvents) return image;
     return (
         <View style={rest.style} pointerEvents={pointerEvents}>
-            <Image {...rest} style={StyleSheet.absoluteFill} source={cachedSource(source)} fadeDuration={0} />
+            <Image {...rest} style={StyleSheet.absoluteFill} source={safeSource} fadeDuration={0} />
         </View>
     );
+}
+
+function hasUsableSource(source: ImageProps['source']): boolean {
+    if (!source) return false;
+    if (typeof source === 'number') return true;
+    if (Array.isArray(source)) return source.some((item) => hasUsableSource(item));
+    if (typeof source === 'object' && 'uri' in source) {
+        const uri = typeof source.uri === 'string' ? source.uri.trim() : '';
+        return uri.length > 0;
+    }
+    return true;
 }
 
 function cachedSource(source: ImageProps['source']): ImageProps['source'] {
@@ -43,6 +59,7 @@ function cachedSource(source: ImageProps['source']): ImageProps['source'] {
 }
 
 function withForceCache(src: ImageURISource): ImageURISource {
-    if (!src?.uri) return src;
-    return { ...src, cache: 'force-cache' };
+    const uri = typeof src?.uri === 'string' ? src.uri.trim() : '';
+    if (!uri) return { ...src, uri: undefined };
+    return { ...src, uri, cache: 'force-cache' };
 }

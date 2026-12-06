@@ -111,6 +111,20 @@ export default function DiscoverPage() {
     const [destinationIndex, setDestinationIndex] = React.useState(0);
     const [searchModalOpen, setSearchModalOpen] = React.useState(false);
     const [whereExpanded, setWhereExpanded] = React.useState(false);
+    /** 0 = compact Discover places, 1 = full destinations (draggable). */
+    const [whereProgress, setWhereProgress] = React.useState(0);
+    const whereProgressRef = React.useRef(0);
+    const whereDragRef = React.useRef<{
+        active: boolean;
+        startY: number;
+        mode: 'expand' | 'collapse' | null;
+    }>({ active: false, startY: 0, mode: null });
+    const whereListRef = React.useRef<HTMLDivElement>(null);
+
+    const setWhereProgressBoth = React.useCallback((value: number) => {
+        whereProgressRef.current = value;
+        setWhereProgress(value);
+    }, []);
     const greetingIndexRef = React.useRef(greetingIndex);
     const promptTickRef = React.useRef(promptTick);
     const hasOpenedDiscover = React.useRef(false);
@@ -141,8 +155,13 @@ export default function DiscoverPage() {
         [activePlaces, promptTick, user?.local, user?.regional, user?.national],
     );
     const destinations = React.useMemo(
-        () => buildDiscoverDestinations(activePlaces, 6),
-        [activePlaces],
+        () =>
+            buildDiscoverDestinations(activePlaces, 6, {
+                local: user?.local,
+                regional: user?.regional,
+                national: user?.national,
+            }),
+        [activePlaces, user?.local, user?.regional, user?.national],
     );
     const orbitLocations = React.useMemo(
         () =>
@@ -400,9 +419,10 @@ export default function DiscoverPage() {
         window.dispatchEvent(new CustomEvent('setFollowingTab'));
     }
 
-    const nearbyPlace = (user?.local || 'Finglas').trim();
+    const nearbyPlace = (user?.local || '').trim();
     const regionalPlace = (user?.regional || '').trim();
     const nationalPlace = (user?.national || '').trim();
+    const viewerHomeLabel = nearbyPlace || regionalPlace || nationalPlace || '';
     const scopePills = [
         { key: 'nearby', label: 'Nearby', place: nearbyPlace, scope: 'local' as const, Icon: IoLocateOutline },
         {
@@ -485,11 +505,15 @@ export default function DiscoverPage() {
     function closeSearchModal() {
         clearSearch();
         setWhereExpanded(false);
+        setWhereProgressBoth(0);
         setSearchModalOpen(false);
     }
 
+    /** Expand destinations — keep the keyboard closed until the user taps the input. */
     function expandWhere() {
+        searchInputRef.current?.blur();
         setWhereExpanded(true);
+        setWhereProgressBoth(1);
     }
 
     function collapseWhere() {
@@ -499,6 +523,56 @@ export default function DiscoverPage() {
         setHideSuggestions(false);
         searchInputRef.current?.blur();
         setWhereExpanded(false);
+        setWhereProgressBoth(0);
+    }
+
+    function onWherePointerDown(e: React.PointerEvent) {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('input, button, a, [role="button"]')) return;
+        whereDragRef.current = {
+            active: true,
+            startY: e.clientY,
+            mode: whereExpanded ? 'collapse' : 'expand',
+        };
+        (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    }
+
+    function onWherePointerMove(e: React.PointerEvent) {
+        const drag = whereDragRef.current;
+        if (!drag.active || !drag.mode) return;
+        const dy = e.clientY - drag.startY;
+        if (drag.mode === 'expand') {
+            if (dy >= 0) {
+                setWhereProgressBoth(0);
+                return;
+            }
+            setWhereProgressBoth(Math.min(1, Math.max(0, -dy / 200)));
+            return;
+        }
+        const list = whereListRef.current;
+        if (list && list.scrollTop > 1) return;
+        if (dy <= 0) {
+            setWhereProgressBoth(1);
+            return;
+        }
+        setWhereProgressBoth(Math.min(1, Math.max(0, 1 - dy / 160)));
+    }
+
+    function onWherePointerUp() {
+        const drag = whereDragRef.current;
+        if (!drag.active) return;
+        whereDragRef.current = { active: false, startY: 0, mode: null };
+        const progress = whereProgressRef.current;
+        if (drag.mode === 'expand') {
+            if (progress >= 0.32) expandWhere();
+            else setWhereProgressBoth(0);
+            return;
+        }
+        if (progress <= 0.68) collapseWhere();
+        else {
+            setWhereProgressBoth(1);
+            setWhereExpanded(true);
+        }
     }
 
     function chooseFromQuery() {
@@ -700,9 +774,18 @@ export default function DiscoverPage() {
                         onClick={closeSearchModal}
                     />
                     <div
-                        className={`relative z-[1] flex w-full max-w-[480px] flex-col overflow-hidden rounded-t-[22px] border border-white bg-black px-4 pb-5 pt-3.5 transition-[max-height,min-height] duration-300 ease-out ${
-                            whereExpanded ? 'max-h-[96vh] min-h-[88vh]' : 'max-h-[92vh] min-h-[72vh]'
-                        }`}
+                        className="relative z-[1] flex w-full max-w-[480px] flex-col overflow-hidden rounded-t-[22px] border border-white bg-black px-4 pb-5 pt-3.5"
+                        style={{
+                            minHeight: `${72 + whereProgress * 20}vh`,
+                            maxHeight: `${92 + whereProgress * 4}vh`,
+                            transition: whereDragRef.current.active
+                                ? 'none'
+                                : 'min-height 320ms cubic-bezier(0.22, 1, 0.36, 1), max-height 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+                        }}
+                        onPointerDown={onWherePointerDown}
+                        onPointerMove={onWherePointerMove}
+                        onPointerUp={onWherePointerUp}
+                        onPointerCancel={onWherePointerUp}
                     >
                         <style>{`
                             .discover-where-orbit {
@@ -738,28 +821,39 @@ export default function DiscoverPage() {
                                     <IoClose size={22} />
                                 </button>
                             </div>
-                        ) : null}
+                        ) : (
+                            <div className="mb-2 flex justify-center pt-0.5" aria-hidden>
+                                <span className="h-1 w-[42px] rounded-full bg-white/35" />
+                            </div>
+                        )}
 
                         <div
-                            className={`discover-where-orbit overflow-visible ${
-                                whereExpanded ? 'discover-where-orbit-collapsed' : 'max-h-[420px]'
-                            }`}
+                            className="discover-where-orbit overflow-visible"
+                            style={{
+                                opacity: 1 - Math.min(1, whereProgress / 0.55) * 0.85,
+                                maxHeight: whereProgress >= 0.98 ? 0 : `${Math.max(0, 420 * (1 - whereProgress))}px`,
+                                transform: `translateY(${-16 * whereProgress}px) scale(${1 - 0.06 * whereProgress})`,
+                                pointerEvents: whereProgress > 0.6 ? 'none' : 'auto',
+                                margin: whereProgress >= 0.98 ? 0 : undefined,
+                            }}
                         >
                             <DiscoverLocationFeedsOrbit
                                 locations={orbitLocations}
                                 onSelectLocation={openOrbitLocation}
                                 onExplore={() => {
-                                    if (orbitLocations[0]) openOrbitLocation(orbitLocations[0].city);
+                                    const home = viewerHomeLabel || orbitLocations[0]?.city;
+                                    if (home) openOrbitLocation(home);
                                 }}
                                 viewerAvatarUrl={avatarSrc}
                                 viewerName={avatarName}
                                 viewerHandle={user?.handle}
+                                viewerHomeLabel={viewerHomeLabel || avatarName}
                             />
                         </div>
 
                         <div
                             className={`discover-where-card mb-1 flex min-h-0 flex-col bg-transparent px-0.5 pb-1 pt-1 ${
-                                whereExpanded ? 'min-h-0 flex-1' : ''
+                                whereExpanded || whereProgress > 0.5 ? 'min-h-0 flex-1' : ''
                             }`}
                         >
                             {whereExpanded ? (
@@ -781,7 +875,6 @@ export default function DiscoverPage() {
                                                 setActiveIndex(-1);
                                                 setHideSuggestions(false);
                                             }}
-                                            onFocus={expandWhere}
                                             onKeyDown={(e) => {
                                                 const total = Math.min(8, suggestions.length) || Math.min(6, popularResults.length);
                                                 if (e.key === 'ArrowDown') {
@@ -802,7 +895,6 @@ export default function DiscoverPage() {
                                             aria-label="Search location feeds"
                                             autoCorrect="off"
                                             autoCapitalize="none"
-                                            autoFocus
                                             className="search-field min-w-0 flex-1 border-0 bg-transparent py-0 text-base font-bold leading-5 text-white placeholder:font-medium placeholder:text-[#94A3B8] outline-none focus:outline-none focus:ring-0"
                                         />
                                         {hasSearchQuery ? (
@@ -826,40 +918,31 @@ export default function DiscoverPage() {
                             ) : (
                                 <>
                                     <p className="mb-2 px-1 text-[15px] font-extrabold text-white">Where / Which place?</p>
-                                    <div className="mb-1 flex min-h-[52px] w-full min-w-0 items-center rounded-[28px] border border-[rgba(167,139,250,0.35)] bg-[rgba(18,12,32,0.92)] pl-4 pr-3">
-                                        <input
-                                            ref={searchInputRef}
-                                            value={query}
-                                            onChange={(e) => {
-                                                setQuery(e.target.value);
-                                                setActiveIndex(-1);
-                                                setHideSuggestions(false);
-                                            }}
-                                            onFocus={expandWhere}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Escape') {
-                                                    e.preventDefault();
-                                                    closeSearchModal();
-                                                }
-                                            }}
-                                            placeholder="Search city, street, or venue…"
-                                            aria-label="Search location feeds"
-                                            autoCorrect="off"
-                                            autoCapitalize="none"
-                                            className="search-field min-w-0 flex-1 border-0 bg-transparent py-0 text-base font-bold leading-5 text-white placeholder:font-medium placeholder:text-[#94A3B8] outline-none focus:outline-none focus:ring-0"
-                                        />
-                                        {loading ? (
-                                            <span className="mr-1 h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" aria-hidden />
-                                        ) : null}
+                                    <button
+                                        type="button"
+                                        onClick={expandWhere}
+                                        className="mb-1 flex min-h-[52px] w-full min-w-0 items-center rounded-[28px] border border-[rgba(167,139,250,0.35)] bg-[rgba(18,12,32,0.92)] pl-4 pr-3 text-left"
+                                        aria-label="Expand place search"
+                                    >
+                                        <span
+                                            className={`min-w-0 flex-1 truncate text-base leading-5 ${
+                                                query
+                                                    ? 'font-bold text-white'
+                                                    : 'font-medium text-[#94A3B8]'
+                                            }`}
+                                        >
+                                            {query || 'Search city, street, or venue…'}
+                                        </span>
                                         <span className="ml-1 flex h-7 w-7 shrink-0 items-center justify-center text-white/80">
                                             <IoSearchOutline size={18} />
                                         </span>
-                                    </div>
+                                    </button>
                                 </>
                             )}
 
                             <div
-                                className={`min-h-0 overflow-y-auto ${whereExpanded ? 'flex-1' : 'max-h-[168px]'}`}
+                                ref={whereListRef}
+                                className={`min-h-0 overflow-y-auto touch-pan-y ${whereExpanded ? 'flex-1' : 'max-h-[168px]'}`}
                                 onScroll={(e) => {
                                     if (!whereExpanded && e.currentTarget.scrollTop > 10) expandWhere();
                                 }}

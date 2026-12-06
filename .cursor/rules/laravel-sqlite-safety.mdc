@@ -1,0 +1,26 @@
+---
+description: Never wipe or hit the live Laravel SQLite DB from tests or artisan
+alwaysApply: true
+---
+
+# Laravel SQLite safety
+
+The live app database is `laravel-backend/database/database.sqlite`. Treat it as production-local data.
+
+## Forbidden
+
+- `phpunit --no-configuration` (bypasses `phpunit.xml` env and can hit the file DB)
+- `php artisan migrate:fresh` / `migrate:refresh` / `db:wipe` against the live sqlite file
+- Using Laravel `RefreshDatabase` (or similar) when `DB_DATABASE` is `database/database.sqlite` or any path other than `:memory:`
+- Pointing test env at `database/database.sqlite`
+
+## Required
+
+- `laravel-backend/phpunit.xml` must keep `DB_CONNECTION=sqlite` and `DB_DATABASE=:memory:`
+- `tests/TestCase.php` must refuse any SQLite database other than `:memory:`
+- Prefer `php artisan test` or `./vendor/bin/phpunit` **with** the project `phpunit.xml` (default)
+
+## Allowed
+
+- Read-only inspection of `database.sqlite` (tinker selects, `sqlite3` queries)
+- Intentional, user-approved data fixes that do not wipe the file

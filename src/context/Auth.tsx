@@ -64,9 +64,13 @@ function withCachedAvatar(user: User, cache: Record<string, unknown> | null): Us
   return avatarUrl ? { ...user, avatarUrl } : user;
 }
 
-/** Copy fetched profile fields without letting a blank avatar replace a saved photo. */
+/**
+ * Merge `/auth/me` into the signed-in user. After a DB restore the server may have
+ * no avatar — do not keep a stale photo from a previous account/session.
+ */
 function mergeFetchedUser(base: User, fromApi: Record<string, unknown>): User {
   const updated: User = { ...base };
+  const apiHasAvatarKey = Object.prototype.hasOwnProperty.call(fromApi, 'avatarUrl');
   for (const [key, val] of Object.entries(fromApi)) {
     if (val === undefined || val === null) continue;
     if (key === 'avatarUrl' && (typeof val !== 'string' || val.trim() === '')) continue;
@@ -76,7 +80,19 @@ function mergeFetchedUser(base: User, fromApi: Record<string, unknown>): User {
     }
     (updated as Record<string, unknown>)[key] = val;
   }
-  if (!updated.avatarUrl && base.avatarUrl) {
+  const sameAccount =
+    (fromApi.id == null || String(fromApi.id) === String(base.id)) &&
+    (fromApi.handle == null || String(fromApi.handle) === String(base.handle));
+  const apiAvatar = fromApi.avatarUrl;
+  if (apiHasAvatarKey && sameAccount) {
+    if (typeof apiAvatar === 'string' && apiAvatar.trim()) {
+      updated.avatarUrl = apiAvatar.trim();
+    } else {
+      // Server explicitly has no photo (null/empty) — drop cached stand-in.
+      updated.avatarUrl = undefined;
+      void db.del(AVATAR_KEY(String(updated.id))).catch(() => {});
+    }
+  } else if (!updated.avatarUrl && base.avatarUrl) {
     updated.avatarUrl = base.avatarUrl;
   }
   return updated;
@@ -146,9 +162,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           await hydrateFollowsStorage(previewId);
           if (cancelled) return;
         }
-        // Handle backward compatibility for old user format
+        // Handle backward compatibility for old user format (no handle field).
+        // Do NOT treat empty `local` as legacy — CA users briefly had blank place
+        // fields after restore and that wrongly rewrote them to Name@Unknown.
         let userToSet: User;
-        if (parsed && !parsed.local) {
+        const looksLegacy = parsed && typeof parsed === 'object' && !parsed.handle && !parsed.local && !parsed.regional;
+        if (looksLegacy) {
           // Old format - create new format with defaults; keep bio/socialLinks/placesTraveled if present
           const migratedHandle = `${parsed.name || 'User'}@Unknown`;
           const migratedPrivate =
@@ -266,8 +285,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 .catch(() => {});
             });
           });
-          // Restore profile pic from IndexedDB (survives refresh on phone)
-          if (!userToSet.avatarUrl) {
+          // Live API: never rehydrate a local avatar blob after /me — that revived the
+          // wrong face after the DB wipe. Mock mode still uses IndexedDB as backup.
+          if (!userToSet.avatarUrl && !isLaravelApiEnabled()) {
             db.get(AVATAR_KEY(userToSet.id))
               .then((avatarUrl: string | undefined) => {
                 if (avatarUrl) {
@@ -280,8 +300,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           initializePrivateMockUser();
           return;
         }
-        // For converted (old-format) user: restore profile pic from IndexedDB if missing
-        if (!userToSet.avatarUrl) {
+        // Mock / offline only: restore profile pic from IndexedDB if missing
+        if (!userToSet.avatarUrl && !isLaravelApiEnabled()) {
           db.get(AVATAR_KEY(userToSet.id))
             .then((avatarUrl: string | undefined) => {
               if (avatarUrl) {
@@ -403,8 +423,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       // Warm cache from hydrated storage (hydrateFollowsStorage also merges if cache already exists).
       getState(u.id);
-      // Restore oversized avatar for this account (stripped from AsyncStorage on persist).
-      if (!u.avatarUrl) {
+      // Live API trusts /auth/me for the photo. Restoring a local blob here brought
+      // back another account's face after Gavin's avatar_url was wiped.
+      if (!u.avatarUrl && !isLaravelApiEnabled()) {
         try {
           const storedAvatar = await db.get(AVATAR_KEY(u.id));
           if (storedAvatar && refreshGen === authRefreshGenRef.current) {

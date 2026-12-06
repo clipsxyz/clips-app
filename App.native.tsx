@@ -4,7 +4,10 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, Linking, NativeModules, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View, DeviceEventEmitter } from 'react-native';
+import { AppState, Linking, LogBox, NativeModules, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View, DeviceEventEmitter } from 'react-native';
+
+// Belt-and-suspenders with index.js — never let yellow LogBox banners cover splash/feed.
+LogBox.ignoreAllLogs(true);
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { CommonActions, DarkTheme, NavigationContainer, StackActions } from '@react-navigation/native';

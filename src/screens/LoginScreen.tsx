@@ -388,6 +388,102 @@ export default function LoginScreen({ navigation, route }: any) {
         await AsyncStorage.setItem(LOCAL_REGISTRATIONS_KEY, JSON.stringify(next));
     };
 
+    /** Match a device-cached signup by email, handle, or username + password. */
+    const findLocalRegistration = async (
+        identifier: string,
+        passwordValue: string,
+    ): Promise<{ password: string; userData: any } | null> => {
+        const reg = await getLocalRegistrations();
+        const key = identifier.trim().toLowerCase().replace(/^@/, '');
+        if (!key) return null;
+        const direct = reg[key];
+        if (direct && direct.password === passwordValue) return direct;
+        for (const [storedKey, record] of Object.entries(reg)) {
+            if (!record || record.password !== passwordValue) continue;
+            const u = record.userData || {};
+            const email = String(u.email || storedKey || '')
+                .trim()
+                .toLowerCase();
+            const handle = String(u.handle || '')
+                .trim()
+                .toLowerCase()
+                .replace(/^@/, '');
+            const username = String(u.username || '')
+                .trim()
+                .toLowerCase();
+            if (key === email || key === handle || key === username) return record;
+        }
+        return null;
+    };
+
+    /** After a DB wipe, recreate a previously signed-up account onto Laravel. */
+    const migrateLocalRegistrationToLaravel = async (
+        identifier: string,
+        passwordValue: string,
+    ): Promise<boolean> => {
+        const localRecord = await findLocalRegistration(identifier, passwordValue);
+        if (!localRecord) return false;
+        const u = localRecord.userData || {};
+        const email = String(u.email || identifier).trim();
+        if (!email || !email.includes('@') || email.toLowerCase().endsWith('@unknown')) {
+            // Need a real email for Laravel register; handle-only cache cannot recreate.
+            return false;
+        }
+        const displayName = String(u.name || email.split('@')[0] || 'User');
+        const handle = String(
+            u.handle ||
+                buildGazetteerHandle(displayName, String(u.regional || u.local || 'Unknown')),
+        );
+        const apiResponse = await registerUser({
+            username: String(handle.split('@')[0] || email.split('@')[0] || 'user').replace(
+                /[^a-zA-Z0-9_]/g,
+                '_',
+            ),
+            email,
+            password: passwordValue,
+            displayName,
+            handle,
+            locationLocal: String(u.local || ''),
+            locationRegional: String(u.regional || ''),
+            locationNational: String(u.national || ''),
+            accountType:
+                u.accountType === 'business' || u.accountType === 'personal'
+                    ? u.accountType
+                    : 'personal',
+            isBusiness: u.accountType === 'business',
+        });
+        if (apiResponse?.token) {
+            await persistAuthToken(apiResponse.token);
+        }
+        const mapped = mapLaravelUserToAppFields(apiResponse?.user || {});
+        await enterLiveSession({
+            name: String(mapped.name || displayName),
+            email,
+            password: '',
+            local: String(mapped.local || u.local || ''),
+            regional: String(mapped.regional || u.regional || ''),
+            national: String(mapped.national || u.national || ''),
+            handle: String(mapped.handle || handle),
+            countryFlag: String(mapped.countryFlag || u.countryFlag || ''),
+            id: mapped.id || u.id,
+            // Prefer server photo only — local registration blobs can be another person.
+            avatarUrl: mapped.avatarUrl,
+            bio: mapped.bio || u.bio,
+            socialLinks: mapped.socialLinks || u.socialLinks,
+            placesTraveled: mapped.placesTraveled || u.placesTraveled,
+            accountType: mapped.accountType || u.accountType,
+            is_private: mapped.is_private ?? u.is_private,
+        });
+        await saveLocalRegistration(email, passwordValue, {
+            ...u,
+            ...mapped,
+            email,
+            handle: mapped.handle || handle,
+            password: '',
+        });
+        return true;
+    };
+
     const sessionUserFromApi = (apiUser: Record<string, unknown>, fallbackEmail: string) => {
         const mapped = mapLaravelUserToAppFields(apiUser);
         const fallbackName = String(mapped.name || fallbackEmail.split('@')[0] || 'User');
@@ -523,86 +619,39 @@ export default function LoginScreen({ navigation, route }: any) {
                     setBusy(false);
                     return;
                 }
-                if (err?.status === 401 || msg.toLowerCase().includes('invalid')) {
+
+                // Fresh DB / wiped SQLite: recreate from device-cached signup before showing Invalid.
+                const isAuthReject =
+                    err?.status === 401 ||
+                    err?.status === 404 ||
+                    msg.toLowerCase().includes('invalid');
+                if (isAuthReject) {
+                    try {
+                        if (await migrateLocalRegistrationToLaravel(loginEmail.trim(), loginPassword)) {
+                            return;
+                        }
+                    } catch (migrateErr: any) {
+                        const migrateMsg = String(migrateErr?.message || '');
+                        if (
+                            migrateMsg.toLowerCase().includes('email') ||
+                            migrateMsg.toLowerCase().includes('handle') ||
+                            migrateMsg.includes('unique')
+                        ) {
+                            setErrorText(
+                                'That account could not be restored automatically. Sign up again with the same email, or use barry@cork / password123.',
+                            );
+                            setBusy(false);
+                            return;
+                        }
+                    }
                     setErrorText(
-                        'Invalid email or password. Use the Gazetteer password you created (not Gmail), or your handle like Name@Place.',
+                        'Invalid email or password. After the local DB reset, only reseeded accounts work until you Sign up again — or try barry@cork / password123.',
                     );
                     setBusy(false);
                     return;
                 }
 
-                // Migrate a prior local-only account onto Laravel (fresh DB / first live login).
-                try {
-                    const reg = await getLocalRegistrations();
-                    const key = loginEmail.trim().toLowerCase();
-                    const localRecord = reg[key];
-                    if (localRecord && localRecord.password === loginPassword) {
-                        const u = localRecord.userData || {};
-                        const apiResponse = await registerUser({
-                            username: String(loginEmail.trim().split('@')[0] || 'user').replace(
-                                /[^a-zA-Z0-9_]/g,
-                                '_',
-                            ),
-                            email: loginEmail.trim(),
-                            password: loginPassword,
-                            displayName: String(u.name || loginEmail.split('@')[0] || 'User'),
-                            handle: String(
-                                u.handle ||
-                                    buildGazetteerHandle(
-                                        String(u.name || 'User'),
-                                        String(u.regional || u.local || 'Unknown'),
-                                    ),
-                            ),
-                            locationLocal: String(u.local || ''),
-                            locationRegional: String(u.regional || ''),
-                            locationNational: String(u.national || ''),
-                            accountType:
-                                u.accountType === 'business' || u.accountType === 'personal'
-                                    ? u.accountType
-                                    : 'personal',
-                            isBusiness: u.accountType === 'business',
-                        });
-                        if (apiResponse?.token) {
-                            await persistAuthToken(apiResponse.token);
-                        }
-                        const mapped = mapLaravelUserToAppFields(apiResponse?.user || {});
-                        const fallbackName = String(mapped.name || u.name || loginEmail.split('@')[0] || 'User');
-                        await enterLiveSession({
-                            name: fallbackName,
-                            email: loginEmail.trim(),
-                            password: '',
-                            local: String(mapped.local || u.local || ''),
-                            regional: String(mapped.regional || u.regional || ''),
-                            national: String(mapped.national || u.national || ''),
-                            handle: String(mapped.handle || u.handle || `${fallbackName}@Unknown`),
-                            countryFlag: String(mapped.countryFlag || u.countryFlag || ''),
-                            id: mapped.id || u.id,
-                            avatarUrl: mapped.avatarUrl || u.avatarUrl,
-                            bio: mapped.bio || u.bio,
-                            socialLinks: mapped.socialLinks || u.socialLinks,
-                            placesTraveled: mapped.placesTraveled || u.placesTraveled,
-                            accountType: mapped.accountType || u.accountType,
-                            is_private: mapped.is_private ?? u.is_private,
-                        });
-                        return;
-                    }
-                } catch (migrateErr: any) {
-                    const migrateMsg = String(migrateErr?.message || '');
-                    // Email already on server with different password, or validation failed.
-                    if (migrateMsg.toLowerCase().includes('email') || migrateMsg.includes('unique')) {
-                        setErrorText(
-                            'That email is already on the server. Use the password you registered with, or create a new account.',
-                        );
-                        setBusy(false);
-                        return;
-                    }
-                }
-
-                setErrorText(
-                    msg.includes('Invalid')
-                        ? 'Invalid email or password. Use the Gazetteer password you created (not Gmail), or your handle like Name@Place.'
-                        : msg,
-                );
+                setErrorText(msg);
                 setBusy(false);
                 return;
             }

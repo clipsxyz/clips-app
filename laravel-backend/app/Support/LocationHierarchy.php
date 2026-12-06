@@ -625,6 +625,9 @@ class LocationHierarchy
                 }
             }
             if ($regionKey !== null) {
+                // Region feeds (e.g. "New York", "California") must NOT inherit parent
+                // country aliases (us/usa/united states). That inflated Discover badges
+                // to country-wide totals while the client location-guard still showed 0.
                 $parentIso = self::iso2ForCountryKey(self::REGION_COUNTRY[$regionKey] ?? null);
                 $needles = array_merge(
                     $needles,
@@ -632,15 +635,6 @@ class LocationHierarchy
                     self::citiesForRegion($regionKey, $parentIso),
                     [self::regionDisplayName($regionKey)]
                 );
-                if ($parentIso !== null) {
-                    $needles[] = $parentIso;
-                    $needles[] = strtolower($parentIso);
-                }
-                $parentCountry = self::REGION_COUNTRY[$regionKey] ?? null;
-                if ($parentCountry !== null) {
-                    $needles[] = self::countryDisplayName($parentCountry);
-                    $needles = array_merge($needles, self::countryAliases($parentCountry));
-                }
             } else {
                 $parentRegion = self::regionForCity($key);
                 if ($parentRegion !== null) {

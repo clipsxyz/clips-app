@@ -690,7 +690,8 @@ export function mapLaravelUserToAppFields(apiUser: Record<string, unknown>): Rec
                 : (apiUser.country_flag === null || apiUser.countryFlag === null)
                   ? ''
                   : undefined,
-        avatarUrl: (apiUser.avatar_url ?? apiUser.avatarUrl) as string | undefined,
+        // Always include the key (null when unset) so Auth can drop a stale cached photo.
+        avatarUrl: (apiUser.avatar_url ?? apiUser.avatarUrl ?? null) as string | null | undefined,
         profileBackgroundUrl: (apiUser.profile_background_url ?? apiUser.profileBackgroundUrl) as string | undefined,
         socialLinks: (apiUser.social_links ?? apiUser.socialLinks) as Record<string, string> | undefined,
         is_private: apiUser.is_private as boolean | undefined,
