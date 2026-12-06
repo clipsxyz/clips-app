@@ -127,6 +127,8 @@ type Props = {
     previewVideosPaused?: boolean;
     onOpenStory: (item: Stories24RailItem, railHandles: string[]) => void;
     onAddYours: () => void;
+    /** Empty followed-Shorts card tap — typically Discover / Search. */
+    onFindPeople?: () => void;
     onScrollCardIntoView?: () => Promise<void>;
     collapsePayload?: Stories24RailReturnPayload | null;
     onCollapseHandled?: () => void;
@@ -640,12 +642,41 @@ function Stories24CollapseOverlay({
     );
 }
 
+function FollowedShortsEmptyCard({ onPress }: { onPress?: () => void }) {
+    const body = (
+        <View style={styles.emptyFollowedCard}>
+            <View style={styles.emptyFollowedIconWrap}>
+                <Icon name="people-outline" size={18} color="rgba(196, 181, 253, 0.7)" />
+            </View>
+            <Text style={styles.emptyFollowedText}>
+                Shorts from people you follow appear here
+            </Text>
+        </View>
+    );
+    if (!onPress) {
+        return <View style={styles.cardWithRank}>{body}</View>;
+    }
+    return (
+        <View style={styles.cardWithRank}>
+            <TouchableOpacity
+                onPress={onPress}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel="Shorts from people you follow appear here. Find people to follow."
+            >
+                {body}
+            </TouchableOpacity>
+        </View>
+    );
+}
+
 const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function Stories24FeedRail(
     {
         items,
         previewVideosPaused = false,
         onOpenStory,
         onAddYours,
+        onFindPeople,
         onScrollCardIntoView,
         collapsePayload,
         onCollapseHandled,
@@ -1003,6 +1034,9 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                     refHandle={ownShortsRefHandle}
                     onPress={handleOwnShortsPress}
                 />
+                {displayCards.length === 0 ? (
+                    <FollowedShortsEmptyCard onPress={onFindPeople} />
+                ) : null}
                 {displayCards.map(({ item }, slot) => {
                     const handleKey = normalizeStories24Handle(item.handle);
                     // Keep the source card visible until the morph clone has a paintable frame.
@@ -1160,6 +1194,36 @@ const styles = StyleSheet.create({
     cardWithRank: {
         flexDirection: 'row',
         alignItems: 'center',
+    },
+    emptyFollowedCard: {
+        width: CARD_W,
+        height: CARD_H,
+        borderRadius: CARD_RADIUS,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(168, 85, 247, 0.25)',
+        backgroundColor: 'rgba(255, 255, 255, 0.03)',
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        gap: 10,
+    },
+    emptyFollowedIconWrap: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(168, 85, 247, 0.08)',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(168, 85, 247, 0.2)',
+    },
+    emptyFollowedText: {
+        flex: 1,
+        color: '#FFFFFF',
+        fontSize: 12,
+        fontWeight: '600',
+        lineHeight: 16,
     },
     viewAllLabel: {
         flex: 1,

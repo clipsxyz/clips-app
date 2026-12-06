@@ -250,6 +250,27 @@ export function resolveStories24OpenTarget(items: Stories24RailItem[]): Stories2
     return { item, railHandles: getStories24RailHandles(items) };
 }
 
+/** Empty View Shorts CTA when nobody you follow has an active 24h Short. */
+export const FOLLOWED_SHORTS_EMPTY_TITLE = 'No Shorts right now';
+export const FOLLOWED_SHORTS_EMPTY_BODY =
+    'People you follow haven’t posted any Shorts in the last 24 hours.';
+export const FOLLOWED_SHORTS_EMPTY_CTA = 'Return to Newsfeed';
+
+/** True when a rail/list open has no followed (non-self) Shorts to play. */
+export function hasFollowedActiveShorts(
+    items: Array<{ handle?: string | null; userHandle?: string | null }>,
+    viewerHandle?: string | null,
+): boolean {
+    const viewer = normalizeStories24Handle(viewerHandle || '');
+    for (const item of items) {
+        const handle = normalizeStories24Handle(item.handle || item.userHandle || '');
+        if (!handle || isStories24AddYoursHandle(handle)) continue;
+        if (viewer && handle === viewer) continue;
+        return true;
+    }
+    return false;
+}
+
 /** Navigation params shared by feed rail cards and header play (RN Stories screen). */
 export function buildStories24StoryNavParams(
     item: Stories24RailItem,

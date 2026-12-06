@@ -78,7 +78,11 @@ import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import {
     STORIES24_LOADING_HOLD_MS,
     STORIES24_SPLASH_EXIT_MS,
+    FOLLOWED_SHORTS_EMPTY_TITLE,
+    FOLLOWED_SHORTS_EMPTY_BODY,
+    FOLLOWED_SHORTS_EMPTY_CTA,
     clearStories24RailOpenHandle,
+    normalizeStories24Handle,
     readStories24RailOpenHandle,
 } from '../utils/stories24Rail';
 import { storyHasRenderableMedia } from '../utils/storyMediaNative';
@@ -639,13 +643,14 @@ export default function StoriesScreen({ route, navigation }: any) {
                 void startViewingStories(targetGroup, openStoryId);
                 return;
             }
-            // Rail open: missing/expired author — play the next rail handle instead of
-            // bouncing home.
+            // Rail open: missing/expired author — play the next followed handle instead of
+            // bouncing home or falling into Gazetteer@world highlights.
             if (stories24OpenFromFeedRail) {
                 const nextPlayable = storyGroups.find(
                     (g) =>
+                        !isGazetteerWorldGroup(g) &&
                         (g.userHandle || '').replace(/^@/, '').trim().toLowerCase() !== lookup &&
-                        (g.stories || []).length > 0,
+                        (g.stories || []).some(storyHasRenderableMedia),
                 );
                 if (nextPlayable) {
                     void startViewingStories(nextPlayable);
@@ -1623,6 +1628,57 @@ export default function StoriesScreen({ route, navigation }: any) {
     const hasHeartReaction = heartReaction === '❤️' || heartReaction === '♥️' || heartReaction === '❤';
 
     if (!viewingStories) {
+        const viewerKey = normalizeStories24Handle(user?.handle || '');
+        const followedActiveGroups = storyGroups.filter((group) => {
+            if (isGazetteerWorldGroup(group)) return false;
+            if (!(group.stories || []).some(storyHasRenderableMedia)) return false;
+            const handleKey = normalizeStories24Handle(group.userHandle);
+            if (viewerKey && handleKey === viewerKey) return false;
+            return true;
+        });
+        // View Shorts with nobody followed posting → empty state (not Gazetteer@world grid).
+        const showFollowedShortsEmpty =
+            stories24OpenFromFeedRail &&
+            !loading &&
+            !normalizedOpenUserHandle &&
+            followedActiveGroups.length === 0;
+
+        if (showFollowedShortsEmpty) {
+            return (
+                <View style={styles.followedEmptyRoot} accessibilityRole="summary">
+                    <LinearGradient
+                        colors={['#000000', '#23104F']}
+                        start={{ x: 0.5, y: 0 }}
+                        end={{ x: 0.5, y: 1 }}
+                        style={StyleSheet.absoluteFill}
+                    />
+                    <SafeAreaView style={styles.followedEmptySafe} edges={['top', 'bottom']}>
+                        <TouchableOpacity
+                            onPress={finalizeCloseNavigation}
+                            style={styles.followedEmptyBack}
+                            accessibilityRole="button"
+                            accessibilityLabel="Close"
+                        >
+                            <Icon name="close" size={ox(22)} color="rgba(255,255,255,0.7)" />
+                        </TouchableOpacity>
+                        <View style={styles.followedEmptyBody}>
+                            <Text style={styles.followedEmptyTitle}>{FOLLOWED_SHORTS_EMPTY_TITLE}</Text>
+                            <Text style={styles.followedEmptyCopy}>{FOLLOWED_SHORTS_EMPTY_BODY}</Text>
+                            <TouchableOpacity
+                                onPress={finalizeCloseNavigation}
+                                activeOpacity={0.88}
+                                style={styles.followedEmptyCta}
+                                accessibilityRole="button"
+                                accessibilityLabel={FOLLOWED_SHORTS_EMPTY_CTA}
+                            >
+                                <Text style={styles.followedEmptyCtaText}>{FOLLOWED_SHORTS_EMPTY_CTA}</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </SafeAreaView>
+                </View>
+            );
+        }
+
         // Story list view
         return (
             <GazetteerScreenShell>
@@ -2337,6 +2393,54 @@ const styles = StyleSheet.create({
     openingRoot: {
         flex: 1,
         backgroundColor: '#000000',
+    },
+    followedEmptyRoot: {
+        flex: 1,
+        backgroundColor: '#000000',
+    },
+    followedEmptySafe: {
+        flex: 1,
+    },
+    followedEmptyBack: {
+        alignSelf: 'flex-end',
+        marginTop: ox(8),
+        marginRight: ox(16),
+        padding: ox(8),
+    },
+    followedEmptyBody: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: ox(28),
+    },
+    followedEmptyTitle: {
+        color: '#FFFFFF',
+        fontSize: ox(22),
+        fontWeight: '700',
+        textAlign: 'center',
+        marginBottom: ox(10),
+    },
+    followedEmptyCopy: {
+        color: 'rgba(255,255,255,0.62)',
+        fontSize: ox(15),
+        fontWeight: '400',
+        lineHeight: ox(22),
+        textAlign: 'center',
+        marginBottom: ox(28),
+        maxWidth: 320,
+    },
+    followedEmptyCta: {
+        minHeight: ox(46),
+        paddingHorizontal: ox(28),
+        borderRadius: 999,
+        backgroundColor: '#FFFFFF',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    followedEmptyCtaText: {
+        color: '#111111',
+        fontSize: ox(15),
+        fontWeight: '700',
     },
     loadingShell: {
         flex: 1,

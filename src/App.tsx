@@ -109,6 +109,7 @@ import PickGroupToInviteFeedUserModal from './components/PickGroupToInviteFeedUs
 import EditPostModal from './components/EditPostModal';
 import ShareToStoriesModal from './components/ShareToStoriesModal';
 import OwnShortsCurvedLabel from './components/OwnShortsCurvedLabel';
+import RecentShortsPromoCard from './components/RecentShortsPromoCard';
 import {
   OWN_SHORTS_CANVAS_SIZE,
   OWN_SHORTS_CHIP_SIZE,
@@ -6578,6 +6579,22 @@ function Stories24FeedRail({
               <OwnShortsCurvedLabel hasActiveShorts={hasOwnActiveShorts} />
             </span>
           </button>
+          {displayCards.length === 0 ? (
+            <button
+              type="button"
+              onClick={() => navigate('/discover')}
+              className="flex h-[72px] w-[220px] shrink-0 items-center gap-2.5 rounded-xl border border-[rgba(168,85,247,0.25)] bg-white/[0.03] px-3 py-2.5 text-left"
+              aria-label="Shorts from people you follow appear here. Find people to follow."
+              title="Find people to follow"
+            >
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[rgba(168,85,247,0.2)] bg-[rgba(168,85,247,0.08)]">
+                <FiUserPlus className="h-4 w-4 text-[rgba(196,181,253,0.7)]" />
+              </span>
+              <span className="min-w-0 flex-1 text-[12px] font-semibold leading-4 text-white">
+                Shorts from people you follow appear here
+              </span>
+            </button>
+          ) : null}
           {displayCards.map(({ item }, slot) => {
             const seen = stories24RailItemIsSeen(item);
             const avatarRaw = item.avatarUrl || getAvatarForHandle(item.handle);
@@ -9888,35 +9905,21 @@ function FeedPageWrapper() {
                 onShareSuccess={(postId) => updateOne(postId, p => ({ ...p, stats: { ...p.stats, shares: p.stats.shares + 1 } }))}
               />
               {showViewStoriesCard && (
-                <div
-                  className="mx-4 my-3 flex w-[calc(100%-2rem)] items-center gap-3 rounded-2xl border-2 border-transparent px-4 py-3.5"
-                  style={{
-                    background:
-                      'linear-gradient(#000000, #000000) padding-box, linear-gradient(135deg, #22C55E, #FFD400, #FF4D9A) border-box',
-                  }}
-                >
-                  <Avatar
-                    src={user?.avatarUrl || getAvatarForHandle(user?.handle)}
-                    name={(user?.handle || '').replace(/^@/, '').split('@')[0] || 'You'}
-                    size={36}
-                    hideBorder
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setFeedAddStoryOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/45 bg-white/[0.08] px-3 py-1.5 text-[13px] font-semibold text-white"
-                  >
-                    <FiPlus className="h-3 w-3" />
-                    <span>Add yours</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openStories24FromHeader({ skipRailReturn: true })}
-                    className="ml-auto text-base font-semibold text-white"
-                  >
-                    View stories
-                  </button>
-                </div>
+                <RecentShortsPromoCard
+                  creators={stories24Items
+                    .filter((row) => !isStories24AddYoursHandle(row.handle))
+                    .map((row) => ({
+                      handle: row.handle,
+                      // Prefer handle for labels — `title` is the Short caption, not a name.
+                      name: row.handle,
+                      avatarUrl: row.avatarUrl,
+                    }))}
+                  fallbackAvatarUrl={user?.avatarUrl || getAvatarForHandle(user?.handle)}
+                  fallbackName={(user?.handle || '').replace(/^@/, '').split('@')[0] || 'You'}
+                  viewerHandle={user?.handle}
+                  onAddYours={() => setFeedAddStoryOpen(true)}
+                  onViewShorts={() => openStories24FromHeader({ skipRailReturn: true })}
+                />
               )}
               {showPreviewBusinessAfterThisPost && (
                 <LocalBusinessSuggestionCard

@@ -42,6 +42,10 @@ import GazetteerMenuSheet from '../components/GazetteerMenuSheet';
 import {
     STORIES24_LOADING_HOLD_MS,
     STORIES24_SPLASH_EXIT_MS,
+    FOLLOWED_SHORTS_EMPTY_TITLE,
+    FOLLOWED_SHORTS_EMPTY_BODY,
+    FOLLOWED_SHORTS_EMPTY_CTA,
+    normalizeStories24Handle,
 } from '../utils/stories24Rail';
 import { firstUnviewedStoryIndex } from '../utils/storyViewerNav';
 
@@ -186,6 +190,13 @@ async function extractPaletteFromImageUrl(imageUrl: string): Promise<{ c1: strin
 // Special Gazetteer world highlights configuration (mock stories only for now)
 const GAZETTEER_WORLD_USER_ID = 'gazetteer-world';
 const GAZETTEER_WORLD_HANDLE = 'Gazetteer@world highlights';
+
+function isGazetteerWorldStoryGroup(group: { userId?: string; userHandle?: string }): boolean {
+    return (
+        group.userId === GAZETTEER_WORLD_USER_ID ||
+        group.userHandle === GAZETTEER_WORLD_HANDLE
+    );
+}
 
 function createGazetteerWorldStories(): Story[] {
     const now = Date.now();
@@ -856,12 +867,21 @@ export default function StoriesPage() {
             startViewingStories(targetGroup, openStoryId);
             return;
         }
-        // Feed "View stories" opens the player, the same as the phone. A missing
-        // handle must not drop onto the old Clips 24 grid.
+        // View Shorts: open the first followed (or own) playlist — never Gazetteer@world.
         if (feedCardOpen) {
-            const firstPlayable = storyGroups.find((group) =>
-                (group.stories || []).some(storyHasRenderableMedia),
+            const viewerKey = storyHandleKey(user?.handle);
+            const firstFollowed = storyGroups.find(
+                (group) =>
+                    !isGazetteerWorldStoryGroup(group) &&
+                    storyHandleKey(group.userHandle) !== viewerKey &&
+                    (group.stories || []).some(storyHasRenderableMedia),
             );
+            const firstOwnOrAny = storyGroups.find(
+                (group) =>
+                    !isGazetteerWorldStoryGroup(group) &&
+                    (group.stories || []).some(storyHasRenderableMedia),
+            );
+            const firstPlayable = firstFollowed || firstOwnOrAny;
             if (firstPlayable) {
                 autoOpenedStoryKeyRef.current = key;
                 startViewingStories(firstPlayable);
@@ -3981,6 +4001,65 @@ export default function StoriesPage() {
                 <div className="text-center">
                     <div className="w-10 h-10 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
                     <p className="text-sm text-gray-300">{autoOpeningStory ? 'Opening Short…' : 'Closing Short…'}</p>
+                </div>
+            </div>
+        );
+    }
+
+    const viewerKey = normalizeStories24Handle(user?.handle || '');
+    const followedActiveGroups = storyGroups.filter((group) => {
+        if (isGazetteerWorldStoryGroup(group)) return false;
+        if (!(group.stories || []).some(storyHasRenderableMedia)) return false;
+        const handleKey = normalizeStories24Handle(group.userHandle);
+        if (viewerKey && handleKey === viewerKey) return false;
+        return true;
+    });
+    const showFollowedShortsEmpty =
+        stories24OpenFromFeedRail &&
+        !loading &&
+        !viewingStories &&
+        !openUserHandle &&
+        followedActiveGroups.length === 0;
+
+    if (showFollowedShortsEmpty) {
+        const returnToNewsfeed = () => {
+            clearStories24RailSessionHandle();
+            if (skipStories24RailReturn) {
+                navigate(-1);
+            } else {
+                navigate('/feed', { replace: true });
+            }
+        };
+        return (
+            <div
+                className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-black"
+                role="status"
+                aria-live="polite"
+                aria-label={FOLLOWED_SHORTS_EMPTY_TITLE}
+            >
+                <div className="absolute inset-0 bg-gradient-to-b from-black to-[#23104F]" />
+                <button
+                    type="button"
+                    onClick={returnToNewsfeed}
+                    className="relative z-[2] ml-auto mr-4 mt-4 rounded-full p-2 text-white/70 hover:bg-white/10"
+                    aria-label="Close"
+                >
+                    <FiX className="h-5 w-5" />
+                </button>
+                <div className="relative z-[2] flex flex-1 flex-col items-center justify-center px-7 text-center">
+                    <h1 className="mb-2.5 text-[22px] font-bold text-white">
+                        {FOLLOWED_SHORTS_EMPTY_TITLE}
+                    </h1>
+                    <p className="mb-7 max-w-[320px] text-[15px] leading-[22px] text-white/60">
+                        {FOLLOWED_SHORTS_EMPTY_BODY}
+                    </p>
+                    <button
+                        type="button"
+                        onClick={returnToNewsfeed}
+                        className="inline-flex h-[46px] items-center justify-center rounded-full bg-white px-7 text-[15px] font-bold text-[#111]"
+                    >
+                        {FOLLOWED_SHORTS_EMPTY_CTA}
+                    </button>
                 </div>
             </div>
         );
