@@ -849,6 +849,9 @@ export default function DiscoverScreen({ navigation }: any) {
                                 onExplore={() => {
                                     if (orbitLocations[0]) openOrbitLocation(orbitLocations[0].city);
                                 }}
+                                viewerAvatarUrl={user?.avatarUrl}
+                                viewerName={avatarName}
+                                viewerHandle={user?.handle}
                             />
                         </Reanimated.View>
 

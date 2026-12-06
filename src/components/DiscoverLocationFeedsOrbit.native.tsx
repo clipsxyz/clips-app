@@ -12,6 +12,7 @@ import {
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { ox } from '../constants/nativeOpticalScale';
+import Avatar from './Avatar';
 
 /** Same spectrum as the Create-tab “Add Yours” badge border. */
 const ADD_YOURS_RING_COLORS = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
@@ -26,6 +27,10 @@ type Props = {
     locations: OrbitLocationCard[];
     onSelectLocation: (city: string) => void;
     onExplore?: () => void;
+    /** Authenticated viewer — shown in the hub instead of the pin. */
+    viewerAvatarUrl?: string | null;
+    viewerName?: string | null;
+    viewerHandle?: string | null;
 };
 
 function buildTopScaleInterpolation(spin: Animated.Value, index: number, count: number) {
@@ -140,6 +145,9 @@ export default function DiscoverLocationFeedsOrbit({
     locations,
     onSelectLocation,
     onExplore,
+    viewerAvatarUrl,
+    viewerName,
+    viewerHandle,
 }: Props) {
     const [reduceMotion, setReduceMotion] = useState(false);
     const spin = useRef(new Animated.Value(0)).current;
@@ -233,6 +241,9 @@ export default function DiscoverLocationFeedsOrbit({
     const stagePad = Math.ceil(cardSize * 0.7);
     const radius = ringSize / 2 - cardSize / 2 - ox(4);
     const featured = orbitLocations[0];
+    const hubName =
+        (viewerName || viewerHandle || '').replace(/^@/, '').split('@')[0]?.trim() || 'You';
+    const showViewerAvatar = Boolean(viewerAvatarUrl || viewerName || viewerHandle);
 
     const handleExplore = () => {
         if (onExplore) onExplore();
@@ -266,9 +277,19 @@ export default function DiscoverLocationFeedsOrbit({
                         onPress={handleExplore}
                         activeOpacity={0.9}
                         accessibilityRole="button"
-                        accessibilityLabel="Explore location feeds"
+                        accessibilityLabel={`Open ${featured.city} location feed`}
                     >
-                        <Icon name="location" size={ox(26)} color="#FFFFFF" />
+                        {showViewerAvatar ? (
+                            <Avatar
+                                src={viewerAvatarUrl || undefined}
+                                name={hubName}
+                                handle={viewerHandle || undefined}
+                                size={ox(36)}
+                                hideBorder
+                            />
+                        ) : (
+                            <Icon name="location" size={ox(26)} color="#FFFFFF" />
+                        )}
                         <Text style={styles.hubLabel} numberOfLines={1}>
                             {featured.city}
                         </Text>

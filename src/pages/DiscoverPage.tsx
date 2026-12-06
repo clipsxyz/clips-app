@@ -751,6 +751,9 @@ export default function DiscoverPage() {
                                 onExplore={() => {
                                     if (orbitLocations[0]) openOrbitLocation(orbitLocations[0].city);
                                 }}
+                                viewerAvatarUrl={avatarSrc}
+                                viewerName={avatarName}
+                                viewerHandle={user?.handle}
                             />
                         </div>
 

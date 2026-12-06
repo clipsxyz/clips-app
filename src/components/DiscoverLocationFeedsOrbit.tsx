@@ -1,5 +1,6 @@
 import React from 'react';
 import { IoLocation } from 'react-icons/io5';
+import Avatar from './Avatar';
 
 export type OrbitLocationCard = {
     city: string;
@@ -11,6 +12,10 @@ type Props = {
     locations: OrbitLocationCard[];
     onSelectLocation: (city: string) => void;
     onExplore?: () => void;
+    /** Authenticated viewer — shown in the hub instead of the pin. */
+    viewerAvatarUrl?: string | null;
+    viewerName?: string | null;
+    viewerHandle?: string | null;
 };
 
 const ORBIT_MS = 18000;
@@ -88,6 +93,9 @@ export default function DiscoverLocationFeedsOrbit({
     locations,
     onSelectLocation,
     onExplore,
+    viewerAvatarUrl,
+    viewerName,
+    viewerHandle,
 }: Props) {
     const orbitLocations = React.useMemo(
         () => (locations || []).filter((item) => item.city.trim().length > 0).slice(0, 6),
@@ -103,6 +111,9 @@ export default function DiscoverLocationFeedsOrbit({
 
     const featured = orbitLocations[0];
     const count = orbitLocations.length;
+    const hubName =
+        (viewerName || viewerHandle || '').replace(/^@/, '').split('@')[0]?.trim() || 'You';
+    const showViewerAvatar = Boolean(viewerAvatarUrl || viewerName || viewerHandle);
     const handleExplore = () => {
         if (onExplore) onExplore();
         else onSelectLocation(featured.city);
@@ -154,9 +165,19 @@ export default function DiscoverLocationFeedsOrbit({
                     type="button"
                     onClick={handleExplore}
                     className="relative z-[2] flex h-[72px] w-[72px] flex-col items-center justify-center gap-0.5 rounded-full border-[1.5px] border-white bg-black px-1.5"
-                    aria-label="Explore location feeds"
+                    aria-label={`Open ${featured.city} location feed`}
                 >
-                    <IoLocation size={26} className="text-white" />
+                    {showViewerAvatar ? (
+                        <Avatar
+                            src={viewerAvatarUrl || undefined}
+                            name={hubName}
+                            handle={viewerHandle || undefined}
+                            size={36}
+                            hideBorder
+                        />
+                    ) : (
+                        <IoLocation size={26} className="text-white" />
+                    )}
                     <span className="max-w-[60px] truncate text-[9px] font-extrabold text-white">
                         {featured.city}
                     </span>
