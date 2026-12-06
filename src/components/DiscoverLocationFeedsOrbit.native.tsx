@@ -13,6 +13,9 @@ import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { ox } from '../constants/nativeOpticalScale';
 
+/** Same spectrum as the Create-tab “Add Yours” badge border. */
+const ADD_YOURS_RING_COLORS = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
+
 export type OrbitLocationCard = {
     city: string;
     country?: string;
@@ -83,7 +86,12 @@ function MiniLocationCard({
                     },
                 ]}
             >
-                <View style={[styles.miniCardRing, { borderRadius: size / 2 }]}>
+                <LinearGradient
+                    colors={[...ADD_YOURS_RING_COLORS]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={[styles.miniCardRing, { borderRadius: size / 2 }]}
+                >
                     <View style={[styles.miniCardMedia, { borderRadius: size / 2 - 1.5 }]}>
                         {showCover ? (
                             <Image
@@ -111,7 +119,7 @@ function MiniLocationCard({
                             {location.city}
                         </Text>
                     </View>
-                </View>
+                </LinearGradient>
             </TouchableOpacity>
         </Animated.View>
     );
@@ -369,9 +377,6 @@ const styles = StyleSheet.create({
     miniCardRing: {
         flex: 1,
         padding: 1.5,
-        borderWidth: 1.5,
-        borderColor: '#FFFFFF',
-        backgroundColor: '#000000',
         overflow: 'hidden',
     },
     miniCardMedia: {

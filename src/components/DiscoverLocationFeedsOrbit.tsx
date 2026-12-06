@@ -15,6 +15,10 @@ type Props = {
 
 const ORBIT_MS = 18000;
 
+/** Same spectrum as the Create-tab “Add Yours” badge border. */
+const ADD_YOURS_RING =
+    'linear-gradient(135deg, #22C55E 0%, #FFD400 50%, #FF4D9A 100%)';
+
 function MiniLocationCard({
     location,
     onClick,
@@ -34,7 +38,8 @@ function MiniLocationCard({
         <button
             type="button"
             onClick={onClick}
-            className="discover-orbit-card -ml-7 -mt-7 h-14 w-14 overflow-hidden rounded-full border-[1.5px] border-white bg-black p-[1.5px] text-left"
+            className="discover-orbit-card -ml-7 -mt-7 h-14 w-14 overflow-hidden rounded-full p-[1.5px] text-left"
+            style={{ backgroundImage: ADD_YOURS_RING }}
             aria-label={`Open ${location.city} location feed`}
         >
             <span className="relative flex h-full w-full flex-col justify-end overflow-hidden rounded-full bg-black">
