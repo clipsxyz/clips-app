@@ -2948,6 +2948,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     useFocusEffect(
         useCallback(() => {
+            let cancelled = false;
             // Scroll flags can stick true across navigations on some Android OEMs.
             feedScrollingRef.current = false;
             feedScrollRestingRef.current = false;
@@ -2978,7 +2979,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             scenesReturnScrollYRef.current = null;
 
             const rearmVisibleVideo = (postId: string | null) => {
-                if (feedAutoplayOverlayBlocks()) return;
+                if (cancelled || feedAutoplayOverlayBlocks()) return;
                 if (!postId || !feedAutoplayAllowedRef.current) return;
                 lastViewableVideoPostIdRef.current = postId;
                 // Same post id + paused={false} does not resume a natively frozen ExoPlayer
@@ -2986,7 +2987,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 activeVideoPostIdRef.current = null;
                 setActiveFeedVideoPostId(null);
                 requestAnimationFrame(() => {
-                    if (feedAutoplayOverlayBlocks()) return;
+                    // Discover (and other root-stack covers) can blur before this RAF —
+                    // never re-arm audio under a screen that already covered Home.
+                    if (cancelled || feedAutoplayOverlayBlocks()) return;
                     if (!feedAutoplayAllowedRef.current) return;
                     scheduleActiveFeedVideoRef.current(postId, true);
                     notifyActiveFeedVideoListeners();
@@ -2994,9 +2997,10 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             };
 
             const finishRestore = () => {
-                if (feedAutoplayOverlayBlocks()) return;
+                if (cancelled || feedAutoplayOverlayBlocks()) return;
                 rearmVisibleVideo(restoreId);
                 setTimeout(() => {
+                    if (cancelled) return;
                     suppressFeedViewabilityRef.current = false;
                 }, 160);
             };
@@ -3005,6 +3009,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 suppressFeedViewabilityRef.current = true;
                 pinFeedScrollSoon(pinnedY ?? feedScrollYRef.current);
                 requestAnimationFrame(() => {
+                    if (cancelled) return;
                     pinFeedScrollSoon(pinnedY ?? feedScrollYRef.current);
                     finishRestore();
                 });
@@ -3014,14 +3019,17 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 finishRestore();
             }
             return () => {
+                cancelled = true;
                 if (autoplayTimerRef.current) {
                     clearTimeout(autoplayTimerRef.current);
                     autoplayTimerRef.current = null;
                 }
-                // Pause decode while covered (Scenes / profile). Keep lastViewable /
-                // scenes handoff so focus restore is instant.
+                // Pause decode while covered (Discover / Scenes / profile). Keep
+                // lastViewable / scenes handoff so focus restore is instant.
                 activeVideoPostIdRef.current = null;
                 setActiveFeedVideoPostId(null);
+                setFeedAudioFocusPostId(null);
+                setFeedPreloadPostIds([]);
             };
         }, [pinFeedScrollSoon])
     );
@@ -5118,7 +5126,16 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const wasFeedFocusedRef = React.useRef(isFeedFocused);
     React.useEffect(() => {
         const gainedFocus = isFeedFocused && !wasFeedFocusedRef.current;
+        const lostFocus = !isFeedFocused && wasFeedFocusedRef.current;
         wasFeedFocusedRef.current = isFeedFocused;
+        // Belt-and-suspenders with useFocusEffect: Home stays mounted under Discover
+        // (freezeOnBlur:false), so a missed blur cleanup would leave ExoPlayer audible.
+        if (lostFocus) {
+            activeVideoPostIdRef.current = null;
+            setActiveFeedVideoPostId(null);
+            setFeedAudioFocusPostId(null);
+            setFeedPreloadPostIds([]);
+        }
         if (!isFeedFocused || scenesViewerActive || Boolean(imageFullscreenPost) || getFeedOverlayBlocksPlayback()) {
             return;
         }

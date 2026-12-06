@@ -254,10 +254,10 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
         });
     }, [mode, postId]);
 
-    // Prop updates to `muted` / `volume` are ignored by ExoPlayer on this phone once a
-    // clip has started with sound. Push the level through the player ref as well, and
-    // pause when the card is held under full screen so that player cannot keep talking
-    // after the full-screen clip is muted.
+    // Prop updates to `muted` / `volume` / `paused` are ignored by ExoPlayer on this phone
+    // once a clip has started with sound. Push mute + pause through the player ref so a
+    // blurred Home tab (Discover / Boost) cannot keep talking under the next screen —
+    // Home uses freezeOnBlur:false so TextureViews stay mounted while covered.
     useEffect(() => {
         const player =
             videoRef && typeof videoRef === 'object' && 'current' in videoRef
@@ -269,11 +269,11 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
                       | null)
                 : null;
         if (!player) return;
-        const silent = muted || !soundOn;
         const heldPaused = paused || (mode === 'feed' && scrollPaused);
+        const silent = muted || !soundOn || heldPaused;
         try {
             player.setVolume?.(silent ? 0 : 1);
-            if (silent && heldPaused) player.pause?.();
+            if (heldPaused) player.pause?.();
         } catch {
             /* player already released */
         }
@@ -1623,7 +1623,10 @@ const FeedPostMedia = React.memo(
                 muted={
                     viewerSurface
                         ? muted || !propIsActive
-                        : feedVideoHeld || !soundOn || !videoSurfaceReady
+                        : !isAudioPrimary ||
+                          feedVideoHeld ||
+                          !soundOn ||
+                          !videoSurfaceReady
                 }
                 soundOn={soundOn}
                 repeat={mode !== 'feed'}
