@@ -762,10 +762,21 @@ export default function DiscoverPage() {
 
             {searchModalOpen ? (
                 <div
-                    className="fixed inset-0 z-[55] flex items-end justify-center"
+                    className={`fixed inset-0 z-[55] flex justify-center ${
+                        whereExpanded ? 'items-stretch' : 'items-end'
+                    }`}
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="discover-search-title"
+                    style={
+                        whereExpanded
+                            ? {
+                                  top: visibleViewport.top,
+                                  height: visibleViewport.height,
+                                  bottom: 'auto',
+                              }
+                            : undefined
+                    }
                 >
                     <button
                         type="button"
@@ -774,14 +785,25 @@ export default function DiscoverPage() {
                         onClick={closeSearchModal}
                     />
                     <div
-                        className="relative z-[1] flex w-full max-w-[480px] flex-col overflow-hidden rounded-t-[22px] border border-white bg-black px-4 pb-5 pt-3.5"
-                        style={{
-                            minHeight: `${72 + whereProgress * 20}vh`,
-                            maxHeight: `${92 + whereProgress * 4}vh`,
-                            transition: whereDragRef.current.active
-                                ? 'none'
-                                : 'min-height 320ms cubic-bezier(0.22, 1, 0.36, 1), max-height 320ms cubic-bezier(0.22, 1, 0.36, 1)',
-                        }}
+                        className={`relative z-[1] flex w-full max-w-[480px] flex-col overflow-hidden bg-black px-4 pb-5 ${
+                            whereExpanded
+                                ? 'h-full max-h-full min-h-0 rounded-none border-0 pt-[max(0.75rem,env(safe-area-inset-top))]'
+                                : 'rounded-t-[22px] border border-white pt-3.5'
+                        }`}
+                        style={
+                            whereExpanded
+                                ? {
+                                      minHeight: '100%',
+                                      maxHeight: '100%',
+                                  }
+                                : {
+                                      minHeight: `${72 + whereProgress * 20}vh`,
+                                      maxHeight: `${92 + whereProgress * 4}vh`,
+                                      transition: whereDragRef.current.active
+                                          ? 'none'
+                                          : 'min-height 320ms cubic-bezier(0.22, 1, 0.36, 1), max-height 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+                                  }
+                        }
                         onPointerDown={onWherePointerDown}
                         onPointerMove={onWherePointerMove}
                         onPointerUp={onWherePointerUp}
@@ -857,7 +879,7 @@ export default function DiscoverPage() {
                             }`}
                         >
                             {whereExpanded ? (
-                                <div className="mb-2 flex items-center gap-2">
+                                <div className="sticky top-0 z-[2] mb-2 flex shrink-0 items-center gap-2 bg-black">
                                     <button
                                         type="button"
                                         onClick={collapseWhere}

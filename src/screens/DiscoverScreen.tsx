@@ -149,6 +149,7 @@ export default function DiscoverScreen({ navigation }: any) {
     const promptTickRef = useRef(promptTick);
     const hasFocusedDiscover = useRef(false);
     const [keyboardOpen, setKeyboardOpen] = useState(false);
+    const [keyboardHeight, setKeyboardHeight] = useState(0);
     const [liveDropCount, setLiveDropCount] = useState(0);
     const inputRef = useRef<TextInput>(null);
     const windowHeight = Dimensions.get('window').height;
@@ -279,11 +280,17 @@ export default function DiscoverScreen({ navigation }: any) {
     useEffect(() => {
         const showSub = Keyboard.addListener(
             Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
-            () => setKeyboardOpen(true),
+            (event) => {
+                setKeyboardOpen(true);
+                setKeyboardHeight(Math.max(0, event.endCoordinates?.height ?? 0));
+            },
         );
         const hideSub = Keyboard.addListener(
             Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
-            () => setKeyboardOpen(false),
+            () => {
+                setKeyboardOpen(false);
+                setKeyboardHeight(0);
+            },
         );
         return () => {
             showSub.remove();
@@ -967,10 +974,16 @@ export default function DiscoverScreen({ navigation }: any) {
                 transparent
                 onRequestClose={closeSearchModal}
             >
-                <GestureHandlerRootView style={styles.searchModalRoot}>
-                <KeyboardAvoidingView
-                    style={styles.searchModalRoot}
-                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                {/*
+                  Do not wrap the expanded sheet in KeyboardAvoidingView — that pans the
+                  whole modal and shoves ← + the search field off the top edge. Pin the
+                  expanded header and shrink only the destinations list above the keyboard.
+                */}
+                <GestureHandlerRootView
+                    style={[
+                        styles.searchModalRoot,
+                        whereExpanded ? styles.searchModalRootExpanded : null,
+                    ]}
                 >
                     <TouchableOpacity
                         style={styles.searchModalBackdrop}
@@ -983,7 +996,17 @@ export default function DiscoverScreen({ navigation }: any) {
                         style={[
                             styles.searchModalSheet,
                             whereExpanded ? styles.searchModalSheetExpanded : null,
-                            searchSheetAnimStyle,
+                            whereExpanded
+                                ? {
+                                      paddingTop: Math.max(insets.top, ox(10)),
+                                      // Android adjustResize already shrinks the window; only
+                                      // pad for the keyboard explicitly on iOS.
+                                      paddingBottom:
+                                          Platform.OS === 'ios'
+                                              ? Math.max(keyboardHeight, insets.bottom, ox(12))
+                                              : Math.max(insets.bottom, ox(12)),
+                                  }
+                                : searchSheetAnimStyle,
                         ]}
                     >
                         {!whereExpanded ? (
@@ -1024,7 +1047,7 @@ export default function DiscoverScreen({ navigation }: any) {
 
                         <Reanimated.View style={[styles.searchCard, whereExpanded ? styles.searchCardExpanded : null, whereCardExpandStyle]}>
                             {whereExpanded ? (
-                                <View style={styles.expandedSearchHeader}>
+                                <View style={[styles.expandedSearchHeader, styles.expandedSearchHeaderSticky]}>
                                     <TouchableOpacity
                                         onPress={collapseWhere}
                                         style={styles.expandedBackBtn}
@@ -1096,8 +1119,14 @@ export default function DiscoverScreen({ navigation }: any) {
 
                             <Reanimated.ScrollView
                                 keyboardShouldPersistTaps="handled"
+                                keyboardDismissMode="on-drag"
                                 style={whereExpanded ? styles.expandedPlaceScroll : styles.restingPlaceScroll}
-                                contentContainerStyle={styles.searchModalResultsContent}
+                                contentContainerStyle={[
+                                    styles.searchModalResultsContent,
+                                    whereExpanded && keyboardHeight > 0 && Platform.OS === 'android'
+                                        ? { paddingBottom: ox(16) + Math.min(keyboardHeight, ox(24)) }
+                                        : null,
+                                ]}
                                 onScroll={whereScrollHandler}
                                 scrollEventThrottle={16}
                                 showsVerticalScrollIndicator={whereExpanded}
@@ -1227,7 +1256,6 @@ export default function DiscoverScreen({ navigation }: any) {
                         </Reanimated.View>
                     </Reanimated.View>
                     </GestureDetector>
-                </KeyboardAvoidingView>
                 </GestureHandlerRootView>
             </Modal>
 
@@ -1482,6 +1510,9 @@ const styles = StyleSheet.create({
         flex: 1,
         justifyContent: 'flex-end',
     },
+    searchModalRootExpanded: {
+        justifyContent: 'flex-start',
+    },
     searchModalBackdrop: {
         ...StyleSheet.absoluteFill,
         backgroundColor: 'rgba(0,0,0,0.72)',
@@ -1501,6 +1532,17 @@ const styles = StyleSheet.create({
     },
     searchModalSheetExpanded: {
         flex: 1,
+        width: '100%',
+        maxHeight: '100%',
+        minHeight: 0,
+        borderTopLeftRadius: 0,
+        borderTopRightRadius: 0,
+        borderWidth: 0,
+    },
+    expandedSearchHeaderSticky: {
+        flexShrink: 0,
+        zIndex: 2,
+        backgroundColor: '#000000',
     },
     dragHandleRow: {
         alignItems: 'center',
