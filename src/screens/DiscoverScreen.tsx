@@ -14,13 +14,21 @@ import {
     Animated,
     Easing,
     Modal,
-    Image,
     type LayoutChangeEvent,
+    type NativeSyntheticEvent,
+    type NativeScrollEvent,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import LinearGradient from 'react-native-linear-gradient';
+import Reanimated, {
+    Easing as ReEasing,
+    interpolate,
+    useAnimatedStyle,
+    useSharedValue,
+    withTiming,
+} from 'react-native-reanimated';
 import { useAuth } from '../context/Auth';
 import {
     PLACE_SEARCH_DEBOUNCE_MS,
@@ -32,11 +40,10 @@ import {
 import { getPlaceFeedPickerOptions, resolvePlaceFeedSelection, type PlaceFeedSelection } from '../utils/pickPlaceFeedScope';
 import PlaceFeedScopePickerModal from '../components/PlaceFeedScopePickerModal.native';
 import Avatar from '../components/Avatar.native';
+import DiscoverLocationFeedsOrbit from '../components/DiscoverLocationFeedsOrbit.native';
 import {
     UCL_TEXT_ACTIVE,
     UCL_TEXT_PLACEHOLDER,
-    UCL_TEXT_PRIMARY,
-    UCL_TEXT_SECONDARY,
 } from '../theme/gazetteerAmbientNative';
 import { navigateMainTab, navigatePassport } from '../navigation/mainTabs';
 import { clearPendingLocationFeed, writePendingLocationFeed } from '../utils/pendingLocationNative';
@@ -47,8 +54,6 @@ import type { FeedCountRow } from '../api/client';
 import {
     buildDiscoverDestinations,
     buildDiscoverPrompts,
-    buildDiscoverSearchShelves,
-    discoverDestinationFallbackColors,
     discoverDisplayName,
     discoverGreeting,
     discoverPromptCountId,
@@ -56,14 +61,16 @@ import {
     DISCOVER_GREETINGS,
     formatDiscoverDestinationCue,
     formatDiscoverFeedBadge,
-    formatDiscoverShelfStoryBadge,
     buildDiscoverCoverCandidates,
     loadDiscoverActivePlaces,
     loadDiscoverPromptCounts,
-    resolveDiscoverDestinationHeadline,
     type DiscoverActivePlaces,
-    type DiscoverDestination,
 } from '../utils/discoverHomeRotation';
+import {
+    discoverPlaceRowTone,
+    discoverPlaceSubtitle,
+    discoverSuggestionRowKind,
+} from '../utils/discoverPlaceRow';
 
 const POPULAR = [
     'Dublin', 'Cork', 'London', 'Paris', 'Berlin', 'New York', 'Tokyo', 'Sydney',
@@ -75,7 +82,7 @@ const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 const AVATAR = ox(68);
 const AVATAR_RING_COLOR = 'rgba(255, 255, 255, 0.22)';
 
-function DiscoverPulseDot({ shelf }: { shelf?: boolean }) {
+function DiscoverPulseDot() {
     const opacity = useRef(new Animated.Value(0.45)).current;
     useEffect(() => {
         const loop = Animated.loop(
@@ -97,117 +104,7 @@ function DiscoverPulseDot({ shelf }: { shelf?: boolean }) {
         loop.start();
         return () => loop.stop();
     }, [opacity]);
-    return (
-        <Animated.View
-            style={[shelf ? styles.shelfPulseDot : styles.promptPulseDot, { opacity }]}
-        />
-    );
-}
-
-function DiscoverDestinationShelfCard({
-    destination,
-    coverCandidates,
-    headline,
-    storyBadge,
-    hero = false,
-    onPress,
-}: {
-    destination: DiscoverDestination;
-    coverCandidates: string[];
-    headline?: string;
-    storyBadge: string | null;
-    hero?: boolean;
-    onPress: () => void;
-}) {
-    const [coverIndex, setCoverIndex] = useState(0);
-    const fallbackColors = discoverDestinationFallbackColors(destination.city);
-    const activeCover = coverCandidates[coverIndex] || '';
-    const showCover = Boolean(activeCover);
-    const showHeadlineFallback = !showCover && Boolean(headline);
-    const feedCue = `@${destination.city} feed`;
-
-    useEffect(() => {
-        setCoverIndex(0);
-    }, [destination.city, coverCandidates.join('|')]);
-
-    return (
-        <TouchableOpacity
-            style={hero ? styles.shelfCardHero : styles.shelfCard}
-            onPress={onPress}
-            activeOpacity={0.88}
-            accessibilityRole="button"
-            accessibilityLabel={`Open ${destination.city} live feed`}
-        >
-            <LinearGradient
-                colors={['#A78BFA', '#7C3AED', '#DB2777']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={hero ? styles.shelfCardRingHero : styles.shelfCardRing}
-            >
-                <View style={hero ? styles.shelfCardMediaHero : styles.shelfCardMedia}>
-                    {showCover ? (
-                        <Image
-                            key={activeCover}
-                            source={{ uri: activeCover }}
-                            style={StyleSheet.absoluteFill}
-                            resizeMode="cover"
-                            onError={() => {
-                                // Advance to next candidate; past the end → headline / gradient (no throw).
-                                try {
-                                    setCoverIndex((prev) =>
-                                        prev + 1 < coverCandidates.length
-                                            ? prev + 1
-                                            : coverCandidates.length,
-                                    );
-                                } catch {
-                                    setCoverIndex(coverCandidates.length);
-                                }
-                            }}
-                        />
-                    ) : showHeadlineFallback ? (
-                        <LinearGradient
-                            colors={['#120B28', '#1E1344', '#2E1065']}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={[StyleSheet.absoluteFill, styles.shelfHeadlineFallback]}
-                        >
-                            <Text style={styles.shelfHeadlineKicker}>Latest post</Text>
-                            <Text style={styles.shelfHeadlineText} numberOfLines={4}>
-                                {headline}
-                            </Text>
-                        </LinearGradient>
-                    ) : (
-                        <LinearGradient
-                            colors={fallbackColors}
-                            start={{ x: 0.1, y: 0 }}
-                            end={{ x: 0.9, y: 1 }}
-                            style={StyleSheet.absoluteFill}
-                        />
-                    )}
-                    <LinearGradient
-                        colors={['transparent', 'rgba(8, 6, 18, 0.62)', 'rgba(4, 2, 12, 0.96)']}
-                        locations={[0.12, 0.5, 1]}
-                        style={styles.shelfCardScrim}
-                    />
-                    <View style={styles.shelfStoryBadge}>
-                        <DiscoverPulseDot shelf />
-                        <Text style={styles.shelfStoryBadgeText}>{storyBadge || 'news feed'}</Text>
-                    </View>
-                    <View style={styles.shelfCardCopy}>
-                        <Text style={hero ? styles.shelfCardTitleHero : styles.shelfCardTitle} numberOfLines={1}>
-                            {destination.city}
-                        </Text>
-                        <Text style={styles.shelfCardSubtitle} numberOfLines={1}>
-                            {destination.country}
-                        </Text>
-                        <Text style={styles.shelfCardFeedCue} numberOfLines={1}>
-                            ↪ {feedCue}
-                        </Text>
-                    </View>
-                </View>
-            </LinearGradient>
-        </TouchableOpacity>
-    );
+    return <Animated.View style={[styles.promptPulseDot, { opacity }]} />;
 }
 
 export default function DiscoverScreen({ navigation }: any) {
@@ -234,6 +131,8 @@ export default function DiscoverScreen({ navigation }: any) {
     const [destinationIndex, setDestinationIndex] = useState(0);
     const [launcherTrackWidth, setLauncherTrackWidth] = useState(0);
     const [searchModalOpen, setSearchModalOpen] = useState(false);
+    const [whereExpanded, setWhereExpanded] = useState(false);
+    const whereExpandProgress = useSharedValue(0);
     const greetingIndexRef = useRef(greetingIndex);
     const promptTickRef = useRef(promptTick);
     const hasFocusedDiscover = useRef(false);
@@ -267,9 +166,18 @@ export default function DiscoverScreen({ navigation }: any) {
         () => buildDiscoverDestinations(activePlaces, 6),
         [activePlaces],
     );
-    const searchShelves = useMemo(
-        () => buildDiscoverSearchShelves(activePlaces),
-        [activePlaces],
+    const orbitLocations = useMemo(
+        () =>
+            destinations.slice(0, 6).map((destination) => ({
+                city: destination.city,
+                country: destination.country,
+                coverCandidates: buildDiscoverCoverCandidates(
+                    destination.city,
+                    activePlaces.covers,
+                    destination.country,
+                ),
+            })),
+        [activePlaces.covers, destinations],
     );
 
     useEffect(() => {
@@ -287,9 +195,8 @@ export default function DiscoverScreen({ navigation }: any) {
 
     useEffect(() => {
         let cancelled = false;
-        const shelfPlaces = searchShelves.flatMap((row) => row.items);
         const uniquePlaces = new Map<string, string>();
-        for (const item of [...destinations, ...shelfPlaces]) {
+        for (const item of destinations) {
             uniquePlaces.set(item.city.toLowerCase(), item.city);
         }
         void loadDiscoverPromptCounts(
@@ -305,7 +212,7 @@ export default function DiscoverScreen({ navigation }: any) {
         return () => {
             cancelled = true;
         };
-    }, [destinations, searchShelves, activePlaces.sampleCounts]);
+    }, [destinations, activePlaces.sampleCounts]);
 
     useEffect(() => {
         setDestinationIndex(0);
@@ -379,14 +286,15 @@ export default function DiscoverScreen({ navigation }: any) {
             setLoading(false);
             return;
         }
-        // Paint local matches immediately so the dropdown never waits on network.
-        setSuggestions(searchLocalGazetteer(q, 20, 'all'));
+        // Keep the previous list visible while debouncing — avoid local→API two-step flash.
+        setLoading(true);
         const ctrl = new AbortController();
         const id = setTimeout(async () => {
             try {
-                setLoading(true);
                 const res = await searchLocations(q, 20, 'all', ctrl.signal);
-                if (!ctrl.signal.aborted) setSuggestions(res);
+                if (ctrl.signal.aborted) return;
+                if (res.length > 0) setSuggestions(res);
+                else setSuggestions(searchLocalGazetteer(q, 20, 'all'));
             } catch (e) {
                 if (!ctrl.signal.aborted && (e as Error)?.name !== 'AbortError') {
                     setSuggestions(searchLocalGazetteer(q, 20, 'all'));
@@ -501,14 +409,69 @@ export default function DiscoverScreen({ navigation }: any) {
     };
 
     const openSearchModal = () => {
+        setWhereExpanded(false);
+        whereExpandProgress.value = 0;
         setSearchModalOpen(true);
         setHideSuggestions(false);
     };
 
     const closeSearchModal = () => {
         clearSearch();
+        setWhereExpanded(false);
+        whereExpandProgress.value = 0;
         setSearchModalOpen(false);
     };
+
+    const expandWhere = React.useCallback(() => {
+        setWhereExpanded((prev) => {
+            if (prev) return prev;
+            whereExpandProgress.value = withTiming(1, {
+                duration: 320,
+                easing: ReEasing.out(ReEasing.cubic),
+            });
+            return true;
+        });
+    }, [whereExpandProgress]);
+
+    const collapseWhere = React.useCallback(() => {
+        setQuery('');
+        setSuggestions([]);
+        setActiveIndex(-1);
+        setHideSuggestions(false);
+        inputRef.current?.blur();
+        Keyboard.dismiss();
+        setWhereExpanded(false);
+        whereExpandProgress.value = withTiming(0, {
+            duration: 280,
+            easing: ReEasing.out(ReEasing.cubic),
+        });
+    }, [whereExpandProgress]);
+
+    const onWhereListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+        if (!whereExpanded && event.nativeEvent.contentOffset.y > 10) {
+            expandWhere();
+        }
+    };
+
+    const orbitCollapseStyle = useAnimatedStyle(() => ({
+        opacity: interpolate(whereExpandProgress.value, [0, 0.55, 1], [1, 0.15, 0]),
+        maxHeight: interpolate(whereExpandProgress.value, [0, 1], [420, 0]),
+        marginBottom: interpolate(whereExpandProgress.value, [0, 1], [0, 0]),
+        overflow: 'hidden' as const,
+        transform: [
+            {
+                translateY: interpolate(whereExpandProgress.value, [0, 1], [0, -24]),
+            },
+            {
+                scale: interpolate(whereExpandProgress.value, [0, 1], [1, 0.94]),
+            },
+        ],
+    }));
+
+    const whereCardExpandStyle = useAnimatedStyle(() => ({
+        flexGrow: interpolate(whereExpandProgress.value, [0, 1], [0, 1]),
+        flexShrink: 1,
+    }));
 
     const onLauncherLayout = (event: LayoutChangeEvent) => {
         const width = Math.round(event.nativeEvent.layout.width);
@@ -526,6 +489,20 @@ export default function DiscoverScreen({ navigation }: any) {
         selectPopularCity(trimmed);
     };
 
+    const nearbyPlace = (user?.local || 'Finglas').trim();
+    const regionalPlace = (user?.regional || '').trim();
+    const nationalPlace = (user?.national || '').trim();
+    const scopePills = [
+        { key: 'nearby', label: 'Nearby', place: nearbyPlace, scope: 'local' as const, icon: 'locate-outline' },
+        {
+            key: 'regional',
+            label: discoverRegionalPillLabel(regionalPlace),
+            place: regionalPlace,
+            scope: 'regional' as const,
+            icon: 'business-outline',
+        },
+        { key: 'national', label: nationalPlace || 'National', place: nationalPlace, scope: 'national' as const, icon: 'globe-outline' },
+    ];
     const openScopedFeed = (scope: 'local' | 'regional' | 'national', place: string) => {
         const name = place.trim();
         if (!name) return;
@@ -547,6 +524,60 @@ export default function DiscoverScreen({ navigation }: any) {
         })();
     };
 
+    const quickPlaceRows = useMemo(
+        () =>
+            scopePills
+                .filter((pill) => Boolean(pill.place))
+                .map((pill) => ({
+                    key: pill.key,
+                    title: pill.label,
+                    subtitle: discoverPlaceSubtitle({ kind: pill.key }),
+                    tone: discoverPlaceRowTone(pill.key),
+                    onPress: () => {
+                        openScopedFeed(pill.scope, pill.place);
+                        setSearchModalOpen(false);
+                        clearSearch();
+                    },
+                })),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [nearbyPlace, regionalPlace, nationalPlace],
+    );
+
+    const restingPlaceRows = useMemo(() => quickPlaceRows.slice(0, 3), [quickPlaceRows]);
+
+    const expandedDestinationRows = useMemo(() => {
+        const seen = new Set(quickPlaceRows.map((row) => row.title.toLowerCase()));
+        const extras: Array<{
+            key: string;
+            title: string;
+            subtitle: string;
+            tone: ReturnType<typeof discoverPlaceRowTone>;
+            onPress: () => void;
+        }> = [];
+        const pushCity = (name: string) => {
+            const trimmed = name.trim();
+            if (!trimmed) return;
+            const key = trimmed.toLowerCase();
+            if (seen.has(key)) return;
+            seen.add(key);
+            extras.push({
+                key: `dest-${trimmed}`,
+                title: trimmed,
+                subtitle: discoverPlaceSubtitle({ kind: 'city' }),
+                tone: discoverPlaceRowTone('city'),
+                onPress: () => {
+                    selectPopularCity(trimmed);
+                    setSearchModalOpen(false);
+                    clearSearch();
+                },
+            });
+        };
+        for (const destination of destinations) pushCity(destination.city);
+        for (const city of POPULAR) pushCity(city);
+        return [...quickPlaceRows, ...extras];
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [quickPlaceRows, destinations]);
+
     const openFollowingFeed = () => {
         void (async () => {
             await clearPendingLocationFeed();
@@ -565,20 +596,11 @@ export default function DiscoverScreen({ navigation }: any) {
         })();
     };
 
-    const nearbyPlace = (user?.local || 'Finglas').trim();
-    const regionalPlace = (user?.regional || '').trim();
-    const nationalPlace = (user?.national || '').trim();
-    const scopePills = [
-        { key: 'nearby', label: 'Nearby', place: nearbyPlace, scope: 'local' as const, icon: 'locate-outline' },
-        {
-            key: 'regional',
-            label: discoverRegionalPillLabel(regionalPlace),
-            place: regionalPlace,
-            scope: 'regional' as const,
-            icon: 'business-outline',
-        },
-        { key: 'national', label: nationalPlace || 'National', place: nationalPlace, scope: 'national' as const, icon: 'globe-outline' },
-    ];
+    const openOrbitLocation = (city: string) => {
+        selectPopularCity(city);
+        setSearchModalOpen(false);
+        clearSearch();
+    };
 
     const showApiRows = suggestions.length > 0;
     const showPopularFallback = !loading && suggestions.length === 0 && popularResults.length > 0;
@@ -797,162 +819,249 @@ export default function DiscoverScreen({ navigation }: any) {
                         onPress={closeSearchModal}
                         accessibilityLabel="Close search"
                     />
-                    <View style={styles.searchModalSheet}>
-                        <View style={styles.searchModalHeader}>
-                            <View style={styles.searchModalTitleBlock}>
-                                <Text style={styles.searchModalTitle}>Explore location feeds</Text>
-                                <Text style={styles.searchModalSubtitle}>
-                                    Live local news & social feeds worldwide
-                                </Text>
-                            </View>
-                            <TouchableOpacity onPress={closeSearchModal} accessibilityLabel="Close">
-                                <Icon name="close" size={ox(22)} color="#C4C7C5" />
-                            </TouchableOpacity>
-                        </View>
-                        <View style={styles.searchModalField}>
-                            <TextInput
-                                ref={inputRef}
-                                value={query}
-                                onChangeText={(text) => {
-                                    setQuery(text);
-                                    setActiveIndex(-1);
-                                    setHideSuggestions(false);
-                                }}
-                                placeholder="Search any city, street, or venue feed…"
-                                placeholderTextColor={UCL_TEXT_PLACEHOLDER}
-                                style={styles.searchModalInput}
-                                selectionColor={UCL_TEXT_ACTIVE}
-                                onSubmitEditing={() => {
-                                    chooseFromQuery();
-                                    setSearchModalOpen(false);
-                                    clearSearch();
-                                }}
-                                returnKeyType="search"
-                                autoCorrect={false}
-                                autoCapitalize="none"
-                                underlineColorAndroid="transparent"
-                            />
-                            {hasSearchQuery ? (
-                                <TouchableOpacity onPress={clearSearch} style={styles.clearBtn}>
-                                    <Icon name="close" size={ox(16)} color={UCL_TEXT_PLACEHOLDER} />
-                                </TouchableOpacity>
-                            ) : null}
-                            {loading ? <ActivityIndicator size="small" color={UCL_TEXT_ACTIVE} /> : null}
-                            <View style={styles.searchEndBtn} pointerEvents="none">
-                                <Icon name="search-outline" size={ox(20)} color="#FFFFFF" />
-                            </View>
-                        </View>
-                        <ScrollView
-                            keyboardShouldPersistTaps="always"
-                            style={styles.searchModalResults}
-                            contentContainerStyle={styles.searchModalResultsContent}
-                        >
-                            {loading && suggestions.length === 0 && popularResults.length === 0 ? (
-                                <Text style={styles.suggestionEmpty}>Searching…</Text>
-                            ) : null}
-                            {showSuggestionsPanel && showEmpty ? (
-                                <Text style={styles.suggestionEmpty}>
-                                    No places found. Try another spelling.
-                                </Text>
-                            ) : null}
-                            {showSuggestionsPanel && showApiRows
-                                ? suggestions.slice(0, 8).map((s, idx) => {
-                                      const primary = s.display_name || s.name.split(',')[0];
-                                      return (
-                                          <TouchableOpacity
-                                              key={`api-${s.type}-${s.place_id || s.name}-${idx}`}
-                                              onPress={() => {
-                                                  onSuggestionSelected(s);
-                                                  setSearchModalOpen(false);
-                                                  clearSearch();
-                                              }}
-                                              style={styles.resultRow}
-                                          >
-                                              <Icon
-                                                  name="location-outline"
-                                                  size={ox(16)}
-                                                  color={UCL_TEXT_PRIMARY}
-                                                  style={styles.listIcon}
-                                              />
-                                              <View style={styles.resultCopy}>
-                                                  <Text style={styles.resultPrimary}>{primary}</Text>
-                                                  <Text style={styles.resultSecondary}>{s.name}</Text>
-                                              </View>
-                                          </TouchableOpacity>
-                                      );
-                                  })
-                                : null}
-                            {showSuggestionsPanel && showPopularFallback
-                                ? popularResults.slice(0, 6).map((name) => (
-                                      <TouchableOpacity
-                                          key={name}
-                                          onPress={() => {
-                                              selectPopularCity(name);
-                                              setSearchModalOpen(false);
-                                              clearSearch();
-                                          }}
-                                          style={styles.resultRow}
-                                      >
-                                          <Icon
-                                              name="location-outline"
-                                              size={ox(16)}
-                                              color={UCL_TEXT_PRIMARY}
-                                              style={styles.listIcon}
-                                          />
-                                          <Text style={styles.resultPrimary}>{name}</Text>
-                                      </TouchableOpacity>
-                                  ))
-                                : null}
-                            {!hasSearchQuery ? (
-                                <View style={styles.shelfBlock}>
-                                    {searchShelves.map((row) => (
-                                        <View key={row.id} style={styles.shelfSection}>
-                                            <Text style={styles.shelfHeading}>{row.title}</Text>
-                                            <ScrollView
-                                                horizontal
-                                                showsHorizontalScrollIndicator={false}
-                                                nestedScrollEnabled
-                                                keyboardShouldPersistTaps="always"
-                                                contentContainerStyle={styles.shelfRow}
-                                            >
-                                                {row.items.map((destination) => {
-                                                    const countId = `place:${destination.city.toLowerCase()}`;
-                                                    const storyBadge = formatDiscoverShelfStoryBadge(
-                                                        destination,
-                                                        destinationCounts[countId],
-                                                    );
-                                                    const coverCandidates = buildDiscoverCoverCandidates(
-                                                        destination.city,
-                                                        activePlaces.covers,
-                                                        destination.country,
-                                                    );
-                                                    const headline = resolveDiscoverDestinationHeadline(
-                                                        destination.city,
-                                                        activePlaces.headlines,
-                                                        destination.country,
-                                                    );
-                                                    return (
-                                                        <DiscoverDestinationShelfCard
-                                                            key={`${row.id}-${destination.city}`}
-                                                            destination={destination}
-                                                            coverCandidates={coverCandidates}
-                                                            headline={headline}
-                                                            storyBadge={storyBadge}
-                                                            hero={row.id === 'trending'}
-                                                            onPress={() => {
-                                                                selectPopularCity(destination.city);
-                                                                setSearchModalOpen(false);
-                                                                clearSearch();
-                                                            }}
-                                                        />
-                                                    );
-                                                })}
-                                            </ScrollView>
-                                        </View>
-                                    ))}
+                    <View
+                        style={[
+                            styles.searchModalSheet,
+                            whereExpanded ? styles.searchModalSheetExpanded : null,
+                        ]}
+                    >
+                        {!whereExpanded ? (
+                            <View style={styles.searchModalHeader}>
+                                <View style={styles.searchModalTitleBlock}>
+                                    <Text style={styles.searchModalTitle}>Discover places</Text>
+                                    <Text style={styles.searchModalSubtitle}>
+                                        Browse live feeds or search a place
+                                    </Text>
                                 </View>
-                            ) : null}
-                        </ScrollView>
+                                <TouchableOpacity onPress={closeSearchModal} accessibilityLabel="Close">
+                                    <Icon name="close" size={ox(22)} color="#FFFFFF" />
+                                </TouchableOpacity>
+                            </View>
+                        ) : null}
+
+                        <Reanimated.View
+                            style={orbitCollapseStyle}
+                            pointerEvents={whereExpanded ? 'none' : 'auto'}
+                        >
+                            <DiscoverLocationFeedsOrbit
+                                locations={orbitLocations}
+                                onSelectLocation={openOrbitLocation}
+                                onExplore={() => {
+                                    if (orbitLocations[0]) openOrbitLocation(orbitLocations[0].city);
+                                }}
+                            />
+                        </Reanimated.View>
+
+                        <Reanimated.View style={[styles.searchCard, whereExpanded ? styles.searchCardExpanded : null, whereCardExpandStyle]}>
+                            {whereExpanded ? (
+                                <View style={styles.expandedSearchHeader}>
+                                    <TouchableOpacity
+                                        onPress={collapseWhere}
+                                        style={styles.expandedBackBtn}
+                                        accessibilityLabel="Back"
+                                    >
+                                        <Icon name="arrow-back" size={ox(22)} color="#FFFFFF" />
+                                    </TouchableOpacity>
+                                    <View style={[styles.searchModalField, styles.expandedSearchField]}>
+                                        <TextInput
+                                            ref={inputRef}
+                                            value={query}
+                                            onChangeText={(text) => {
+                                                setQuery(text);
+                                                setActiveIndex(-1);
+                                                setHideSuggestions(false);
+                                            }}
+                                            onFocus={expandWhere}
+                                            placeholder="Search city, street, or venue…"
+                                            placeholderTextColor={UCL_TEXT_PLACEHOLDER}
+                                            style={styles.searchModalInput}
+                                            selectionColor={UCL_TEXT_ACTIVE}
+                                            onSubmitEditing={() => {
+                                                chooseFromQuery();
+                                                setSearchModalOpen(false);
+                                                clearSearch();
+                                            }}
+                                            returnKeyType="search"
+                                            autoCorrect={false}
+                                            autoCapitalize="none"
+                                            underlineColorAndroid="transparent"
+                                            autoFocus
+                                        />
+                                        {hasSearchQuery ? (
+                                            <TouchableOpacity onPress={clearSearch} style={styles.clearBtn}>
+                                                <Icon name="close" size={ox(16)} color={UCL_TEXT_PLACEHOLDER} />
+                                            </TouchableOpacity>
+                                        ) : null}
+                                        {loading ? <ActivityIndicator size="small" color={UCL_TEXT_ACTIVE} /> : null}
+                                        <View style={styles.searchEndBtn} pointerEvents="none">
+                                            <Icon name="search-outline" size={ox(18)} color="rgba(255,255,255,0.8)" />
+                                        </View>
+                                    </View>
+                                </View>
+                            ) : (
+                                <>
+                                    <Text style={styles.searchCardLabel}>Where / Which place?</Text>
+                                    <View style={styles.searchModalField}>
+                                        <TextInput
+                                            ref={inputRef}
+                                            value={query}
+                                            onChangeText={(text) => {
+                                                setQuery(text);
+                                                setActiveIndex(-1);
+                                                setHideSuggestions(false);
+                                            }}
+                                            onFocus={expandWhere}
+                                            placeholder="Search city, street, or venue…"
+                                            placeholderTextColor={UCL_TEXT_PLACEHOLDER}
+                                            style={styles.searchModalInput}
+                                            selectionColor={UCL_TEXT_ACTIVE}
+                                            onSubmitEditing={() => {
+                                                chooseFromQuery();
+                                                setSearchModalOpen(false);
+                                                clearSearch();
+                                            }}
+                                            returnKeyType="search"
+                                            autoCorrect={false}
+                                            autoCapitalize="none"
+                                            underlineColorAndroid="transparent"
+                                        />
+                                        {loading ? <ActivityIndicator size="small" color={UCL_TEXT_ACTIVE} /> : null}
+                                        <View style={styles.searchEndBtn} pointerEvents="none">
+                                            <Icon name="search-outline" size={ox(18)} color="rgba(255,255,255,0.8)" />
+                                        </View>
+                                    </View>
+                                </>
+                            )}
+
+                            <ScrollView
+                                keyboardShouldPersistTaps="always"
+                                style={whereExpanded ? styles.expandedPlaceScroll : styles.restingPlaceScroll}
+                                contentContainerStyle={styles.searchModalResultsContent}
+                                onScroll={onWhereListScroll}
+                                scrollEventThrottle={16}
+                                showsVerticalScrollIndicator={whereExpanded}
+                            >
+                                {!whereExpanded
+                                    ? restingPlaceRows.map((row, index) => (
+                                          <TouchableOpacity
+                                              key={row.key}
+                                              onPress={row.onPress}
+                                              style={[
+                                                  styles.placeRow,
+                                                  index === 0 ? styles.placeRowFirst : null,
+                                              ]}
+                                              accessibilityLabel={`${row.title}. ${row.subtitle}`}
+                                          >
+                                              <View style={styles.placeBadge}>
+                                                  <Icon name={row.tone.icon} size={ox(18)} color="#FFFFFF" />
+                                              </View>
+                                              <View style={styles.resultCopy}>
+                                                  <Text style={styles.placeTitle}>{row.title}</Text>
+                                                  <Text style={styles.placeSubtitle}>{row.subtitle}</Text>
+                                              </View>
+                                              <Icon
+                                                  name="chevron-forward"
+                                                  size={ox(16)}
+                                                  color="rgba(255,255,255,0.35)"
+                                              />
+                                          </TouchableOpacity>
+                                      ))
+                                    : null}
+
+                                {whereExpanded && !hasSearchQuery
+                                    ? expandedDestinationRows.map((row, index) => (
+                                          <TouchableOpacity
+                                              key={row.key}
+                                              onPress={row.onPress}
+                                              style={[
+                                                  styles.placeRow,
+                                                  index === 0 ? styles.placeRowFirst : null,
+                                              ]}
+                                              accessibilityLabel={`${row.title}. ${row.subtitle}`}
+                                          >
+                                              <View style={styles.placeBadge}>
+                                                  <Icon name={row.tone.icon} size={ox(18)} color="#FFFFFF" />
+                                              </View>
+                                              <View style={styles.resultCopy}>
+                                                  <Text style={styles.placeTitle}>{row.title}</Text>
+                                                  <Text style={styles.placeSubtitle}>{row.subtitle}</Text>
+                                              </View>
+                                              <Icon
+                                                  name="chevron-forward"
+                                                  size={ox(16)}
+                                                  color="rgba(255,255,255,0.35)"
+                                              />
+                                          </TouchableOpacity>
+                                      ))
+                                    : null}
+
+                                {whereExpanded && loading && suggestions.length === 0 && popularResults.length === 0 ? (
+                                    <Text style={styles.suggestionEmpty}>Searching…</Text>
+                                ) : null}
+                                {whereExpanded && showSuggestionsPanel && showEmpty ? (
+                                    <Text style={styles.suggestionEmpty}>
+                                        No places found. Try another spelling.
+                                    </Text>
+                                ) : null}
+                                {whereExpanded && showSuggestionsPanel && showApiRows
+                                    ? suggestions.slice(0, 8).map((s, idx) => {
+                                          const primary = s.display_name || s.name.split(',')[0];
+                                          const kind = discoverSuggestionRowKind(s.type);
+                                          const tone = discoverPlaceRowTone(kind);
+                                          return (
+                                              <TouchableOpacity
+                                                  key={`api-${s.type}-${s.place_id || s.name}-${idx}`}
+                                                  onPress={() => {
+                                                      onSuggestionSelected(s);
+                                                      setSearchModalOpen(false);
+                                                      clearSearch();
+                                                  }}
+                                                  style={styles.placeRow}
+                                              >
+                                                  <View style={styles.placeBadge}>
+                                                      <Icon name={tone.icon} size={ox(18)} color="#FFFFFF" />
+                                                  </View>
+                                                  <View style={styles.resultCopy}>
+                                                      <Text style={styles.placeTitle}>{primary}</Text>
+                                                      <Text style={styles.placeSubtitle}>
+                                                          {discoverPlaceSubtitle({
+                                                              kind,
+                                                              secondary: s.name,
+                                                          })}
+                                                      </Text>
+                                                  </View>
+                                              </TouchableOpacity>
+                                          );
+                                      })
+                                    : null}
+                                {whereExpanded && showSuggestionsPanel && showPopularFallback
+                                    ? popularResults.slice(0, 6).map((name) => {
+                                          const tone = discoverPlaceRowTone('city');
+                                          return (
+                                              <TouchableOpacity
+                                                  key={name}
+                                                  onPress={() => {
+                                                      selectPopularCity(name);
+                                                      setSearchModalOpen(false);
+                                                      clearSearch();
+                                                  }}
+                                                  style={styles.placeRow}
+                                              >
+                                                  <View style={styles.placeBadge}>
+                                                      <Icon name={tone.icon} size={ox(18)} color="#FFFFFF" />
+                                                  </View>
+                                                  <View style={styles.resultCopy}>
+                                                      <Text style={styles.placeTitle}>{name}</Text>
+                                                      <Text style={styles.placeSubtitle}>
+                                                          {discoverPlaceSubtitle({ kind: 'city' })}
+                                                      </Text>
+                                                  </View>
+                                              </TouchableOpacity>
+                                          );
+                                      })
+                                    : null}
+                            </ScrollView>
+                        </Reanimated.View>
                     </View>
                 </KeyboardAvoidingView>
             </Modal>
@@ -1110,19 +1219,8 @@ const styles = StyleSheet.create({
         color: UCL_TEXT_PLACEHOLDER,
         fontSize: ox(14),
     },
-    resultRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: ox(10),
-        paddingHorizontal: ox(16),
-        paddingVertical: ox(12),
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: 'rgba(255,255,255,0.06)',
-    },
     resultCopy: { flex: 1, minWidth: 0 },
     listIcon: { marginRight: ox(6) },
-    resultPrimary: { color: UCL_TEXT_PRIMARY, fontSize: ox(14), fontWeight: '600' },
-    resultSecondary: { color: UCL_TEXT_SECONDARY, fontSize: ox(11), marginTop: ox(2) },
     liveDropBadge: {
         alignSelf: 'center',
         flexDirection: 'row',
@@ -1153,15 +1251,14 @@ const styles = StyleSheet.create({
         minHeight: ox(64),
     },
     searchEndBtn: {
-        width: ox(40),
-        height: ox(40),
-        borderRadius: ox(20),
+        width: ox(28),
+        height: ox(28),
+        borderRadius: ox(14),
         alignItems: 'center',
         justifyContent: 'center',
-        marginLeft: ox(6),
-        backgroundColor: 'rgba(255,255,255,0.10)',
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(255,255,255,0.35)',
+        marginLeft: ox(4),
+        backgroundColor: 'transparent',
+        borderWidth: 0,
     },
     launcherTrack: {
         flex: 1,
@@ -1228,12 +1325,19 @@ const styles = StyleSheet.create({
         borderTopLeftRadius: ox(22),
         borderTopRightRadius: ox(22),
         borderWidth: 1,
-        borderColor: 'rgba(216,180,254,0.16)',
-        backgroundColor: '#0B0718',
+        borderColor: '#FFFFFF',
+        backgroundColor: '#000000',
         paddingHorizontal: ox(16),
         paddingTop: ox(14),
         paddingBottom: ox(22),
-        maxHeight: '88%',
+        maxHeight: '92%',
+        minHeight: '72%',
+        overflow: 'visible',
+    },
+    searchModalSheetExpanded: {
+        flex: 1,
+        maxHeight: '96%',
+        minHeight: '88%',
     },
     searchModalHeader: {
         flexDirection: 'row',
@@ -1259,19 +1363,107 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         lineHeight: ox(16),
     },
+    searchCard: {
+        borderRadius: 0,
+        borderWidth: 0,
+        backgroundColor: 'transparent',
+        paddingHorizontal: ox(2),
+        paddingTop: ox(4),
+        paddingBottom: ox(2),
+        marginBottom: ox(4),
+    },
+    searchCardExpanded: {
+        flex: 1,
+        minHeight: 0,
+        marginBottom: 0,
+        paddingTop: ox(2),
+    },
+    searchCardLabel: {
+        color: '#FFFFFF',
+        fontSize: ox(15),
+        fontWeight: '800',
+        marginBottom: ox(10),
+        paddingHorizontal: ox(4),
+    },
+    expandedSearchHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(8),
+        marginBottom: ox(8),
+    },
+    expandedBackBtn: {
+        width: ox(40),
+        height: ox(40),
+        borderRadius: ox(20),
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(167,139,250,0.35)',
+        backgroundColor: 'rgba(18, 12, 32, 0.92)',
+    },
+    expandedSearchField: {
+        flex: 1,
+        marginBottom: 0,
+    },
+    restingPlaceScroll: {
+        maxHeight: ox(168),
+    },
+    expandedPlaceScroll: {
+        flex: 1,
+        minHeight: 0,
+    },
     searchModalField: {
         width: '100%',
         minWidth: 0,
         flexDirection: 'row',
         alignItems: 'center',
-        borderRadius: ox(30),
-        backgroundColor: 'rgba(139, 92, 246, 0.08)',
-        borderWidth: 1,
-        borderColor: '#FFFFFF',
+        borderRadius: ox(28),
+        backgroundColor: 'rgba(18, 12, 32, 0.92)',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(167,139,250,0.35)',
         paddingLeft: ox(16),
-        paddingRight: ox(8),
-        minHeight: ox(64),
-        marginBottom: ox(10),
+        paddingRight: ox(12),
+        minHeight: ox(52),
+        marginBottom: ox(4),
+    },
+    placeList: {
+        paddingTop: ox(4),
+        paddingBottom: ox(2),
+    },
+    placeRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(12),
+        paddingHorizontal: ox(4),
+        paddingVertical: ox(12),
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: 'rgba(255,255,255,0.12)',
+    },
+    placeRowFirst: {
+        borderTopWidth: 0,
+    },
+    placeBadge: {
+        width: ox(40),
+        height: ox(40),
+        borderRadius: ox(14),
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(18, 12, 32, 0.92)',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(167,139,250,0.28)',
+    },
+    placeTitle: {
+        color: '#FFFFFF',
+        fontSize: ox(15),
+        fontWeight: '700',
+        includeFontPadding: false,
+    },
+    placeSubtitle: {
+        marginTop: ox(2),
+        color: 'rgba(255,255,255,0.72)',
+        fontSize: ox(12),
+        fontWeight: '500',
+        includeFontPadding: false,
     },
     searchModalInput: {
         flex: 1,
@@ -1289,157 +1481,5 @@ const styles = StyleSheet.create({
     },
     searchModalResultsContent: {
         paddingBottom: ox(16),
-    },
-    shelfBlock: {
-        paddingTop: ox(2),
-        paddingBottom: ox(18),
-    },
-    shelfSection: {
-        marginTop: ox(10),
-        marginBottom: ox(2),
-    },
-    shelfHeading: {
-        marginBottom: ox(8),
-        paddingHorizontal: ox(4),
-        color: '#FFFFFF',
-        fontSize: ox(18),
-        lineHeight: ox(22),
-        fontWeight: '700',
-        letterSpacing: 0.15,
-    },
-    shelfRow: {
-        paddingHorizontal: ox(2),
-        paddingRight: ox(12),
-        paddingBottom: ox(2),
-        gap: ox(10),
-    },
-    shelfCard: {
-        width: ox(122),
-    },
-    shelfCardHero: {
-        width: ox(168),
-    },
-    shelfCardRing: {
-        borderRadius: 18,
-        padding: 1.5,
-    },
-    shelfCardRingHero: {
-        borderRadius: 18,
-        padding: 1.5,
-    },
-    shelfCardMedia: {
-        width: '100%',
-        height: ox(156),
-        borderRadius: 16.5,
-        overflow: 'hidden',
-        backgroundColor: '#120B28',
-    },
-    shelfCardMediaHero: {
-        width: '100%',
-        height: ox(214),
-        borderRadius: 16.5,
-        overflow: 'hidden',
-        backgroundColor: '#120B28',
-    },
-    shelfCardScrim: {
-        ...StyleSheet.absoluteFill,
-    },
-    shelfHeadlineFallback: {
-        paddingHorizontal: ox(10),
-        paddingTop: ox(34),
-        paddingBottom: ox(48),
-        justifyContent: 'flex-start',
-    },
-    shelfHeadlineKicker: {
-        color: 'rgba(196,181,253,0.85)',
-        fontSize: ox(9),
-        fontWeight: '700',
-        letterSpacing: 0.4,
-        textTransform: 'uppercase',
-        marginBottom: ox(6),
-    },
-    shelfHeadlineText: {
-        color: 'rgba(245,243,255,0.92)',
-        fontSize: ox(11),
-        lineHeight: ox(15),
-        fontWeight: '600',
-    },
-    shelfStoryBadge: {
-        position: 'absolute',
-        top: ox(8),
-        right: ox(8),
-        maxWidth: ox(132),
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: ox(5),
-        paddingHorizontal: ox(9),
-        paddingVertical: ox(5),
-        borderRadius: ox(999),
-        backgroundColor: 'rgba(15, 10, 26, 0.82)',
-        borderWidth: 1,
-        borderColor: 'rgba(167, 139, 250, 0.45)',
-    },
-    shelfPulseDot: {
-        width: ox(8),
-        height: ox(8),
-        borderRadius: ox(4),
-        backgroundColor: '#34D399',
-        shadowColor: '#A78BFA',
-        shadowOpacity: 0.95,
-        shadowRadius: 5,
-        shadowOffset: { width: 0, height: 0 },
-        elevation: 3,
-    },
-    shelfStoryBadgeText: {
-        flexShrink: 1,
-        color: 'rgba(245, 243, 255, 0.95)',
-        fontSize: ox(10),
-        fontWeight: '700',
-        letterSpacing: 0.12,
-        includeFontPadding: false,
-    },
-    shelfCardCopy: {
-        position: 'absolute',
-        left: ox(10),
-        right: ox(10),
-        bottom: ox(10),
-    },
-    shelfCardTitle: {
-        color: '#FFFFFF',
-        fontSize: ox(13),
-        fontWeight: '700',
-        includeFontPadding: false,
-        textShadowColor: 'rgba(0,0,0,0.65)',
-        textShadowOffset: { width: 0, height: 1 },
-        textShadowRadius: 4,
-    },
-    shelfCardTitleHero: {
-        color: '#FFFFFF',
-        fontSize: ox(15),
-        fontWeight: '800',
-        includeFontPadding: false,
-        textShadowColor: 'rgba(0,0,0,0.65)',
-        textShadowOffset: { width: 0, height: 1 },
-        textShadowRadius: 4,
-    },
-    shelfCardSubtitle: {
-        marginTop: ox(2),
-        color: 'rgba(226, 232, 240, 0.92)',
-        fontSize: ox(10),
-        fontWeight: '500',
-        includeFontPadding: false,
-        textShadowColor: 'rgba(0,0,0,0.55)',
-        textShadowOffset: { width: 0, height: 1 },
-        textShadowRadius: 3,
-    },
-    shelfCardFeedCue: {
-        marginTop: ox(4),
-        color: '#DDD6FE',
-        fontSize: ox(11),
-        fontWeight: '700',
-        includeFontPadding: false,
-        textShadowColor: 'rgba(0,0,0,0.55)',
-        textShadowOffset: { width: 0, height: 1 },
-        textShadowRadius: 3,
     },
 });

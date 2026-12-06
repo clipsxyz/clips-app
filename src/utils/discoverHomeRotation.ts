@@ -76,9 +76,10 @@ export const DISCOVER_DEFAULT_COVER =
  * Mix of Unsplash + Wikimedia so every featured city/spot stays distinct and loadable.
  */
 export const DISCOVER_DESTINATION_COVERS: Record<string, string> = {
-    dublin: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Ha%27penny_Bridge.jpg/960px-Ha%27penny_Bridge.jpg',
-    madrid: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fc/Puerta_de_Alcal%C3%A1_%28Madrid%29_02.jpg/960px-Puerta_de_Alcal%C3%A1_%28Madrid%29_02.jpg',
-    spain: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fc/Puerta_de_Alcal%C3%A1_%28Madrid%29_02.jpg/960px-Puerta_de_Alcal%C3%A1_%28Madrid%29_02.jpg',
+    // Unsplash cityscapes — Wikimedia thumbs often fail on device Image and fall through to notebook default.
+    dublin: 'https://images.unsplash.com/photo-1569336415962-a4bd9f69cd83?auto=format&fit=crop&w=720&q=70',
+    madrid: 'https://images.unsplash.com/photo-1539037116277-4db20889f2d4?auto=format&fit=crop&w=720&q=70',
+    spain: 'https://images.unsplash.com/photo-1539037116277-4db20889f2d4?auto=format&fit=crop&w=720&q=70',
     rome: 'https://images.unsplash.com/photo-1552832230-c0197dd311b5?auto=format&fit=crop&w=720&q=70',
     italy: 'https://images.unsplash.com/photo-1552832230-c0197dd311b5?auto=format&fit=crop&w=720&q=70',
     tokyo: 'https://images.unsplash.com/photo-1540959733332-eab4deabeeaf?auto=format&fit=crop&w=720&q=70',
@@ -103,10 +104,12 @@ export const DISCOVER_DESTINATION_COVERS: Record<string, string> = {
     lisbon: 'https://images.unsplash.com/photo-1555881400-74d7acaacd8b?auto=format&fit=crop&w=720&q=70',
     vienna: 'https://images.unsplash.com/photo-1516550893923-42d28e5677af?auto=format&fit=crop&w=720&q=70',
     prague: 'https://images.unsplash.com/photo-1541849546-216549ae216d?auto=format&fit=crop&w=720&q=70',
-    ireland: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Ha%27penny_Bridge.jpg/960px-Ha%27penny_Bridge.jpg',
-    cork: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Ha%27penny_Bridge.jpg/960px-Ha%27penny_Bridge.jpg',
-    galway: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Ha%27penny_Bridge.jpg/960px-Ha%27penny_Bridge.jpg',
-    'temple bar': 'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/34/The_Temple_Bar%2C_Dublin.jpg/960px-The_Temple_Bar%2C_Dublin.jpg',
+    ireland: 'https://images.unsplash.com/photo-1569336415962-a4bd9f69cd83?auto=format&fit=crop&w=720&q=70',
+    cork: 'https://images.unsplash.com/photo-1565008447742-97f6f38c985c?auto=format&fit=crop&w=720&q=70',
+    galway: 'https://images.unsplash.com/photo-1528728329032-2972f65dfb3f?auto=format&fit=crop&w=720&q=70',
+    'temple bar': 'https://images.unsplash.com/photo-1519677100203-a0e668c92439?auto=format&fit=crop&w=720&q=70',
+    'ha\'penny bridge': 'https://images.unsplash.com/photo-1578662996442-48f60103fc96?auto=format&fit=crop&w=720&q=70',
+    'hapenny bridge': 'https://images.unsplash.com/photo-1578662996442-48f60103fc96?auto=format&fit=crop&w=720&q=70',
     'grafton street': 'https://images.unsplash.com/photo-1467269204594-9661b134dd2b?auto=format&fit=crop&w=720&q=70',
     "o'connell street": 'https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/O%27Connell_Street%2C_Dublin.jpg/960px-O%27Connell_Street%2C_Dublin.jpg',
     'times square': 'https://images.unsplash.com/photo-1534430480872-3498386e7856?auto=format&fit=crop&w=720&q=70',
@@ -682,14 +685,14 @@ export function buildDiscoverCoverCandidates(
         if (!/^https?:\/\//i.test(value) || out.includes(value)) return;
         out.push(value);
     };
-    if (key) {
-        push(DISCOVER_DESTINATION_COVERS[key]);
-        push(covers?.[key]);
+    const curated = (key && DISCOVER_DESTINATION_COVERS[key]) || (regionKey && DISCOVER_DESTINATION_COVERS[regionKey]) || '';
+    if (curated) {
+        // Prefer curated landmarks so live feed thumbs (e.g. notebook posts) never replace them.
+        push(curated);
+        return out;
     }
-    if (regionKey) {
-        push(DISCOVER_DESTINATION_COVERS[regionKey]);
-        push(covers?.[regionKey]);
-    }
+    if (key) push(covers?.[key]);
+    if (regionKey) push(covers?.[regionKey]);
     push(DISCOVER_DEFAULT_COVER);
     return out;
 }
