@@ -116,18 +116,32 @@ export function placeSponsoredStory(
     const key = normalizeHandle(sponsored.handle);
     const without = items.filter((item) => normalizeHandle(item.handle) !== key);
     const existing = items.find((item) => normalizeHandle(item.handle) === key);
+    const paidStoryId = String(sponsored.storyId || '').trim();
+    const organicIds = (
+        existing?.storyIds?.length
+            ? existing.storyIds
+            : existing?.storyId
+              ? [String(existing.storyId)]
+              : []
+    )
+        .map((id) => String(id || '').trim())
+        .filter(Boolean);
+    // Paid creative first so the rail opens the boosted Short, not an older organic one.
+    const storyIds = paidStoryId
+        ? [paidStoryId, ...organicIds.filter((id) => id !== paidStoryId)]
+        : organicIds;
     const card: Stories24RailItem = {
         ...existing,
         ...sponsored,
         handle: existing?.handle || sponsored.handle,
         title: existing?.title || sponsored.title || sponsored.handle,
-        subtitle: 'Sponsored',
-        thumb: existing?.thumb || sponsored.thumb,
+        subtitle: 'Promoted',
+        thumb: sponsored.thumb || existing?.thumb,
         avatarUrl: existing?.avatarUrl || sponsored.avatarUrl,
-        storyId: existing?.storyId || sponsored.storyId,
-        storyIds: existing?.storyIds || (sponsored.storyId ? [sponsored.storyId] : undefined),
+        storyId: paidStoryId || existing?.storyId,
+        storyIds: storyIds.length ? storyIds : undefined,
         sponsored: true,
-        boostId: sponsored.boostId,
+        boostId: sponsored.boostId ?? existing?.boostId,
     };
 
     let storyCards = 0;

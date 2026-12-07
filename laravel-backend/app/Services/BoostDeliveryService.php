@@ -113,7 +113,9 @@ class BoostDeliveryService
             }
 
             $paceGap = $this->paceGap($boost, count($reachedByBoost[(int) $boost->id] ?? []), $audience);
-            $story = $surface === 'stories' ? $this->publicStory($owner) : null;
+            $story = $surface === 'stories'
+                ? $this->storyForBoostedPost($boost, $owner)
+                : null;
             if ($surface === 'stories' && $story === null) {
                 continue;
             }
@@ -210,12 +212,41 @@ class BoostDeliveryService
     }
 
     /**
+     * Prefer a Short linked to the boosted newsfeed post; only fall back to any
+     * public Short from the owner when no post-linked Story exists yet.
+     *
+     * @return array{id: string, handle: string, title: string, thumb: ?string, avatarUrl: ?string}|null
+     */
+    private function storyForBoostedPost(Boost $boost, User $owner): ?array
+    {
+        $postId = (string) $boost->post_id;
+        if ($postId !== '') {
+            $linked = Story::query()
+                ->active()
+                ->published()
+                ->where('user_id', $owner->id)
+                ->where('shared_from_post_id', $postId)
+                ->where(function ($query) {
+                    $query->whereNull('audience')->orWhere('audience', 'public');
+                })
+                ->orderByDesc('created_at')
+                ->first();
+            if ($linked) {
+                return $this->storyPayload($linked, $owner);
+            }
+        }
+
+        return $this->publicStory($owner);
+    }
+
+    /**
      * @return array{id: string, handle: string, title: string, thumb: ?string, avatarUrl: ?string}|null
      */
     private function publicStory(User $owner): ?array
     {
         $story = Story::query()
             ->active()
+            ->published()
             ->where('user_id', $owner->id)
             ->where(function ($query) {
                 $query->whereNull('audience')->orWhere('audience', 'public');
@@ -226,6 +257,14 @@ class BoostDeliveryService
             return null;
         }
 
+        return $this->storyPayload($story, $owner);
+    }
+
+    /**
+     * @return array{id: string, handle: string, title: string, thumb: ?string, avatarUrl: ?string}
+     */
+    private function storyPayload(Story $story, User $owner): array
+    {
         $thumb = trim((string) ($story->video_poster_url ?: ''));
         if ($thumb === '' && (string) $story->media_type === 'image') {
             $thumb = trim((string) ($story->media_url ?: ''));

@@ -33,6 +33,7 @@ import CachedImage from './CachedImage.native';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import Avatar from './Avatar.native';
+import PromotedBadge from './PromotedBadge.native';
 import GazetteerMenuSheet from './GazetteerMenuSheet.native';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { storyRailLinkLabel } from '../utils/storyLinkBrand';
@@ -313,7 +314,9 @@ function StoryCard({
 
     const caption = railCaption(item.title);
     const cardLabel = caption || displayHandle;
-    const cardMeta = caption ? item.subtitle || displayHandle : '';
+    const isPromoted = item.sponsored === true || Number(item.boostId) > 0;
+    // Organic meta still needs a caption; Promoted always shows via PromotedBadge.
+    const cardMeta = !isPromoted && caption ? item.subtitle || displayHandle : '';
     const stillUri = railStill(item.thumb);
     const avatarName = displayHandle.replace(/^@/, '').split('@')[0] || 'User';
 
@@ -383,7 +386,11 @@ function StoryCard({
                     <Text style={styles.cardLabel} numberOfLines={2}>
                         {cardLabel}
                     </Text>
-                    {cardMeta ? (
+                    {isPromoted ? (
+                        <View style={styles.cardPromotedWrap}>
+                            <PromotedBadge />
+                        </View>
+                    ) : cardMeta ? (
                         <Text style={styles.cardMeta} numberOfLines={1}>
                             {cardMeta}
                         </Text>
@@ -1295,6 +1302,11 @@ const styles = StyleSheet.create({
         fontSize: 13,
         fontWeight: '700',
         lineHeight: 16,
+    },
+    cardPromotedWrap: {
+        marginTop: 2,
+        alignSelf: 'flex-start',
+        transform: [{ scale: 0.92 }],
     },
     cardMeta: {
         marginTop: 2,

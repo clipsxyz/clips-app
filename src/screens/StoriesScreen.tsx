@@ -183,8 +183,12 @@ export default function StoriesScreen({ route, navigation }: any) {
         forceRefreshAt,
         targetHandle,
         soloMode,
+        sponsored: sponsoredParam,
+        boostId: boostIdParam,
     } = route.params || {};
     const openStoryId = openStoryIdParam || storyId;
+    const openedAsPromoted =
+        sponsoredParam === true || Number(boostIdParam) > 0;
     const railHandles = Array.isArray(railHandlesParam) ? railHandlesParam : [];
     const railHandlesKey = railHandles.join('|');
     const insets = useSafeAreaInsets();
@@ -1895,6 +1899,10 @@ export default function StoriesScreen({ route, navigation }: any) {
                             !storyFollowRequested
                         }
                         followLoading={isFollowLoading}
+                        showPromoted={
+                            openedAsPromoted &&
+                            storyHandlesMatch(currentGroup.userHandle, normalizedOpenUserHandle)
+                        }
                         metadataItems={storyMetadataItems}
                         showVideoMute={isCurrentStoryVideo}
                         isMuted={isMuted}

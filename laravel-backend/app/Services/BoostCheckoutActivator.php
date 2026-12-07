@@ -307,9 +307,9 @@ class BoostCheckoutActivator
     }
 
     /**
-     * When Shorts placement is paid, ensure there is a public Story card the
-     * Stories delivery surface can inject — prefer an existing organic Short,
-     * otherwise mirror the boosted newsfeed post for the boost window.
+     * When Shorts placement is paid, ensure there is a public Story card for
+     * *this* boosted post so Stories delivery can inject the paid creative.
+     * Other public Shorts from the same owner must not block the mirror.
      */
     public function ensureShortsAdStory(Boost $boost): void
     {
@@ -322,24 +322,17 @@ class BoostCheckoutActivator
             return;
         }
 
-        $hasPublic = Story::query()
+        // Only skip when an active Story is already linked to this boosted post.
+        $alreadyLinked = Story::query()
             ->active()
             ->published()
             ->where('user_id', $post->user_id)
+            ->where('shared_from_post_id', $post->id)
             ->where(function ($query) {
                 $query->whereNull('audience')->orWhere('audience', 'public');
             })
             ->exists();
-        if ($hasPublic) {
-            return;
-        }
-
-        $alreadyMirrored = Story::query()
-            ->active()
-            ->where('user_id', $post->user_id)
-            ->where('shared_from_post_id', $post->id)
-            ->exists();
-        if ($alreadyMirrored) {
+        if ($alreadyLinked) {
             return;
         }
 

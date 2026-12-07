@@ -4,6 +4,7 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Avatar from '../Avatar';
+import PromotedBadge from '../PromotedBadge.native';
 import VerifiedBadge from '../VerifiedBadge.native';
 import type { StoryMetadataItem } from '../../utils/storyViewerMeta';
 
@@ -14,6 +15,8 @@ type Props = {
     accountType?: string | null;
     showFollowBadge: boolean;
     followLoading?: boolean;
+    /** Paid Short opened from the newsfeed Shorts rail. */
+    showPromoted?: boolean;
     metadataItems: StoryMetadataItem[];
     showVideoMute: boolean;
     isMuted: boolean;
@@ -33,6 +36,7 @@ export default function StoryViewerHeader({
     accountType,
     showFollowBadge,
     followLoading,
+    showPromoted = false,
     metadataItems,
     showVideoMute,
     isMuted,
@@ -102,7 +106,11 @@ export default function StoryViewerHeader({
                         </Text>
                         <VerifiedBadge accountType={accountType} size={13} />
                     </View>
-                    {currentMeta ? (
+                    {showPromoted ? (
+                        <View style={styles.promotedWrap}>
+                            <PromotedBadge />
+                        </View>
+                    ) : currentMeta ? (
                         <Text style={styles.metaText} numberOfLines={1}>
                             {currentMeta.label}
                         </Text>
@@ -192,6 +200,11 @@ const styles = StyleSheet.create({
         zIndex: 2,
     },
     nameCol: { flex: 1, minWidth: 0, gap: 2 },
+    promotedWrap: {
+        alignSelf: 'flex-start',
+        marginTop: 2,
+        transform: [{ scale: 0.92 }],
+    },
     handleRow: {
         flexDirection: 'row',
         alignItems: 'center',

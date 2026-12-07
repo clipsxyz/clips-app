@@ -556,6 +556,24 @@ const FeedPostMedia = React.memo(
         // Detail / post-viewer must not wait: an opacity-0 TextureView never composites
         // on some OEMs, so onReadyForDisplay/progress never fire and audio plays over a blank frame.
         if (!immediateVideoSurface && mode !== 'detail' && Platform.OS === 'android' && !progressReadyRef.current) return;
+        // Android feed: never fade the TextureView itself (opacity 0→1 stays black on Oppo
+        // and similar OEMs while ExoPlayer keeps playing audio). Keep the surface fully
+        // opaque under the poster and fade the poster out instead — same idea as viewerSurface.
+        if (Platform.OS === 'android' && mode === 'feed' && !immediateVideoSurface) {
+            mediaRevealRef.current?.stop();
+            videoOpacity.setValue(1);
+            setVideoSurfaceReady(true);
+            mediaRevealRef.current = Animated.timing(posterOpacity, {
+                toValue: 0,
+                duration: 100,
+                useNativeDriver: true,
+            });
+            mediaRevealRef.current.start(() => {
+                mediaRevealRef.current = null;
+                posterCoveringRef.current = false;
+            });
+            return;
+        }
         setVideoSurfaceReady((prev) => {
             if (prev) return prev;
             mediaRevealRef.current?.stop();
@@ -573,7 +591,7 @@ const FeedPostMedia = React.memo(
             });
             return true;
         });
-    }, [immediateVideoSurface, mode, videoOpacity]);
+    }, [immediateVideoSurface, mode, posterOpacity, videoOpacity]);
 
     useEffect(() => {
         if (mode !== 'feed') return;
@@ -658,23 +676,35 @@ const FeedPostMedia = React.memo(
             stopEndFadeAnim();
             mediaRevealRef.current?.stop();
             mediaRevealRef.current = null;
+            const fadeMs = Math.max(120, durationMs);
+            // Android feed keeps TextureView at opacity 1 (OEM black-surface bug). Outro is
+            // the sibling endFadeOverlay only — never drive the video wrapper to opacity 0.
+            if (Platform.OS === 'android' && mode === 'feed') {
+                endFadeAnimRef.current = Animated.timing(endFadeOpacity, {
+                    toValue: 1,
+                    duration: fadeMs,
+                    useNativeDriver: true,
+                });
+                endFadeAnimRef.current.start();
+                return;
+            }
             // Black overlay + dim the video wrapper. TextureView can occasionally paint
             // above a sibling; dimming the video layer keeps the outro readable either way.
             endFadeAnimRef.current = Animated.parallel([
                 Animated.timing(endFadeOpacity, {
                     toValue: 1,
-                    duration: Math.max(120, durationMs),
+                    duration: fadeMs,
                     useNativeDriver: true,
                 }),
                 Animated.timing(videoOpacity, {
                     toValue: 0,
-                    duration: Math.max(120, durationMs),
+                    duration: fadeMs,
                     useNativeDriver: true,
                 }),
             ]);
             endFadeAnimRef.current.start();
         },
-        [endFadeOpacity, stopEndFadeAnim, videoOpacity],
+        [endFadeOpacity, mode, stopEndFadeAnim, videoOpacity],
     );
 
     const resetEndFade = useCallback(
@@ -683,9 +713,19 @@ const FeedPostMedia = React.memo(
             stopEndFadeAnim();
             endFadeStartedRef.current = false;
             const revealTo = videoSurfaceReadyRef.current ? 1 : 0;
+            const androidFeed = Platform.OS === 'android' && mode === 'feed';
             if (!animate) {
                 endFadeOpacity.setValue(0);
-                videoOpacity.setValue(revealTo);
+                if (!androidFeed) videoOpacity.setValue(revealTo);
+                return;
+            }
+            if (androidFeed) {
+                endFadeAnimRef.current = Animated.timing(endFadeOpacity, {
+                    toValue: 0,
+                    duration: 280,
+                    useNativeDriver: true,
+                });
+                endFadeAnimRef.current.start();
                 return;
             }
             endFadeAnimRef.current = Animated.parallel([
@@ -702,7 +742,7 @@ const FeedPostMedia = React.memo(
             ]);
             endFadeAnimRef.current.start();
         },
-        [clearEndFadeTimer, endFadeOpacity, stopEndFadeAnim, videoOpacity],
+        [clearEndFadeTimer, endFadeOpacity, mode, stopEndFadeAnim, videoOpacity],
     );
 
     /** Schedule fade from known duration (onLoad) so we do not miss a narrow progress window. */
@@ -1129,7 +1169,8 @@ const FeedPostMedia = React.memo(
             progressReadyRef.current = false;
             posterCoveringRef.current = coverAlreadyPainted || !activePosterUri;
             posterOpacity.setValue(1);
-            videoOpacity.setValue(0);
+            // Android feed: TextureView stays opaque under the poster (never opacity 0).
+            videoOpacity.setValue(Platform.OS === 'android' ? 1 : 0);
             setVideoSurfaceReady(false);
             // Seed the pending-overlay flag from the resident bitmaps: a poster that already
             // decoded keeps suppressing the spinner across the re-mount / re-swipe.
@@ -1635,7 +1676,10 @@ const FeedPostMedia = React.memo(
                 isViewable={feedSurfaceMounted}
                 frameWidth={width}
                 frameHeight={frameHeight}
-                opaqueSurface={viewerSurface}
+                opaqueSurface={
+                    viewerSurface ||
+                    (Platform.OS === 'android' && mode === 'feed')
+                }
                 videoRef={feedVideoRef}
                 onLoadStart={() => {
                     beginUrlLoad(slideRawUrl);
@@ -1698,6 +1742,12 @@ const FeedPostMedia = React.memo(
                         playbackTimeRef.current = t;
                         if (!progressReadyRef.current && t > 0.05) {
                             progressReadyRef.current = true;
+                            // Hold-key resets clear firstFrameReady without remounting ExoPlayer,
+                            // so onReadyForDisplay may never re-fire. Progress proves frames are
+                            // advancing — enough to lift the Android poster cover.
+                            if (Platform.OS === 'android') {
+                                firstFrameReadyRef.current = true;
+                            }
                             fadeOutPosterCover();
                         }
                         const duration = feedDurationRef.current;
@@ -1770,6 +1820,17 @@ const FeedPostMedia = React.memo(
                             pointerEvents={mediaPointerEvents}
                             collapsable={false}
                             renderToHardwareTextureAndroid={false}
+                        >
+                            {nativeVideo}
+                        </View>
+                    ) : Platform.OS === 'android' ? (
+                        // Oppo / some OEMs: TextureView created under opacity 0 plays audio
+                        // but never paints (even after opacity→1). Keep it fully opaque under
+                        // the poster cover; reveal fades the poster instead.
+                        <View
+                            style={[styles.videoClip, styles.videoTopLayer]}
+                            pointerEvents={mediaPointerEvents}
+                            collapsable={false}
                         >
                             {nativeVideo}
                         </View>
@@ -2059,10 +2120,13 @@ const styles = StyleSheet.create({
         width: '100%',
         height: '100%',
     },
-    /** Top layer, above the poster base. Transparent until ExoPlayer paints a frame. */
+    /**
+     * Video layer. On iOS it sits above the poster and fades in. On Android feed the poster
+     * sits above (see posterCover) so TextureView can stay fully opaque without flashing black.
+     */
     videoTopLayer: {
-        zIndex: 2,
-        elevation: Platform.OS === 'android' ? 2 : 0,
+        zIndex: Platform.OS === 'android' ? 1 : 2,
+        elevation: Platform.OS === 'android' ? 1 : 0,
     },
     stillImage: {
         ...StyleSheet.absoluteFill,
@@ -2076,13 +2140,16 @@ const styles = StyleSheet.create({
         width: '100%',
         height: '100%',
     },
-    /** Opaque base layer under the video top layer; stays opaque for the whole mount. */
+    /**
+     * Poster cover. Android feed: above the TextureView until first advancing frame, then
+     * faded out. iOS: under the video top layer (video fades in over it).
+     */
     posterCover: {
         ...StyleSheet.absoluteFill,
         width: '100%',
         height: '100%',
-        zIndex: 1,
-        elevation: Platform.OS === 'android' ? 1 : 0,
+        zIndex: Platform.OS === 'android' ? 3 : 1,
+        elevation: Platform.OS === 'android' ? 3 : 0,
     },
     /**
      * End-of-clip fade-to-black on the OUTER card (sibling of mediaBody) so Android

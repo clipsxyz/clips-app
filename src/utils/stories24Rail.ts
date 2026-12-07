@@ -281,16 +281,24 @@ export function buildStories24StoryNavParams(
     railHandles: string[];
     previewThumb?: string;
     previewVideoUrl?: string;
+    /** Prefer this Short id (boosted creative) when the author has several. */
+    openStoryId?: string;
+    sponsored?: boolean;
+    boostId?: number;
     /** Clear stale solo params that React Navigation may merge from a prior open. */
     soloMode: false;
     targetHandle: undefined;
 } {
+    const isPromoted = item.sponsored === true || Number(item.boostId) > 0;
     return {
         openUserHandle: item.handle,
         fromStories24Rail: true,
         railHandles,
         previewThumb: item.thumb,
         previewVideoUrl: item.previewVideoUrl,
+        openStoryId: item.storyId || undefined,
+        sponsored: isPromoted ? true : undefined,
+        boostId: isPromoted && Number(item.boostId) > 0 ? Number(item.boostId) : undefined,
         soloMode: false,
         targetHandle: undefined,
     };
