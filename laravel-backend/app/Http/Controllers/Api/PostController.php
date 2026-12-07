@@ -999,11 +999,12 @@ class PostController extends Controller
             ->with(['user:id,handle,display_name,avatar_url,location_local,location_regional,location_national,account_type,allow_comments,comment_audience,is_private', 'taggedUsers:id,handle,display_name,avatar_url', 'originalPost.user:id,handle,avatar_url,is_private'])
             ->withCount(Post::engagementWithCounts());
 
-        if ($filter === 'Following' && $userId) {
+        $isFollowingFeed = strcasecmp($filter, 'Following') === 0;
+        if ($isFollowingFeed && $userId) {
             $query->following($userId);
             // One card per underlying post. Location feeds never include reclips.
             $this->whereNewestFollowingCopy($query, $userId);
-        } elseif ($filter !== 'Following') {
+        } elseif (! $isFollowingFeed) {
             $query->notReclipped()->byLocation($filter);
         } else {
             $query->notReclipped();
@@ -1122,7 +1123,7 @@ class PostController extends Controller
                 ->unique('id')
                 ->values();
 
-            $reclipCopies = ($filter === 'Following' && $userId)
+            $reclipCopies = (strcasecmp($filter, 'Following') === 0 && $userId)
                 ? $this->followedReclipCopies($candidates, $userId)
                 : collect();
             $seenProbeIds = $candidates->pluck('id')->all();
@@ -1285,7 +1286,7 @@ class PostController extends Controller
                 : null;
         }
 
-        if ($filter === 'Following' && $userId && $page->isNotEmpty()) {
+        if (strcasecmp($filter, 'Following') === 0 && $userId && $page->isNotEmpty()) {
             $this->attachFollowingReclipAttribution($page, $userId);
         }
 

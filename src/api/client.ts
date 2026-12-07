@@ -988,6 +988,9 @@ export async function parseLinkPreview(url: string): Promise<ApiLinkPreview | nu
 
 /** Check if the user with the given handle follows the current viewer (for mutual-follow DM icon). Requires auth. */
 export async function checkFollowsMe(handle: string): Promise<{ follows_me: boolean }> {
+    const normalized = String(handle || '')
+        .trim()
+        .replace(/^@+/, '');
     if (!isLaravelApiEnabled()) {
         let viewerHandle = '';
         try {
@@ -995,9 +998,9 @@ export async function checkFollowsMe(handle: string): Promise<{ follows_me: bool
             if (raw) viewerHandle = String(JSON.parse(raw)?.handle || '');
         } catch (_) {}
         const { mockAuthorFollowsViewer } = await import('./mockFollowGraph');
-        return Promise.resolve({ follows_me: mockAuthorFollowsViewer(handle, viewerHandle) });
+        return Promise.resolve({ follows_me: mockAuthorFollowsViewer(normalized, viewerHandle) });
     }
-    const params = new URLSearchParams({ handle });
+    const params = new URLSearchParams({ handle: normalized });
     return apiRequest(`/users/check-follows-me?${params}`);
 }
 
@@ -1637,10 +1640,14 @@ export async function fetchConversationPage(otherHandle: string, cursor: string 
 
 export async function sendMessage(recipientHandle: string, payload: { text?: string; image_url?: string; is_system_message?: boolean; source_post_id?: string; sourcePostId?: string; reply_to_message_id?: string }) {
     const sourcePostId = payload.source_post_id ?? payload.sourcePostId ?? null;
+    // Laravel `exists:users,handle` is exact — strip a leading @ from UI labels.
+    const normalizedRecipient = String(recipientHandle || '')
+        .trim()
+        .replace(/^@+/, '');
     return apiRequest('/messages/send', {
         method: 'POST',
         body: JSON.stringify({
-            recipient_handle: recipientHandle,
+            recipient_handle: normalizedRecipient,
             text: payload.text ?? null,
             image_url: payload.image_url ?? null,
             is_system_message: payload.is_system_message ?? false,
@@ -1843,6 +1850,7 @@ export async function estimateBoostPriceApi(params: {
     userId: string;
     radiusKm: number;
     durationHours: 6 | 12 | 24 | 72;
+    placements?: 'feed' | 'feed_and_stories';
 }) {
     const data = await apiRequest('/boost/estimate', {
         method: 'POST',
@@ -1851,11 +1859,14 @@ export async function estimateBoostPriceApi(params: {
             userId: params.userId,
             radiusKm: params.radiusKm,
             durationHours: params.durationHours,
+            placements: params.placements ?? 'feed',
         }),
     }) as {
         eligibleUsersCount?: number;
         priceEur?: number;
         priceCents?: number;
+        shortsUpsellCents?: number;
+        placements?: string;
         error?: string;
     };
     if ((data as any).error) throw new Error((data as any).error);
@@ -1871,6 +1882,7 @@ export async function createBoostPaymentIntent(params: {
     durationHours: 6 | 12 | 24 | 72;
     action?: 'create' | 'extend';
     goal?: 'views' | 'profile_visits' | 'messages';
+    placements?: 'feed' | 'feed_and_stories';
 }) {
     const data = await apiRequest('/boost/create-payment-intent', {
         method: 'POST',
@@ -1882,6 +1894,7 @@ export async function createBoostPaymentIntent(params: {
             durationHours: params.durationHours,
             action: params.action ?? 'create',
             goal: params.goal ?? 'views',
+            placements: params.placements ?? 'feed',
         }),
     }) as { clientSecret?: string; client_secret?: string; error?: string };
     if (data.error) throw new Error(data.error);
@@ -1903,6 +1916,7 @@ export async function activateBoostApi(params: {
     centerLocal?: string;
     action?: 'create' | 'extend';
     goal?: 'views' | 'profile_visits' | 'messages';
+    placements?: 'feed' | 'feed_and_stories';
 }) {
     return apiRequest('/boost/activate', {
         method: 'POST',
@@ -1918,6 +1932,7 @@ export async function activateBoostApi(params: {
             centerLocal: params.centerLocal,
             action: params.action,
             goal: params.goal,
+            placements: params.placements ?? 'feed',
         }),
     }) as Promise<{ boost: { id: number; postId: string; feedType: string; activatedAt: string; expiresAt: string } }>;
 }

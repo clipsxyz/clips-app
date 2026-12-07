@@ -125,6 +125,7 @@ export async function activateBoost(
         centerLocal?: string;
         action?: 'create' | 'extend';
         goal?: 'views' | 'profile_visits' | 'messages';
+        placements?: 'feed' | 'feed_and_stories';
     }
 ): Promise<BoostedPost> {
     if (paymentIntentId) {
@@ -141,6 +142,7 @@ export async function activateBoost(
                 centerLocal: meta?.centerLocal,
                 action: meta?.action,
                 goal: meta?.goal,
+                placements: meta?.placements ?? 'feed',
             });
             notifyBoostActivated(postId, feedType);
             const now = Date.now();

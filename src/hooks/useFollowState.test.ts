@@ -5,6 +5,7 @@ import {
     emitFollowStatusChanged,
     onFollowStatusChanged,
     clearFollowStatusCache,
+    setFollowStatusViewer,
     type FollowStatusPayload,
 } from './useFollowState';
 
@@ -16,6 +17,7 @@ import {
  */
 describe('useFollowState', () => {
     beforeEach(() => {
+        setFollowStatusViewer(null);
         clearFollowStatusCache();
     });
 
@@ -98,6 +100,7 @@ describe('useFollowState', () => {
             useFollowState({ handle: 'Barry@Galway', isFollowing: true }),
         );
 
+        // Stale post prop still says Following; live bus says Follow.
         expect(result.current.isFollowing).toBe(false);
     });
 
@@ -136,5 +139,17 @@ describe('useFollowState', () => {
         emitFollowStatusChanged({ handle: '   ', isFollowing: true });
 
         expect(seen).toHaveLength(0);
+    });
+
+    it('clears the handle cache when the signed-in viewer changes', () => {
+        setFollowStatusViewer('gazetteer');
+        emitFollowStatusChanged({ handle: 'uSguy@NY', isFollowing: true });
+
+        setFollowStatusViewer('jojo');
+        const { result } = renderHook(() =>
+            useFollowState({ handle: 'uSguy@NY', isFollowing: false }),
+        );
+
+        expect(result.current.isFollowing).toBe(false);
     });
 });

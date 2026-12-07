@@ -24,7 +24,7 @@ export default function PaymentSuccessPage() {
             navigate('/boost');
             return;
         }
-        let data: { postId: string; feedType: BoostFeedType; price: number; userId: string; radiusKm?: number; eligibleUsersCount?: number; durationHours?: BoostDuration; centerLocal?: string; action?: 'create' | 'extend'; goal?: 'views' | 'profile_visits' | 'messages' };
+        let data: { postId: string; feedType: BoostFeedType; price: number; userId: string; radiusKm?: number; eligibleUsersCount?: number; durationHours?: BoostDuration; centerLocal?: string; action?: 'create' | 'extend'; goal?: 'views' | 'profile_visits' | 'messages'; placements?: 'feed' | 'feed_and_stories' };
         try {
             data = JSON.parse(raw);
         } catch {
@@ -52,6 +52,7 @@ export default function PaymentSuccessPage() {
             centerLocal: data.centerLocal,
             action: data.action,
             goal: data.goal,
+            placements: data.placements ?? 'feed',
         })
             .then(() => {
                 const label = data.feedType === 'local' ? 'Local' : data.feedType === 'regional' ? 'Regional' : 'National';

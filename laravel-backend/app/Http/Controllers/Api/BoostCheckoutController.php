@@ -39,6 +39,7 @@ class BoostCheckoutController extends Controller
             'gateway' => 'sometimes|string|in:stripe,store',
             'action' => 'sometimes|string|in:create,extend',
             'goal' => 'sometimes|string|in:views,profile_visits,messages',
+            'placements' => 'sometimes|string|in:feed,feed_and_stories',
         ]);
 
         $post = Post::query()->findOrFail($validated['post_id']);
@@ -67,9 +68,11 @@ class BoostCheckoutController extends Controller
             'featured' => 'national',
             default => 'local',
         };
+        $placements = BoostPricing::normalizePlacements($validated['placements'] ?? null);
         $eligible = app(BoostController::class)->quotedAudienceCount((string) $user->id, $feedType, $radius);
-        $amount = app(BoostController::class)->audiencePriceCents((string) $user->id, $feedType, $radius, $duration, $gateway);
-        if ($amount <= 0) {
+        $audienceAmount = app(BoostController::class)->audiencePriceCents((string) $user->id, $feedType, $radius, $duration, $gateway);
+        $amount = BoostPricing::totalCents($audienceAmount, $placements);
+        if ($audienceAmount <= 0) {
             return response()->json(['error' => 'No audience for this boost'], 422);
         }
 
@@ -86,6 +89,7 @@ class BoostCheckoutController extends Controller
                 ? (string) $request->input('goal')
                 : 'views',
             'eligible_users_count' => (string) $eligible,
+            'placements' => $placements,
         ];
 
         if ($gateway === 'store') {
@@ -93,6 +97,11 @@ class BoostCheckoutController extends Controller
                 'gateway' => 'store',
                 'amount_cents' => $amount,
                 'amount_eur' => $amount / 100,
+                'audience_cents' => $audienceAmount,
+                'shorts_upsell_cents' => BoostPricing::includesStories($placements)
+                    ? BoostPricing::SHORTS_UPSELL_CENTS
+                    : 0,
+                'placements' => $placements,
                 'currency' => 'eur',
                 'product_id' => \App\Services\BoostStoreProducts::sku($duration),
                 'duration_hours' => $duration,
@@ -122,7 +131,8 @@ class BoostCheckoutController extends Controller
                         'unit_amount' => $amount,
                         'product_data' => [
                             'name' => $action === 'extend' ? 'Gazetteer Boost Extension' : 'Gazetteer Post Boost',
-                            'description' => ($action === 'extend' ? 'Extend boost by ' : ucfirst($tier).' boost for ').$duration.' hours',
+                            'description' => ($action === 'extend' ? 'Extend boost by ' : ucfirst($tier).' boost for ').$duration.' hours'
+                                .(BoostPricing::includesStories($placements) ? ' + Shorts' : ''),
                         ],
                     ],
                 ]],
@@ -134,6 +144,11 @@ class BoostCheckoutController extends Controller
                 'checkout_url' => $session->url,
                 'session_id' => $session->id,
                 'amount_cents' => $amount,
+                'audience_cents' => $audienceAmount,
+                'shorts_upsell_cents' => BoostPricing::includesStories($placements)
+                    ? BoostPricing::SHORTS_UPSELL_CENTS
+                    : 0,
+                'placements' => $placements,
             ]);
         } catch (\Throwable $e) {
             Log::error('Stripe Checkout session create failed', ['error' => $e->getMessage()]);
@@ -231,6 +246,7 @@ class BoostCheckoutController extends Controller
             'radius' => 'required|numeric|min:1',
             'tier' => 'required|string|in:standard,premium,featured',
             'duration' => 'required|integer|in:6,12,24,72',
+            'placements' => 'sometimes|string|in:feed,feed_and_stories',
         ]);
 
         $duration = (int) $validated['duration'];
@@ -267,7 +283,9 @@ class BoostCheckoutController extends Controller
             'featured' => 'national',
             default => 'local',
         };
-        $amount = app(BoostController::class)->audiencePriceCents((string) $user->id, $feedType, $radius, $duration, 'store');
+        $placements = BoostPricing::normalizePlacements($validated['placements'] ?? null);
+        $audienceAmount = app(BoostController::class)->audiencePriceCents((string) $user->id, $feedType, $radius, $duration, 'store');
+        $amount = BoostPricing::totalCents($audienceAmount, $placements);
         $result = $activator->activateVerifiedStorePurchase(
             (string) $user->id,
             (string) $post->id,
@@ -277,6 +295,7 @@ class BoostCheckoutController extends Controller
             $amount,
             (string) $validated['platform'],
             $purchaseToken,
+            $placements,
         );
 
         $boostId = Boost::query()

@@ -9,7 +9,7 @@ import { useAuth } from '../context/Auth';
 import { activateBoost } from '../api/boost';
 import { createBoostPaymentIntent } from '../api/client';
 import type { Post } from '../types';
-import type { BoostFeedType, BoostGoal, BoostDuration } from '../components/BoostSelectionModal';
+import type { BoostFeedType, BoostGoal, BoostDuration, BoostPlacements } from '../components/BoostSelectionModal';
 
 const stripePublishableKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY;
 const isPlaceholderKey = !stripePublishableKey || stripePublishableKey.includes('your_publishable_key_here') || stripePublishableKey === 'pk_test_xxx';
@@ -25,6 +25,7 @@ interface PaymentPageLocationState {
     radiusKm?: number;
     eligibleUsersCount?: number;
     action?: 'create' | 'extend';
+    placements?: BoostPlacements;
 }
 
 function getFeedTypeLabel(type: BoostFeedType): string {
@@ -56,6 +57,7 @@ function StripePaymentForm({
     eligibleUsersCount,
     action,
     goal,
+    placements,
     onSuccess,
 }: {
     post: Post;
@@ -68,6 +70,7 @@ function StripePaymentForm({
     eligibleUsersCount?: number;
     action?: 'create' | 'extend';
     goal?: BoostGoal;
+    placements?: BoostPlacements;
     onSuccess: () => void;
 }) {
     const stripe = useStripe();
@@ -92,6 +95,7 @@ function StripePaymentForm({
                 durationHours,
                 action,
                 goal,
+                placements: placements ?? 'feed',
             }));
             const { error } = await stripe.confirmPayment({
                 elements,
@@ -112,6 +116,7 @@ function StripePaymentForm({
                 durationHours,
                 action,
                 goal,
+                placements: placements ?? 'feed',
             });
             sessionStorage.removeItem('boostPaymentPending');
             onSuccess();
@@ -192,10 +197,11 @@ export default function PaymentPage() {
             durationHours: state.durationHours ?? 6,
             action: state.action ?? 'create',
             goal: state.goal,
+            placements: state.placements ?? 'feed',
         })
             .then(({ clientSecret: secret }) => setClientSecret(secret))
             .catch((err) => setStripeError(err?.message ?? 'Could not start payment'));
-    }, [state?.post?.id, state?.feedType, state?.radiusKm, state?.durationHours, state?.action, state?.goal, user?.id, stripePromise]);
+    }, [state?.post?.id, state?.feedType, state?.radiusKm, state?.durationHours, state?.action, state?.goal, state?.placements, user?.id, stripePromise]);
 
     React.useEffect(() => {
         if (!state || !stripePromise) return;
@@ -258,6 +264,7 @@ export default function PaymentPage() {
                     durationHours: state.durationHours ?? undefined,
                     action: state.action,
                     goal: state.goal,
+                    placements: state.placements ?? 'feed',
                 });
             }
             setIsProcessing(false);
@@ -329,6 +336,7 @@ export default function PaymentPage() {
                                 eligibleUsersCount={state.eligibleUsersCount}
                                 action={state.action}
                                 goal={state.goal}
+                                placements={state.placements ?? 'feed'}
                                 onSuccess={showSuccessAndNavigate}
                             />
                         </Elements>

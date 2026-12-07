@@ -42,6 +42,11 @@ class BoostDeliveryService
                 if ($surface === 'location' && (string) $boost->feed_type !== (string) $feedType) {
                     return false;
                 }
+                if ($surface === 'stories'
+                    && ! BoostPricing::includesStories((string) ($boost->placements ?? BoostPricing::PLACEMENT_FEED))
+                ) {
+                    return false;
+                }
                 $owner = $boost->user;
                 $post = $boost->post;
                 if (! $owner || ! $post) {

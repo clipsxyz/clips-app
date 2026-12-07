@@ -22,4 +22,10 @@ return [
 
     'amounts_cents' => array_map(fn ($eur) => (int) round($eur * 100), $prices),
 
+    /*
+    | Temporary Shorts / Stories placement upsell (EUR).
+    | Charged when checkout chooses feed_and_stories.
+    */
+    'shorts_upsell_eur' => 1.99,
+
 ];

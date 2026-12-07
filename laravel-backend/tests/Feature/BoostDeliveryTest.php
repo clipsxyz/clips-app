@@ -143,6 +143,27 @@ class BoostDeliveryTest extends TestCase
             ->assertJsonPath('candidates.0.story.handle', $owner->handle);
     }
 
+    public function test_feed_only_boosts_are_excluded_from_stories_delivery(): void
+    {
+        $viewer = User::factory()->create([
+            'location_national' => 'Ireland',
+        ]);
+        $boost = $this->boostFor('Ireland', 'national', now()->subHours(2), 6, 'location_national');
+        $boost->placements = 'feed';
+        $boost->save();
+        $owner = User::query()->findOrFail($boost->user_id);
+        Story::factory()->forUser($owner)->create([
+            'text' => 'Open today',
+            'audience' => 'public',
+            'expires_at' => now()->addHours(12),
+        ]);
+
+        $this->actingAs($viewer, 'sanctum')
+            ->getJson('/api/boosts/delivery?surface=stories')
+            ->assertOk()
+            ->assertJsonPath('candidates', []);
+    }
+
     private function boostFor(
         string $area,
         string $feedType,
@@ -157,6 +178,7 @@ class BoostDeliveryTest extends TestCase
             'post_id' => $post->id,
             'user_id' => $owner->id,
             'feed_type' => $feedType,
+            'placements' => 'feed_and_stories',
             'price' => 1.5,
             'activated_at' => $activatedAt,
             'expires_at' => $activatedAt->copy()->addHours($durationHours),

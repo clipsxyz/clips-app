@@ -531,7 +531,7 @@ class MessageController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'recipient_handle' => 'required|string|exists:users,handle',
+            'recipient_handle' => 'required|string',
             'text' => 'nullable|string|max:1000',
             'image_url' => 'nullable|url|max:500',
             'is_system_message' => 'boolean',
@@ -549,8 +549,14 @@ class MessageController extends Controller
         }
 
         $user = Auth::user();
-        $recipientHandle = $request->recipient_handle;
-        $recipient = User::where('handle', $recipientHandle)->firstOrFail();
+        $recipient = User::findByHandle((string) $request->recipient_handle);
+        if (! $recipient) {
+            return response()->json([
+                'error' => 'Recipient not found',
+                'message' => 'No user matches that handle',
+            ], 404);
+        }
+        $recipientHandle = $recipient->handle;
 
         if ($user->handle === $recipientHandle) {
             return response()->json(['error' => 'Cannot send message to yourself'], 400);

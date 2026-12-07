@@ -4,10 +4,17 @@ import type { Post } from '../types';
 import { useAuth } from '../context/Auth';
 import { estimateBoostPriceApi, updateAuthProfile } from '../api/client';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
+import {
+    BOOST_SHORTS_UPSELL_CENTS,
+    boostTotalCents,
+    postSupportsShortsBoost,
+    type BoostPlacements,
+} from '../utils/boostQuote';
 
 export type BoostFeedType = 'local' | 'regional' | 'national';
 export type BoostGoal = 'views' | 'profile_visits' | 'messages';
 export type BoostDuration = 6 | 12 | 24 | 72;
+export type { BoostPlacements };
 
 interface BoostSelectionModalProps {
     isOpen: boolean;
@@ -28,6 +35,7 @@ interface BoostSelectionModalProps {
             radiusKm: number;
             eligibleUsersCount: number;
             action?: 'create' | 'extend';
+            placements?: BoostPlacements;
         }
     ) => void;
 }
@@ -88,8 +96,12 @@ export default function BoostSelectionModal({
     const [debouncedRadiusKm, setDebouncedRadiusKm] = React.useState<number>(2);
     const [sliderRadiusKm, setSliderRadiusKm] = React.useState<number>(2);
     const [isSliderDragging, setIsSliderDragging] = React.useState(false);
+    const [includeShorts, setIncludeShorts] = React.useState(false);
 
     const { user } = useAuth();
+    const shortsAvailable = postSupportsShortsBoost(post);
+    const placements: BoostPlacements =
+        shortsAvailable && includeShorts ? 'feed_and_stories' : 'feed';
 
     React.useEffect(() => {
         if (!isOpen) return;
@@ -100,7 +112,8 @@ export default function BoostSelectionModal({
         setSelectedDuration(initialDurationHours ?? 6);
         setSelectedGoal(initialGoal ?? 'views');
         setActiveStep(startStep);
-    }, [isOpen, initialRadiusKm, initialDurationHours, initialGoal, startStep]);
+        setIncludeShorts(!!post);
+    }, [isOpen, initialRadiusKm, initialDurationHours, initialGoal, startStep, post]);
 
     const selectedDurationMeta = durationOptions.find((d) => d.hours === selectedDuration) ?? durationOptions[0];
 
@@ -213,6 +226,7 @@ export default function BoostSelectionModal({
             radiusKm,
             eligibleUsersCount,
             action: checkoutAction,
+            placements,
         });
     };
 
@@ -238,6 +252,7 @@ export default function BoostSelectionModal({
                         userId: user.id,
                         radiusKm: debouncedRadiusKm,
                         durationHours: selectedDuration,
+                        placements,
                     });
 
                     if (cancelled) return;
@@ -256,8 +271,9 @@ export default function BoostSelectionModal({
                     };
                     const multiplier = durationOptions.find((d) => d.hours === selectedDuration)?.multiplier ?? 1;
                     const eligible = Math.max(0, Math.round(baseByFeed[debouncedSelectedOption] * (debouncedRadiusKm / 2)));
-                    const rawPrice = eligible * 0.01 * multiplier;
-                    const price = Number((rawPrice > 0 && rawPrice < 0.5 ? 0.5 : rawPrice).toFixed(2));
+                    const rawCents = Math.round(eligible * 0.01 * multiplier * 100);
+                    const audienceCents = rawCents > 0 && rawCents < 50 ? 50 : rawCents;
+                    const price = Number((boostTotalCents(audienceCents, placements) / 100).toFixed(2));
                     if (cancelled) return;
                     setEligibleUsersCount(eligible);
                     setEstimatedTotalPrice(price);
@@ -276,7 +292,7 @@ export default function BoostSelectionModal({
         return () => {
             cancelled = true;
         };
-    }, [debouncedSelectedOption, user?.id, debouncedRadiusKm, selectedDuration]);
+    }, [debouncedSelectedOption, user?.id, debouncedRadiusKm, selectedDuration, placements]);
 
     if (!isOpen || !post) return null;
 
@@ -643,6 +659,26 @@ export default function BoostSelectionModal({
                             <span className="text-gray-600 dark:text-gray-400">Duration</span>
                             <span className="font-semibold text-gray-900 dark:text-gray-100">{selectedDurationMeta.hours}h</span>
                         </div>
+                        {shortsAvailable ? (
+                            <div className="mt-2 rounded-xl border border-gray-200 dark:border-white/10 p-2.5">
+                                <label className="flex items-start gap-2.5 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={includeShorts}
+                                        onChange={(e) => setIncludeShorts(e.target.checked)}
+                                        className="mt-1 h-4 w-4 rounded border-gray-300 text-sky-500 focus:ring-sky-500"
+                                    />
+                                    <span className="min-w-0">
+                                        <span className="block text-sm font-semibold text-gray-900 dark:text-gray-100">
+                                            Also run in Shorts (+€{(BOOST_SHORTS_UPSELL_CENTS / 100).toFixed(2)})
+                                        </span>
+                                        <span className="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                                            Newsfeed only is included. Add Shorts to show the same boost as a Sponsored Short in your area.
+                                        </span>
+                                    </span>
+                                </label>
+                            </div>
+                        ) : null}
                         <div className="flex items-center justify-between text-sm mt-1">
                             <span className="text-gray-600 dark:text-gray-400">Ad budget</span>
                             <span className="font-semibold text-gray-900 dark:text-gray-100">

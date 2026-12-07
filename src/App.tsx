@@ -1657,12 +1657,14 @@ function PostHeader({
   });
   const isFollowingThisUser = liveFollow.isFollowing;
 
-  // Mutual follow = both follow each other â†’ show DM icon (use feed data or check-follows-me API)
-  const authorFollowsYou = post.authorFollowsYou === true;
+  // Mutual follow = both follow each other → show DM icon (use feed data or check-follows-me API)
+  const authorFollowsYou = Boolean(post.authorFollowsYou);
   const [followsMeFromApi, setFollowsMeFromApi] = React.useState<boolean | null>(null);
   React.useEffect(() => {
     if (!isFollowingThisUser || authorFollowsYou) return;
-    const handle = post.userHandle;
+    const handle = String(post.userHandle || '')
+      .trim()
+      .replace(/^@+/, '');
     const cached = (window as any).__followsMeCache?.[handle];
     if (cached === true || cached === false) {
       setFollowsMeFromApi(cached);
@@ -10243,6 +10245,7 @@ function FeedPageWrapper() {
                 radiusKm: meta?.radiusKm,
                 eligibleUsersCount: meta?.eligibleUsersCount,
                 action: meta?.action,
+                placements: meta?.placements,
               }
             });
             setBoostModalOpen(false);
@@ -11255,6 +11258,7 @@ function BoostPageWrapper() {
                 radiusKm: meta?.radiusKm,
                 eligibleUsersCount: meta?.eligibleUsersCount,
                 action: meta?.action,
+                placements: meta?.placements,
               }
             });
           }}

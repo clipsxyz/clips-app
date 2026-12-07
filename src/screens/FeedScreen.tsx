@@ -1919,6 +1919,7 @@ onBlock={onBlockUser}
         a.userLiked === b.userLiked &&
         a.isBookmarked === b.isBookmarked &&
         a.isFollowing === b.isFollowing &&
+        a.authorFollowsYou === b.authorFollowsYou &&
         (a as { isFollowRequested?: boolean }).isFollowRequested ===
             (b as { isFollowRequested?: boolean }).isFollowRequested &&
         a.stats.likes === b.stats.likes &&

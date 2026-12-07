@@ -23,7 +23,15 @@ import { estimateBoostPriceApi, updateAuthProfile, apiRequest } from '../api/cli
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import { confirmBoostCheckout } from '../api/boost';
 import { openStripeCheckout } from '../utils/stripeCheckoutNative';
-import { boostQuoteCents, BOOST_UNIT_PRICE_EUR, STRIPE_MIN_CHARGE_CENTS } from '../utils/boostQuote';
+import {
+    boostQuoteCents,
+    boostTotalCents,
+    BOOST_SHORTS_UPSELL_CENTS,
+    BOOST_UNIT_PRICE_EUR,
+    STRIPE_MIN_CHARGE_CENTS,
+    postSupportsShortsBoost,
+    type BoostPlacements,
+} from '../utils/boostQuote';
 import { BOOST_ACTIVATED_EVENT } from './BoostActivatedModal.native';
 import { BOOST_STATUS_REFRESH_EVENT } from '../navigation/linking';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -33,6 +41,7 @@ import BoostWizardBottomSheet from './BoostWizardBottomSheet.native';
 export type BoostFeedType = 'local' | 'regional' | 'national';
 export type BoostGoal = 'views' | 'profile_visits' | 'messages';
 export type BoostDuration = 6 | 12 | 24 | 72;
+export type { BoostPlacements };
 
 interface BoostSelectionModalProps {
     isOpen: boolean;
@@ -53,6 +62,7 @@ interface BoostSelectionModalProps {
             estimatedReach: string;
             radiusKm: number;
             eligibleUsersCount: number;
+            placements?: BoostPlacements;
         }
     ) => void;
 }
@@ -129,9 +139,14 @@ export default function BoostSelectionModal({
     const [slideDir, setSlideDir] = React.useState(1);
     const [stageWidth, setStageWidth] = React.useState(() => Dimensions.get('window').width);
     const [lockedBodyHeight, setLockedBodyHeight] = React.useState<number | null>(null);
+    const [includeShorts, setIncludeShorts] = React.useState(false);
     const trackX = React.useRef(new Animated.Value(0)).current;
     const stageWidthRef = React.useRef(Dimensions.get('window').width);
     const bodyHeightRef = React.useRef(0);
+    const activePostForShorts = selectedPost ?? post ?? null;
+    const shortsAvailable = postSupportsShortsBoost(activePostForShorts);
+    const placements: BoostPlacements =
+        shortsAvailable && includeShorts ? 'feed_and_stories' : 'feed';
 
     React.useEffect(() => {
         if (!isOpen) return;
@@ -142,7 +157,9 @@ export default function BoostSelectionModal({
         setSelectedDuration(initialDurationHours ?? 6);
         setSelectedGoal(initialGoal ?? 'views');
         setActiveStep(startStep);
-    }, [isOpen, initialRadiusKm, initialDurationHours, initialGoal, startStep]);
+        // Default Shorts on whenever a post is selected for boost.
+        setIncludeShorts(!!(selectedPost ?? post));
+    }, [isOpen, initialRadiusKm, initialDurationHours, initialGoal, startStep, selectedPost, post]);
 
     const effectiveLocalBoundary = Math.max(0.5, Number.isFinite(localBoundaryKm) ? localBoundaryKm : DEFAULT_LOCAL_BOUNDARY_KM);
     const effectiveRegionalBoundary = Math.max(
@@ -169,7 +186,8 @@ export default function BoostSelectionModal({
     const rawStripeCents = eligibleUsersCount == null
         ? null
         : Math.round(eligibleUsersCount * BOOST_UNIT_PRICE_EUR.stripe * multiplier * 100);
-    const stripeCents = eligibleUsersCount == null ? null : boostQuoteCents(eligibleUsersCount, multiplier, 'stripe');
+    const audienceCents = eligibleUsersCount == null ? null : boostQuoteCents(eligibleUsersCount, multiplier, 'stripe');
+    const stripeCents = audienceCents == null ? null : boostTotalCents(audienceCents, placements);
     const estimatedTotalPrice = stripeCents == null ? null : stripeCents / 100;
     const stripeMinimumApplied = rawStripeCents != null && rawStripeCents > 0 && rawStripeCents < STRIPE_MIN_CHARGE_CENTS;
     const estimatedReach = eligibleUsersCount != null ? `${eligibleUsersCount.toLocaleString()} users` : '--';
@@ -369,6 +387,7 @@ export default function BoostSelectionModal({
                     gateway: 'stripe',
                     action: checkoutAction,
                     goal: selectedGoal,
+                    placements,
                 }),
             }) as {
                 checkout_url?: string;
@@ -650,9 +669,12 @@ export default function BoostSelectionModal({
                                         </View>
                                         {durationOptions.map((opt) => {
                                             const active = selectedDuration === opt.hours;
-                                            const rowCents = eligibleUsersCount == null
+                                            const rowAudience = eligibleUsersCount == null
                                                 ? null
                                                 : boostQuoteCents(eligibleUsersCount, opt.multiplier, 'stripe');
+                                            const rowCents = rowAudience == null
+                                                ? null
+                                                : boostTotalCents(rowAudience, placements);
                                             return (
                                                 <Pressable
                                                     key={opt.hours}
@@ -686,6 +708,29 @@ export default function BoostSelectionModal({
                         <Text style={styles.footerLine}>
                             Per person: EUR {(BOOST_UNIT_PRICE_EUR.stripe * multiplier).toFixed(4)}
                         </Text>
+                        {shortsAvailable ? (
+                            <Pressable
+                                style={[styles.shortsUpsell, includeShorts && styles.shortsUpsellOn]}
+                                onPress={() => setIncludeShorts((prev) => !prev)}
+                                accessibilityRole="checkbox"
+                                accessibilityState={{ checked: includeShorts }}
+                                accessibilityLabel="Also run in Shorts"
+                            >
+                                <View style={[styles.shortsCheck, includeShorts && styles.shortsCheckOn]}>
+                                    {includeShorts ? (
+                                        <Icon name="checkmark" size={14} color="#FFFFFF" />
+                                    ) : null}
+                                </View>
+                                <View style={styles.shortsUpsellCopy}>
+                                    <Text style={styles.shortsUpsellTitle}>
+                                        Also run in Shorts (+€{(BOOST_SHORTS_UPSELL_CENTS / 100).toFixed(2)})
+                                    </Text>
+                                    <Text style={styles.sectionMuted}>
+                                        Newsfeed is included. Add Shorts for a Sponsored Short in your area.
+                                    </Text>
+                                </View>
+                            </Pressable>
+                        ) : null}
                         <Text style={styles.footerLine}>
                             Ad budget: {estimatedTotalPrice != null ? `EUR ${estimatedTotalPrice.toFixed(2)}` : '--'}
                         </Text>
@@ -857,6 +902,37 @@ const styles = StyleSheet.create({
     priceCell: { flex: 1, color: '#E5E7EB', fontSize: 12 },
     priceCellActive: { color: '#FFFFFF', fontWeight: '700' },
     priceTotal: { textAlign: 'right' },
+    shortsUpsell: {
+        marginTop: 12,
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 10,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.16)',
+        borderRadius: 14,
+        padding: 12,
+        backgroundColor: 'rgba(255,255,255,0.04)',
+    },
+    shortsUpsellOn: {
+        borderColor: 'rgba(56,189,248,0.55)',
+        backgroundColor: 'rgba(14,165,233,0.12)',
+    },
+    shortsCheck: {
+        width: 22,
+        height: 22,
+        borderRadius: 6,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.28)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginTop: 1,
+    },
+    shortsCheckOn: {
+        backgroundColor: '#0EA5E9',
+        borderColor: '#0EA5E9',
+    },
+    shortsUpsellCopy: { flex: 1, minWidth: 0, gap: 2 },
+    shortsUpsellTitle: { color: '#F9FAFB', fontSize: 13, fontWeight: '700' },
     smallBtn: {
         flex: 1,
         alignItems: 'center',

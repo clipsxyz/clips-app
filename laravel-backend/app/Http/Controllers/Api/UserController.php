@@ -34,7 +34,7 @@ class UserController extends Controller
             return response()->json(['errors' => $validator->errors()], 400);
         }
         $handle = $request->query('handle');
-        $other = User::whereRaw('LOWER(handle) = ?', [strtolower($handle)])->first();
+        $other = User::findByHandle(is_string($handle) ? $handle : null);
         $viewer = Auth::user();
         if (!$viewer || !$other) {
             return response()->json(['follows_me' => false]);

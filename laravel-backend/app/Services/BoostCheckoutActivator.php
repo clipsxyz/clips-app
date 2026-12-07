@@ -5,8 +5,10 @@ namespace App\Services;
 use App\Models\Boost;
 use App\Models\BoostTransaction;
 use App\Models\Post;
+use App\Models\Story;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class BoostCheckoutActivator
 {
@@ -32,6 +34,9 @@ class BoostCheckoutActivator
         $goal = in_array($metadata->goal ?? null, ['views', 'profile_visits', 'messages'], true)
             ? (string) $metadata->goal
             : 'views';
+        $placements = BoostPricing::normalizePlacements(
+            isset($metadata->placements) ? (string) $metadata->placements : null
+        );
         $sessionId = (string) ($session->id ?? '');
 
         if ($postId === '' || $userId === '' || $tier === '' || $duration < 1) {
@@ -75,7 +80,7 @@ class BoostCheckoutActivator
         $feedType = $this->feedTypeForTier($tier);
         $paymentIntentId = $this->paymentIntentId($session);
 
-        DB::transaction(function () use ($post, $boostedUntil, $radius, $tier, $sessionId, $userId, $duration, $amountCents, $session, $paymentIntentId, $action, $eligible, $goal) {
+        DB::transaction(function () use ($post, $boostedUntil, $radius, $tier, $sessionId, $userId, $duration, $amountCents, $session, $paymentIntentId, $action, $eligible, $goal, $placements) {
             $transaction = BoostTransaction::query()->create([
                 'stripe_session_id' => $sessionId,
                 'post_id' => $post->id,
@@ -89,9 +94,9 @@ class BoostCheckoutActivator
             ]);
 
             if ($action === 'extend') {
-                $this->extendLiveBoost($transaction, $paymentIntentId);
+                $this->extendLiveBoost($transaction, $paymentIntentId, $placements);
             } else {
-                $this->ensureLiveBoost($transaction, $paymentIntentId, $goal);
+                $this->ensureLiveBoost($transaction, $paymentIntentId, $goal, $placements);
                 if ($eligible > 0) {
                     $createdBoost = Boost::query()
                         ->where('post_id', $post->id)
@@ -148,12 +153,14 @@ class BoostCheckoutActivator
         int $amountCents,
         string $platform,
         string $purchaseToken,
+        ?string $placements = null,
     ): array {
+        $placements = BoostPricing::normalizePlacements($placements);
         $reference = $platform.':'.hash('sha256', $purchaseToken);
         if ($existing = BoostTransaction::query()->where('stripe_session_id', $reference)->first()) {
             return [
                 'status' => 'success',
-                'created' => $this->ensureLiveBoost($existing, null),
+                'created' => $this->ensureLiveBoost($existing, null, 'views', $placements),
                 'post_id' => (string) $existing->post_id,
                 'feed_type' => $this->feedTypeForTier((string) $existing->tier),
             ];
@@ -163,7 +170,7 @@ class BoostCheckoutActivator
         $boostedUntil = now()->addHours(max(1, $duration));
         $feedType = $this->feedTypeForTier($tier);
 
-        DB::transaction(function () use ($post, $boostedUntil, $radius, $tier, $reference, $userId, $duration, $amountCents) {
+        DB::transaction(function () use ($post, $boostedUntil, $radius, $tier, $reference, $userId, $duration, $amountCents, $placements) {
             $post->fill([
                 'is_boosted' => true,
                 'boosted_until' => $boostedUntil,
@@ -183,7 +190,7 @@ class BoostCheckoutActivator
                 'paid_at' => now(),
             ]);
 
-            $this->ensureLiveBoost($transaction, null);
+            $this->ensureLiveBoost($transaction, null, 'views', $placements);
         });
 
         return [
@@ -198,8 +205,12 @@ class BoostCheckoutActivator
      * The payment row can exist without a boost when an earlier insert failed.
      * Returns true only when this call creates the live boost.
      */
-    private function ensureLiveBoost(BoostTransaction $transaction, ?string $paymentIntentId, string $goal = 'views'): bool
-    {
+    private function ensureLiveBoost(
+        BoostTransaction $transaction,
+        ?string $paymentIntentId,
+        string $goal = 'views',
+        ?string $placements = null,
+    ): bool {
         $live = Boost::query()
             ->where('post_id', $transaction->post_id)
             ->where('user_id', $transaction->user_id)
@@ -213,11 +224,13 @@ class BoostCheckoutActivator
         $hours = max(1, (int) $transaction->duration);
         $expiresAt = $paidAt->copy()->addHours($hours);
         $tier = (string) $transaction->tier;
+        $placements = BoostPricing::normalizePlacements($placements);
 
-        Boost::query()->create([
+        $boost = Boost::query()->create([
             'post_id' => $transaction->post_id,
             'user_id' => $transaction->user_id,
             'feed_type' => $this->feedTypeForTier($tier),
+            'placements' => $placements,
             'status' => 'active',
             'goal' => $goal,
             'price' => round(((int) $transaction->amount_cents) / 100, 2),
@@ -235,6 +248,8 @@ class BoostCheckoutActivator
             'boost_tier' => $tier,
         ]);
 
+        $this->ensureShortsAdStory($boost);
+
         return true;
     }
 
@@ -243,8 +258,11 @@ class BoostCheckoutActivator
      * The original start stays put. Only expires_at moves forward.
      * If the window already ended, this starts a new one instead.
      */
-    private function extendLiveBoost(BoostTransaction $transaction, ?string $paymentIntentId): bool
-    {
+    private function extendLiveBoost(
+        BoostTransaction $transaction,
+        ?string $paymentIntentId,
+        ?string $placements = null,
+    ): bool {
         $live = Boost::query()
             ->where('post_id', $transaction->post_id)
             ->where('user_id', $transaction->user_id)
@@ -252,7 +270,7 @@ class BoostCheckoutActivator
             ->orderByDesc('expires_at')
             ->first();
         if (! $live) {
-            return $this->ensureLiveBoost($transaction, $paymentIntentId);
+            return $this->ensureLiveBoost($transaction, $paymentIntentId, 'views', $placements);
         }
 
         $hours = max(1, (int) $transaction->duration);
@@ -263,6 +281,11 @@ class BoostCheckoutActivator
         $expiresAt = $paused && $live->paused_at
             ? $live->paused_at->copy()->addSeconds((int) $live->paused_remaining_seconds)
             : $live->expires_at->copy()->addHours($hours);
+        $normalized = BoostPricing::normalizePlacements($placements);
+        // Paying for Shorts on an extension upgrades the running boost.
+        if (BoostPricing::includesStories($normalized)) {
+            $live->placements = BoostPricing::PLACEMENT_FEED_AND_STORIES;
+        }
         $live->fill([
             'expires_at' => $expiresAt,
             'duration_hours' => (int) $live->duration_hours + $hours,
@@ -278,7 +301,86 @@ class BoostCheckoutActivator
             'boost_tier' => (string) $transaction->tier,
         ]);
 
+        $this->ensureShortsAdStory($live);
+
         return true;
+    }
+
+    /**
+     * When Shorts placement is paid, ensure there is a public Story card the
+     * Stories delivery surface can inject — prefer an existing organic Short,
+     * otherwise mirror the boosted newsfeed post for the boost window.
+     */
+    public function ensureShortsAdStory(Boost $boost): void
+    {
+        if (! BoostPricing::includesStories((string) ($boost->placements ?? ''))) {
+            return;
+        }
+
+        $post = $boost->post ?: Post::query()->find($boost->post_id);
+        if (! $post) {
+            return;
+        }
+
+        $hasPublic = Story::query()
+            ->active()
+            ->published()
+            ->where('user_id', $post->user_id)
+            ->where(function ($query) {
+                $query->whereNull('audience')->orWhere('audience', 'public');
+            })
+            ->exists();
+        if ($hasPublic) {
+            return;
+        }
+
+        $alreadyMirrored = Story::query()
+            ->active()
+            ->where('user_id', $post->user_id)
+            ->where('shared_from_post_id', $post->id)
+            ->exists();
+        if ($alreadyMirrored) {
+            return;
+        }
+
+        $mediaType = strtolower(trim((string) ($post->media_type ?? '')));
+        $mediaUrl = trim((string) ($post->media_url ?? ''));
+        if ($mediaUrl === '' && is_array($post->media_items)) {
+            foreach ($post->media_items as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+                $itemUrl = trim((string) ($item['url'] ?? ''));
+                $itemType = strtolower(trim((string) ($item['type'] ?? '')));
+                if ($itemUrl !== '' && in_array($itemType, ['image', 'video'], true)) {
+                    $mediaUrl = $itemUrl;
+                    $mediaType = $itemType;
+                    break;
+                }
+            }
+        }
+        if ($mediaUrl === '' && ! in_array($mediaType, ['image', 'video'], true)) {
+            $mediaType = 'text';
+        }
+
+        $caption = trim((string) ($post->caption ?? $post->text_content ?? ''));
+        $poster = $post->resolvedThumbnailUrl();
+
+        Story::query()->create([
+            'id' => (string) Str::uuid(),
+            'user_id' => $post->user_id,
+            'user_handle' => $post->user_handle ?: optional($post->user)->handle,
+            'media_url' => $mediaUrl !== '' ? $mediaUrl : null,
+            'media_type' => $mediaType !== '' ? $mediaType : 'text',
+            'text' => $caption !== '' ? $caption : 'Sponsored',
+            'video_poster_url' => is_string($poster) && $poster !== '' ? $poster : null,
+            'shared_from_post_id' => $post->id,
+            'shared_from_user_handle' => $post->user_handle,
+            'audience' => 'public',
+            'status' => 'published',
+            'expires_at' => $boost->expires_at,
+            'location' => $post->location_local ?: null,
+        ]);
     }
 
     private function normalizeAction(mixed $action): string

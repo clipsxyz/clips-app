@@ -35,12 +35,25 @@ type FollowStatusListener = (payload: FollowStatusPayload) => void;
 
 const listeners = new Set<FollowStatusListener>();
 const cache = new Map<string, FollowStatusPayload>();
+/** Active viewer — follow cache is only meaningful for one signed-in account. */
+let activeViewerId = '';
 
 function normalizeHandle(handle: string): string {
     return String(handle || '')
         .trim()
         .replace(/^@+/, '')
         .toLowerCase();
+}
+
+/**
+ * Bind the follow bus to the signed-in viewer. Switching accounts must clear the
+ * handle cache or the next user inherits "Following" labels from the previous one.
+ */
+export function setFollowStatusViewer(userId: string | null | undefined): void {
+    const next = userId != null ? String(userId).trim() : '';
+    if (next === activeViewerId) return;
+    activeViewerId = next;
+    cache.clear();
 }
 
 /** Broadcast a follow-state change for an author to every subscriber. */
@@ -68,6 +81,10 @@ export function onFollowStatusChanged(listener: FollowStatusListener): () => voi
 /** Drop every cached entry (e.g. after a viewer switch / logout). */
 export function clearFollowStatusCache(): void {
     cache.clear();
+}
+
+export function getFollowStatusViewerForTests(): string {
+    return activeViewerId;
 }
 
 function matchesHook(payload: FollowStatusPayload, handle: string, userId: string): boolean {
@@ -110,13 +127,8 @@ export function useFollowState(opts: {
         if (opts.hasPendingRequest === true && cached.isFollowing !== true) {
             return { isFollowing: false, hasPendingRequest: true };
         }
-        // A confirmed follow on this card wins over a stale Follow broadcast from another post.
-        if (opts.isFollowing === true && cached.isFollowing !== true) {
-            return {
-                isFollowing: true,
-                hasPendingRequest: opts.hasPendingRequest === true,
-            };
-        }
+        // Broadcast wins over a frozen post prop. Account switches clear this cache
+        // via setFollowStatusViewer so Gazetteer's follows never paint on jojo's cards.
         return {
             isFollowing: cached.isFollowing === true,
             hasPendingRequest: cached.hasPendingRequest === true,

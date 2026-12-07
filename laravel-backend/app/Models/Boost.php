@@ -16,6 +16,7 @@ class Boost extends Model
         'post_id',
         'user_id',
         'feed_type',
+        'placements',
         'status',
         'goal',
         'price',

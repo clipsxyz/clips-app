@@ -174,6 +174,7 @@ class BoostController extends Controller
             'durationHours' => 'required|integer|in:6,12,24,72',
             'action' => 'sometimes|string|in:create,extend',
             'goal' => 'sometimes|string|in:views,profile_visits,messages',
+            'placements' => 'sometimes|string|in:feed,feed_and_stories',
         ]);
 
         $secret = config('services.stripe.secret');
@@ -200,12 +201,14 @@ class BoostController extends Controller
             return response()->json(['error' => 'This post already has an active boost. Extend it instead.'], 409);
         }
 
+        $placements = \App\Services\BoostPricing::normalizePlacements($request->input('placements'));
         $eligibleUsers = $this->audienceCountForEnvironment(
             $this->estimateEligibleUsersCount($userId, $feedType, $radiusKm)
         );
-        $priceCents = \App\Services\BoostPricing::audienceCents($eligibleUsers, $durationHours);
+        $audienceCents = \App\Services\BoostPricing::audienceCents($eligibleUsers, $durationHours);
+        $priceCents = \App\Services\BoostPricing::totalCents($audienceCents, $placements);
 
-        if ($priceCents <= 0) {
+        if ($audienceCents <= 0) {
             return response()->json([
                 'error' => 'NO_ELIGIBLE_AUDIENCE',
                 'eligibleUsersCount' => $eligibleUsers,
@@ -229,6 +232,7 @@ class BoostController extends Controller
                     'eligible_users_count' => $eligibleUsers,
                     'action' => $action,
                     'goal' => $this->normalizeGoal($request->input('goal')),
+                    'placements' => $placements,
                 ],
             ]);
 
@@ -236,6 +240,11 @@ class BoostController extends Controller
                 'clientSecret' => $intent->client_secret,
                 'eligibleUsersCount' => $eligibleUsers,
                 'priceCents' => $priceCents,
+                'audienceCents' => $audienceCents,
+                'shortsUpsellCents' => \App\Services\BoostPricing::includesStories($placements)
+                    ? \App\Services\BoostPricing::SHORTS_UPSELL_CENTS
+                    : 0,
+                'placements' => $placements,
             ]);
         } catch (\Throwable $e) {
             Log::error('Stripe PaymentIntent create failed', ['error' => $e->getMessage()]);
@@ -254,19 +263,26 @@ class BoostController extends Controller
             'userId' => 'required|string|max:255',
             'radiusKm' => 'required|numeric|min:0.1',
             'durationHours' => 'required|integer|in:6,12,24,72',
+            'placements' => 'sometimes|string|in:feed,feed_and_stories',
         ]);
 
         $feedType = (string) $request->input('feedType');
         $userId = (string) $request->input('userId');
         $radiusKm = (float) $request->input('radiusKm');
         $durationHours = (int) $request->input('durationHours');
+        $placements = \App\Services\BoostPricing::normalizePlacements($request->input('placements'));
         $multiplier = $this->durationMultiplier($durationHours);
+        $shortsUpsell = \App\Services\BoostPricing::includesStories($placements)
+            ? \App\Services\BoostPricing::SHORTS_UPSELL_CENTS
+            : 0;
 
         $eligibleUsers = $this->audienceCountForEnvironment(
             $this->estimateEligibleUsersCount($userId, $feedType, $radiusKm)
         );
-        $stripeCents = \App\Services\BoostPricing::audienceCents($eligibleUsers, $durationHours, 'stripe');
-        $storeCents = \App\Services\BoostPricing::audienceCents($eligibleUsers, $durationHours, 'store');
+        $stripeAudience = \App\Services\BoostPricing::audienceCents($eligibleUsers, $durationHours, 'stripe');
+        $storeAudience = \App\Services\BoostPricing::audienceCents($eligibleUsers, $durationHours, 'store');
+        $stripeCents = \App\Services\BoostPricing::totalCents($stripeAudience, $placements);
+        $storeCents = \App\Services\BoostPricing::totalCents($storeAudience, $placements);
 
         return response()->json([
             'currency' => config('boost.currency', 'eur'),
@@ -275,17 +291,23 @@ class BoostController extends Controller
             'durationMultiplier' => $multiplier,
             'feedType' => $feedType,
             'radiusKm' => $radiusKm,
+            'placements' => $placements,
+            'shortsUpsellCents' => $shortsUpsell,
+            'shortsUpsellEur' => $shortsUpsell / 100,
             'eligibleUsersCount' => $eligibleUsers,
+            'audiencePriceCents' => $stripeAudience,
             'priceCents' => $stripeCents,
             'priceEur' => $stripeCents / 100,
             'gateways' => [
                 'stripe' => [
                     'unitPriceEur' => \App\Services\BoostPricing::STRIPE_UNIT_PRICE_EUR,
+                    'audiencePriceCents' => $stripeAudience,
                     'priceCents' => $stripeCents,
                     'priceEur' => $stripeCents / 100,
                 ],
                 'store' => [
                     'unitPriceEur' => \App\Services\BoostPricing::STORE_UNIT_PRICE_EUR,
+                    'audiencePriceCents' => $storeAudience,
                     'priceCents' => $storeCents,
                     'priceEur' => $storeCents / 100,
                 ],
@@ -310,6 +332,7 @@ class BoostController extends Controller
             'centerLocal' => 'nullable|string|max:200',
             'action' => 'sometimes|string|in:create,extend',
             'goal' => 'sometimes|string|in:views,profile_visits,messages',
+            'placements' => 'sometimes|string|in:feed,feed_and_stories',
         ]);
 
         $secret = config('services.stripe.secret');
@@ -328,6 +351,9 @@ class BoostController extends Controller
             $postId = $request->input('postId');
             $feedType = $request->input('feedType');
             $userId = $request->input('userId');
+            $placements = \App\Services\BoostPricing::normalizePlacements(
+                $intent->metadata->placements ?? $request->input('placements')
+            );
 
             $radiusKm = $request->input('radiusKm');
             $durationHours = $request->input('durationHours');
@@ -417,6 +443,7 @@ class BoostController extends Controller
                 'post_id'          => $request->input('postId'),
                 'user_id'          => $request->input('userId'),
                 'feed_type'        => $request->input('feedType'),
+                'placements'       => $placements,
                 'status'           => 'active',
                 'goal'             => $this->normalizeGoal($metaGoal ?: $request->input('goal')),
                 'price'            => $request->input('price'),
@@ -429,11 +456,14 @@ class BoostController extends Controller
                 'expires_at'       => $expiresAt,
             ]);
 
+            app(\App\Services\BoostCheckoutActivator::class)->ensureShortsAdStory($boost);
+
             return response()->json([
                 'boost' => [
                     'id'           => $boost->id,
                     'postId'       => $boost->post_id,
                     'feedType'     => $boost->feed_type,
+                    'placements'   => $boost->placements,
                     'activatedAt'  => $boost->activated_at->toIso8601String(),
                     'expiresAt'    => $boost->expires_at->toIso8601String(),
                 ],

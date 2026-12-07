@@ -13,6 +13,39 @@ class BoostPricing
     /** App Store and Google Play, about €12.50 per 1,000 people. */
     public const STORE_UNIT_PRICE_EUR = 0.0125;
 
+    /**
+     * Temporary fixed upsell to also run the boost as a Shorts / Stories ad.
+     * Replace with audience-based Shorts pricing when that product is ready.
+     */
+    public const SHORTS_UPSELL_CENTS = 199;
+
+    public const PLACEMENT_FEED = 'feed';
+
+    public const PLACEMENT_FEED_AND_STORIES = 'feed_and_stories';
+
+    public static function normalizePlacements(?string $placements): string
+    {
+        return $placements === self::PLACEMENT_FEED_AND_STORIES
+            ? self::PLACEMENT_FEED_AND_STORIES
+            : self::PLACEMENT_FEED;
+    }
+
+    public static function includesStories(string $placements): bool
+    {
+        return self::normalizePlacements($placements) === self::PLACEMENT_FEED_AND_STORIES;
+    }
+
+    /** Audience base + optional Shorts upsell. */
+    public static function totalCents(int $audienceCents, ?string $placements): int
+    {
+        $total = max(0, $audienceCents);
+        if (self::includesStories($placements)) {
+            $total += self::SHORTS_UPSELL_CENTS;
+        }
+
+        return $total;
+    }
+
     /** Six-hour base price in euro cents. */
     private const TIER_BASE_CENTS = [
         'standard' => 499,

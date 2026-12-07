@@ -3,6 +3,7 @@ import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import { User } from '../types';
 import { setProfilePrivacy, initializePrivateMockUser, isProfilePrivate, hydratePrivacyStorage } from '../api/privacy';
 import { hydrateFollowsStorage, clearUserState, getState } from '../api/posts';
+import { clearFollowStatusCache, setFollowStatusViewer } from '../hooks/useFollowState';
 import { connectSocket, disconnectSocket } from '../services/socketio';
 import { db } from '../utils/db';
 import { normalizeCountryFlagInput } from '../utils/countryFlag';
@@ -412,6 +413,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
     // Drop stale in-memory follows before AsyncStorage hydrate so getState() reloads cleanly.
     clearUserState(u.id);
+    // Follow button labels use a global handle cache — clear it on account switch
+    // or Gazetteer's "Following uSguy" sticks on jojo's New York feed.
+    setFollowStatusViewer(u.id);
+    clearFollowStatusCache();
+    try {
+      // Web mutual-DM probe cache must not survive account switches / re-follows.
+      delete (window as any).__followsMeCache;
+    } catch {
+      /* ignore */
+    }
     setUser(u);
     persistAuthUser(u);
 
@@ -469,6 +480,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const prevId = user?.id;
     disconnectSocket();
     setUser(null);
+    setFollowStatusViewer(null);
+    clearFollowStatusCache();
+    try {
+      delete (window as any).__followsMeCache;
+    } catch {
+      /* ignore */
+    }
     if (prevId) clearUserState(prevId);
     localStorage.removeItem(USER_STORAGE_KEY);
     try {
