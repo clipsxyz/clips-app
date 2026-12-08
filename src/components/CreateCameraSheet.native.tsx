@@ -467,7 +467,8 @@ const styles = StyleSheet.create({
         position: 'absolute',
         left: 0,
         right: 0,
-        bottom: 18,
+        // Lift X / shutter / flip clear of the in-feed tab bar icons.
+        bottom: 48,
         zIndex: 5,
     },
     controls: {

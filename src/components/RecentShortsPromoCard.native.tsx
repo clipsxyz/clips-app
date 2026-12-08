@@ -3,6 +3,7 @@ import {
     AccessibilityInfo,
     Animated,
     Easing,
+    Image,
     StyleSheet,
     Text,
     TouchableOpacity,
@@ -12,9 +13,10 @@ import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { getAvatarForHandle } from '../api/users';
-import { SHORTS_INDICATOR_RING_COLORS } from '../utils/storyRingNative';
 import { isVideoUrl } from '../utils/storyMediaNative';
 import Avatar from './Avatar';
+
+const PLAY_CUBE_IMAGE = require('../assets/shorts-3d-cube.png');
 
 export type RecentShortsCreator = {
     handle: string;
@@ -31,9 +33,8 @@ type Props = {
     onViewShorts: () => void;
 };
 
-const RING = 176;
-const RING_PAD = 3;
-const INNER = RING - RING_PAD * 2;
+/** Stage for the orbit — no outer gradient ring. */
+const STAGE = 248;
 /** Clock-hand ticks: 12 marks around the dial (30° each). */
 const ORBIT_TICKS = 12;
 /** Near-instant snap onto the next mark — second-hand style. */
@@ -42,13 +43,16 @@ const TICK_SNAP_MS = 90;
 const TICK_HOLD_MS = 1200;
 const MAX_ORBIT = 4;
 /** Base avatar size; scale grows at 12 o'clock and shrinks toward 6. */
-const ORBIT_BASE_SIZE = 50;
-const SCALE_AT_TOP = 1.3;
+const ORBIT_BASE_SIZE = 48;
+const SCALE_AT_TOP = 1.28;
 const SCALE_AT_BOTTOM = 0.68;
-const ORBIT_RADIUS = INNER / 2 - 40;
+/** Outside the cube’s light swoosh so avatars don’t tuck under it. */
+const ORBIT_RADIUS = STAGE / 2 - 10;
 /** Same spectrum as the Create-tab “Add Yours” badge border. */
 const ADD_YOURS_RING_COLORS = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
 const BORDER_PAD = 2;
+/** Glossy 3D play cube — fixed 120×120 contain on black. */
+const CUBE_IMG_SIZE = 120;
 
 /** 1 at top (−90°), 0 at bottom — drives expand/shrink around the dial. */
 function scaleAtSpin(spinFrac: number, seatAngleDeg: number): number {
@@ -185,6 +189,133 @@ function OrbitAvatar({
     );
 }
 
+const CORNER_LEN = 22;
+const CORNER_THICK = 2.5;
+const CORNER_INSET = 12;
+
+/** Camera-shutter / viewfinder L-bracket for one card corner. */
+function ShutterCorner({
+    top,
+    left,
+    right,
+    bottom,
+}: {
+    top?: number;
+    left?: number;
+    right?: number;
+    bottom?: number;
+}) {
+    const atTop = top != null;
+    const atLeft = left != null;
+    return (
+        <View
+            pointerEvents="none"
+            style={[
+                styles.shutterCorner,
+                {
+                    top,
+                    left,
+                    right,
+                    bottom,
+                },
+            ]}
+        >
+            <View
+                style={[
+                    styles.shutterBarH,
+                    atTop ? { top: 0 } : { bottom: 0 },
+                    atLeft ? { left: 0 } : { right: 0 },
+                ]}
+            />
+            <View
+                style={[
+                    styles.shutterBarV,
+                    atTop ? { top: 0 } : { bottom: 0 },
+                    atLeft ? { left: 0 } : { right: 0 },
+                ]}
+            />
+        </View>
+    );
+}
+
+/**
+ * Glossy 3D Shorts cube — centered in the orbit, black-blended, no box chrome.
+ * Tapping it runs the same action as the View Shorts button.
+ */
+function CenterPlayCube({
+    reduceMotion,
+    onPress,
+}: {
+    reduceMotion: boolean;
+    onPress: () => void;
+}) {
+    const motion = useRef(new Animated.Value(0)).current;
+
+    useEffect(() => {
+        if (reduceMotion) {
+            motion.stopAnimation();
+            motion.setValue(0);
+            return undefined;
+        }
+        const loop = Animated.loop(
+            Animated.sequence([
+                Animated.timing(motion, {
+                    toValue: 1,
+                    duration: 2800,
+                    easing: Easing.inOut(Easing.sin),
+                    useNativeDriver: true,
+                    isInteraction: false,
+                }),
+                Animated.timing(motion, {
+                    toValue: 0,
+                    duration: 2800,
+                    easing: Easing.inOut(Easing.sin),
+                    useNativeDriver: true,
+                    isInteraction: false,
+                }),
+            ]),
+        );
+        loop.start();
+        return () => {
+            loop.stop();
+            motion.stopAnimation();
+        };
+    }, [motion, reduceMotion]);
+
+    const translateY = motion.interpolate({
+        inputRange: [0, 1],
+        outputRange: [2, -4],
+    });
+    const scale = motion.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0.98, 1.03],
+    });
+
+    return (
+        <Animated.View
+            style={[
+                styles.cubeAnchor,
+                { transform: [{ translateY }, { scale }] },
+            ]}
+        >
+            <TouchableOpacity
+                onPress={onPress}
+                activeOpacity={0.88}
+                accessibilityRole="button"
+                accessibilityLabel="View Shorts"
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                style={styles.cubeHit}
+            >
+                <Image
+                    source={PLAY_CUBE_IMAGE}
+                    style={styles.cubeImage}
+                    resizeMode="contain"
+                />
+            </TouchableOpacity>
+        </Animated.View>
+    );
+}
+
 export default function RecentShortsPromoCard({
     creators,
     fallbackAvatarUrl,
@@ -288,21 +419,24 @@ export default function RecentShortsPromoCard({
 
     return (
         <View style={styles.root} accessibilityRole="summary">
-            <LinearGradient
-                colors={[...SHORTS_INDICATOR_RING_COLORS]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.ring}
-            >
-                <View style={styles.ringInner}>
-                    {showEmptyRing ? (
-                        <View style={styles.emptyRing}>
-                            <Text style={styles.emptyRingTitle}>No Shorts right now</Text>
-                            <Text style={styles.emptyRingBody}>
-                                Nobody you follow has uploaded a Short in the last 24 hours
-                            </Text>
-                        </View>
-                    ) : (
+            <ShutterCorner top={CORNER_INSET} left={CORNER_INSET} />
+            <ShutterCorner top={CORNER_INSET} right={CORNER_INSET} />
+            <ShutterCorner bottom={CORNER_INSET} left={CORNER_INSET} />
+            <ShutterCorner bottom={CORNER_INSET} right={CORNER_INSET} />
+            <View style={styles.stage}>
+                {showEmptyRing ? (
+                    <View style={styles.emptyRing}>
+                        <Text style={styles.emptyRingTitle}>No Shorts right now</Text>
+                        <Text style={styles.emptyRingBody}>
+                            Nobody you follow has uploaded a Short in the last 24 hours
+                        </Text>
+                    </View>
+                ) : (
+                    <>
+                        <CenterPlayCube
+                            reduceMotion={reduceMotion}
+                            onPress={onViewShorts}
+                        />
                         <Animated.View
                             style={[styles.orbitArm, { transform: [{ rotate }] }]}
                             pointerEvents="none"
@@ -322,9 +456,9 @@ export default function RecentShortsPromoCard({
                                 );
                             })}
                         </Animated.View>
-                    )}
-                </View>
-            </LinearGradient>
+                    </>
+                )}
+            </View>
 
             <Text style={styles.title}>Recent shorts</Text>
             <Text style={styles.subtitle} numberOfLines={2} ellipsizeMode="tail">
@@ -352,6 +486,8 @@ export default function RecentShortsPromoCard({
                     <Text style={styles.viewText}>View Shorts</Text>
                 </TouchableOpacity>
             </View>
+            {/* Spacer so pills sit above the bottom shutter brackets. */}
+            <View style={styles.shutterClearance} pointerEvents="none" />
         </View>
     );
 }
@@ -363,40 +499,61 @@ const styles = StyleSheet.create({
         marginHorizontal: 16,
         marginVertical: 12,
         paddingTop: 20,
-        paddingBottom: 18,
+        paddingBottom: 14,
         paddingHorizontal: 16,
         backgroundColor: '#000000',
         borderRadius: 20,
         minHeight: 318,
-    },
-    ring: {
-        width: RING,
-        height: RING,
-        borderRadius: RING / 2,
-        padding: RING_PAD,
-        marginBottom: 16,
-    },
-    ringInner: {
-        flex: 1,
-        borderRadius: INNER / 2,
-        backgroundColor: '#000000',
         overflow: 'hidden',
+    },
+    /** Keeps Add yours / View Shorts clear of the bottom lens corners. */
+    shutterClearance: {
+        height: CORNER_INSET + CORNER_LEN - 4,
+        alignSelf: 'stretch',
+    },
+    shutterCorner: {
+        position: 'absolute',
+        width: CORNER_LEN,
+        height: CORNER_LEN,
+        zIndex: 8,
+    },
+    shutterBarH: {
+        position: 'absolute',
+        width: CORNER_LEN,
+        height: CORNER_THICK,
+        backgroundColor: '#FFFFFF',
+        borderRadius: 1,
+    },
+    shutterBarV: {
+        position: 'absolute',
+        width: CORNER_THICK,
+        height: CORNER_LEN,
+        backgroundColor: '#FFFFFF',
+        borderRadius: 1,
+    },
+    /** Open stage — no outer spectrum ring. */
+    stage: {
+        width: STAGE,
+        height: STAGE,
+        marginBottom: 16,
         alignItems: 'center',
         justifyContent: 'center',
+        overflow: 'visible',
     },
-    /** Full inner disc; transform-origin defaults to center → true circular sweep. */
+    /** Full stage; transform-origin defaults to center → true circular sweep. */
     orbitArm: {
         position: 'absolute',
-        width: INNER,
-        height: INNER,
+        width: STAGE,
+        height: STAGE,
         left: 0,
         top: 0,
+        zIndex: 2,
     },
     /** Anchored at the arm center, then offset onto the fixed orbit radius. */
     orbitSlot: {
         position: 'absolute',
-        left: INNER / 2,
-        top: INNER / 2,
+        left: STAGE / 2,
+        top: STAGE / 2,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -413,6 +570,24 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         backgroundColor: '#111111',
         overflow: 'hidden',
+    },
+    cubeAnchor: {
+        position: 'absolute',
+        zIndex: 3,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    cubeHit: {
+        width: CUBE_IMG_SIZE,
+        height: CUBE_IMG_SIZE,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#000000',
+    },
+    cubeImage: {
+        width: CUBE_IMG_SIZE,
+        height: CUBE_IMG_SIZE,
+        backgroundColor: '#000000',
     },
     emptyRing: {
         paddingHorizontal: 18,
@@ -458,6 +633,8 @@ const styles = StyleSheet.create({
         gap: 10,
         width: '100%',
         maxWidth: 340,
+        // Keep pill ends clear of the bottom-left / bottom-right shutter brackets.
+        paddingHorizontal: CORNER_INSET + CORNER_THICK + 6,
     },
     addPill: {
         flex: 1,
