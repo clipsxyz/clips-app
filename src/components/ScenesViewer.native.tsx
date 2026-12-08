@@ -35,7 +35,7 @@ import { applyEditedPostFields, getPostDisplayCaption, getReclipDisplay } from '
 import { resolveCommentComposerAccess } from '../utils/commentModeration';
 import { buildPostMetadataItems } from '../utils/feedPostMeta';
 import { getAvatarForHandle, setAvatarForHandle } from '../api/users';
-import Avatar from './Avatar';
+import Avatar from './Avatar.native';
 import VerifiedBadge from './VerifiedBadge.native';
 import FeedLikeThumbsIcon from './FeedLikeThumbsIcon.native';
 import SquircleActionItem, { formatRailCount } from './SquircleActionItem';
@@ -957,7 +957,12 @@ export default function ScenesViewer({
                 {isReclip && reclipperLabel ? (
                     <View style={styles.reclipCredit}>
                         {reclipperAvatar ? (
-                            <Image source={{ uri: reclipperAvatar }} style={styles.reclipCreditAvatar} />
+                            <Avatar
+                                src={reclipperAvatar}
+                                name={reclipperLabel || 'User'}
+                                size={16}
+                                hideBorder
+                            />
                         ) : null}
                         <Icon name="repeat" size={12} color="rgba(255,255,255,0.92)" />
                         <Text style={styles.reclipCreditText} numberOfLines={1}>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Image } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Pressable as GesturePressable } from 'react-native-gesture-handler';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -8,6 +8,7 @@ import { useAuth } from '../context/Auth';
 import { getAvatarForHandle } from '../api/users';
 import { useMutualFollow } from '../hooks/useMutualFollow';
 import { useFollowState } from '../hooks/useFollowState';
+import Avatar from './Avatar.native';
 import StoryRingAvatar from './StoryRingAvatar.native';
 import VerifiedBadge from './VerifiedBadge.native';
 import { getCuratedPostLabel, getPostSocialSourceLabel, getReclipDisplay, reclipAttributionParts } from '../utils/feedPostMeta';
@@ -188,7 +189,12 @@ export default function FeedPostHeader({
                             <View style={styles.reclipInner}>
                                 <View style={styles.reclipRow}>
                                     {reclipperAvatar ? (
-                                        <Image source={{ uri: reclipperAvatar }} style={styles.reclipAvatar} />
+                                        <Avatar
+                                            src={reclipperAvatar}
+                                            name={reclipperLabel || 'User'}
+                                            size={16}
+                                            hideBorder
+                                        />
                                     ) : null}
                                     <Icon name="repeat" size={FEED_UI.type.reclip} color={reclipColor} />
                                     <Text

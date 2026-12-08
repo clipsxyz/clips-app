@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Maple Fox">
+  <defs>
+    <linearGradient id="bgFox" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#431407"/>
+      <stop offset="100%" stop-color="#C2410C"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="64" fill="url(#bgFox)"/>
+  <path d="M22 58 L34 18 L52 48 Z" fill="#E07A3D"/>
+  <path d="M106 58 L94 18 L76 48 Z" fill="#E07A3D"/>
+  <path d="M28 52 L34 28 L44 46 Z" fill="#FFFFFF" opacity="0.9"/>
+  <path d="M100 52 L94 28 L84 46 Z" fill="#FFFFFF" opacity="0.9"/>
+  <ellipse cx="64" cy="72" rx="40" ry="38" fill="#E07A3D"/>
+  <ellipse cx="64" cy="84" rx="24" ry="18" fill="#FFF1E0"/>
+  <ellipse cx="64" cy="80" rx="14" ry="11" fill="#FFF7ED"/>
+  <ellipse cx="64" cy="82" rx="5" ry="4" fill="#1C1917"/>
+  <circle cx="48" cy="66" r="4.5" fill="#1A1008"/>
+  <circle cx="80" cy="66" r="4.5" fill="#1A1008"/>
+  <circle cx="49.5" cy="64.5" r="1.4" fill="#FFFFFF"/>
+  <circle cx="81.5" cy="64.5" r="1.4" fill="#FFFFFF"/>
+  <ellipse cx="46" cy="76" rx="6" ry="3.5" fill="rgba(251,146,60,0.35)"/>
+  <ellipse cx="82" cy="76" rx="6" ry="3.5" fill="rgba(251,146,60,0.35)"/>
+</svg>

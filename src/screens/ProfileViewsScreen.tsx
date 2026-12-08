@@ -2,7 +2,6 @@ import React, { useCallback, useState } from 'react';
 import {
     ActivityIndicator,
     FlatList,
-    Image,
     Modal,
     Pressable,
     StyleSheet,
@@ -32,8 +31,10 @@ import {
     type ProfileViewerRow,
 } from '../api/client';
 import { emitFollowStatusChanged } from '../hooks/useFollowState';
+import Avatar from '../components/Avatar.native';
 import VerifiedBadge from '../components/VerifiedBadge.native';
 import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
+import { extractAvatarPresetId } from '../avatars/avatarPresets';
 
 const PURPLE_ACCENT = '#A78BFA';
 const EMPTY_COPY =
@@ -144,7 +145,11 @@ export default function ProfileViewsScreen({ navigation }: Props) {
     const empty = !loading && (!enabled || viewers.length === 0);
 
     const renderRow = ({ item }: { item: ProfileViewerRow }) => {
-        const avatar = rewriteMediaUrlForClient(String(item.avatar_url || '')) || undefined;
+        const rawAvatar = String(item.avatar_url || '').trim();
+        const presetId = extractAvatarPresetId(rawAvatar);
+        const avatar = presetId
+            ? presetId
+            : rewriteMediaUrlForClient(rawAvatar) || undefined;
         const name = String(item.display_name || item.handle || 'User').trim();
         const handle = String(item.handle || '').trim();
         const whenMs = viewerTimeMs(item);
@@ -164,7 +169,7 @@ export default function ProfileViewsScreen({ navigation }: Props) {
             >
                 <View style={styles.avatarWrap}>
                     {avatar ? (
-                        <Image source={{ uri: avatar }} style={styles.avatar} />
+                        <Avatar src={avatar} name={name} size={ox(44)} hideBorder />
                     ) : (
                         <View style={[styles.avatar, styles.avatarFallback]}>
                             <Icon name="person" size={ox(20)} color="#CBD5E1" />

@@ -38,8 +38,16 @@ import StyledAvatarFace, {
     type AvatarStyleId,
 } from '../components/StyledAvatarFace.native';
 import { mapLaravelUserToAppFields, updateAuthProfile, uploadProfileAvatar } from '../api/client';
+import { setAvatarForHandle } from '../api/users';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import { useAuth } from '../context/Auth';
+import {
+    AVATAR_PRESET_CATALOG,
+    isPersistableAvatarUrl,
+    type AvatarPresetId,
+} from '../avatars/avatarPresets';
+import PlushBearPresetLoop from '../components/avatarPresets/PlushBearPresetLoop.native';
+import { setActiveFeedVideoPostId } from '../utils/feedActiveVideoNative';
 import {
     GAZETTEER_ABYSS,
     UEFA_PASSPORT_GRADIENT,
@@ -57,18 +65,13 @@ import type { User } from '../types';
 import { ox } from '../constants/nativeOpticalScale';
 
 type Step = 'capture' | 'style';
-type CreatorMode = 'photo' | 'character';
+type CreatorMode = 'photo' | 'character' | 'preset';
 
 const CAPTURE_SIZE = 320;
 const PREVIEW_SIZE = 280;
 /** Match avatar upload max edge — avoids shipping a larger canvas than we upload. */
 const EXPORT_SIZE = 512;
 const THUMB_SIZE = 56;
-
-function isPersistableAvatarUrl(url: string | undefined): url is string {
-    if (!url) return false;
-    return /^https?:\/\//i.test(url.trim());
-}
 
 function ChipRow<T extends string>({
     options,
@@ -123,6 +126,7 @@ export default function AvatarCreatorScreen({ navigation }: any) {
     const [bakedByStyle, setBakedByStyle] = useState<Partial<Record<AvatarStyleId, string>>>({});
     const bakeAttempted = useRef<Partial<Record<AvatarStyleId, true>>>({});
     const [character, setCharacter] = useState<CharacterAvatarConfig>(DEFAULT_CHARACTER_AVATAR);
+    const [selectedPresetId, setSelectedPresetId] = useState<AvatarPresetId>('preset:plush_bear_1');
     const [error, setError] = useState<string | null>(null);
     const [exitGuardOpen, setExitGuardOpen] = useState(false);
     const [alertConfig, setAlertConfig] = useState<{
@@ -137,12 +141,19 @@ export default function AvatarCreatorScreen({ navigation }: any) {
     const device = useCameraDevice(position);
 
     const hasProgress =
-        mode === 'character' || Boolean(photoUri) || step === 'style';
+        mode === 'character' || mode === 'preset' || Boolean(photoUri) || step === 'style';
+    const selectedPreset =
+        AVATAR_PRESET_CATALOG.find((p) => p.id === selectedPresetId) || AVATAR_PRESET_CATALOG[0];
 
     const faceGuideSize = Math.min(CAPTURE_SIZE, Math.round(screenW * 0.72));
     const activePreset = getPhotoAvatarStyle(selectedStyle);
     const displayPhotoUri =
         (selectedStyle !== 'original' && bakedByStyle[selectedStyle]) || photoUri || '';
+
+    useEffect(() => {
+        // Root fullScreenModal over Home — feed can still be mounted; mute it for the session.
+        setActiveFeedVideoPostId(null);
+    }, []);
 
     useEffect(() => {
         let cancelled = false;
@@ -292,8 +303,38 @@ export default function AvatarCreatorScreen({ navigation }: any) {
         setSelectedStyle(id);
     };
 
+    const applyPresetAvatar = async (presetId: AvatarPresetId) => {
+        if (!user) return;
+        setSaving(true);
+        setError(null);
+        try {
+            if (isLaravelApiEnabled()) {
+                const apiUser = await updateAuthProfile({ avatar_url: presetId });
+                const fields = mapLaravelUserToAppFields(apiUser as Record<string, unknown>);
+                const resolved = (fields.avatarUrl as string | undefined) || presetId;
+                login({ ...(user as User), ...fields, avatarUrl: resolved });
+                if (user.handle) setAvatarForHandle(user.handle, resolved);
+                navigation.goBack();
+                return;
+            }
+            login({ ...(user as User), avatarUrl: presetId });
+            if (user.handle) setAvatarForHandle(user.handle, presetId);
+            navigation.goBack();
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : 'Could not save your avatar.';
+            setError(message);
+            setAlertConfig({ title: 'Save failed', message, icon: 'alert' });
+        } finally {
+            setSaving(false);
+        }
+    };
+
     const saveAvatar = async () => {
         if (!user) return;
+        if (mode === 'preset') {
+            await applyPresetAvatar(selectedPresetId);
+            return;
+        }
         if (mode === 'photo' && !photoUri) return;
         setSaving(true);
         setError(null);
@@ -329,6 +370,7 @@ export default function AvatarCreatorScreen({ navigation }: any) {
                             : '');
                     if (fromApi) {
                         login({ ...(user as User), ...fields, avatarUrl: fromApi });
+                        if (user.handle) setAvatarForHandle(user.handle, fromApi);
                         navigation.goBack();
                         return;
                     }
@@ -346,11 +388,13 @@ export default function AvatarCreatorScreen({ navigation }: any) {
                     if (isPersistableAvatarUrl(nextAvatarUrl)) {
                         const apiUser = await updateAuthProfile({ avatar_url: nextAvatarUrl });
                         const fields = mapLaravelUserToAppFields(apiUser as Record<string, unknown>);
+                        const resolved = (fields.avatarUrl as string | undefined) || nextAvatarUrl;
                         login({
                             ...(user as User),
                             ...fields,
-                            avatarUrl: (fields.avatarUrl as string | undefined) || nextAvatarUrl,
+                            avatarUrl: resolved,
                         });
+                        if (user.handle) setAvatarForHandle(user.handle, resolved);
                         navigation.goBack();
                         return;
                     }
@@ -360,6 +404,7 @@ export default function AvatarCreatorScreen({ navigation }: any) {
             }
 
             login({ ...(user as User), avatarUrl: exportUri });
+            if (user.handle) setAvatarForHandle(user.handle, exportUri);
             navigation.goBack();
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : 'Could not save your avatar.';
@@ -389,7 +434,13 @@ export default function AvatarCreatorScreen({ navigation }: any) {
                         <Icon name="close" size={ox(22)} color="#FFFFFF" />
                     </TouchableOpacity>
                     <Text style={styles.headerTitle}>
-                        {step === 'capture' ? 'Create avatar' : mode === 'character' ? 'Character avatar' : 'Avatar style'}
+                        {mode === 'preset'
+                            ? 'Animated presets'
+                            : step === 'capture'
+                              ? 'Create avatar'
+                              : mode === 'character'
+                                ? 'Character avatar'
+                                : 'Avatar style'}
                     </Text>
                     <View style={styles.headerBtn} />
                 </View>
@@ -404,19 +455,85 @@ export default function AvatarCreatorScreen({ navigation }: any) {
                             else setStep('style');
                         }}
                     >
-                        <Text style={[styles.modeBtnText, mode === 'photo' && styles.modeBtnTextOn]}>Photo styles</Text>
+                        <Text style={[styles.modeBtnText, mode === 'photo' && styles.modeBtnTextOn]}>Photo</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                         style={[styles.modeBtn, mode === 'character' && styles.modeBtnOn]}
                         onPress={openCharacterMode}
                     >
                         <Text style={[styles.modeBtnText, mode === 'character' && styles.modeBtnTextOn]}>
-                            Build from scratch
+                            Build
+                        </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={[styles.modeBtn, mode === 'preset' && styles.modeBtnOn]}
+                        onPress={() => setMode('preset')}
+                    >
+                        <Text style={[styles.modeBtnText, mode === 'preset' && styles.modeBtnTextOn]}>
+                            Presets
                         </Text>
                     </TouchableOpacity>
                 </View>
 
-                {mode === 'photo' && step === 'capture' ? (
+                {mode === 'preset' ? (
+                    <View style={styles.styleBody}>
+                        <Text style={styles.prompt}>Animated plush presets</Text>
+                        <Text style={styles.promptSub}>
+                            Soft idle loops — saved as {selectedPreset.id}, no upload
+                        </Text>
+                        <View
+                            style={[
+                                styles.previewCircle,
+                                {
+                                    width: PREVIEW_SIZE,
+                                    height: PREVIEW_SIZE,
+                                    borderRadius: PREVIEW_SIZE / 2,
+                                    backgroundColor: selectedPreset.palette.backdrop[0],
+                                },
+                            ]}
+                        >
+                            <PlushBearPresetLoop preset={selectedPreset} size={PREVIEW_SIZE} animate />
+                        </View>
+                        <Text style={styles.styleActiveLabel}>{selectedPreset.label}</Text>
+                        <Text style={styles.promptSub}>{selectedPreset.blurb}</Text>
+                        <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={styles.presetPickerRow}
+                        >
+                            {AVATAR_PRESET_CATALOG.map((preset) => {
+                                const on = preset.id === selectedPresetId;
+                                return (
+                                    <TouchableOpacity
+                                        key={preset.id}
+                                        style={[styles.presetPick, on && styles.presetPickOn]}
+                                        onPress={() => setSelectedPresetId(preset.id)}
+                                        activeOpacity={0.85}
+                                    >
+                                        <PlushBearPresetLoop preset={preset} size={THUMB_SIZE} animate />
+                                        <Text style={[styles.presetPickLabel, on && styles.presetPickLabelOn]}>
+                                            {preset.label}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </ScrollView>
+                        <View style={styles.styleActions}>
+                            <TouchableOpacity
+                                style={[styles.primaryBtn, saving && styles.primaryBtnDisabled]}
+                                onPress={() => void saveAvatar()}
+                                disabled={saving}
+                            >
+                                {saving ? (
+                                    <ActivityIndicator color="#FFFFFF" />
+                                ) : (
+                                    <Text style={styles.primaryBtnText}>Use this preset</Text>
+                                )}
+                            </TouchableOpacity>
+                        </View>
+                        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+                    </View>
+                ) : mode === 'photo' && step === 'capture' ? (
                     <View style={styles.captureBody}>
                         <Text style={styles.prompt}>Position your face within the frame</Text>
                         <Text style={styles.promptSub}>Look straight at the camera</Text>
@@ -955,4 +1072,33 @@ const styles = StyleSheet.create({
         borderColor: 'rgba(255,255,255,0.12)',
     },
     secondaryBtnText: { color: '#E2E8F0', fontSize: 14, fontWeight: '600' },
+    presetPickerRow: {
+        gap: 12,
+        paddingVertical: 12,
+        paddingHorizontal: 4,
+        alignItems: 'center',
+    },
+    presetPick: {
+        alignItems: 'center',
+        gap: 8,
+        padding: 8,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.12)',
+        backgroundColor: 'rgba(15,10,24,0.55)',
+        width: 88,
+    },
+    presetPickOn: {
+        borderColor: 'rgba(253, 230, 138, 0.7)',
+        backgroundColor: 'rgba(120, 53, 15, 0.35)',
+    },
+    presetPickLabel: {
+        color: 'rgba(226,232,240,0.75)',
+        fontSize: 11,
+        fontWeight: '600',
+        textAlign: 'center',
+    },
+    presetPickLabelOn: {
+        color: '#FDE68A',
+    },
 });

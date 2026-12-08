@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
-    Image,
     Modal,
+    ScrollView,
     StyleSheet,
     Text,
     TouchableOpacity,
@@ -12,13 +12,22 @@ import * as ImagePicker from 'react-native-image-picker';
 import { trackPickerCallback } from '../utils/discoverReentryGuard';
 import Icon from 'react-native-vector-icons/Ionicons';
 import GazetteerAlertSheet from './GazetteerAlertSheet.native';
+import Avatar from './Avatar.native';
 import { useAuth } from '../context/Auth';
-import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import { mapLaravelUserToAppFields, updateAuthProfile } from '../api/client';
+import { setAvatarForHandle } from '../api/users';
+import {
+    AVATAR_PRESET_CATALOG,
+    getAvatarPreset,
+    isPersistableAvatarUrl,
+    type AvatarPresetId,
+} from '../avatars/avatarPresets';
 import { rootNavigationRef } from '../navigation/rootNavigationRef';
+import { setActiveFeedVideoPostId } from '../utils/feedActiveVideoNative';
 import { uploadFileFromUri } from '../utils/uploadFileNative';
 import type { User } from '../types';
+import PlushBearPresetLoop from './avatarPresets/PlushBearPresetLoop.native';
 
 type Props = {
     visible: boolean;
@@ -27,17 +36,11 @@ type Props = {
     onCreateAvatar?: () => void;
 };
 
-/** Local file/data URIs can't be stored by the backend (see AuthController::nullablePublicAvatarUrl). */
-function isPersistableAvatarUrl(url: string | undefined): url is string {
-    if (!url) return false;
-    return /^https?:\/\//i.test(url.trim());
-}
-
 /** Web ProfilePage profile-picture modal parity — preview, change, remove + create. */
 export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }: Props) {
     const { user, login } = useAuth();
     const [busy, setBusy] = useState(false);
-    const [avatarFailed, setAvatarFailed] = useState(false);
+    const [showPresets, setShowPresets] = useState(false);
     const [alertConfig, setAlertConfig] = useState<{
         title: string;
         message?: string;
@@ -46,17 +49,19 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
         showCancelButton?: boolean;
     } | null>(null);
 
-    const avatarUri = useMemo(() => {
-        const raw = String(user?.avatarUrl || '').trim();
-        if (!raw) return '';
-        return resolvePublicMediaUrl(raw) || raw;
-    }, [user?.avatarUrl]);
+    const avatarSrc = useMemo(() => String(user?.avatarUrl || '').trim(), [user?.avatarUrl]);
+    const activePreset = getAvatarPreset(avatarSrc);
 
     useEffect(() => {
-        setAvatarFailed(false);
-    }, [avatarUri, visible]);
+        if (!visible) setShowPresets(false);
+        if (visible) {
+            // Feed stays mounted under Passport; kill ExoPlayer before avatar edits re-render it.
+            setActiveFeedVideoPostId(null);
+        }
+    }, [visible]);
 
     const openAvatarCreator = () => {
+        setActiveFeedVideoPostId(null);
         onClose();
         // Defer so the modal dismisses before the creator pushes.
         setTimeout(() => {
@@ -80,13 +85,17 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
                     avatar_url: isPersistableAvatarUrl(nextUrl) ? nextUrl : null,
                 });
                 const fields = mapLaravelUserToAppFields(apiUser as Record<string, unknown>);
+                const resolved =
+                    (fields.avatarUrl as string | undefined) ||
+                    (isPersistableAvatarUrl(nextUrl) ? nextUrl : undefined);
                 login({
                     ...(user as User),
                     ...fields,
-                    avatarUrl:
-                        (fields.avatarUrl as string | undefined) ||
-                        (isPersistableAvatarUrl(nextUrl) ? nextUrl : undefined),
+                    avatarUrl: resolved,
                 });
+                if (user.handle && resolved) {
+                    setAvatarForHandle(user.handle, resolved);
+                }
                 return;
             } catch (error) {
                 console.error('Failed to persist profile avatar:', error);
@@ -97,6 +106,9 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
             ...user,
             avatarUrl: nextUrl,
         } as User);
+        if (user.handle && nextUrl) {
+            setAvatarForHandle(user.handle, nextUrl);
+        }
     };
 
     const handlePickImage = () => {
@@ -186,6 +198,28 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
         }
     };
 
+    const applyPreset = async (presetId: AvatarPresetId) => {
+        if (!user) return;
+        setBusy(true);
+        setActiveFeedVideoPostId(null);
+        try {
+            await saveAvatarUrl(presetId);
+            setShowPresets(false);
+            onClose();
+            // Auth login() re-renders the mounted feed under Passport — keep ExoPlayer dead.
+            setActiveFeedVideoPostId(null);
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : 'Could not update profile picture.';
+            setAlertConfig({
+                title: 'Update failed',
+                message,
+                icon: 'alert',
+            });
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const handleRemove = () => {
         if (!user?.avatarUrl) return;
         setAlertConfig({
@@ -212,7 +246,7 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
 
     if (!user) return null;
 
-    const initial = (user.name || user.handle || 'U').charAt(0).toUpperCase();
+    const displayName = user.name || user.handle || 'U';
 
     return (
         <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
@@ -224,17 +258,13 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
                     </TouchableOpacity>
 
                     <View style={styles.avatarRing}>
-                        {avatarUri && !avatarFailed ? (
-                            <Image
-                                source={{ uri: avatarUri }}
-                                style={styles.avatarImage}
-                                onError={() => setAvatarFailed(true)}
-                            />
-                        ) : (
-                            <View style={styles.avatarFallback}>
-                                <Text style={styles.avatarInitial}>{initial}</Text>
-                            </View>
-                        )}
+                        <Avatar
+                            src={avatarSrc || undefined}
+                            name={displayName}
+                            size={AVATAR_SIZE}
+                            hideBorder
+                            animate
+                        />
                     </View>
 
                     <TouchableOpacity
@@ -245,6 +275,39 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
                         <Icon name="color-wand-outline" size={22} color="#F5D0FE" />
                         <Text style={styles.createBtnText}>Create avatar</Text>
                     </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={[styles.presetsBtn, busy && styles.changeBtnDisabled]}
+                        onPress={() => setShowPresets((v) => !v)}
+                        disabled={busy}
+                    >
+                        <Icon name="sparkles-outline" size={22} color="#FDE68A" />
+                        <Text style={styles.presetsBtnText}>Animated presets</Text>
+                    </TouchableOpacity>
+
+                    {showPresets ? (
+                        <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={styles.presetRow}
+                        >
+                            {AVATAR_PRESET_CATALOG.map((preset) => {
+                                const selected = activePreset?.id === preset.id;
+                                return (
+                                    <TouchableOpacity
+                                        key={preset.id}
+                                        style={[styles.presetChip, selected && styles.presetChipOn]}
+                                        onPress={() => void applyPreset(preset.id)}
+                                        disabled={busy}
+                                        accessibilityLabel={`Use ${preset.label}`}
+                                    >
+                                        <PlushBearPresetLoop preset={preset} size={72} animate />
+                                        <Text style={styles.presetLabel}>{preset.label}</Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </ScrollView>
+                    ) : null}
 
                     <TouchableOpacity
                         style={[styles.changeBtn, busy && styles.changeBtnDisabled]}
@@ -261,7 +324,7 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
                         )}
                     </TouchableOpacity>
 
-                    {avatarUri ? (
+                    {avatarSrc ? (
                         <TouchableOpacity style={styles.removeBtn} onPress={handleRemove} disabled={busy}>
                             <Text style={styles.removeBtnText}>Remove photo</Text>
                         </TouchableOpacity>
@@ -307,7 +370,7 @@ const styles = StyleSheet.create({
         width: '100%',
         maxWidth: 320,
         alignItems: 'center',
-        gap: 20,
+        gap: 16,
     },
     closeBtn: {
         position: 'absolute',
@@ -316,6 +379,7 @@ const styles = StyleSheet.create({
         padding: 8,
         borderRadius: 999,
         backgroundColor: 'rgba(255,255,255,0.12)',
+        zIndex: 2,
     },
     avatarRing: {
         width: AVATAR_SIZE,
@@ -325,21 +389,8 @@ const styles = StyleSheet.create({
         borderWidth: 4,
         borderColor: '#374151',
         backgroundColor: '#1F2937',
-    },
-    avatarImage: {
-        width: '100%',
-        height: '100%',
-    },
-    avatarFallback: {
-        flex: 1,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#1F2937',
-    },
-    avatarInitial: {
-        fontSize: 72,
-        fontWeight: '700',
-        color: '#F3F4F6',
     },
     changeBtn: {
         flexDirection: 'row',
@@ -379,6 +430,49 @@ const styles = StyleSheet.create({
         color: '#F5D0FE',
         fontSize: 14,
         fontWeight: '700',
+    },
+    presetsBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingHorizontal: 24,
+        paddingVertical: 12,
+        borderRadius: 999,
+        backgroundColor: 'rgba(120, 53, 15, 0.45)',
+        borderWidth: 1,
+        borderColor: 'rgba(253, 230, 138, 0.4)',
+        minWidth: 140,
+        justifyContent: 'center',
+    },
+    presetsBtnText: {
+        color: '#FDE68A',
+        fontSize: 14,
+        fontWeight: '700',
+    },
+    presetRow: {
+        gap: 12,
+        paddingVertical: 4,
+        paddingHorizontal: 4,
+    },
+    presetChip: {
+        alignItems: 'center',
+        gap: 8,
+        padding: 8,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.12)',
+        backgroundColor: 'rgba(17,24,39,0.85)',
+        width: 96,
+    },
+    presetChipOn: {
+        borderColor: 'rgba(253, 230, 138, 0.7)',
+        backgroundColor: 'rgba(120, 53, 15, 0.35)',
+    },
+    presetLabel: {
+        color: '#F3F4F6',
+        fontSize: 11,
+        fontWeight: '600',
+        textAlign: 'center',
     },
     removeBtn: {
         paddingVertical: 8,

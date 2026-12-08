@@ -150,4 +150,68 @@ class AuthControllerTest extends TestCase
             'avatar_url' => 'https://cdn.example.com/keep-me.jpg',
         ]);
     }
+
+    public function test_can_set_bundled_avatar_preset_via_profile(): void
+    {
+        $user = User::factory()->create([
+            'avatar_url' => null,
+        ]);
+
+        $preset = 'preset:plush_bear_1';
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->putJson('/api/auth/profile', [
+                'avatar_url' => $preset,
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJson([
+                'id' => $user->id,
+                'avatar_url' => $preset,
+            ]);
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'avatar_url' => $preset,
+        ]);
+    }
+
+    public function test_update_profile_rejects_invalid_avatar_preset(): void
+    {
+        $user = User::factory()->create([
+            'avatar_url' => 'https://cdn.example.com/keep-me.jpg',
+        ]);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->putJson('/api/auth/profile', [
+                'avatar_url' => 'preset:Bad Preset!',
+            ]);
+
+        $response->assertStatus(200);
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'avatar_url' => null,
+        ]);
+    }
+
+    public function test_update_avatar_endpoint_accepts_preset(): void
+    {
+        $user = User::factory()->create([
+            'avatar_url' => null,
+        ]);
+
+        $preset = 'preset:plush_bear_3';
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/auth/profile/avatar', [
+                'avatar_url' => $preset,
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJson([
+                'id' => $user->id,
+                'avatar_url' => $preset,
+            ]);
+    }
 }

@@ -1,7 +1,13 @@
 import React from 'react';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
+import {
+    extractAvatarPresetId,
+    getAvatarPreset,
+    shouldAnimateAvatarPreset,
+} from '../avatars/avatarPresets';
 import type { AvatarProps } from './avatarProps';
 import { getAvatarInitials, resolveAvatarDimensions } from './avatarProps';
+import PlushBearPresetLoop from './avatarPresets/PlushBearPresetLoop';
 
 export default function Avatar({
     src,
@@ -11,10 +17,13 @@ export default function Avatar({
     hasStory = false,
     hideBorder = false,
     cornerRadius,
+    animate,
     onClick,
 }: AvatarProps) {
     const initials = getAvatarInitials(name);
-    const photoSrc = src ? rewriteMediaUrlForClient(src) : '';
+    const preset = getAvatarPreset(src);
+    const isPreset = !!preset || !!extractAvatarPresetId(src);
+    const photoSrc = !isPreset && src ? rewriteMediaUrlForClient(src) : '';
     const [photoFailed, setPhotoFailed] = React.useState(false);
     React.useEffect(() => {
         setPhotoFailed(false);
@@ -34,7 +43,26 @@ export default function Avatar({
         ? sizeClasses[size as keyof typeof sizeClasses]
         : '';
 
-    const avatarContent = (
+    const artSize = isNumericSize
+        ? dim
+        : size === 'sm'
+          ? 32
+          : size === 'lg'
+            ? 48
+            : size === 'xl'
+              ? 64
+              : 40;
+
+    const reduceMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const playPresetIdle =
+        !!preset && !reduceMotion && shouldAnimateAvatarPreset(size, animate);
+
+    const avatarContent = preset ? (
+        <PlushBearPresetLoop preset={preset} size={artSize} animate={playPresetIdle} />
+    ) : (
         <>
             {showPhoto ? (
                 <img

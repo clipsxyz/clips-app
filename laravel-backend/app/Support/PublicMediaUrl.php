@@ -28,6 +28,11 @@ class PublicMediaUrl
             return null;
         }
 
+        // Bundled client avatar presets — never rewrite into /storage/…
+        if (preg_match('/^preset:[a-z0-9_-]+$/', $raw) === 1) {
+            return $raw;
+        }
+
         if (! preg_match('#^https?://#i', $raw)) {
             $raw = str_starts_with($raw, '/') ? url($raw) : url('/storage/'.$raw);
         }

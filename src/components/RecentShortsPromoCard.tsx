@@ -95,6 +95,7 @@ function usableAvatarUri(raw?: string | null): string | undefined {
     const trimmed = typeof raw === 'string' ? raw.trim() : '';
     if (!trimmed || /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(trimmed)) return undefined;
     if (trimmed.startsWith('data:')) return trimmed;
+    if (/^preset:[a-z0-9_-]+$/i.test(trimmed)) return trimmed;
     return rewriteMediaUrlForClient(trimmed) || trimmed;
 }
 

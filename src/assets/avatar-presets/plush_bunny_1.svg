@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Cloud Bunny">
+  <defs>
+    <linearGradient id="bgBunny" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4A044E"/>
+      <stop offset="100%" stop-color="#A21CAF"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="64" fill="url(#bgBunny)"/>
+  <ellipse cx="42" cy="22" rx="12" ry="28" fill="#F5D0FE"/>
+  <ellipse cx="86" cy="22" rx="12" ry="28" fill="#F5D0FE"/>
+  <ellipse cx="42" cy="24" rx="6" ry="18" fill="#FBCFE8"/>
+  <ellipse cx="86" cy="24" rx="6" ry="18" fill="#FBCFE8"/>
+  <ellipse cx="64" cy="76" rx="38" ry="36" fill="#F5D0FE"/>
+  <ellipse cx="64" cy="88" rx="22" ry="16" fill="#FAE8FF"/>
+  <ellipse cx="64" cy="82" rx="12" ry="9" fill="#FDF4FF"/>
+  <ellipse cx="64" cy="84" rx="4" ry="3.2" fill="#DB2777"/>
+  <circle cx="48" cy="70" r="4.5" fill="#1A1008"/>
+  <circle cx="80" cy="70" r="4.5" fill="#1A1008"/>
+  <circle cx="49.5" cy="68.5" r="1.4" fill="#FFFFFF"/>
+  <circle cx="81.5" cy="68.5" r="1.4" fill="#FFFFFF"/>
+  <ellipse cx="48" cy="80" rx="5.5" ry="3.2" fill="rgba(244,114,182,0.4)"/>
+  <ellipse cx="80" cy="80" rx="5.5" ry="3.2" fill="rgba(244,114,182,0.4)"/>
+</svg>

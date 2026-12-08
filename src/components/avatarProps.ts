@@ -42,6 +42,12 @@ export type AvatarProps = {
      * faint outline = no stories). Ignored when `hideBorder` is set.
      */
     ringColor?: string;
+    /**
+     * Force soft idle animation for bundled `preset:` avatars. When omitted,
+     * large sizes (lg/xl or ≥56px) animate; dense list sizes stay on the poster still.
+     * Reduced-motion always shows the still.
+     */
+    animate?: boolean;
     /** Web: button click event. Native: `onClick()` is called with no argument. */
     onClick?: (e?: ReactMouseEvent<HTMLButtonElement>) => void;
 };

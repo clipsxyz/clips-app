@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
-import Avatar from './Avatar';
+import Avatar from './Avatar.native';
 import {
     DEFAULT_PROFILE_COVER_SOURCE,
     hasCustomProfileCover,
@@ -75,6 +75,7 @@ export default function ProfileCoverHero({
             name={name || 'User'}
             size={photoSize}
             hideBorder
+            animate
         />
     );
 

@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useAuth } from '../context/Auth';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
+import { extractAvatarPresetId } from '../avatars/avatarPresets';
+import Avatar from './Avatar.native';
 import {
     FEED_HEADER_PASSPORT_AVATAR,
     FEED_HEADER_PASSPORT_AVATAR_RING,
@@ -9,6 +11,7 @@ import {
     FEED_HEADER_SIDE_ACTION,
     FEED_HEADER_SIDE_LABEL,
 } from './FeedPageLayout.native';
+import { ox } from '../constants/nativeOpticalScale';
 
 type Props = {
     onPress: () => void;
@@ -16,7 +19,7 @@ type Props = {
 
 /**
  * Feed header passport. A failed image request only hides the picture for this
- * mount. It does not clear the cached user.
+ * mount. It does not clear the cached user. Bundled `preset:` avatars render via Avatar.
  */
 export default function HeaderPassportButton({ onPress }: Props) {
     const { user } = useAuth();
@@ -25,15 +28,18 @@ export default function HeaderPassportButton({ onPress }: Props) {
     ).trim();
     const [imageError, setImageError] = useState(false);
     const [attempt, setAttempt] = useState(0);
+    const isPreset = !!extractAvatarPresetId(avatarUrl);
 
     useEffect(() => {
         setImageError(false);
         setAttempt(0);
     }, [avatarUrl]);
 
-    const hasValidAvatar = Boolean(avatarUrl) && !imageError;
+    const hasPhoto = Boolean(avatarUrl) && !isPreset && !imageError;
+    const hasPreset = Boolean(avatarUrl) && isPreset;
     const userInitial = user?.name?.trim() ? user.name.trim().charAt(0).toUpperCase() : 'P';
-    const uri = hasValidAvatar ? resolvePublicMediaUrl(avatarUrl) || avatarUrl : '';
+    const uri = hasPhoto ? resolvePublicMediaUrl(avatarUrl) || avatarUrl : '';
+    const avatarSize = Number(FEED_HEADER_PASSPORT_AVATAR.width) || ox(36);
 
     return (
         <TouchableOpacity
@@ -43,7 +49,16 @@ export default function HeaderPassportButton({ onPress }: Props) {
         >
             <View style={styles.wrap}>
                 <View style={FEED_HEADER_PASSPORT_AVATAR}>
-                    {hasValidAvatar ? (
+                    {hasPreset ? (
+                        <Avatar
+                            src={avatarUrl}
+                            name={user?.name || user?.handle || 'P'}
+                            size={avatarSize}
+                            hideBorder
+                            cornerRadius={10}
+                            animate
+                        />
+                    ) : hasPhoto ? (
                         <Image
                             key={`${uri}:${attempt}`}
                             source={{ uri }}

@@ -603,7 +603,7 @@ class AuthController extends Controller
                 if ($nextUrl === null) {
                     return response()->json([
                         'error' => 'Invalid avatar URL',
-                        'message' => 'Avatar must be a public http(s) URL.',
+                        'message' => 'Avatar must be a public http(s) URL or preset:<slug>.',
                     ], 400);
                 }
             }
@@ -1432,7 +1432,10 @@ class AuthController extends Controller
         return $trimmed === '' ? null : $trimmed;
     }
 
-    /** Hosted avatar only — never persist data:/file: URIs (column is 500 chars). */
+    /**
+     * Hosted avatar URL or bundled preset id — never persist data:/file:/content: URIs
+     * (column is 500 chars). Presets match ^preset:[a-z0-9_-]+$ (e.g. preset:plush_bear_1).
+     */
     private function nullablePublicAvatarUrl(mixed $value): ?string
     {
         $trimmed = $this->nullableTrimmedString($value);
@@ -1442,6 +1445,9 @@ class AuthController extends Controller
         $lower = strtolower($trimmed);
         if (str_starts_with($lower, 'data:') || str_starts_with($lower, 'file:') || str_starts_with($lower, 'content:')) {
             return null;
+        }
+        if (str_starts_with($lower, 'preset:')) {
+            return preg_match('/^preset:[a-z0-9_-]+$/', $trimmed) === 1 ? $trimmed : null;
         }
 
         return $trimmed;

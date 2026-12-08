@@ -14,7 +14,7 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { getAvatarForHandle } from '../api/users';
 import { isVideoUrl } from '../utils/storyMediaNative';
-import Avatar from './Avatar';
+import Avatar from './Avatar.native';
 
 const PLAY_CUBE_IMAGE = require('../assets/shorts-3d-cube.png');
 
@@ -82,6 +82,7 @@ function handleKey(raw?: string | null): string {
 function usableAvatarUri(raw?: string | null): string | undefined {
     const trimmed = typeof raw === 'string' ? raw.trim() : '';
     if (!trimmed || isVideoUrl(trimmed)) return undefined;
+    if (/^preset:[a-z0-9_-]+$/i.test(trimmed)) return trimmed;
     return resolvePublicMediaUrl(trimmed) || trimmed;
 }
 

@@ -57,7 +57,7 @@ export default function StoryRingAvatar({
         : !!initialUnseen && !isHandleStoryRingSeen(handle);
 
     const photoSize = showRing ? size - (STORY_RING_WIDTH + STORY_RING_GAP) * 2 : size;
-    const photo = <Avatar src={src} name={name} size={photoSize} hideBorder />;
+    const photo = <Avatar src={src} name={name} size={photoSize} hideBorder animate />;
 
     const body = showRing ? (
         <LinearGradient

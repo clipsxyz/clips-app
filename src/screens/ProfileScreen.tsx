@@ -97,6 +97,8 @@ import FeedShareModal from '../components/FeedShareModal';
 import CollectionCoverThumb from '../components/CollectionCoverThumb.native';
 import ProfilePassportCards, { type ProfileCardId } from '../components/ProfilePassportCards.native';
 import ProfilePictureModal from '../components/ProfilePictureModal.native';
+import Avatar from '../components/Avatar.native';
+import { extractAvatarPresetId } from '../avatars/avatarPresets';
 import CommentSafetyModal from '../components/CommentSafetyModal.native';
 import AddToStorySheet from '../components/AddToStorySheet.native';
 import {
@@ -151,12 +153,15 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
             { views: 0, likes: 0 },
         );
     }, [posts]);
-    const headerAvatarUri = useMemo(() => {
+    const headerAvatarRaw = useMemo(() => {
         const fromPost = posts.find((post) => typeof post.avatarUrl === 'string' && post.avatarUrl.trim())?.avatarUrl;
-        const raw = String(user?.avatarUrl || fromPost || '').trim();
-        if (!raw) return '';
-        return resolvePublicMediaUrl(raw) || raw;
+        return String(user?.avatarUrl || fromPost || '').trim();
     }, [user?.avatarUrl, posts]);
+    const headerAvatarIsPreset = !!extractAvatarPresetId(headerAvatarRaw);
+    const headerAvatarUri = useMemo(() => {
+        if (!headerAvatarRaw || headerAvatarIsPreset) return '';
+        return resolvePublicMediaUrl(headerAvatarRaw) || headerAvatarRaw;
+    }, [headerAvatarRaw, headerAvatarIsPreset]);
     const [collections, setCollections] = useState<Collection[]>([]);
     const [drafts, setDrafts] = useState<Draft[]>([]);
     const [loading, setLoading] = useState(true);
@@ -1184,12 +1189,23 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
             <View style={styles.header}>
                 <View style={styles.headerLeftActions}>
                     <TouchableOpacity
-                        onPress={() => setShowProfilePictureModal(true)}
+                        onPress={() => {
+                            setActiveFeedVideoPostId(null);
+                            setShowProfilePictureModal(true);
+                        }}
                         accessibilityLabel="Profile photo"
                         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                         style={styles.headerAvatarBtn}
                     >
-                        {headerAvatarUri && !headerAvatarFailed ? (
+                        {headerAvatarIsPreset ? (
+                            <Avatar
+                                src={headerAvatarRaw}
+                                name={user?.name || user?.handle || 'You'}
+                                size={ox(38)}
+                                hideBorder
+                                animate
+                            />
+                        ) : headerAvatarUri && !headerAvatarFailed ? (
                             <Image
                                 source={{ uri: headerAvatarUri }}
                                 style={styles.headerAvatar}

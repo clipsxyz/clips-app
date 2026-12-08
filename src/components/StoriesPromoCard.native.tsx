@@ -69,6 +69,7 @@ type StackPerson = {
 function usableAvatarUri(raw?: string | null): string | undefined {
     const trimmed = typeof raw === 'string' ? raw.trim() : '';
     if (!trimmed || isVideoUrl(trimmed)) return undefined;
+    if (/^preset:[a-z0-9_-]+$/i.test(trimmed)) return trimmed;
     return resolvePublicMediaUrl(trimmed) || trimmed;
 }
 

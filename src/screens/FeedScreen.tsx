@@ -2026,6 +2026,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const { user, login } = useAuth();
     const userId = user?.id ?? 'anon';
     const isFeedFocused = useIsFocused();
+    /** FlatList under Passport/AvatarCreator can still fire viewability after Auth updates. */
+    const isFeedFocusedRef = useRef(isFeedFocused);
+    isFeedFocusedRef.current = isFeedFocused;
     const [scenesViewerActive, setScenesViewerActiveState] = useState(() => isScenesViewerActive());
     useEffect(() => {
         // Keep feed ExoPlayer dead for the whole Scenes session (focus blur is unreliable).
@@ -2673,6 +2676,14 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             setActiveFeedVideoPostId(null);
             return;
         }
+        // Home stack stays mounted under Passport / root AvatarCreator. Auth avatar
+        // updates re-render the list and must not revive ExoPlayer audio off-feed.
+        if (!isFeedFocusedRef.current) {
+            activeVideoPostIdRef.current = null;
+            setActiveFeedVideoPostId(null);
+            setFeedAudioFocusPostId(null);
+            return;
+        }
         if (!feedAutoplayAllowedRef.current || !postId) {
             activeVideoPostIdRef.current = null;
             setActiveFeedVideoPostId(null);
@@ -2691,7 +2702,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         const apply = () => {
             autoplayTimerRef.current = null;
             if (feedScrollingRef.current) return;
-            if (feedAutoplayOverlayBlocks()) {
+            if (feedAutoplayOverlayBlocks() || !isFeedFocusedRef.current) {
                 activeVideoPostIdRef.current = null;
                 setActiveFeedVideoPostId(null);
                 return;
@@ -2838,7 +2849,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 visiblePostIds.push(String(token.item.post.id));
             }
             syncSeenDwellRef.current(visiblePostIds);
-            if (!feedAutoplayAllowedRef.current || feedAutoplayOverlayBlocks()) {
+            if (
+                !isFeedFocusedRef.current ||
+                !feedAutoplayAllowedRef.current ||
+                feedAutoplayOverlayBlocks()
+            ) {
                 setFeedAudioFocusPostId(null);
                 setFeedPreloadPostIds([]);
                 scheduleActiveFeedVideoRef.current(null);
@@ -2943,9 +2958,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 activeVideoPostIdRef.current = null;
                 setActiveFeedVideoPostId(null);
                 requestAnimationFrame(() => {
-                    // Discover (and other root-stack covers) can blur before this RAF —
-                    // never re-arm audio under a screen that already covered Home.
-                    if (cancelled || feedAutoplayOverlayBlocks()) return;
+                    // Discover / Passport / AvatarCreator can cover Home before this RAF —
+                    // never re-arm audio under a screen that already covered the feed.
+                    if (cancelled || feedAutoplayOverlayBlocks() || !isFeedFocusedRef.current) return;
                     if (!feedAutoplayAllowedRef.current) return;
                     scheduleActiveFeedVideoRef.current(postId, true);
                     notifyActiveFeedVideoListeners();

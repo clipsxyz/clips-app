@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Honey Bear">
+  <defs>
+    <linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3D2914"/>
+      <stop offset="100%" stop-color="#8B5E34"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="64" fill="url(#bg1)"/>
+  <circle cx="34" cy="38" r="18" fill="#D4A574"/>
+  <circle cx="34" cy="38" r="10" fill="#F3E0C8"/>
+  <circle cx="94" cy="38" r="18" fill="#D4A574"/>
+  <circle cx="94" cy="38" r="10" fill="#F3E0C8"/>
+  <ellipse cx="64" cy="72" rx="42" ry="40" fill="#D4A574"/>
+  <ellipse cx="64" cy="82" rx="26" ry="22" fill="#F3E0C8"/>
+  <ellipse cx="64" cy="78" rx="16" ry="12" fill="#F6E7D4"/>
+  <ellipse cx="64" cy="80" rx="7" ry="5" fill="#4A2C1A"/>
+  <circle cx="48" cy="68" r="4.5" fill="#2A1810"/>
+  <circle cx="80" cy="68" r="4.5" fill="#2A1810"/>
+  <circle cx="49.5" cy="66.5" r="1.4" fill="#FFFFFF"/>
+  <circle cx="81.5" cy="66.5" r="1.4" fill="#FFFFFF"/>
+  <ellipse cx="46" cy="78" rx="6" ry="3.5" fill="rgba(244,114,182,0.35)"/>
+  <ellipse cx="82" cy="78" rx="6" ry="3.5" fill="rgba(244,114,182,0.35)"/>
+</svg>

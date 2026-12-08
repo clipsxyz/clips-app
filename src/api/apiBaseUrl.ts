@@ -275,6 +275,8 @@ export function resolvePublicMediaUrl(url: string | null | undefined): string {
     const raw = String(url || '').trim();
     if (!raw) return '';
     if (/^(data:|file:|content:|ph:)/i.test(raw)) return raw;
+    // Bundled avatar presets (preset:plush_bear_1) — never rewrite into an API path.
+    if (/^preset:[a-z0-9_-]+$/i.test(raw)) return raw;
     if (/^https?:\/\//i.test(raw)) return preferPhoneReachableMediaHost(remapDevMediaHostToApiOrigin(raw));
     let origin = currentApiOrigin();
     if (!origin || !/^https?:\/\//i.test(origin) || (isReactNativeRuntime() && !isAndroidEmulator() && isLoopbackApiHost(origin))) {

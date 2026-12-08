@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+    AccessibilityInfo,
     View,
     Text,
     Pressable,
@@ -9,8 +10,14 @@ import {
 } from 'react-native';
 import CachedImage from './CachedImage.native';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
+import {
+    extractAvatarPresetId,
+    getAvatarPreset,
+    shouldAnimateAvatarPreset,
+} from '../avatars/avatarPresets';
 import type { AvatarProps } from './avatarProps';
 import { getAvatarInitials, resolveAvatarDimensions } from './avatarProps';
+import PlushBearPresetLoop from './avatarPresets/PlushBearPresetLoop.native';
 
 /** Shorts-active outline (matches Your Shorts ring mid-stop), subtle translucent otherwise. */
 export const AVATAR_STORY_BORDER_WIDTH = 2;
@@ -37,13 +44,30 @@ export default function Avatar({
     ringGap = 0,
     gapColor = DEFAULT_AVATAR_GAP_COLOR,
     ringColor,
+    animate,
     onClick,
 }: AvatarProps) {
     const { dim, fontSize } = resolveAvatarDimensions(size);
     const initials = getAvatarInitials(name);
     const [imageFailed, setImageFailed] = useState(false);
+    const [reduceMotion, setReduceMotion] = useState(false);
+
+    const preset = getAvatarPreset(src);
+    const isPreset = !!preset || !!extractAvatarPresetId(src);
+
+    useEffect(() => {
+        void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
+            setReduceMotion(enabled);
+        });
+        const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+        return () => {
+            sub.remove();
+        };
+    }, []);
+
     // Never pass an empty/whitespace URI into Image — RN warns and shows LogBox.
     const resolvedSrc = (() => {
+        if (isPreset) return undefined;
         const raw = typeof src === 'string' ? src.trim() : '';
         if (!raw) return undefined;
         const resolved = (resolvePublicMediaUrl(raw) || raw).trim();
@@ -56,6 +80,8 @@ export default function Avatar({
         setImageFailed(false);
     }, [resolvedSrc]);
     const showImage = !!resolvedSrc && !imageFailed;
+    const playPresetIdle =
+        !!preset && !reduceMotion && shouldAnimateAvatarPreset(size, animate);
 
     // Full circle by default; an explicit `cornerRadius` opts into the squircle
     // shape used by the feed header / top-bar buttons.
@@ -74,6 +100,19 @@ export default function Avatar({
     // by the border width (it is still under the border, not under the gap).
     const gapRadius = Math.max(0, outerRadius - borderWidth);
 
+    const media = preset ? (
+        <PlushBearPresetLoop preset={preset} size={innerDim} animate={playPresetIdle} />
+    ) : showImage ? (
+        <CachedImage
+            source={{ uri: resolvedSrc }}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+            onError={() => setImageFailed(true)}
+        />
+    ) : null;
+
+    const showInitials = !preset && !showImage;
+
     const inner = (
         <View
             style={[
@@ -81,19 +120,12 @@ export default function Avatar({
                 { width: innerDim, height: innerDim, borderRadius: innerRadius },
             ]}
         >
-            {showImage ? (
-                <CachedImage
-                    source={{ uri: resolvedSrc }}
-                    style={StyleSheet.absoluteFill}
-                    resizeMode="cover"
-                    onError={() => setImageFailed(true)}
-                />
-            ) : null}
+            {media}
             <View
                 style={[
                     StyleSheet.absoluteFill,
                     styles.initialsWrap,
-                    showImage ? styles.initialsHidden : null,
+                    showInitials ? null : styles.initialsHidden,
                 ]}
             >
                 <Text style={[styles.initialsText, { fontSize }]}>{initials}</Text>
