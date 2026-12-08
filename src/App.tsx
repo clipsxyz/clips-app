@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { FiHome, FiUser, FiUserPlus, FiUserX, FiUserMinus, FiPlayCircle, FiPlusSquare, FiSearch, FiZap, FiThumbsUp, FiMessageSquare, FiShare2, FiMapPin, FiRepeat, FiBookmark, FiEye, FiHeart, FiTrendingUp, FiBarChart2, FiMoreHorizontal, FiList, FiVolume2, FiVolumeX, FiPlus, FiCheck, FiCamera, FiBell, FiBarChart, FiHelpCircle, FiX, FiClock, FiSend, FiChevronDown, FiCompass, FiGlobe, FiNavigation, FiFlag, FiSlash, FiMaximize2, FiRefreshCw } from 'react-icons/fi';
-import { IoSparklesOutline } from 'react-icons/io5';
+import { IoChatbubblesOutline, IoSparklesOutline } from 'react-icons/io5';
 import { GiGreekTemple } from 'react-icons/gi';
 import { LuFlame, LuPlus } from 'react-icons/lu';
 import { VscLiveShare } from 'react-icons/vsc';
@@ -1903,27 +1903,27 @@ function PostHeader({
         data-feed-dm-anchor={post.id}
       >
         {feedAvatar}
-        {!isReclippedPost && !isCurrentUser && isMutualFollow && onOpenDM && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              onOpenDM(post.userHandle);
-            }}
-            className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-white border border-gray-200 dark:border-gray-700 flex items-center justify-center transition-all duration-200 active:scale-90 shadow-md z-30 hover:bg-gray-50 dark:hover:bg-gray-100"
-            style={{
-              touchAction: "manipulation",
-              WebkitTapHighlightColor: "transparent",
-              pointerEvents: "auto",
-            }}
-            aria-label="Message user"
-          >
-            <VscLiveShare className="w-2.5 h-2.5 text-red-500" />
-          </button>
-        )}
       </div>
     );
+    const dmComposeInline =
+      !isReclippedPost && !isCurrentUser && isMutualFollow && onOpenDM ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            onOpenDM(post.userHandle);
+          }}
+          className="ml-1 inline-flex shrink-0 items-center justify-center rounded-md p-0.5 text-white transition-opacity hover:opacity-80 active:scale-95"
+          style={{
+            touchAction: 'manipulation',
+            WebkitTapHighlightColor: 'transparent',
+          }}
+          aria-label="Message user"
+        >
+          <IoChatbubblesOutline className="h-[15px] w-[15px]" />
+        </button>
+      ) : null;
 
     return (
       <div
@@ -1958,25 +1958,28 @@ function PostHeader({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-center">
               {avatarBlock}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  setProfileMenuOpen((open) => !open);
-                }}
-                className="ml-2.5 min-w-0 text-left transition-opacity hover:opacity-80"
-              >
-                <span id={titleId} className={`flex items-center gap-1 text-sm font-semibold leading-[18px] ${textColorClass}`}>
-                  <span className="inline-block max-w-[min(52vw,14rem)] truncate align-bottom">
-                    {isReclippedPost ? post.originalUserHandle : post.userHandle}
+              <div className="ml-2.5 flex min-w-0 items-center">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    setProfileMenuOpen((open) => !open);
+                  }}
+                  className="min-w-0 text-left transition-opacity hover:opacity-80"
+                >
+                  <span id={titleId} className={`flex items-center gap-1 text-sm font-semibold leading-[18px] ${textColorClass}`}>
+                    <span className="inline-block max-w-[min(52vw,14rem)] truncate align-bottom">
+                      {isReclippedPost ? post.originalUserHandle : post.userHandle}
+                    </span>
+                    <VerifiedBadge
+                      accountType={isCurrentUser ? user?.accountType : post.userAccountType}
+                      size={14}
+                    />
                   </span>
-                  <VerifiedBadge
-                    accountType={isCurrentUser ? user?.accountType : post.userAccountType}
-                    size={14}
-                  />
-                </span>
-              </button>
+                </button>
+                {dmComposeInline}
+              </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
               {followPill}
@@ -2054,26 +2057,6 @@ function PostHeader({
             data-feed-dm-anchor={post.id}
           >
             {feedAvatar}
-            {/* DM icon only when mutual follow (both follow each other) */}
-            {!isReclippedPost && !isCurrentUser && isMutualFollow && onOpenDM && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  onOpenDM(post.userHandle);
-                }}
-                className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-white border border-gray-200 dark:border-gray-700 flex items-center justify-center transition-all duration-200 active:scale-90 shadow-md z-30 hover:bg-gray-50 dark:hover:bg-gray-100"
-                style={{ 
-                  touchAction: 'manipulation',
-                  WebkitTapHighlightColor: 'transparent',
-                  pointerEvents: 'auto'
-                }}
-                aria-label="Message user"
-              >
-                <VscLiveShare className="w-2.5 h-2.5 text-red-500" />
-              </button>
-            )}
           </div>
           <div className="ml-2.5 flex-1 min-w-0 flex flex-col gap-0" onClick={(e) => e.stopPropagation()}>
             {/* Show reclip indicator if this is a reclipped post */}
@@ -2100,26 +2083,46 @@ function PostHeader({
                 </div>
               </div>
             )}
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                setProfileMenuOpen((open) => !open);
-              }}
-              className={`text-left transition-opacity w-full ${isOverlaid ? 'hover:opacity-80' : 'hover:opacity-70'}`}
-            >
-              <h3 id={titleId} className={`text-sm font-semibold flex items-center leading-[18px] ${textColorClass}`} style={{ fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
-                <span className="truncate max-w-[min(52vw,14rem)] inline-block align-bottom">{isReclippedPost ? post.originalUserHandle : post.userHandle}</span>
-                <span className="ml-1 inline-flex shrink-0">
-                  <VerifiedBadge
-                    accountType={
-                      isCurrentUser ? user?.accountType : post.userAccountType
-                    }
-                    size={14}
-                  />
-                </span>
-              </h3>
-            </button>
+            <div className="flex min-w-0 items-center">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  setProfileMenuOpen((open) => !open);
+                }}
+                className={`min-w-0 text-left transition-opacity ${isOverlaid ? 'hover:opacity-80' : 'hover:opacity-70'}`}
+              >
+                <h3 id={titleId} className={`text-sm font-semibold flex items-center leading-[18px] ${textColorClass}`} style={{ fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
+                  <span className="truncate max-w-[min(52vw,14rem)] inline-block align-bottom">{isReclippedPost ? post.originalUserHandle : post.userHandle}</span>
+                  <span className="ml-1 inline-flex shrink-0">
+                    <VerifiedBadge
+                      accountType={
+                        isCurrentUser ? user?.accountType : post.userAccountType
+                      }
+                      size={14}
+                    />
+                  </span>
+                </h3>
+              </button>
+              {!isReclippedPost && !isCurrentUser && isMutualFollow && onOpenDM ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    onOpenDM(post.userHandle);
+                  }}
+                  className="ml-1 inline-flex shrink-0 items-center justify-center rounded-md p-0.5 text-white transition-opacity hover:opacity-80 active:scale-95"
+                  style={{
+                    touchAction: 'manipulation',
+                    WebkitTapHighlightColor: 'transparent',
+                  }}
+                  aria-label="Message user"
+                >
+                  <IoChatbubblesOutline className="h-[15px] w-[15px]" />
+                </button>
+              ) : null}
+            </div>
             {socialSourceLabel || curatedLabel ? (
               <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                 {socialSourceLabel ? (

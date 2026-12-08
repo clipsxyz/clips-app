@@ -17,9 +17,8 @@ import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
 
 /** Circular profile photo: 32×32, fully round. */
 const FEED_HEADER_AVATAR_SIZE = 32;
-/** Web message badge: `w-5 h-5` circle, `w-2.5` red plane, bottom-right of the photo. */
-const FEED_HEADER_BADGE_SIZE = 20;
-const FEED_HEADER_BADGE_ICON = 10;
+/** Compose icon under the handle (mutual-follow DM). */
+const FEED_HEADER_DM_ICON = 15;
 
 export type FeedPostHeaderProps = {
     post: Post;
@@ -142,33 +141,37 @@ export default function FeedPostHeader({
                     }}
                 />
             </View>
-            {!isReclip && !isCurrentUser && isMutualFollow && onOpenDM ? (
+        </View>
+    ) : null;
+
+    const showDmCompose = !isReclip && !isCurrentUser && isMutualFollow && Boolean(onOpenDM);
+
+    const handleRow = (
+        <View style={[styles.handleRow, !showDmCompose && styles.handleRowSolo]}>
+            <TouchableOpacity onPress={onProfileMenuPress} activeOpacity={0.85} style={styles.handleBtn}>
+                <Text style={styles.handleText} numberOfLines={1}>
+                    {safeHandle}
+                </Text>
+                <View style={styles.verifiedBadge}>
+                    <VerifiedBadge accountType={verifiedAccountType} size={14} />
+                </View>
+            </TouchableOpacity>
+            {showDmCompose ? (
                 <GesturePressable
-                    style={styles.dmButton}
+                    style={styles.dmComposeBtn}
                     onPress={() => {
                         const handle = (post.userHandle || safeHandle).trim();
-                        if (!handle) return;
+                        if (!handle || !onOpenDM) return;
                         onOpenDM(handle, post.id, true);
                     }}
                     hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                     accessibilityRole="button"
                     accessibilityLabel={`Message ${safeHandle}`}
                 >
-                    <Icon name="paper-plane" size={FEED_HEADER_BADGE_ICON} color="#EF4444" />
+                    <Icon name="chatbubbles-outline" size={FEED_HEADER_DM_ICON} color="#FFFFFF" />
                 </GesturePressable>
             ) : null}
         </View>
-    ) : null;
-
-    const handleRow = (
-        <TouchableOpacity onPress={onProfileMenuPress} activeOpacity={0.85} style={styles.handleBtn}>
-            <Text style={styles.handleText} numberOfLines={1}>
-                {safeHandle}
-            </Text>
-            <View style={styles.verifiedBadge}>
-                <VerifiedBadge accountType={verifiedAccountType} size={14} />
-            </View>
-        </TouchableOpacity>
     );
 
     const chrome = (
@@ -354,7 +357,7 @@ const styles = StyleSheet.create({
         paddingRight: 8,
         gap: 2,
     },
-    /** Avatar + handle share one baseline so the photo sits mid-line with the name. */
+    /** Avatar + handle (+ optional DM) share one baseline. */
     identityRow: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -396,20 +399,22 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    dmButton: {
-        position: 'absolute',
-        right: -2,
-        bottom: -2,
-        width: FEED_HEADER_BADGE_SIZE,
-        height: FEED_HEADER_BADGE_SIZE,
-        borderRadius: FEED_HEADER_BADGE_SIZE / 2,
-        backgroundColor: '#FFFFFF',
+    handleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexShrink: 1,
+        minWidth: 0,
+    },
+    handleRowSolo: {
+        height: FEED_HEADER_AVATAR_SIZE,
+    },
+    dmComposeBtn: {
+        marginLeft: 6,
+        paddingHorizontal: 2,
+        paddingVertical: 2,
         alignItems: 'center',
         justifyContent: 'center',
-        borderWidth: 1,
-        borderColor: '#374151',
-        zIndex: 30,
-        elevation: 4,
+        flexShrink: 0,
     },
     reclipBlock: {
         maxWidth: '100%',

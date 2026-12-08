@@ -237,7 +237,11 @@ function OwnShortsRailChip({
                             <Icon name="sparkles-outline" size={22} color="#FFFFFF" />
                         </View>
                     )}
-                    {hasActiveShorts ? <View style={styles.ownShortsBadge} /> : null}
+                    {hasActiveShorts ? (
+                        <View style={styles.ownShortsBadge} pointerEvents="none">
+                            <Icon name="add" size={10} color="#FFFFFF" />
+                        </View>
+                    ) : null}
                     <OwnShortsCurvedLabel hasActiveShorts={hasActiveShorts} />
                 </View>
             </TouchableOpacity>
@@ -1186,16 +1190,19 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: UEFA_GLASS_BORDER,
     },
+    /** + sits on the ring edge (replaces the old purple activity dot). */
     ownShortsBadge: {
         position: 'absolute',
-        top: (OWN_SHORTS_CANVAS_SIZE - OWN_SHORTS_CHIP) / 2 + 2,
-        right: (OWN_SHORTS_CANVAS_SIZE - OWN_SHORTS_CHIP) / 2 + 2,
-        width: 9,
-        height: 9,
-        borderRadius: 4.5,
-        backgroundColor: '#C084FC',
-        borderWidth: 1,
-        borderColor: 'rgba(11,7,17,0.9)',
+        top: (OWN_SHORTS_CANVAS_SIZE - OWN_SHORTS_CHIP) / 2 + 1,
+        right: (OWN_SHORTS_CANVAS_SIZE - OWN_SHORTS_CHIP) / 2 + 1,
+        width: 16,
+        height: 16,
+        borderRadius: 8,
+        backgroundColor: '#7C3AED',
+        borderWidth: 1.5,
+        borderColor: 'rgba(11,7,17,0.95)',
+        alignItems: 'center',
+        justifyContent: 'center',
         zIndex: 2,
     },
     cardWithRank: {

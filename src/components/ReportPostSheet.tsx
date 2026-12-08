@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { getReportReasonOptions, reportComment, reportPost, type ReportPostReason } from '../api/reports';
+import {
+    getReportReasonOptions,
+    reportComment,
+    reportPost,
+    reportStory,
+    type ReportPostReason,
+} from '../api/reports';
 import {
     closeReportPost,
     reportTargetKind,
@@ -49,7 +55,7 @@ function ReportPostSheet({
     const safety = reportSafetyNote(draft);
     const author = reportAuthorLabel(request.authorHandle);
     const kind = reportTargetKind(request);
-    const noun = kind === 'comment' ? 'comment' : 'post';
+    const noun = kind === 'comment' ? 'comment' : kind === 'story' ? 'Short' : 'post';
     const showBack = draft.phase === 'follow' || draft.phase === 'summary';
 
     const submit = async () => {
@@ -60,6 +66,8 @@ function ReportPostSheet({
             const details = reportDetailsText(draft.answers, note);
             if (kind === 'comment' && request.commentId) {
                 await reportComment(request.commentId, draft.reason, details, draft.answers);
+            } else if (kind === 'story') {
+                await reportStory(request.postId, draft.reason, details, draft.answers);
             } else {
                 await reportPost(request.postId, draft.reason, details, draft.answers);
             }

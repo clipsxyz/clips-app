@@ -108,6 +108,12 @@ import { followOrRequest } from '../utils/followOrRequest';
 import { emitFollowStatusChanged, useFollowState } from '../hooks/useFollowState';
 import { hasPendingFollowRequest } from '../api/privacy';
 import { getCollectionsForPost } from '../api/collections';
+import { blockUser } from '../api/messages';
+import {
+    blockFeedAuthorMobile,
+    muteFeedAuthorMobile,
+} from '../utils/feedContentPrefsMobile';
+import { getStableUserId } from '../utils/userId';
 import type { Post, Story, StoryGroup } from '../types';
 import Avatar from '../components/Avatar';
 import ImageFullscreenModal from '../components/ImageFullscreenModal.native';
@@ -959,6 +965,114 @@ export default function StoriesScreen({ route, navigation }: any) {
             setDeletingStory(false);
         }
     }, [deleteConfirmStoryId, deletingStory, user?.id]);
+
+    /** After reporting a Short: drop just that item and keep watching. */
+    const hideReportedStoryLocally = useCallback((storyId: string) => {
+        const groups = storyGroupsRef.current;
+        const groupIndex = currentGroupIndexRef.current;
+        const storyIndex = currentStoryIndexRef.current;
+        const group = groups[groupIndex];
+        const remaining = (group?.stories || []).filter((s) => s.id !== storyId);
+        if (!group || remaining.length === 0) {
+            const nextGroups = groups.filter((_, idx) => idx !== groupIndex);
+            setStoryGroups(nextGroups);
+            storyGroupsRef.current = nextGroups;
+            emitStoriesRefresh();
+            if (nextGroups.length === 0) {
+                closeStories();
+                return;
+            }
+            const nextGroupIdx = Math.min(groupIndex, nextGroups.length - 1);
+            currentGroupIndexRef.current = nextGroupIdx;
+            currentStoryIndexRef.current = 0;
+            setCurrentGroupIndex(nextGroupIdx);
+            setCurrentStoryIndex(0);
+            setProgress(0);
+            progressRef.current = 0;
+            startProgress();
+            return;
+        }
+        const nextGroups = groups.map((g, idx) =>
+            idx === groupIndex ? { ...g, stories: remaining } : g,
+        );
+        setStoryGroups(nextGroups);
+        storyGroupsRef.current = nextGroups;
+        const nextStoryIdx = Math.min(storyIndex, remaining.length - 1);
+        currentStoryIndexRef.current = nextStoryIdx;
+        setCurrentStoryIndex(nextStoryIdx);
+        setProgress(0);
+        progressRef.current = 0;
+        emitStoriesRefresh();
+        startProgress();
+    }, []);
+
+    /** Mute / block: leave that author's Shorts for this session. */
+    const hideReportedAuthorLocally = useCallback((handle: string) => {
+        const key = normalizeStories24Handle(handle);
+        if (!key) return;
+        const groups = storyGroupsRef.current;
+        const groupIndex = currentGroupIndexRef.current;
+        const nextGroups = groups.filter(
+            (g) => normalizeStories24Handle(g.userHandle) !== key,
+        );
+        setStoryGroups(nextGroups);
+        storyGroupsRef.current = nextGroups;
+        emitStoriesRefresh();
+        if (nextGroups.length === 0) {
+            closeStories();
+            return;
+        }
+        const nextGroupIdx = Math.min(groupIndex, nextGroups.length - 1);
+        currentGroupIndexRef.current = nextGroupIdx;
+        currentStoryIndexRef.current = 0;
+        setCurrentGroupIndex(nextGroupIdx);
+        setCurrentStoryIndex(0);
+        setProgress(0);
+        progressRef.current = 0;
+        startProgress();
+    }, []);
+
+    const openReportCurrentShort = useCallback(() => {
+        const story = currentStory;
+        const authorHandle = currentGroup?.userHandle;
+        if (!story?.id || !authorHandle || isViewingOwnStory) return;
+        setPaused(true);
+        void import('../utils/reportPostSession').then(({ openReportStory }) => {
+            const viewerUserId = getStableUserId(user);
+            openReportStory({
+                postId: story.id,
+                authorHandle,
+                onHide: () => {
+                    hideReportedStoryLocally(story.id);
+                },
+                onMute: () => {
+                    if (viewerUserId && viewerUserId !== 'anon') {
+                        void muteFeedAuthorMobile(viewerUserId, authorHandle);
+                    }
+                    hideReportedAuthorLocally(authorHandle);
+                },
+                onBlock: async () => {
+                    if (user?.handle) {
+                        await blockUser(user.handle, authorHandle);
+                    }
+                    if (viewerUserId && viewerUserId !== 'anon') {
+                        await blockFeedAuthorMobile(viewerUserId, authorHandle);
+                    }
+                    hideReportedAuthorLocally(authorHandle);
+                },
+                onDismiss: () => {
+                    setPaused(false);
+                },
+            });
+        });
+    }, [
+        currentStory,
+        currentGroup?.userHandle,
+        isViewingOwnStory,
+        user,
+        hideReportedStoryLocally,
+        hideReportedAuthorLocally,
+    ]);
 
     const previousStory = () => {
         if (timerRef.current) {
@@ -1919,6 +2033,11 @@ export default function StoriesScreen({ route, navigation }: any) {
                                       setPaused(true);
                                       setDeleteConfirmStoryId(currentStory.id);
                                   }
+                                : undefined
+                        }
+                        onReport={
+                            !isViewingOwnStory && currentStory?.id
+                                ? openReportCurrentShort
                                 : undefined
                         }
                     />

@@ -27,6 +27,8 @@ type Props = {
     onClose: () => void;
     /** Owner-only: delete this Short (shown beside the close X). */
     onDelete?: () => void;
+    /** Viewer-only: report this Short (same flow as feed postcards). */
+    onReport?: () => void;
 };
 
 export default function StoryViewerHeader({
@@ -45,6 +47,7 @@ export default function StoryViewerHeader({
     onToggleMute,
     onClose,
     onDelete,
+    onReport,
 }: Props) {
     const [metaIndex, setMetaIndex] = useState(0);
     // Push the close "X", mute control, avatar and handle below the status-bar notch.
@@ -129,7 +132,7 @@ export default function StoryViewerHeader({
                     >
                         <Icon
                             name={isMuted ? 'volume-mute' : 'volume-high'}
-                            size={20}
+                            size={16}
                             color="#fff"
                         />
                     </TouchableOpacity>
@@ -143,6 +146,17 @@ export default function StoryViewerHeader({
                         accessibilityLabel="Delete from Shorts"
                     >
                         <Icon name="trash-outline" size={18} color="#FFFFFF" />
+                    </TouchableOpacity>
+                ) : null}
+                {onReport ? (
+                    <TouchableOpacity
+                        onPress={onReport}
+                        style={styles.reportBtn}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Report Short"
+                    >
+                        <Icon name="flag-outline" size={18} color="#FFFFFF" />
                     </TouchableOpacity>
                 ) : null}
                 <TouchableOpacity
@@ -236,6 +250,12 @@ const styles = StyleSheet.create({
         elevation: Platform.OS === 'android' ? 141 : 0,
     },
     deleteBtn: {
+        padding: 6,
+        marginRight: 2,
+        zIndex: 141,
+        elevation: Platform.OS === 'android' ? 141 : 0,
+    },
+    reportBtn: {
         padding: 6,
         marginRight: 2,
         zIndex: 141,

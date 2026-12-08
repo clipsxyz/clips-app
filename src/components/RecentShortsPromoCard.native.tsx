@@ -9,7 +9,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
-import LinearGradient from 'react-native-linear-gradient';
+import PassportTravelingBorder from './PassportTravelingBorder.native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { getAvatarForHandle } from '../api/users';
@@ -48,8 +48,8 @@ const SCALE_AT_TOP = 1.28;
 const SCALE_AT_BOTTOM = 0.68;
 /** Outside the cube’s light swoosh so avatars don’t tuck under it. */
 const ORBIT_RADIUS = STAGE / 2 - 10;
-/** Same spectrum as the Create-tab “Add Yours” badge border. */
-const ADD_YOURS_RING_COLORS = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
+/** Same spectrum as the Switch feed sheet / menu edge borders. */
+const SWITCH_FEED_RING_COLORS = ['#A78BFA', '#7C3AED', '#DB2777'] as const;
 const BORDER_PAD = 2;
 /** Glossy 3D play cube — fixed 120×120 contain on black. */
 const CUBE_IMG_SIZE = 120;
@@ -152,19 +152,11 @@ function OrbitAvatar({
                     { transform: [{ rotate: counterRotate }, { scale }] },
                 ]}
             >
-                <LinearGradient
-                    colors={[...ADD_YOURS_RING_COLORS]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={[
-                        styles.bubbleRing,
-                        {
-                            width: size,
-                            height: size,
-                            borderRadius: size / 2,
-                            padding: BORDER_PAD,
-                        },
-                    ]}
+                <PassportTravelingBorder
+                    colors={SWITCH_FEED_RING_COLORS}
+                    borderRadius={size / 2}
+                    borderWidth={BORDER_PAD}
+                    style={{ width: size, height: size }}
                 >
                     <View
                         style={[
@@ -183,7 +175,7 @@ function OrbitAvatar({
                             hideBorder
                         />
                     </View>
-                </LinearGradient>
+                </PassportTravelingBorder>
             </Animated.View>
         </View>
     );
@@ -558,10 +550,6 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     orbitFace: {
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    bubbleRing: {
         alignItems: 'center',
         justifyContent: 'center',
     },

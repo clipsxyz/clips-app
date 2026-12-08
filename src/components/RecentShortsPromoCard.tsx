@@ -34,9 +34,9 @@ const ORBIT_BASE_SIZE = 50;
 const SCALE_AT_TOP = 1.3;
 const SCALE_AT_BOTTOM = 0.68;
 const ORBIT_RADIUS = INNER / 2 - 40;
-/** Same spectrum as the Create-tab “Add Yours” badge border. */
-const ADD_YOURS_RING =
-    'linear-gradient(135deg, #22C55E 0%, #FFD400 50%, #FF4D9A 100%)';
+/** Same spectrum as the Switch feed sheet / menu edge borders. */
+const SWITCH_FEED_RING =
+    'linear-gradient(135deg, #A78BFA 0%, #7C3AED 50%, #DB2777 100%)';
 const BORDER_PAD = 2;
 
 function scaleAtSpin(spinFrac: number, seatAngleDeg: number): number {
@@ -265,7 +265,7 @@ export default function RecentShortsPromoCard({
                                                     style={{
                                                         width: size,
                                                         height: size,
-                                                        backgroundImage: ADD_YOURS_RING,
+                                                        backgroundImage: SWITCH_FEED_RING,
                                                     }}
                                                 >
                                                     <span

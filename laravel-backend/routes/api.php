@@ -18,6 +18,7 @@ use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\MessageController;
 use App\Http\Controllers\Api\ChatGroupController;
 use App\Http\Controllers\Api\StoryController;
+use App\Http\Controllers\Api\StoryReportController;
 use App\Http\Controllers\Api\CollectionController;
 use App\Http\Controllers\Api\MusicController;
 use App\Http\Controllers\Api\MusicLibraryController;
@@ -417,6 +418,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\TrackLastActive::class])
         Route::patch('/{id}/caption', [StoryController::class, 'updateCaption']);
         Route::get('/{id}/insights', [StoryController::class, 'insights']);
         Route::post('/{id}/view', [StoryController::class, 'view']);
+        Route::post('/{id}/report', [StoryReportController::class, 'store']);
         Route::post('/{id}/reaction', [StoryController::class, 'addReaction']);
         Route::post('/{id}/reply', [StoryController::class, 'addReply']);
     });

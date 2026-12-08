@@ -1,15 +1,18 @@
-export type ReportTargetKind = 'post' | 'comment';
+export type ReportTargetKind = 'post' | 'comment' | 'story';
 
 export type ReportPostRequest = {
     id: number;
     /** Defaults to post when omitted (existing call sites). */
     kind?: ReportTargetKind;
+    /** Post id, or story id when `kind` is `story`. */
     postId: string;
     commentId?: string;
     authorHandle?: string;
     onHide?: () => void | Promise<void>;
     onMute?: () => void | Promise<void>;
     onBlock?: () => void | Promise<void>;
+    /** Called when the report sheet is dismissed (after report or cancel). */
+    onDismiss?: () => void;
 };
 
 type Listener = (request: ReportPostRequest | null) => void;
@@ -19,7 +22,19 @@ let pending: ReportPostRequest | null = null;
 const listeners = new Set<Listener>();
 
 export function reportTargetKind(request: ReportPostRequest): ReportTargetKind {
-    return request.kind === 'comment' ? 'comment' : 'post';
+    if (request.kind === 'comment') return 'comment';
+    if (request.kind === 'story') return 'story';
+    return 'post';
+}
+
+export function openReportStory(
+    request: Omit<ReportPostRequest, 'id' | 'kind'> & { postId: string },
+): void {
+    openReportPost({
+        ...request,
+        kind: 'story',
+        postId: request.postId,
+    });
 }
 
 export function subscribeReportPost(listener: Listener): () => void {
@@ -48,6 +63,8 @@ export function openReportComment(
 
 export function closeReportPost(id: number): void {
     if (pending?.id !== id) return;
+    const dismiss = pending.onDismiss;
     pending = null;
     listeners.forEach((listener) => listener(null));
+    dismiss?.();
 }

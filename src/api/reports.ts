@@ -74,3 +74,22 @@ export async function reportComment(
         }),
     });
 }
+
+export async function reportStory(
+    storyId: string,
+    reason: ReportPostReason = 'other',
+    details?: string,
+    answers?: ReportPostAnswer[],
+): Promise<void> {
+    if (!isLaravelApiEnabled()) {
+        return;
+    }
+    await apiRequest(`/stories/${encodeURIComponent(storyId)}/report`, {
+        method: 'POST',
+        body: JSON.stringify({
+            reason,
+            details: details?.trim() || undefined,
+            answers: answers && answers.length > 0 ? answers : undefined,
+        }),
+    });
+}

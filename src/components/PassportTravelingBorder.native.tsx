@@ -17,17 +17,20 @@ type Props = {
     /** Outer corner radius (includes the border ring). */
     borderRadius?: number;
     borderWidth?: number;
+    /** Gradient stops; defaults to passport sea-glass + brass. */
+    colors?: readonly string[];
     style?: StyleProp<ViewStyle>;
 };
 
 /**
- * Instagram-style traveling gradient ring (passport sea-glass + brass).
+ * Instagram-style traveling gradient ring (passport sea-glass + brass by default).
  * Clips only the ring layer so sibling badges outside this view stay visible.
  */
 export default function PassportTravelingBorder({
     children,
     borderRadius = 10,
     borderWidth = 2,
+    colors = PASSPORT_TRAVELING_BORDER_COLORS,
     style,
 }: Props) {
     const spin = useRef(new Animated.Value(0)).current;
@@ -103,7 +106,7 @@ export default function PassportTravelingBorder({
                         }}
                     >
                         <LinearGradient
-                            colors={[...PASSPORT_TRAVELING_BORDER_COLORS]}
+                            colors={[...(colors.length >= 2 ? colors : PASSPORT_TRAVELING_BORDER_COLORS)]}
                             start={{ x: 0, y: 0 }}
                             end={{ x: 1, y: 1 }}
                             style={StyleSheet.absoluteFill}
