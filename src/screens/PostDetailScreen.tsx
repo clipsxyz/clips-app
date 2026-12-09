@@ -520,7 +520,6 @@ export default function PostDetailScreen({ route, navigation }: any) {
                                     post={post}
                                     activeIndex={carouselIndex}
                                     onSelect={setCarouselIndex}
-                                    rightInset={isVideoPost(post) ? 56 : 10}
                                 />
                             ) : null}
                         </View>

@@ -1,6 +1,13 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+    Easing,
+    runOnJS,
+    useAnimatedStyle,
+    useSharedValue,
+    withTiming,
+} from 'react-native-reanimated';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import CachedImage from './CachedImage.native';
@@ -13,8 +20,6 @@ type Props = {
     post: Post;
     activeIndex: number;
     onSelect: (index: number) => void;
-    /** Extra space from the right edge, so a top-right control can sit beside the cluster. */
-    rightInset?: number;
 };
 
 const CARD_SIZE = 40;
@@ -125,7 +130,7 @@ function FanCard({
     }));
 
     return (
-        <Animated.View style={[styles.card, motion]} collapsable={false}>
+        <Animated.View style={[styles.card, motion, active && styles.cardActive]} collapsable={false}>
             <Pressable
                 onPress={onPress}
                 accessibilityRole="button"
@@ -168,35 +173,102 @@ function FanCard({
     );
 }
 
-export default function FeedMediaCarouselThumbs({
-    items,
-    post,
-    activeIndex,
-    onSelect,
-    rightInset = 10,
-}: Props) {
+export default function FeedMediaCarouselThumbs({ items, post, activeIndex, onSelect }: Props) {
+    const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+    const previewRef = useRef<number | null>(null);
+    const originRef = useRef(0);
+    const scrubbedRef = useRef(false);
+    const activeRef = useRef(0);
+    const countRef = useRef(items.length);
+    const onSelectRef = useRef(onSelect);
+    const safeActive = Math.min(Math.max(0, activeIndex), Math.max(0, items.length - 1));
+    activeRef.current = safeActive;
+    countRef.current = items.length;
+    onSelectRef.current = onSelect;
+
+    const beginScrub = useCallback(() => {
+        originRef.current = activeRef.current;
+        previewRef.current = activeRef.current;
+        scrubbedRef.current = false;
+    }, []);
+
+    const scrubTo = useCallback((dx: number) => {
+        if (Math.abs(dx) < 8) return;
+        scrubbedRef.current = true;
+        const steps = Math.round(dx / STEP);
+        const next = Math.max(0, Math.min(countRef.current - 1, originRef.current + steps));
+        if (previewRef.current === next) return;
+        previewRef.current = next;
+        setPreviewIndex(next);
+    }, []);
+
+    const commitScrub = useCallback(() => {
+        const next = previewRef.current;
+        const origin = originRef.current;
+        const moved = scrubbedRef.current;
+        previewRef.current = null;
+        setPreviewIndex(null);
+        if (moved && next != null && next !== origin) {
+            onSelectRef.current(next);
+        }
+        setTimeout(() => {
+            scrubbedRef.current = false;
+        }, 80);
+    }, []);
+
+    const cancelScrub = useCallback(() => {
+        previewRef.current = null;
+        scrubbedRef.current = false;
+        setPreviewIndex(null);
+    }, []);
+
+    const scrubGesture = useMemo(
+        () =>
+            Gesture.Pan()
+                .activeOffsetX([-14, 14])
+                .failOffsetY([-12, 12])
+                .onStart(() => {
+                    runOnJS(beginScrub)();
+                })
+                .onUpdate((event) => {
+                    runOnJS(scrubTo)(event.translationX);
+                })
+                .onEnd(() => {
+                    runOnJS(commitScrub)();
+                })
+                .onFinalize((_event, success) => {
+                    if (!success) runOnJS(cancelScrub)();
+                }),
+        [beginScrub, cancelScrub, commitScrub, scrubTo],
+    );
+
     if (items.length <= 1) return null;
-    const safeActive = Math.min(Math.max(0, activeIndex), items.length - 1);
-    const shown = clusterSlots(items.length, safeActive);
+    const highlighted = previewIndex == null ? safeActive : previewIndex;
+    const shown = clusterSlots(items.length, highlighted);
     const slotCount = items.length > 2 ? 3 : items.length;
     const stageWidth = STEP * Math.max(0, slotCount - 1) + CARD_SIZE * ACTIVE_SCALE;
 
     return (
-        <View style={[styles.overlay, { right: rightInset }]} pointerEvents="box-none">
-            <View style={[styles.stage, { width: stageWidth }]} pointerEvents="box-none">
-                {shown.map(({ index, slot }) => (
-                    <FanCard
-                        key={`fan-${index}`}
-                        item={items[index]}
-                        post={post}
-                        index={index}
-                        items={items}
-                        slot={slot}
-                        active={index === safeActive}
-                        onPress={() => onSelect(index)}
-                    />
-                ))}
-            </View>
+        <View style={styles.overlay} pointerEvents="box-none">
+            <GestureDetector gesture={scrubGesture}>
+                <View style={[styles.stage, { width: stageWidth }]} collapsable={false}>
+                    {shown.map(({ index, slot }) => (
+                        <FanCard
+                            key={`fan-${index}`}
+                            item={items[index]}
+                            post={post}
+                            index={index}
+                            items={items}
+                            slot={slot}
+                            active={index === highlighted}
+                            onPress={() => {
+                                if (scrubbedRef.current) return;
+                                onSelect(index);
+                            }}
+                        />
+                    ))}
+                </View>
+            </GestureDetector>
         </View>
     );
 }
@@ -204,9 +276,10 @@ export default function FeedMediaCarouselThumbs({
 const styles = StyleSheet.create({
     overlay: {
         position: 'absolute',
-        top: 10,
-        right: 10,
-        alignItems: 'flex-end',
+        left: 52,
+        right: 52,
+        bottom: 8,
+        alignItems: 'center',
         zIndex: 24,
         elevation: 24,
     },
@@ -220,6 +293,11 @@ const styles = StyleSheet.create({
         top: 2,
         width: CARD_SIZE,
         height: CARD_SIZE,
+    },
+    cardActive: {
+        borderWidth: 2,
+        borderColor: '#FFFFFF',
+        borderRadius: CARD_SIZE / 2,
     },
     face: {
         flex: 1,
