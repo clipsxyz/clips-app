@@ -320,6 +320,14 @@ import {
     openFeedLocationPicker,
     openFeedShareOverlay,
 } from '../utils/feedOverlayStoreNative';
+import {
+    beginCarouselVisit,
+    peekCarouselResume,
+    readCarouselResume,
+    rememberCarouselSlide,
+    setVisibleFeedPostIds,
+    subscribeFeedPostVisible,
+} from '../utils/carouselResumeNative';
 import { useMutualFollow } from '../hooks/useMutualFollow';
 import { onFollowStatusChanged } from '../hooks/useFollowState';
 import { hasPendingFollowRequest, isProfilePrivate } from '../api/privacy';
@@ -1286,7 +1294,40 @@ const FeedCard = React.memo(function FeedCard({
         setProfileMenuAnchor(null);
     }, []);
     const [headerHasStory, setHeaderHasStory] = React.useState(false);
-    const [carouselIndex, setCarouselIndex] = React.useState(0);
+    const carouselSlideCount = (post.mediaItems || []).filter(
+        (item) => item?.type === 'image' || item?.type === 'video',
+    ).length;
+    const [carouselIndex, setCarouselIndex] = React.useState(() => {
+        return peekCarouselResume(String(post.id), carouselSlideCount) ?? 0;
+    });
+    const [feedRowVisible, setFeedRowVisible] = React.useState(false);
+    const carouselResumeAppliedRef = React.useRef(false);
+    const carouselUserMovedRef = React.useRef(false);
+    const [carouselResumeReady, setCarouselResumeReady] = React.useState(() => {
+        if (carouselSlideCount <= 1) return true;
+        return peekCarouselResume(String(post.id), carouselSlideCount) != null;
+    });
+    const [carouselResumeEpoch, setCarouselResumeEpoch] = React.useState(0);
+    const carouselBoundPostIdRef = React.useRef(post.id);
+    if (carouselBoundPostIdRef.current !== post.id) {
+        carouselBoundPostIdRef.current = post.id;
+        carouselUserMovedRef.current = false;
+        if (carouselSlideCount <= 1) {
+            carouselResumeAppliedRef.current = true;
+            setCarouselIndex(0);
+            setCarouselResumeReady(true);
+        } else {
+            const peeked = peekCarouselResume(String(post.id), carouselSlideCount);
+            if (peeked == null) {
+                carouselResumeAppliedRef.current = false;
+                setCarouselResumeReady(false);
+            } else {
+                carouselResumeAppliedRef.current = true;
+                setCarouselIndex(peeked);
+                setCarouselResumeReady(true);
+            }
+        }
+    }
     const likeButtonRef = React.useRef<View>(null);
     const [isMetricsOpen, setIsMetricsOpen] = React.useState(false);
     const [boostMetricsActive, setBoostMetricsActive] = React.useState(Boolean(post.isBoosted));
@@ -1445,9 +1486,73 @@ const FeedCard = React.memo(function FeedCard({
         isCurrentUser && !post.originalUserHandle && (post.isBoosted || boostMetricsActive);
 
     React.useEffect(() => {
-        setCarouselIndex(0);
-        postViewRecordedRef.current = false;
+        return subscribeFeedPostVisible(String(post.id), setFeedRowVisible);
     }, [post.id]);
+
+    React.useEffect(() => {
+        const sub = AppState.addEventListener('change', (next) => {
+            if (next === 'background') carouselUserMovedRef.current = false;
+        });
+        return () => sub.remove();
+    }, []);
+
+    React.useEffect(() => {
+        postViewRecordedRef.current = false;
+        let cancelled = false;
+        const count = carouselThumbItems.length;
+        if (count <= 1) {
+            setCarouselIndex(0);
+            carouselResumeAppliedRef.current = true;
+            setCarouselResumeReady(true);
+            return;
+        }
+        const peeked = peekCarouselResume(String(post.id), count);
+        if (peeked == null) {
+            carouselResumeAppliedRef.current = false;
+            setCarouselResumeReady(false);
+        }
+        void readCarouselResume(String(post.id), count).then((index) => {
+            if (cancelled) return;
+            if (carouselUserMovedRef.current) {
+                carouselResumeAppliedRef.current = true;
+                setCarouselResumeReady(true);
+                return;
+            }
+            carouselResumeAppliedRef.current = true;
+            setCarouselIndex(index);
+            setCarouselResumeReady(true);
+            setCarouselResumeEpoch((n) => n + 1);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [post.id, carouselThumbItems.length]);
+
+    React.useEffect(() => {
+        if (!carouselResumeAppliedRef.current || !feedRowVisible) return;
+        if (carouselThumbItems.length <= 1) return;
+        rememberCarouselSlide(String(post.id), carouselIndex, carouselThumbItems.length);
+    }, [feedRowVisible, carouselIndex, carouselResumeEpoch, post.id, carouselThumbItems.length]);
+
+    React.useEffect(() => {
+        if (!feedRowVisible || carouselThumbItems.length <= 1) return;
+        let cancelled = false;
+        void readCarouselResume(String(post.id), carouselThumbItems.length).then((index) => {
+            if (cancelled || carouselUserMovedRef.current) return;
+            setCarouselIndex(index);
+            carouselResumeAppliedRef.current = true;
+            setCarouselResumeReady(true);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [feedRowVisible, post.id, carouselThumbItems.length]);
+
+    const chooseCarouselSlide = React.useCallback((index: number) => {
+        carouselUserMovedRef.current = true;
+        carouselResumeAppliedRef.current = true;
+        setCarouselIndex(index);
+    }, []);
 
     React.useEffect(() => {
         if (!isCurrentUser || post.originalUserHandle) {
@@ -1698,12 +1803,15 @@ const FeedCard = React.memo(function FeedCard({
                             ]}
                             collapsable={false}
                         >
+                            {carouselThumbItems.length > 1 && !carouselResumeReady ? (
+                                <View style={styles.carouselResumeHold} />
+                            ) : (
                             <FeedPostMedia
                                 ref={videoMediaRef}
                                 post={post}
                                 onIntrinsicSize={handleIntrinsicMedia}
                                 carouselIndex={carouselIndex}
-                                onCarouselIndexChange={setCarouselIndex}
+                                onCarouselIndexChange={chooseCarouselSlide}
                                 stickers={post.stickers}
                                 width={cardMediaWidth}
                                 height={mediaFrameHeight}
@@ -1717,6 +1825,7 @@ const FeedCard = React.memo(function FeedCard({
                                 holdNativeVideo={holdNativeVideo}
                                 muted={feedVideoMuted}
                             />
+                            )}
                             <LinearGradient
                                 pointerEvents="none"
                                 colors={['#000000', 'rgba(0, 0, 0, 0)']}
@@ -1724,12 +1833,12 @@ const FeedCard = React.memo(function FeedCard({
                                 end={{ x: 0.5, y: 1 }}
                                 style={styles.postcardHeaderFade}
                             />
-                            {carouselThumbItems.length > 1 ? (
+                            {carouselThumbItems.length > 1 && carouselResumeReady ? (
                                 <FeedMediaCarouselThumbs
                                     items={carouselThumbItems}
                                     post={post}
                                     activeIndex={carouselIndex}
-                                    onSelect={setCarouselIndex}
+                                    onSelect={chooseCarouselSlide}
                                 />
                             ) : null}
                             {isClientUploading ? (
@@ -1756,6 +1865,7 @@ const FeedCard = React.memo(function FeedCard({
                                 />
                             ) : null}
                             {showVideoMuteOnMedia &&
+                            (carouselThumbItems.length <= 1 || carouselResumeReady) &&
                             currentFeedSlideIsVideo(post, carouselIndex) &&
                             !isClientUploading ? (
                                 <Pressable
@@ -2849,6 +2959,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 visiblePostIds.push(String(token.item.post.id));
             }
             syncSeenDwellRef.current(visiblePostIds);
+            setVisibleFeedPostIds(visiblePostIds);
             if (
                 !isFeedFocusedRef.current ||
                 !feedAutoplayAllowedRef.current ||
@@ -5057,6 +5168,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     React.useEffect(() => {
         const sub = AppState.addEventListener('change', (next) => {
             const resumed = feedAppStateRef.current !== 'active' && next === 'active';
+            if (feedAppStateRef.current === 'background' && next === 'active') {
+                beginCarouselVisit();
+            }
             feedAppStateRef.current = next;
             if (resumed && feedPostCountRef.current === 0) {
                 setReloadTick((t) => t + 1);
@@ -7165,6 +7279,10 @@ onVisitProfile={() =>
 
 const styles = StyleSheet.create({
     /** Short black feather so the name bar dissolves into the photo. */
+    carouselResumeHold: {
+        flex: 1,
+        backgroundColor: '#000000',
+    },
     postcardHeaderFade: {
         position: 'absolute',
         top: 0,
