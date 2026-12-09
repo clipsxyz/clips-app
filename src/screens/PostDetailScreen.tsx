@@ -514,15 +514,16 @@ export default function PostDetailScreen({ route, navigation }: any) {
                                     onToggle={toggleVideoMute}
                                 />
                             ) : null}
+                            {carouselThumbItems.length > 1 ? (
+                                <FeedMediaCarouselThumbs
+                                    items={carouselThumbItems}
+                                    post={post}
+                                    activeIndex={carouselIndex}
+                                    onSelect={setCarouselIndex}
+                                    rightInset={isVideoPost(post) ? 56 : 10}
+                                />
+                            ) : null}
                         </View>
-                    ) : null}
-                    {carouselThumbItems.length > 1 ? (
-                        <FeedMediaCarouselThumbs
-                            items={carouselThumbItems}
-                            post={post}
-                            activeIndex={carouselIndex}
-                            onSelect={setCarouselIndex}
-                        />
                     ) : null}
                     </>
                     )}

@@ -150,15 +150,15 @@ export default function MyFeedPostCard({
                                 suspendNativeVideo={!isActive}
                                 muted={!isActive || playbackMuted}
                             />
+                            {carouselThumbItems.length > 1 ? (
+                                <FeedMediaCarouselThumbs
+                                    items={carouselThumbItems}
+                                    post={post}
+                                    activeIndex={carouselIndex}
+                                    onSelect={setCarouselIndex}
+                                />
+                            ) : null}
                         </View>
-                    ) : null}
-                    {carouselThumbItems.length > 1 ? (
-                        <FeedMediaCarouselThumbs
-                            items={carouselThumbItems}
-                            post={post}
-                            activeIndex={carouselIndex}
-                            onSelect={setCarouselIndex}
-                        />
                     ) : null}
                 </View>
             )}

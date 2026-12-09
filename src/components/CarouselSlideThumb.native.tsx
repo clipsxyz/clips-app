@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Platform, StyleSheet, View } from 'react-native';
-import Video from 'react-native-video';
+import { Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
-import { androidListSafeVideoProps, isPlayableVideoUri } from '../utils/androidSafeVideoNative';
 import { extractVideoPosterFrame } from '../utils/extractVideoPosterNative';
 import { isVideoMediaUri, siblingJpegFromVideoUrl } from '../utils/postMedia';
 import { normalizeNativeUploadUri } from '../utils/uploadFileNative';
@@ -21,7 +19,52 @@ function asStillUri(raw?: string | null): string | undefined {
     return uri;
 }
 
-const extractedPosterByVideo = new Map<string, string>();
+const thumbStillByUri = new Map<string, string>();
+const thumbStillFailed = new Set<string>();
+
+function ensureFileUri(raw?: string | null): string | undefined {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return undefined;
+    if (/^(file|content|https?|ph):/i.test(trimmed)) return trimmed;
+    if (trimmed.startsWith('/')) return `file://${trimmed}`;
+    return trimmed;
+}
+
+function isRemoteUri(uri: string): boolean {
+    return /^https?:/i.test(uri);
+}
+
+/**
+ * A JPEG the Image view can paint. Extra paused players stay black on ColorOS
+ * after the first one or two TextureViews, so videos never mount <Video> here.
+ */
+async function buildThumbStill(uri: string, type: 'image' | 'video'): Promise<string | undefined> {
+    if (type === 'video') {
+        try {
+            const mod = await import('react-native-compressor');
+            if (typeof mod.createVideoThumbnail === 'function') {
+                const thumb = await mod.createVideoThumbnail(uri, { quality: 0.65 });
+                const still = ensureFileUri(thumb?.path);
+                if (still) return still;
+            }
+        } catch {
+            /* fall through to ffmpeg */
+        }
+        return ensureFileUri(await extractVideoPosterFrame(uri, 0.2));
+    }
+
+    if (Platform.OS !== 'android' || isRemoteUri(uri)) return undefined;
+    const mod = await import('react-native-compressor');
+    if (typeof mod.Image?.compress !== 'function') return undefined;
+    const compressed = await mod.Image.compress(uri, {
+        compressionMethod: 'manual',
+        maxWidth: 360,
+        maxHeight: 360,
+        quality: 0.8,
+        output: 'jpg',
+    });
+    return ensureFileUri(compressed);
+}
 
 type Props = {
     size: number;
@@ -32,13 +75,13 @@ type Props = {
     thumbnail_url?: string | null;
     /** Bump after the main player swaps so ColorOS redraws the JPEG. */
     recoverToken?: number;
-    /** Composer / gallery only. Feed thumbs must stay stills. */
+    /** Kept for callers. Thumbs always render a still — never a second player. */
     allowPausedVideo?: boolean;
 };
 
 /**
  * One JPEG per carousel tile. Never decode the playing MP4 here — a second
- * TextureView on ColorOS paints the feed video into the thumbnail.
+ * TextureView on ColorOS paints black, or paints the main preview into the tile.
  */
 export default function CarouselSlideThumb({
     size,
@@ -48,7 +91,6 @@ export default function CarouselSlideThumb({
     thumbnailUrl,
     thumbnail_url,
     recoverToken = 0,
-    allowPausedVideo = false,
 }: Props) {
     const radius = Math.max(8, Math.round(size * 0.14));
     const box = { width: size, height: size, borderRadius: radius };
@@ -61,71 +103,72 @@ export default function CarouselSlideThumb({
         (type === 'image' ? asStillUri(media) : undefined) ||
         (type === 'video' ? asStillUri(siblingJpegFromVideoUrl(media)) : undefined);
     const [stillFailed, setStillFailed] = useState(false);
-    const [extractedPoster, setExtractedPoster] = useState<string | undefined>(() =>
-        media ? extractedPosterByVideo.get(media) : undefined,
+    const [builtStill, setBuiltStill] = useState<string | undefined>(() =>
+        media ? thumbStillByUri.get(media) : undefined,
     );
     useEffect(() => {
         setStillFailed(false);
-    }, [stillUri, recoverToken]);
+    }, [stillUri, recoverToken, media]);
 
-    const needsExtractedPoster =
-        !allowPausedVideo &&
-        type === 'video' &&
+    const needsBuiltStill =
         !!media &&
-        (!stillUri || stillFailed) &&
-        !extractedPoster;
+        (type === 'video' || (type === 'image' && Platform.OS === 'android' && !isRemoteUri(media))) &&
+        !thumbStillByUri.get(media) &&
+        !thumbStillFailed.has(media);
 
     useEffect(() => {
-        if (!needsExtractedPoster || !media) return;
-        const cached = extractedPosterByVideo.get(media);
+        if (!media) return;
+        const cached = thumbStillByUri.get(media);
         if (cached) {
-            setExtractedPoster(cached);
+            setBuiltStill(cached);
             return;
         }
+        if (!needsBuiltStill) return;
         let cancelled = false;
-        extractVideoPosterFrame(media, 0.2)
+        buildThumbStill(media, type === 'video' ? 'video' : 'image')
             .then((fileUri) => {
-                extractedPosterByVideo.set(media, fileUri);
-                if (!cancelled) setExtractedPoster(fileUri);
+                if (!fileUri) return;
+                thumbStillByUri.set(media, fileUri);
+                if (!cancelled) setBuiltStill(fileUri);
             })
-            .catch(() => {});
+            .catch(() => {
+                if (media) thumbStillFailed.add(media);
+            });
         return () => {
             cancelled = true;
         };
-    }, [media, needsExtractedPoster]);
+    }, [media, needsBuiltStill, type]);
 
-    const pictureUri = stillUri && !stillFailed ? stillUri : extractedPoster;
+    const directStill = stillUri && !stillFailed ? stillUri : undefined;
+    const pictureUri = builtStill || directStill;
 
     let inner: React.ReactNode = <View style={[box, styles.fallback]} />;
 
     if (pictureUri) {
         inner = (
-            <Image
-                key={`${pictureUri}-${recoverToken}`}
-                source={{ uri: pictureUri }}
-                style={box}
-                resizeMode="cover"
-                resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
-                progressiveRenderingEnabled={false}
-                fadeDuration={0}
-                onError={() => {
-                    if (pictureUri === stillUri) setStillFailed(true);
-                }}
-            />
-        );
-    } else if (allowPausedVideo && type === 'video' && isPlayableVideoUri(media)) {
-        inner = (
-            <Video
-                source={{ uri: media }}
-                style={box}
-                paused
-                muted
-                repeat={false}
-                controls={false}
-                resizeMode="cover"
-                pointerEvents="none"
-                {...androidListSafeVideoProps()}
-            />
+            <View style={box}>
+                <Image
+                    key={`${pictureUri}-${recoverToken}`}
+                    source={{ uri: pictureUri }}
+                    style={box}
+                    resizeMode="cover"
+                    progressiveRenderingEnabled={false}
+                    fadeDuration={0}
+                    onError={() => {
+                        if (pictureUri === stillUri) setStillFailed(true);
+                        if (pictureUri === builtStill && media) {
+                            thumbStillByUri.delete(media);
+                            thumbStillFailed.add(media);
+                            setBuiltStill(undefined);
+                        }
+                    }}
+                />
+                {type === 'video' ? (
+                    <View style={styles.playBadge} pointerEvents="none">
+                        <Text style={styles.playGlyph}>▶</Text>
+                    </View>
+                ) : null}
+            </View>
         );
     }
 
@@ -143,5 +186,23 @@ const styles = StyleSheet.create({
     },
     fallback: {
         backgroundColor: '#1F2937',
+    },
+    playBadge: {
+        position: 'absolute',
+        top: '50%',
+        left: '50%',
+        width: 18,
+        height: 18,
+        marginTop: -9,
+        marginLeft: -9,
+        borderRadius: 9,
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    playGlyph: {
+        color: '#FFFFFF',
+        fontSize: 8,
+        marginLeft: 1,
     },
 });

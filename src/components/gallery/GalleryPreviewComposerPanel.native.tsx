@@ -300,6 +300,7 @@ export default function GalleryPreviewComposerPanel({
                     contentContainerStyle={styles.bodyContent}
                     keyboardShouldPersistTaps="always"
                     nestedScrollEnabled
+                    removeClippedSubviews={false}
                     onScrollBeginDrag={dismissPlaceSuggestions}
                 >
                     {cardTab === 'caption' ? (

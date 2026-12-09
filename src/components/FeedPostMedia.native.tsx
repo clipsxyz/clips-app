@@ -45,7 +45,7 @@ import {
     isTextOnlyPost,
     isVideoPost,
 } from '../utils/effectiveTextPostStyleNative';
-import { resolvePostPlaybackUri } from '../utils/postMedia';
+import { resolveCarouselItemStillUri, resolvePostPlaybackUri } from '../utils/postMedia';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import {
     feedAspectRatio,
@@ -265,6 +265,7 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
                       | (VideoRef & {
                             setVolume?: (volume: number) => void;
                             pause?: () => void;
+                            resume?: () => void;
                         })
                       | null)
                 : null;
@@ -273,7 +274,11 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
         const silent = muted || !soundOn || heldPaused;
         try {
             player.setVolume?.(silent ? 0 : 1);
+            // ExoPlayer on this phone ignores later `paused` prop updates. Pause is
+            // already pushed through the ref; resume has to be too, or a clip that
+            // was paused when the card left the viewport stays frozen on the way back.
             if (heldPaused) player.pause?.();
+            else player.resume?.();
         } catch {
             /* player already released */
         }
@@ -452,6 +457,13 @@ const FeedPostMedia = React.memo(
         onFeedPlaybackEndRef.current();
     }, []);
     const lastEmittedIndexRef = useRef(0);
+    /** Swipe already moved the pager; the parent index catches up a frame later. */
+    const swipeAheadRef = useRef(false);
+    const expandScale = useRef(new Animated.Value(1)).current;
+    const expandShift = useRef(new Animated.Value(0)).current;
+    const expandOpacity = useRef(new Animated.Value(0)).current;
+    const expandRunRef = useRef(0);
+    const [expandUri, setExpandUri] = useState<string | null>(null);
     const clearBurstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [burstAt, setBurstAt] = useState<{ x: number; y: number } | null>(null);
     const [burstKey, setBurstKey] = useState(0);
@@ -871,6 +883,48 @@ const FeedPostMedia = React.memo(
     const [playerEpoch, setPlayerEpoch] = useState(0);
     const needsRemountAfterSuspendRef = useRef(false);
 
+    const carouselItemsRef = useRef<PostMediaItem[]>([]);
+    const postRef = useRef(post);
+    postRef.current = post;
+
+    const playMediaExpand = useCallback((uri: string | undefined, fromSwipe: boolean) => {
+        if (!uri) return;
+        const run = expandRunRef.current + 1;
+        expandRunRef.current = run;
+        expandScale.setValue(fromSwipe ? 0.9 : 0.58);
+        expandShift.setValue(fromSwipe ? 18 : 72);
+        expandOpacity.setValue(1);
+        setExpandUri(uri);
+        Animated.parallel([
+            Animated.timing(expandScale, {
+                toValue: 1,
+                duration: fromSwipe ? 240 : 340,
+                useNativeDriver: true,
+            }),
+            Animated.timing(expandShift, {
+                toValue: 0,
+                duration: fromSwipe ? 240 : 340,
+                useNativeDriver: true,
+            }),
+        ]).start(({ finished }) => {
+            if (run !== expandRunRef.current) return;
+            // Scrolling the card offscreen cancels the native-driver animation.
+            // Leaving the still up covers the MP4, so the clip looks frozen on return.
+            if (!finished) {
+                expandOpacity.setValue(0);
+                setExpandUri(null);
+                return;
+            }
+            Animated.timing(expandOpacity, {
+                toValue: 0,
+                duration: fromSwipe ? 100 : 140,
+                useNativeDriver: true,
+            }).start(() => {
+                if (run === expandRunRef.current) setExpandUri(null);
+            });
+        });
+    }, [expandOpacity, expandScale, expandShift]);
+
     const carouselItems = useMemo(
         () =>
             (post.mediaItems || []).filter(
@@ -878,6 +932,7 @@ const FeedPostMedia = React.memo(
             ),
         [post.mediaItems],
     );
+    carouselItemsRef.current = carouselItems;
     const hasCarousel = carouselItems.length > 1;
     const maxCarouselIndex = Math.max(0, carouselItems.length - 1);
     const safeCarouselIndex = Math.min(Math.max(0, carouselIndex), maxCarouselIndex);
@@ -1013,6 +1068,7 @@ const FeedPostMedia = React.memo(
             if (clamped === currentIndexRef.current) return;
             currentIndexRef.current = clamped;
             lastEmittedIndexRef.current = clamped;
+            swipeAheadRef.current = true;
             setCurrentIndex(clamped);
             // Outgoing slide is unmounting — release the drag-hold so the target isn't paused.
             setIsCarouselDragging(false);
@@ -1043,9 +1099,25 @@ const FeedPostMedia = React.memo(
         carouselDragMovedRef.current = false;
     }, []);
 
+    const expandSettledSlide = useCallback(
+        (fromIndex: number | null) => {
+            const landed = currentIndexRef.current;
+            if (fromIndex == null || fromIndex === landed) return;
+            const items = carouselItemsRef.current;
+            const item = items[landed];
+            if (!item) return;
+            playMediaExpand(
+                resolveCarouselItemStillUri(item, postRef.current, landed, items),
+                true,
+            );
+        },
+        [playMediaExpand],
+    );
+
     const onCarouselScrollEndDrag = useCallback(
         (e: NativeSyntheticEvent<NativeScrollEvent>) => {
             const moved = carouselDragMovedRef.current;
+            const from = carouselDragFromIndexRef.current;
             carouselDragOriginXRef.current = null;
             carouselDragMovedRef.current = false;
             if (!moved) {
@@ -1055,9 +1127,23 @@ const FeedPostMedia = React.memo(
             // No momentum follows (vx ~ 0) — release now so a snap-back resumes playback.
             // A fling keeps the hold until momentum-end or the index crossing clears it.
             const vx = e.nativeEvent.velocity?.x;
-            if (vx === undefined || Math.abs(vx) < 0.1) setIsCarouselDragging(false);
+            if (vx === undefined || Math.abs(vx) < 0.1) {
+                setIsCarouselDragging(false);
+                expandSettledSlide(from);
+                carouselDragFromIndexRef.current = null;
+            }
         },
-        [],
+        [expandSettledSlide],
+    );
+
+    const onCarouselMomentumEnd = useCallback(
+        (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+            const from = carouselDragFromIndexRef.current;
+            onCarouselScroll(e);
+            expandSettledSlide(from);
+            carouselDragFromIndexRef.current = null;
+        },
+        [expandSettledSlide, onCarouselScroll],
     );
 
     useEffect(() => {
@@ -1066,6 +1152,7 @@ const FeedPostMedia = React.memo(
         setLoadingByUrl({});
         setCurrentIndex(0);
         lastEmittedIndexRef.current = 0;
+        swipeAheadRef.current = false;
         setPlayFailed(false);
         setVideoUrlFallbackByRaw({});
         setMeasuredSize(null);
@@ -1094,7 +1181,11 @@ const FeedPostMedia = React.memo(
     /** Thumb-rail tap only — do not scrollTo when the swipe already moved us there. */
     useEffect(() => {
         if (!hasCarousel || !width) return;
-        if (safeCarouselIndex === currentIndex) return;
+        if (safeCarouselIndex === currentIndex) {
+            swipeAheadRef.current = false;
+            return;
+        }
+        if (swipeAheadRef.current && lastEmittedIndexRef.current === currentIndex) return;
         if (safeCarouselIndex === lastEmittedIndexRef.current) {
             setCurrentIndex(safeCarouselIndex);
             return;
@@ -1102,7 +1193,13 @@ const FeedPostMedia = React.memo(
         lastEmittedIndexRef.current = safeCarouselIndex;
         setCurrentIndex(safeCarouselIndex);
         carouselScrollRef.current?.scrollTo({ x: safeCarouselIndex * width, animated: false });
-    }, [currentIndex, hasCarousel, safeCarouselIndex, width]);
+        const items = carouselItemsRef.current;
+        const item = items[safeCarouselIndex];
+        playMediaExpand(
+            item ? resolveCarouselItemStillUri(item, postRef.current, safeCarouselIndex, items) : undefined,
+            false,
+        );
+    }, [currentIndex, hasCarousel, playMediaExpand, safeCarouselIndex, width]);
 
     const activeItem =
         carouselItems.length > 0
@@ -1275,9 +1372,25 @@ const FeedPostMedia = React.memo(
         const player = feedVideoRef.current as
             | (VideoRef & { pause?: () => void; seek?: (t: number) => void })
             | null;
+        // The expand still sits above the TextureView. If its animation was
+        // cancelled by the scroll, drop it now so the clip is visible on return.
+        expandRunRef.current += 1;
+        expandOpacity.setValue(0);
+        setExpandUri(null);
         try {
             player?.pause?.();
-            if (!stillThisPost) {
+            if (!videoSuspended && feedTwoPlayHoldRef.current) {
+                // The two-play freeze must not survive a scroll away. Coming back
+                // autoplays from the start instead of sitting on the last frame.
+                playCountRef.current = 0;
+                feedTwoPlayHoldRef.current = false;
+                playbackTimeRef.current = 0;
+                pendingSeekRef.current = 0;
+                consumeFeedVideoHandoff(String(post.id));
+                setFeedTwoPlayHold(false);
+                resetEndFade(false);
+                player?.seek?.(0);
+            } else if (!stillThisPost) {
                 pendingSeekRef.current = null;
                 playbackTimeRef.current = 0;
                 player?.seek?.(0);
@@ -1292,6 +1405,8 @@ const FeedPostMedia = React.memo(
         storeActivePostId,
         videoSuspended,
         video,
+        expandOpacity,
+        resetEndFade,
     ]);
 
     // Unmount / remount safety — always stop ExoPlayer audio.
@@ -1904,7 +2019,7 @@ const FeedPostMedia = React.memo(
                     onScrollBeginDrag={onCarouselScrollBeginDrag}
                     onScroll={onCarouselScroll}
                     onScrollEndDrag={onCarouselScrollEndDrag}
-                    onMomentumScrollEnd={onCarouselScroll}
+                    onMomentumScrollEnd={onCarouselMomentumEnd}
                     style={frameStyle}
                 >
                     {carouselItems.map((item, index) => (
@@ -1951,6 +2066,27 @@ const FeedPostMedia = React.memo(
             ) : (
                 mediaBody
             )}
+            {expandUri ? (
+                <Animated.View
+                    pointerEvents="none"
+                    collapsable={false}
+                    needsOffscreenAlphaCompositing
+                    style={[
+                        StyleSheet.absoluteFill,
+                        styles.expandCard,
+                        {
+                            opacity: expandOpacity,
+                            transform: [{ translateY: expandShift }, { scale: expandScale }],
+                        },
+                    ]}
+                >
+                    <CachedImage
+                        source={{ uri: expandUri }}
+                        style={StyleSheet.absoluteFill}
+                        resizeMode="cover"
+                    />
+                </Animated.View>
+            ) : null}
             {video && mode === 'feed' ? (
                 <Animated.View
                     style={[styles.endFadeOverlay, { opacity: endFadeOpacity }]}
@@ -2101,6 +2237,14 @@ const styles = StyleSheet.create({
         backgroundColor: POSTER_FALLBACK_COLOR,
         position: 'relative',
         borderRadius: 0,
+    },
+    expandCard: {
+        zIndex: 6,
+        borderRadius: 16,
+        overflow: 'hidden',
+        backgroundColor: '#111827',
+        borderWidth: 2,
+        borderColor: '#FFFFFF',
     },
     /** Post viewer: no overflow clip / radius — those blank TextureView on Android. */
     viewerFrame: {

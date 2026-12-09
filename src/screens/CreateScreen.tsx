@@ -1104,6 +1104,7 @@ export default function CreateScreen({ navigation, route }: any) {
                             <ScrollView
                                 horizontal
                                 showsHorizontalScrollIndicator={false}
+                                removeClippedSubviews={false}
                                 style={styles.carouselRail}
                                 contentContainerStyle={styles.carouselRailContent}
                             >
