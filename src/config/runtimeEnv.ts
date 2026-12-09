@@ -123,11 +123,8 @@ export function rememberSuccessfulApiBaseUrl(apiBaseUrl: string): void {
   try {
     const trimmed = String(apiBaseUrl || '').trim().replace(/\/$/, '');
     if (!trimmed) return;
-    // Physical Android cannot use loopback; pinning it poisons the rest of the session.
-    if (isLoopbackApiHost(trimmed)) {
-      preferredRnApiHost = 'loopback';
-      return;
-    }
+    // Keep the host that actually answered, including 127.0.0.1 via adb reverse.
+    // A stale Wi-Fi address hangs instead of refusing, so it must not stay first.
     lastWorkingApiBaseUrl = trimmed;
     const host = new URL(trimmed).hostname;
     if (host === '127.0.0.1' || host === 'localhost') {

@@ -118,9 +118,11 @@ export function getApiBaseUrl(): string {
         const androidEmulator = isAndroidEmulator();
         const fromMetro = getReactNativeDefaultApiBaseUrl();
 
-        // Physical phones: always the .env LAN origin. Metro's scriptURL is often
-        // localhost via adb reverse (the phone itself) or a stale Wi‑Fi lease.
+        // Physical phones: the .env Wi-Fi address, unless another host already answered
+        // (adb reverse on 127.0.0.1). A stale lease does not refuse; it hangs.
         if (!androidEmulator) {
+            const lastWorking = getLastWorkingApiBaseUrl();
+            if (lastWorking) return lastWorking;
             return envIsReachableLan ? trimmedEnv : DEV_LAN_API_BASE_URL;
         }
 
@@ -183,12 +185,15 @@ export function getApiBaseUrlCandidates(): string[] {
     const preferred = getPreferredRnApiHost();
     const skipLoopback = !isAndroidEmulator();
     const ordered: string[] = [];
+    const working = (getLastWorkingApiBaseUrl() || '').replace(/\/$/, '');
     const pushUnique = (url: string, allowLoopback = false) => {
         const trimmed = url.replace(/\/$/, '');
         if (!trimmed || ordered.includes(trimmed)) return;
         if (skipLoopback && isLoopbackApiHost(trimmed) && !allowLoopback) return;
         ordered.push(trimmed);
     };
+
+    if (working) pushUnique(working, true);
 
     pushUnique(primary, isAndroidEmulator());
     if (fromMetro && !isLoopbackApiHost(fromMetro) && fromMetro.includes(DEV_LAN_API_HOST)) {
@@ -231,6 +236,10 @@ export function getApiBaseUrlCandidates(): string[] {
 export { rememberSuccessfulApiBaseUrl };
 
 function currentApiOrigin(): string {
+    const working = (getLastWorkingApiBaseUrl() || '').replace(/\/$/, '');
+    if (working && /^https?:\/\//i.test(working)) {
+        return working.replace(/\/api$/i, '');
+    }
     const apiBase = getApiBaseUrl().replace(/\/$/, '');
     if (apiBase === '/api' || (apiBase.startsWith('/') && !apiBase.startsWith('//'))) {
         try {
@@ -266,8 +275,9 @@ function remapDevMediaHostToApiOrigin(absoluteUrl: string): string {
  */
 function preferPhoneReachableMediaHost(url: string): string {
     if (!url || !isReactNativeRuntime() || isAndroidEmulator()) return url;
-    const lanOrigin = DEV_LAN_API_BASE_URL.replace(/\/api$/i, '');
-    return url.replace(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?/i, lanOrigin);
+    const working = (getLastWorkingApiBaseUrl() || '').replace(/\/$/, '');
+    const origin = (working || DEV_LAN_API_BASE_URL).replace(/\/api$/i, '');
+    return url.replace(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?/i, origin);
 }
 
 /** Turn `/storage/...` (and other relative Laravel paths) into a loadable URL. */

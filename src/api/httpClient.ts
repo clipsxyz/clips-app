@@ -1,7 +1,6 @@
 import { clearLaravelUnreachable, markLaravelUnreachable } from '../config/runtimeEnv';
 import { getAuthorizationHeader } from '../utils/authTokenBridge';
 import { emitUnauthorized } from '../utils/authSessionEvents';
-import { isLoopbackApiHost, rewriteLoopbackApiUrlToLan } from '../config/runtimeEnv';
 import { getApiBaseUrlCandidates, rememberSuccessfulApiBaseUrl } from './apiBaseUrl';
 
 export function isTransportNetworkError(error: unknown): boolean {
@@ -57,10 +56,7 @@ export async function fetchWithApiFallback(
 ): Promise<Response> {
     const { timeoutMs = 8000, ...rest } = init;
     const bases = getApiBaseUrlCandidates()
-        .map((base) => {
-            const trimmed = base.replace(/\/$/, '');
-            return isLoopbackApiHost(trimmed) ? rewriteLoopbackApiUrlToLan(trimmed) : trimmed;
-        })
+        .map((base) => base.replace(/\/$/, ''))
         .filter((base, index, all) => base && all.indexOf(base) === index);
     const suffix = pathWithLeadingSlash(path);
     let lastError: unknown;
