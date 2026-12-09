@@ -770,10 +770,40 @@ const FeedPostMedia = React.memo(
             const delay = Math.max(0, remainingMs - leadMs);
             endFadeTimerRef.current = setTimeout(() => {
                 endFadeTimerRef.current = null;
+                const realDuration = feedDurationRef.current;
+                const played = playbackTimeRef.current;
+                const leadSec = endFadeLeadMs(realDuration) / 1000;
+                // Ignore a timer armed from a short buffered window once the real
+                // length is known and the clip is still nowhere near its end.
+                if (realDuration > 0 && played < realDuration - leadSec - 0.2) {
+                    scheduleEndFade(realDuration, played);
+                    return;
+                }
                 fadeVideoToBlack(leadMs);
             }, delay);
         },
         [endFadeLeadMs, fadeVideoToBlack, mode],
+    );
+
+    const noteFeedClipDuration = useCallback(
+        (durationSec: number, currentTimeSec = 0) => {
+            if (!(durationSec > 0)) return;
+            const previous = feedDurationRef.current;
+            // seekableDuration is the buffered window, often a couple of seconds.
+            // Treating that as the whole file fades the card to black while the MP4
+            // keeps playing.
+            if (previous > 0 && durationSec + 0.25 < previous) return;
+            feedDurationRef.current = durationSec;
+            if (mode !== 'feed' || !isFeedAutoplayActive || feedTwoPlayHoldRef.current) return;
+            const leadSec = endFadeLeadMs(durationSec) / 1000;
+            if (endFadeStartedRef.current && currentTimeSec < durationSec - leadSec - 0.2) {
+                resetEndFade(false);
+            }
+            if (!endFadeStartedRef.current) {
+                scheduleEndFade(durationSec, currentTimeSec);
+            }
+        },
+        [endFadeLeadMs, isFeedAutoplayActive, mode, resetEndFade, scheduleEndFade],
     );
 
     useEffect(() => {
@@ -937,6 +967,24 @@ const FeedPostMedia = React.memo(
     const maxCarouselIndex = Math.max(0, carouselItems.length - 1);
     const safeCarouselIndex = Math.min(Math.max(0, carouselIndex), maxCarouselIndex);
     const [currentIndex, setCurrentIndex] = useState(safeCarouselIndex);
+    const clipClockKeyRef = useRef(`${post.id}:${safeCarouselIndex}`);
+    const clipClockKey = `${post.id}:${currentIndex}`;
+    if (clipClockKeyRef.current !== clipClockKey) {
+        // A new slide must not inherit the previous clip's playhead, end-fade, or
+        // two-play pause. Those land after paint otherwise, so the next MP4 mounts
+        // already paused or seeks to the old timestamp and sits at the end.
+        clipClockKeyRef.current = clipClockKey;
+        playbackTimeRef.current = 0;
+        pendingSeekRef.current = null;
+        playCountRef.current = 0;
+        feedDurationRef.current = 0;
+        feedTwoPlayHoldRef.current = false;
+        endFadeStartedRef.current = false;
+        clearEndFadeTimer();
+        stopEndFadeAnim();
+        endFadeOpacity.setValue(0);
+        if (feedTwoPlayHold) setFeedTwoPlayHold(false);
+    }
     useEffect(() => {
         playCountRef.current = 0;
         feedTwoPlayHoldRef.current = false;
@@ -1821,10 +1869,7 @@ const FeedPostMedia = React.memo(
                     }
                     const duration = Number(meta?.duration);
                     if (Number.isFinite(duration) && duration > 0) {
-                        feedDurationRef.current = duration;
-                        if (mode === 'feed' && isFeedAutoplayActive) {
-                            scheduleEndFade(duration, playbackTimeRef.current || 0);
-                        }
+                        noteFeedClipDuration(duration, playbackTimeRef.current || 0);
                     }
                     const ns = meta?.naturalSize;
                     if (ns) {
@@ -1836,23 +1881,6 @@ const FeedPostMedia = React.memo(
                 }}
                 onProgress={(e) => {
                     const t = e?.currentTime;
-                    const progressDuration = Number(
-                        (e as { seekableDuration?: number; playableDuration?: number })
-                            ?.seekableDuration ??
-                            (e as { playableDuration?: number })?.playableDuration ??
-                            0,
-                    );
-                    if (
-                        Number.isFinite(progressDuration) &&
-                        progressDuration > 0 &&
-                        (feedDurationRef.current <= 0 ||
-                            Math.abs(feedDurationRef.current - progressDuration) > 0.25)
-                    ) {
-                        feedDurationRef.current = progressDuration;
-                        if (mode === 'feed' && isFeedAutoplayActive && !endFadeStartedRef.current) {
-                            scheduleEndFade(progressDuration, typeof t === 'number' ? t : 0);
-                        }
-                    }
                     if (typeof t === 'number' && Number.isFinite(t)) {
                         playbackTimeRef.current = t;
                         if (!progressReadyRef.current && t > 0.05) {
