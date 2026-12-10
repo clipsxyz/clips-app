@@ -26,13 +26,16 @@ type Listener = (state: UploadOverlayState | null) => void;
 
 const listeners = new Set<Listener>();
 const jobControllers = new Map<string, UploadOverlayController>();
+let current: UploadOverlayState | null = null;
 
 function emit(state: UploadOverlayState | null) {
+    current = state;
     listeners.forEach((fn) => fn(state));
 }
 
 export function subscribeUploadOverlay(listener: Listener): () => void {
     listeners.add(listener);
+    listener(current);
     return () => listeners.delete(listener);
 }
 

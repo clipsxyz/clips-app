@@ -78,7 +78,6 @@ import { initializeNotifications, teardownNotifications } from './src/services/n
 import { startStoreBilling } from './src/services/storeBilling';
 import { hydrateAuthTokenFromStorage } from './src/utils/authTokenBridge';
 import { resetGlobalVideoMutedForNewSession } from './src/utils/globalVideoMuteNative';
-import UploadProgressToast from './src/components/UploadProgressToast.native';
 import ForegroundPushBanner from './src/components/ForegroundPushBanner.native';
 import NotificationPermissionModal from './src/components/NotificationPermissionModal.native';
 import BoostActivatedModal from './src/components/BoostActivatedModal.native';
@@ -470,7 +469,6 @@ function App(): React.JSX.Element {
       <SafeAreaProvider>
         <DiscoverReentry />
         <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
-        <UploadProgressToast />
         <ForegroundPushBanner />
         <NotificationPermissionModal />
         <BoostActivatedModal />

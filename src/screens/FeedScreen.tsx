@@ -193,6 +193,7 @@ import { glassPanel, glassSurface } from '../theme/gazetteerAmbientNative';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { navigateMainTab } from '../navigation/mainTabs';
 import { Dimensions } from 'react-native';
+import UploadProgressToast from '../components/UploadProgressToast.native';
 import FeedEngagementRow from '../components/FeedEngagementRow';
 import FeedEngagementRightActions from '../components/FeedEngagementRightActions.native';
 import FeedPostHeader from '../components/FeedPostHeader.native';
@@ -6437,6 +6438,7 @@ onVisitProfile={() =>
                 // Remount per feed scope so switching tabs always lands on post #1.
                 key={feedScopeListKey}
                 ref={flatListRef}
+                ListHeaderComponent={UploadProgressToast}
                 style={styles.feedList}
                 data={placeScanListData}
                 renderItem={renderItem}
