@@ -30,6 +30,8 @@ type Props = {
     onAvatarPress?: () => void;
     showChangeCover?: boolean;
     onPressChangeCover?: () => void;
+    /** Short banner and a left-aligned photo so profile stats can sit beside it. */
+    compact?: boolean;
     children?: React.ReactNode;
 };
 
@@ -47,6 +49,7 @@ export default function ProfileCoverHero({
     onAvatarPress,
     showChangeCover,
     onPressChangeCover,
+    compact = false,
     children,
 }: Props) {
     const customCover = hasCustomProfileCover(coverUrl);
@@ -65,9 +68,10 @@ export default function ProfileCoverHero({
         ? storyRingVisible(storyRingState)
         : !!hasStory;
 
+    const avatarOuter = compact ? 72 : PROFILE_AVATAR_SIZE;
     const photoSize = ringVisible
-        ? PROFILE_AVATAR_SIZE - (STORY_RING_WIDTH + PROFILE_AVATAR_RING_GAP) * 2
-        : PROFILE_AVATAR_SIZE;
+        ? avatarOuter - (STORY_RING_WIDTH + PROFILE_AVATAR_RING_GAP) * 2
+        : avatarOuter;
 
     const photo = (
         <Avatar
@@ -87,9 +91,9 @@ export default function ProfileCoverHero({
             style={[
                 styles.shortsRing,
                 {
-                    width: PROFILE_AVATAR_SIZE,
-                    height: PROFILE_AVATAR_SIZE,
-                    borderRadius: PROFILE_AVATAR_SIZE / 2,
+                    width: avatarOuter,
+                    height: avatarOuter,
+                    borderRadius: avatarOuter / 2,
                     padding: STORY_RING_WIDTH,
                 },
             ]}
@@ -98,10 +102,7 @@ export default function ProfileCoverHero({
                 style={[
                     styles.shortsRingInner,
                     {
-                        borderRadius: Math.max(
-                            1,
-                            (PROFILE_AVATAR_SIZE - STORY_RING_WIDTH * 2) / 2,
-                        ),
+                        borderRadius: Math.max(1, (avatarOuter - STORY_RING_WIDTH * 2) / 2),
                         padding: PROFILE_AVATAR_RING_GAP,
                     },
                 ]}
@@ -115,7 +116,7 @@ export default function ProfileCoverHero({
 
     return (
         <View style={styles.wrap}>
-            <View style={styles.banner}>
+            <View style={[styles.banner, compact && styles.bannerCompact]}>
                 <Image
                     source={coverSource}
                     style={[styles.coverImage, showMuted && styles.coverImageMuted]}
@@ -136,7 +137,7 @@ export default function ProfileCoverHero({
                     </TouchableOpacity>
                 ) : null}
             </View>
-            <View style={styles.identityBlock}>
+            <View style={[styles.identityBlock, compact && styles.identityBlockCompact]}>
                 {onAvatarPress ? (
                     <TouchableOpacity onPress={onAvatarPress} activeOpacity={0.85}>
                         <View style={[styles.avatarGlowWrap, ringVisible && styles.avatarGlowShorts]}>
@@ -148,7 +149,9 @@ export default function ProfileCoverHero({
                         {avatar}
                     </View>
                 )}
-                {children}
+                {children ? (
+                    <View style={compact ? styles.compactChildren : undefined}>{children}</View>
+                ) : null}
             </View>
         </View>
     );
@@ -169,6 +172,9 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
         backgroundColor: '#020B26',
         position: 'relative',
+    },
+    bannerCompact: {
+        height: 72,
     },
     avatarGlowWrap: {
         shadowColor: '#FFFFFF',
@@ -232,5 +238,17 @@ const styles = StyleSheet.create({
         zIndex: 3,
         paddingHorizontal: 16,
         paddingBottom: 4,
+    },
+    identityBlockCompact: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'stretch',
+        marginTop: -28,
+        paddingBottom: 0,
+        gap: 14,
+    },
+    compactChildren: {
+        flex: 1,
+        minWidth: 0,
     },
 });

@@ -8,7 +8,6 @@ import {
     Image,
     TouchableOpacity,
     Pressable,
-    FlatList,
     ActivityIndicator,
     Modal,
     Clipboard,
@@ -16,18 +15,23 @@ import {
     Linking,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import LinearGradient from 'react-native-linear-gradient';
+import Animated, {
+    Extrapolation,
+    interpolate,
+    runOnJS,
+    useAnimatedScrollHandler,
+    useAnimatedStyle,
+    useSharedValue,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
 import PassportSheetCanvas from '../components/PassportSheetCanvas.native';
 import AccountTypeBadge from '../components/AccountTypeBadge.native';
 import VerifiedBadge from '../components/VerifiedBadge.native';
+import ProfileStoryRing from '../components/ProfileStoryRing.native';
 import {
     glassSearch,
     glassSurface,
-    gazetteerHeader,
-    UEFA_PASSPORT_GRADIENT,
-    UEFA_PASSPORT_GRADIENT_LOCATIONS,
 } from '../theme/gazetteerAmbientNative';
 import { PASSPORT_PALETTE } from '../utils/discoverAmbientPalette';
 import { useAuth } from '../context/Auth';
@@ -37,7 +41,7 @@ import { followOrRequest } from '../utils/followOrRequest';
 import { emitFollowStatusChanged } from '../hooks/useFollowState';
 import { getAvatarForHandle, getFlagForHandle } from '../api/users';
 import { clearActiveStoryProbes, markStoryAsViewedLocal, userHasStoriesByHandle, userHasUnviewedStoriesByHandle } from '../api/stories';
-import { storyRingState as resolveStoryRingState } from '../utils/storyRingNative';
+import { storyRingState as resolveStoryRingState, storyRingVisible } from '../utils/storyRingNative';
 import type { StoryRingState } from '../utils/storyRingNative';
 import {
     isProfilePrivate,
@@ -68,7 +72,6 @@ import ViewProfileConnectionsModal, {
     type ConnectionRow,
     type ConnectionsScope,
 } from '../components/ViewProfileConnectionsModal.native';
-import ProfileCoverHero from '../components/ProfileCoverHero.native';
 import GazetteerMenuSheet from '../components/GazetteerMenuSheet.native';
 import ProfileGridThumb from '../components/ProfileGridThumb.native';
 import ProfileGridPeekSheet, {
@@ -111,6 +114,13 @@ export default function ViewProfileScreen({ route, navigation }: any) {
     const [hasStory, setHasStory] = useState(false);
     const [canView, setCanView] = useState(true);
     const [hasPendingRequest, setHasPendingRequest] = useState(false);
+    const [compactHeader, setCompactHeader] = useState(false);
+    const [tabsStuck, setTabsStuck] = useState(false);
+    const scrollY = useSharedValue(0);
+    const followBottom = useSharedValue(480);
+    const tabsOffset = useSharedValue(720);
+    const compactOn = useSharedValue(0);
+    const tabsOn = useSharedValue(0);
     const [profileIsPrivate, setProfileIsPrivate] = useState(false);
     const [stats, setStats] = useState({ following: 0, followers: 0, likes: 0, views: 0 });
     const [showTraveledModal, setShowTraveledModal] = useState(false);
@@ -231,11 +241,6 @@ export default function ViewProfileScreen({ route, navigation }: any) {
             }
         })();
     };
-    const profileCoverUrl =
-        profileUser?.profileBackgroundUrl ||
-        profileUser?.profile_background_url ||
-        (isOwnProfile ? user?.profileBackgroundUrl : undefined);
-
     useEffect(() => {
         let cancelled = false;
         void loadProfile(() => cancelled);
@@ -1015,7 +1020,11 @@ const result = await followOrRequest({
     const renderProfileGridItem = useCallback(
         ({ item }: { item: Post }) => (
             <ProfileGridTapCell post={item} style={styles.gridTile} onOpen={openGridTap}>
-                <ProfileGridThumb post={item} />
+                <ProfileGridThumb
+                    post={item}
+                    flush
+                    overlay={isVideoPost(item) ? 'playViews' : 'views'}
+                />
             </ProfileGridTapCell>
         ),
         [openGridTap],
@@ -1023,16 +1032,92 @@ const result = await followOrRequest({
 
     const profileGridKeyExtractor = useCallback((item: Post) => String(item.id), []);
 
+    const profileScrollHandler = useAnimatedScrollHandler({
+        onScroll: (event) => {
+            const y = event.contentOffset.y;
+            scrollY.value = y;
+            const compact = y >= followBottom.value - 16 ? 1 : 0;
+            if (compact !== compactOn.value) {
+                compactOn.value = compact;
+                runOnJS(setCompactHeader)(compact === 1);
+            }
+            const stuck = y >= tabsOffset.value - 1 ? 1 : 0;
+            if (stuck !== tabsOn.value) {
+                tabsOn.value = stuck;
+                runOnJS(setTabsStuck)(stuck === 1);
+            }
+        },
+    });
+
+    const headerAvatarStyle = useAnimatedStyle(() => {
+        const start = Math.max(0, followBottom.value - 36);
+        const end = Math.max(start + 1, followBottom.value);
+        const t = interpolate(scrollY.value, [start, end], [0, 1], Extrapolation.CLAMP);
+        return {
+            opacity: t,
+            transform: [{ translateY: interpolate(t, [0, 1], [10, 0]) }],
+        };
+    });
+
+    const headerFollowStyle = useAnimatedStyle(() => {
+        const start = Math.max(0, followBottom.value - 36);
+        const end = Math.max(start + 1, followBottom.value);
+        const t = interpolate(scrollY.value, [start, end], [0, 1], Extrapolation.CLAMP);
+        return {
+            opacity: t,
+            transform: [{ translateY: interpolate(t, [0, 1], [8, 0]) }],
+        };
+    });
+
+    const headerBellStyle = useAnimatedStyle(() => {
+        const start = Math.max(0, followBottom.value - 36);
+        const end = Math.max(start + 1, followBottom.value);
+        const t = interpolate(scrollY.value, [start, end], [1, 0], Extrapolation.CLAMP);
+        return { opacity: t };
+    });
+
+    const stickyTabsStyle = useAnimatedStyle(() => ({
+        opacity: scrollY.value >= tabsOffset.value - 1 ? 1 : 0,
+    }));
+
+    const followLabel = hasPendingRequest ? 'Requested' : isFollowing ? 'Following' : 'Follow';
+
+    const onProfileAvatarPress = () => {
+        if (hasStory) handleStoryPress();
+        else setShowProfileMenu(true);
+    };
+
+    const renderFilterTabs = () => (
+        <View style={styles.contentTabsRow}>
+            {[
+                { id: 'all', label: 'All' },
+                { id: 'videos', label: 'Videos' },
+                { id: 'photos', label: 'Photos' },
+                { id: 'text', label: 'Text' },
+            ].map((tab) => {
+                const active = contentTab === tab.id;
+                return (
+                    <TouchableOpacity
+                        key={tab.id}
+                        style={[styles.contentTabButton, active && styles.contentTabButtonActive]}
+                        onPress={() => setContentTab(tab.id as 'all' | 'videos' | 'photos' | 'text')}
+                        activeOpacity={0.85}
+                        accessibilityRole="tab"
+                        accessibilityState={{ selected: active }}
+                    >
+                        <Text style={[styles.contentTabText, active && styles.contentTabTextActive]}>
+                            {tab.label}
+                        </Text>
+                    </TouchableOpacity>
+                );
+            })}
+        </View>
+    );
+
     if (loading) {
         return (
             <GazetteerScreenShell ambient={false} style={styles.passportShell}>
-                <LinearGradient
-                    colors={[...UEFA_PASSPORT_GRADIENT]}
-                    locations={[...UEFA_PASSPORT_GRADIENT_LOCATIONS]}
-                    start={{ x: 0.5, y: 0 }}
-                    end={{ x: 0.5, y: 1 }}
-                    style={styles.passportCanvas}
-                >
+                <View style={styles.passportCanvas}>
                 <View style={styles.header}>
                     <TouchableOpacity
                         onPress={() => navigation.goBack()}
@@ -1051,7 +1136,7 @@ const result = await followOrRequest({
                 <View style={styles.loadingShell}>
                     <ActivityIndicator size="large" color="#FFFFFF" />
                 </View>
-                </LinearGradient>
+                </View>
             </GazetteerScreenShell>
         );
     }
@@ -1059,13 +1144,7 @@ const result = await followOrRequest({
     if (!canView && profileIsPrivate) {
         return (
             <GazetteerScreenShell ambient={false} style={styles.passportShell}>
-                <LinearGradient
-                    colors={[...UEFA_PASSPORT_GRADIENT]}
-                    locations={[...UEFA_PASSPORT_GRADIENT_LOCATIONS]}
-                    start={{ x: 0.5, y: 0 }}
-                    end={{ x: 0.5, y: 1 }}
-                    style={styles.passportCanvas}
-                >
+                <View style={styles.passportCanvas}>
                 <View style={styles.header}>
                     <TouchableOpacity
                         onPress={() => navigation.goBack()}
@@ -1108,50 +1187,95 @@ const result = await followOrRequest({
                         </Text>
                     </TouchableOpacity>
                 </View>
-                </LinearGradient>
+                </View>
             </GazetteerScreenShell>
         );
     }
 
     return (
         <GazetteerScreenShell ambient={false} style={styles.passportShell}>
-            <LinearGradient
-                colors={[...UEFA_PASSPORT_GRADIENT]}
-                locations={[...UEFA_PASSPORT_GRADIENT_LOCATIONS]}
-                start={{ x: 0.5, y: 0 }}
-                end={{ x: 0.5, y: 1 }}
-                style={styles.passportCanvas}
-            >
+            <View style={styles.passportCanvas}>
             <View style={styles.header}>
                 <TouchableOpacity
                     onPress={() => navigation.goBack()}
                     style={styles.headerIconBtn}
                     accessibilityLabel="Go back"
                 >
-                    <Icon name="chevron-back" size={ox(22)} color="#FFFFFF" />
+                    <Icon name="chevron-back" size={28} color="#FFFFFF" />
                 </TouchableOpacity>
-                <View style={styles.headerCenter}>
-                    <Text style={styles.headerName} numberOfLines={1}>
-                        {profileDisplayName}
-                    </Text>
-                    <Text style={styles.headerHandle} numberOfLines={1}>
-                        {profileUser?.handle || decodedHandle}
-                    </Text>
-                </View>
+                <View style={styles.headerCenter} />
                 <TouchableOpacity
                     onPress={() => setShowShareProfileSheet(true)}
                     style={styles.headerIconBtn}
                     accessibilityLabel="Share profile"
                 >
-                    <Icon name="share-outline" size={ox(18)} color="#FFFFFF" />
+                    <Icon name="arrow-redo-outline" size={24} color="#FFFFFF" />
                 </TouchableOpacity>
+                <Animated.View
+                    pointerEvents={compactHeader ? 'box-none' : 'none'}
+                    style={[styles.headerAvatarSlot, headerAvatarStyle]}
+                >
+                    <TouchableOpacity
+                        onPress={onProfileAvatarPress}
+                        activeOpacity={0.85}
+                        accessibilityLabel="Profile photo"
+                    >
+                        <ProfileStoryRing
+                            src={profileUser?.avatarUrl || getAvatarForHandle(decodedHandle)}
+                            name={profileDisplayName}
+                            size={30}
+                            showRing={storyRingVisible(storyRingState)}
+                        />
+                    </TouchableOpacity>
+                </Animated.View>
+                {isFollowing && !hasPendingRequest ? (
+                    <Animated.View
+                        pointerEvents={compactHeader ? 'none' : 'auto'}
+                        style={[styles.headerBellSlot, headerBellStyle]}
+                    >
+                        <TouchableOpacity
+                            style={styles.headerIconBtn}
+                            onPress={() => setPostNotifySheetMode('menu')}
+                            accessibilityLabel="Post notifications"
+                        >
+                            <ProfilePostNotifyBell
+                                active={postNotifyLevel === 'all'}
+                                size={22}
+                                activeColor="#FFFFFF"
+                                inactiveColor="#FFFFFF"
+                            />
+                        </TouchableOpacity>
+                    </Animated.View>
+                ) : null}
+                {!isOwnProfile ? (
+                    <Animated.View
+                        pointerEvents={compactHeader ? 'auto' : 'none'}
+                        style={[styles.headerFollowSlot, headerFollowStyle]}
+                    >
+                        <TouchableOpacity
+                            onPress={handleFollow}
+                            style={styles.headerFollowPill}
+                            accessibilityLabel={followLabel}
+                        >
+                            <Text style={styles.headerFollowPillText}>{followLabel}</Text>
+                        </TouchableOpacity>
+                    </Animated.View>
+                ) : null}
             </View>
+            <Animated.View
+                pointerEvents={tabsStuck ? 'auto' : 'none'}
+                style={[styles.stickyTabs, stickyTabsStyle]}
+            >
+                {renderFilterTabs()}
+            </Animated.View>
 
-            <FlatList
+            <Animated.FlatList
                 data={filteredPosts}
                 keyExtractor={profileGridKeyExtractor}
                 numColumns={3}
                 style={styles.content}
+                onScroll={profileScrollHandler}
+                scrollEventThrottle={16}
                 keyboardShouldPersistTaps="handled"
                 extraData={`${contentTab}-${profilePostsLoadingMore ? 1 : 0}`}
                 initialNumToRender={12}
@@ -1159,54 +1283,57 @@ const result = await followOrRequest({
                 windowSize={5}
                 renderItem={renderProfileGridItem}
                 ListHeaderComponent={
-                    <>
-                <ProfileCoverHero
-                    coverUrl={profileCoverUrl}
-                    avatarUrl={profileUser?.avatarUrl || getAvatarForHandle(decodedHandle)}
-                    name={profileDisplayName}
-                    hasStory={hasStory}
-                    storyRingState={storyRingState}
-                    onAvatarPress={() => {
-                        if (hasStory) handleStoryPress();
-                        else setShowProfileMenu(true);
+                    <View>
+                <View
+                    collapsable={false}
+                    onLayout={(event) => {
+                        const { y, height } = event.nativeEvent.layout;
+                        followBottom.value = y + height;
                     }}
-                    showChangeCover={isOwnProfile}
-                    onPressChangeCover={() => navigation.navigate('ProfileCover')}
                 >
-                    <View style={styles.coverIdentity}>
-                        <Text style={styles.coverDisplayName} numberOfLines={1}>
-                            {profileDisplayName}
-                        </Text>
-                        <View style={styles.coverHandleRow}>
-                            <Text style={styles.coverHandle} numberOfLines={1}>
-                                {profileUser?.handle || decodedHandle}
+                <View style={styles.tiktokHead}>
+                    <View style={styles.tiktokIdentityRow}>
+                        <View style={styles.tiktokNameCol}>
+                            <Text style={styles.tiktokName} numberOfLines={2}>
+                                {profileDisplayName}
                             </Text>
-                            <VerifiedBadge accountType={profileAccountType} size={ox(15)} />
+                            <View style={styles.tiktokHandleRow}>
+                                <Text style={styles.tiktokHandle} numberOfLines={1}>
+                                    {`@${String(profileUser?.handle || decodedHandle || '').replace(/^@/, '')}`}
+                                </Text>
+                                <VerifiedBadge accountType={profileAccountType} size={16} />
+                                {(isOwnProfile
+                                    ? user?.countryFlag
+                                    : getFlagForHandle(profileUser?.handle || decodedHandle)) ? (
+                                    <Flag
+                                        value={
+                                            isOwnProfile
+                                                ? user?.countryFlag || ''
+                                                : getFlagForHandle(profileUser?.handle || decodedHandle) || ''
+                                        }
+                                        size={16}
+                                    />
+                                ) : null}
+                            </View>
+                            {profileAccountType === 'business' ? (
+                                <View style={styles.coverBadgeWrap}>
+                                    <AccountTypeBadge accountType="business" compact />
+                                </View>
+                            ) : null}
                         </View>
-                        {profileAccountType === 'business' ? (
-                            <View style={styles.coverBadgeWrap}>
-                                <AccountTypeBadge accountType="business" compact />
-                            </View>
-                        ) : null}
-                        {(isOwnProfile
-                            ? user?.countryFlag
-                            : getFlagForHandle(profileUser?.handle || decodedHandle)) ? (
-                            <View style={styles.coverFlagRow}>
-                                <Flag
-                                    value={
-                                        isOwnProfile
-                                            ? user?.countryFlag || ''
-                                            : getFlagForHandle(profileUser?.handle || decodedHandle) || ''
-                                    }
-                                    size={ox(18)}
-                                />
-                                <Text style={styles.coverFlagLabel}>Country</Text>
-                            </View>
-                        ) : null}
+                        <TouchableOpacity
+                            onPress={onProfileAvatarPress}
+                            activeOpacity={0.85}
+                            accessibilityLabel="Profile photo"
+                        >
+                            <ProfileStoryRing
+                                src={profileUser?.avatarUrl || getAvatarForHandle(decodedHandle)}
+                                name={profileDisplayName}
+                                size={96}
+                                showRing={storyRingVisible(storyRingState)}
+                            />
+                        </TouchableOpacity>
                     </View>
-                </ProfileCoverHero>
-
-                <View style={styles.profileHeader}>
                     <View style={styles.statsContainer}>
                         <TouchableOpacity style={styles.statItem} onPress={() => openConnections('following')}>
                             <Text style={styles.statNumber}>{formatProfileStatCount(stats.following)}</Text>
@@ -1227,28 +1354,10 @@ const result = await followOrRequest({
                     </View>
                 </View>
 
-                {/* Following | Message | Notify */}
                 {!isOwnProfile ? (
-                      <View style={styles.actionButtons}>
-                        <TouchableOpacity
-                            onPress={handleFollow}
-                            style={[
-                                styles.followButton,
-                                hasPendingRequest || isFollowing
-                                    ? styles.followButtonGlass
-                                    : styles.followButtonAccent,
-                            ]}
-                        >
-                            <Text
-                            style={[
-                                styles.followButtonText,
-                                hasPendingRequest || isFollowing
-                                    ? styles.followButtonTextGlass
-                                    : styles.followButtonTextAccent,
-                            ]}
-                            >
-                                {hasPendingRequest ? 'Requested' : isFollowing ? 'Following' : 'Follow'}
-                            </Text>
+                    <View style={styles.actionButtons}>
+                        <TouchableOpacity onPress={handleFollow} style={styles.followButton}>
+                            <Text style={styles.followButtonText}>{followLabel}</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                             style={styles.messageButton}
@@ -1266,56 +1375,30 @@ const result = await followOrRequest({
                         >
                             <Text style={styles.messageButtonText}>Message</Text>
                         </TouchableOpacity>
-                        {isFollowing && !hasPendingRequest ? (
-                            <TouchableOpacity
-                                style={[
-                                    styles.postNotifyButton,
-                                    postNotifyLevel === 'all' && styles.postNotifyButtonActive,
-                                ]}
-                                onPress={() => setPostNotifySheetMode('menu')}
-                                accessibilityLabel="Post notifications"
-                            >
-                                <ProfilePostNotifyBell
-                                    active={postNotifyLevel === 'all'}
-                                    activeColor={PASSPORT_PALETTE.wavePrimary}
-                                />
-                            </TouchableOpacity>
-                        ) : null}
                     </View>
-                ) : (
-                    <View />
-                )}
-
-                <View style={styles.secondaryActions}>
-                    <TouchableOpacity onPress={handlePlacesPress} style={styles.secondaryActionBtn}>
-                        <Icon name="location" size={ox(18)} color="#FFFFFF" />
-                        <Text style={styles.secondaryActionText}>Places</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                        style={styles.secondaryActionBtn}
-                        onPress={() => setShowShareProfileSheet(true)}
-                    >
-                        <Icon name="share-social" size={ox(18)} color="#FFFFFF" />
-                        <Text style={styles.secondaryActionText}>Share</Text>
-                    </TouchableOpacity>
+                ) : null}
                 </View>
 
-                <View style={styles.userInfo}>
-                    {profileUser?.bio ? (
-                        <View style={styles.bioBox}>
-                            <Text style={styles.bio}>{profileUser.bio}</Text>
-                        </View>
-                    ) : (
-                        <View style={[styles.bioBox, styles.bioBoxEmpty]}>
-                            <Text style={styles.bioPlaceholder}>No bio yet</Text>
-                        </View>
-                    )}
-                    {(socialLinks.website ||
-                        socialLinks.x ||
-                        socialLinks.instagram ||
-                        socialLinks.tiktok ||
-                        socialLinks.podcast) && (
-                        <View style={styles.socialLinksRow}>
+                {profileUser?.bio?.trim() ? (
+                    <Text style={styles.bio}>{profileUser.bio.trim()}</Text>
+                ) : null}
+
+                <TouchableOpacity
+                    onPress={handlePlacesPress}
+                    style={styles.placesChip}
+                    accessibilityRole="button"
+                    accessibilityLabel="Places"
+                >
+                    <Icon name="location" size={15} color="#000000" />
+                    <Text style={styles.placesChipText}>Places</Text>
+                </TouchableOpacity>
+
+                {(socialLinks.website ||
+                    socialLinks.x ||
+                    socialLinks.instagram ||
+                    socialLinks.tiktok ||
+                    socialLinks.podcast) ? (
+                    <View style={styles.socialLinksRow}>
                             {socialLinks.website ? (
                                 <TouchableOpacity
                                     style={styles.socialLinkIconButton}
@@ -1373,36 +1456,19 @@ const result = await followOrRequest({
                                     <Icon name="mic-outline" size={ox(20)} color="#FFFFFF" />
                                 </TouchableOpacity>
                             ) : null}
-                        </View>
-                    )}
-                </View>
-
-                <View style={styles.contentTabsWrap}>
-                    <View style={styles.contentTabsRow}>
-                        {[
-                            { id: 'all', label: 'All' },
-                            { id: 'videos', label: 'Videos' },
-                            { id: 'photos', label: 'Photos' },
-                            { id: 'text', label: 'Text' },
-                        ].map((tab) => {
-                            const active = contentTab === tab.id;
-                            return (
-                                <TouchableOpacity
-                                    key={tab.id}
-                                    style={[styles.contentTabButton, active && styles.contentTabButtonActive]}
-                                    onPress={() => setContentTab(tab.id as 'all' | 'videos' | 'photos' | 'text')}
-                                    activeOpacity={0.9}
-                                >
-                                    <Text style={[styles.contentTabText, active && styles.contentTabTextActive]}>
-                                        {tab.label}
-                                    </Text>
-                                </TouchableOpacity>
-                            );
-                        })}
                     </View>
-                </View>
+                ) : null}
 
-                    </>
+                <View
+                    collapsable={false}
+                    style={styles.contentTabsWrap}
+                    onLayout={(event) => {
+                        tabsOffset.value = event.nativeEvent.layout.y;
+                    }}
+                >
+                    {renderFilterTabs()}
+                </View>
+                    </View>
                 }
                 ListEmptyComponent={
                     <View style={styles.emptyGrid}>
@@ -1424,7 +1490,7 @@ const result = await followOrRequest({
                             disabled={profilePostsLoadingMore}
                         >
                             {profilePostsLoadingMore ? (
-                                <ActivityIndicator size="small" color="#3d9b8f" />
+                                <ActivityIndicator size="small" color="#000000" />
                             ) : (
                                 <Text style={styles.loadMoreGridBtnText}>Load more posts</Text>
                             )}
@@ -1670,18 +1736,18 @@ const result = await followOrRequest({
                 onConfirm={() => setShowFollowRequestAlert(false)}
                 onDismiss={() => setShowFollowRequestAlert(false)}
             />
-            </LinearGradient>
+            </View>
         </GazetteerScreenShell>
     );
 }
 
 const styles = StyleSheet.create({
     passportShell: {
-        backgroundColor: '#05050A',
+        backgroundColor: '#000000',
     },
     passportCanvas: {
         flex: 1,
-        backgroundColor: 'transparent',
+        backgroundColor: '#000000',
     },
     loadingShell: {
         flex: 1,
@@ -1692,17 +1758,61 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: ox(12),
-        paddingVertical: ox(10),
-        ...gazetteerHeader,
+        paddingHorizontal: 8,
+        height: 48,
+        backgroundColor: '#000000',
+        zIndex: 30,
+    },
+    headerAvatarSlot: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        top: 0,
+        bottom: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    headerFollowSlot: {
+        position: 'absolute',
+        right: 56,
+        top: 0,
+        bottom: 0,
+        justifyContent: 'center',
+    },
+    headerBellSlot: {
+        position: 'absolute',
+        right: 56,
+        top: 0,
+        bottom: 0,
+        justifyContent: 'center',
+    },
+    headerFollowPill: {
+        height: 32,
+        paddingHorizontal: 14,
+        borderRadius: 999,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#FFFFFF',
+    },
+    headerFollowPillText: {
+        color: '#000000',
+        fontSize: 13,
+        fontWeight: '700',
+    },
+    stickyTabs: {
+        position: 'absolute',
+        top: 48,
+        left: 0,
+        right: 0,
+        zIndex: 20,
+        backgroundColor: '#000000',
+        paddingHorizontal: 16,
+        paddingTop: 0,
+        paddingBottom: 10,
     },
     headerIconBtn: {
-        width: ox(44),
-        height: ox(44),
-        borderRadius: ox(22),
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.2)',
-        backgroundColor: 'rgba(0,0,0,0.7)',
+        width: 44,
+        height: 44,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -1735,44 +1845,72 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: FEED_UI.spacing.inset,
-        paddingTop: ox(20),
-        paddingBottom: ox(8),
-        gap: ox(24),
+        paddingTop: ox(8),
+        paddingBottom: ox(4),
+        gap: ox(16),
     },
-statsContainer: {
-          flex: 1,
-          flexDirection: 'row',
-          gap: ox(8),
-          borderRadius: ox(20),
-          borderWidth: 1,
-          borderColor: 'rgba(255,255,255,0.15)',
-          backgroundColor: 'rgba(18,24,38,0.65)',
-          padding: ox(10),
-      },
-      statItem: {
-          flex: 1,
-          alignItems: 'center',
-          borderRadius: ox(14),
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: 'rgba(255,255,255,0.1)',
-          backgroundColor: 'rgba(255,255,255,0.08)',
-          paddingVertical: ox(10),
-      },
+    tiktokHead: {
+        paddingHorizontal: 16,
+        paddingTop: 4,
+    },
+    tiktokIdentityRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+    },
+    tiktokNameCol: {
+        flex: 1,
+        minWidth: 0,
+        paddingRight: 12,
+        paddingTop: 2,
+    },
+    tiktokName: {
+        fontSize: 34,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        letterSpacing: -0.6,
+        lineHeight: 38,
+    },
+    tiktokHandleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 2,
+    },
+    tiktokHandle: {
+        fontSize: 16,
+        fontWeight: '400',
+        color: '#8E8E93',
+        flexShrink: 1,
+    },
+    statsContainer: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 22,
+        marginTop: 16,
+    },
+    statItem: {
+        alignItems: 'flex-start',
+    },
     statNumber: {
-        fontSize: ox(16),
-        fontWeight: '600',
+        fontSize: 20,
+        fontWeight: '700',
         color: '#FFFFFF',
     },
     statLabel: {
-        fontSize: ox(11),
-        color: '#9CA3AF',
-        marginTop: ox(2),
+        fontSize: 15,
+        color: '#8E8E93',
+        marginTop: 1,
     },
     nameRow: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: ox(8),
         marginBottom: ox(2),
+    },
+    identityText: {
+        paddingHorizontal: ox(16),
+        paddingTop: ox(8),
+        paddingBottom: ox(2),
     },
     coverIdentity: {
         marginTop: ox(8),
@@ -1781,31 +1919,28 @@ statsContainer: {
         paddingHorizontal: ox(20),
     },
     coverDisplayName: {
-        fontSize: ox(22),
+        fontSize: ox(16),
         fontWeight: '700',
         color: '#FFFFFF',
-        textAlign: 'center',
-        marginBottom: ox(4),
-        width: '100%',
+        textAlign: 'left',
     },
     coverHandleRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
+        justifyContent: 'flex-start',
         gap: ox(6),
-        width: '100%',
+        marginTop: ox(2),
     },
     coverHandle: {
-        fontSize: ox(14),
+        fontSize: ox(13),
         fontWeight: '500',
-        color: 'rgba(229,231,235,0.92)',
-        textAlign: 'center',
+        color: '#9CA3AF',
         flexShrink: 1,
     },
     coverBadgeWrap: {
-        marginTop: ox(8),
-        alignItems: 'center',
-        alignSelf: 'center',
+        marginTop: ox(6),
+        alignItems: 'flex-start',
+        alignSelf: 'flex-start',
     },
     coverFlagRow: {
         marginTop: ox(10),
@@ -1832,8 +1967,8 @@ statsContainer: {
         color: '#FFFFFF',
     },
     userInfo: {
-        paddingHorizontal: FEED_UI.spacing.inset,
-        paddingBottom: FEED_UI.spacing.normalV,
+        paddingHorizontal: ox(16),
+        paddingBottom: ox(4),
         paddingTop: 0,
     },
     userHandle: {
@@ -1842,22 +1977,15 @@ statsContainer: {
         color: '#FFFFFF',
         marginBottom: ox(4),
     },
-bioBox: {
-          borderRadius: ox(16),
-          borderWidth: 1,
-          borderColor: 'rgba(255,255,255,0.15)',
-          backgroundColor: 'rgba(18,24,38,0.65)',
-          paddingHorizontal: ox(12),
-          paddingVertical: ox(10),
-          marginBottom: ox(4),
-      },
-      bioBoxEmpty: {
-          backgroundColor: 'rgba(18,24,38,0.5)',
-      },
+    bioBox: {
+        marginBottom: ox(4),
+    },
     bio: {
-        fontSize: ox(14),
-        color: '#E5E7EB',
-        lineHeight: ox(20),
+        fontSize: 16,
+        color: '#FFFFFF',
+        lineHeight: 21,
+        paddingHorizontal: 16,
+        paddingTop: 12,
     },
     bioPlaceholder: {
         fontSize: ox(14),
@@ -1866,18 +1994,16 @@ bioBox: {
     socialLinksRow: {
         flexDirection: 'row',
         flexWrap: 'wrap',
-        gap: ox(8),
-        marginTop: ox(10),
+        gap: ox(10),
+        marginTop: ox(6),
+        marginBottom: ox(4),
+        paddingHorizontal: ox(16),
     },
     socialLinkIconButton: {
-        width: ox(44),
-        height: ox(44),
+        width: ox(28),
+        height: ox(28),
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#000000',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.2)',
-        borderRadius: ox(12),
     },
     socialXGlyph: {
         color: '#FFFFFF',
@@ -1885,27 +2011,42 @@ bioBox: {
         fontWeight: '700',
         lineHeight: ox(22),
     },
-postNotifyButton: {
-          width: ox(44),
-          height: ox(42),
-          borderRadius: ox(14),
-          borderWidth: 1,
-          borderColor: 'rgba(255,255,255,0.15)',
-          backgroundColor: 'rgba(18,24,38,0.65)',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexShrink: 0,
-      },
+    postNotifyButton: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: '#FFFFFF',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+    },
     postNotifyButtonActive: {
         borderColor: 'rgba(61,155,143,0.55)',
         backgroundColor: 'rgba(61,155,143,0.16)',
     },
     actionButtons: {
         flexDirection: 'row',
-        paddingHorizontal: FEED_UI.spacing.inset,
-        gap: ox(8),
-        marginBottom: ox(16),
+        paddingHorizontal: 16,
+        gap: 8,
+        marginTop: 16,
         alignItems: 'center',
+    },
+    placesChip: {
+        alignSelf: 'flex-start',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        marginLeft: 16,
+        marginTop: 12,
+        height: 32,
+        paddingHorizontal: 12,
+        borderRadius: 999,
+        backgroundColor: '#FFFFFF',
+    },
+    placesChipText: {
+        color: '#000000',
+        fontSize: 14,
+        fontWeight: '600',
     },
     secondaryActions: {
         flexDirection: 'row',
@@ -1933,14 +2074,14 @@ secondaryActionBtn: {
         fontSize: ox(14),
         fontWeight: '600',
     },
-followButton: {
-          flex: 1,
-          paddingVertical: ox(10),
-          minHeight: ox(42),
-          borderRadius: ox(14),
-          alignItems: 'center',
-          justifyContent: 'center',
-      },
+    followButton: {
+        flex: 1,
+        height: 40,
+        borderRadius: 999,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#FFFFFF',
+    },
       followButtonGlass: {
           backgroundColor: 'rgba(255,255,255,0.08)',
           borderWidth: 1,
@@ -1957,18 +2098,18 @@ followButton: {
       },
       privateFollowButton: {
           flex: 0,
-          paddingHorizontal: ox(24),
+          paddingHorizontal: 24,
           minWidth: 140,
-          backgroundColor: PASSPORT_PALETTE.wavePrimary,
+          backgroundColor: '#FFFFFF',
       },
       privateFollowButtonText: {
-          color: '#FFFFFF',
-          fontSize: ox(14),
+          color: '#000000',
+          fontSize: 16,
           fontWeight: '600',
       },
       followButtonText: {
-          color: '#FFFFFF',
-          fontSize: ox(14),
+          color: '#000000',
+          fontSize: 16,
           fontWeight: '600',
       },
       followButtonTextGlass: {
@@ -1977,55 +2118,43 @@ followButton: {
       followButtonTextAccent: {
           color: '#FFFFFF',
       },
-      messageButton: {
-          flex: 1,
-          paddingVertical: ox(10),
-          minHeight: ox(42),
-          borderRadius: ox(14),
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: 'rgba(255,255,255,0.08)',
-          borderWidth: 1,
-          borderColor: 'rgba(255,255,255,0.15)',
-      },
+    messageButton: {
+        flex: 1,
+        height: 40,
+        borderRadius: 999,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#FFFFFF',
+    },
     messageButtonText: {
-        color: '#FFFFFF',
-        fontSize: ox(14),
+        color: '#000000',
+        fontSize: 16,
         fontWeight: '600',
     },
     contentTabsWrap: {
-        marginBottom: ox(8),
-        paddingHorizontal: ox(8),
-        paddingVertical: ox(6),
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(255,255,255,0.1)',
-        backgroundColor: 'rgba(0,0,0,0.92)',
+        marginTop: 14,
+        paddingHorizontal: 16,
+        paddingBottom: 12,
     },
     contentTabsRow: {
         flexDirection: 'row',
-        gap: ox(6),
-        paddingHorizontal: ox(4),
+        alignItems: 'center',
+        gap: 8,
     },
     contentTabButton: {
-        flex: 1,
-        minHeight: ox(44),
-        borderRadius: ox(8),
-        paddingVertical: ox(10),
+        height: 32,
+        paddingHorizontal: 14,
+        borderRadius: 999,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#000000',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.2)',
     },
     contentTabButtonActive: {
         backgroundColor: '#FFFFFF',
-        borderColor: '#FFFFFF',
     },
     contentTabText: {
-        color: '#FFFFFF',
-        fontSize: ox(12),
-        fontWeight: '700',
+        color: '#8E8E93',
+        fontSize: 14,
+        fontWeight: '600',
     },
     contentTabTextActive: {
         color: '#000000',
@@ -2042,7 +2171,7 @@ followButton: {
     gridTile: {
         width: '33.3333%',
         aspectRatio: 3 / 4,
-        padding: 1.5,
+        padding: 1,
     },
     emptyGrid: {
         alignItems: 'center',
@@ -2066,16 +2195,14 @@ followButton: {
         alignSelf: 'center',
         paddingHorizontal: ox(16),
         paddingVertical: ox(10),
-        borderRadius: ox(999),
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.15)',
-        backgroundColor: 'rgba(255,255,255,0.05)',
+        borderRadius: 999,
+        backgroundColor: '#FFFFFF',
         minWidth: 140,
         alignItems: 'center',
     },
     loadMoreGridBtnText: {
-        color: '#E5E7EB',
-        fontSize: ox(13),
+        color: '#000000',
+        fontSize: 15,
         fontWeight: '600',
     },
     postThumbnail: {

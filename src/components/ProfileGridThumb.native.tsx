@@ -27,6 +27,8 @@ type Props = {
     post: Post;
     /** Passport uses views only; collection feed shows play + views. */
     overlay?: 'views' | 'playViews';
+    /** Edge-to-edge tile, no rounded card frame. */
+    flush?: boolean;
 };
 
 function looksLikeVideoUri(url: string): boolean {
@@ -82,8 +84,8 @@ function ViewsBadge({ post, overlay = 'views' }: { post: Post; overlay?: Props['
     return (
         <View style={styles.viewsBadge} pointerEvents="none">
             <Icon
-                name={overlay === 'playViews' ? 'play-outline' : 'eye-outline'}
-                size={12}
+                name={overlay === 'playViews' ? 'play' : 'eye-outline'}
+                size={14}
                 color="#FFFFFF"
             />
             <Text style={styles.viewsText}>{formatViewCount(getPostViewCount(post))}</Text>
@@ -91,7 +93,8 @@ function ViewsBadge({ post, overlay = 'views' }: { post: Post; overlay?: Props['
     );
 }
 
-function ProfileGridThumb({ post, overlay = 'views' }: Props) {
+function ProfileGridThumb({ post, overlay = 'views', flush = false }: Props) {
+    const cellStyle = [styles.cell, flush && styles.cellFlush];
     const bodyText = getPostBodyText(post);
     const imageUri = resolveGridImageUri(post);
     const videoPost = isVideoPost(post);
@@ -106,7 +109,7 @@ function ProfileGridThumb({ post, overlay = 'views' }: Props) {
 
     if (imageUri) {
         return (
-            <View style={styles.cell}>
+            <View style={cellStyle}>
                 <CachedImage
                     source={{ uri: imageUri }}
                     style={StyleSheet.absoluteFill}
@@ -122,8 +125,8 @@ function ProfileGridThumb({ post, overlay = 'views' }: Props) {
     // Never mount react-native-video in a grid cell. Playback lives in the post viewer.
     if (videoPost) {
         return (
-            <View style={[styles.cell, styles.placeholder]}>
-                <Icon name="play-outline" size={22} color="#FFFFFF" />
+            <View style={[cellStyle, styles.placeholder]}>
+                <Icon name="play" size={22} color="#FFFFFF" />
                 {bottomFade}
                 <ViewsBadge post={post} overlay={overlay} />
             </View>
@@ -146,7 +149,7 @@ function ProfileGridThumb({ post, overlay = 'views' }: Props) {
             return (
                 <LinearGradient
                     colors={card.colors as [string, string, ...string[]]}
-                    style={styles.cell}
+                    style={cellStyle}
                 >
                     {copy}
                 </LinearGradient>
@@ -155,7 +158,7 @@ function ProfileGridThumb({ post, overlay = 'views' }: Props) {
         return (
             <View
                 style={[
-                    styles.cell,
+                    cellStyle,
                     {
                         backgroundColor: card?.colors[0] || getTextOnlyBackgroundColor(post),
                     },
@@ -168,7 +171,7 @@ function ProfileGridThumb({ post, overlay = 'views' }: Props) {
     }
 
     return (
-        <View style={[styles.cell, styles.placeholder]}>
+        <View style={[cellStyle, styles.placeholder]}>
             {bodyText ? (
                 <Text style={[styles.textThumb, { color: '#E5E7EB' }]} numberOfLines={4}>
                     {bodyText}
@@ -187,6 +190,7 @@ function profileGridThumbsEqual(prev: Props, next: Props): boolean {
     const b = next.post;
     return (
         prev.overlay === next.overlay &&
+        prev.flush === next.flush &&
         a.id === b.id &&
         a.mediaUrl === b.mediaUrl &&
         a.mediaType === b.mediaType &&
@@ -236,23 +240,23 @@ const styles = StyleSheet.create({
         bottom: 0,
         height: 44,
     },
+    cellFlush: {
+        borderRadius: 0,
+        borderWidth: 0,
+    },
     viewsBadge: {
         position: 'absolute',
-        bottom: 8,
-        left: 8,
+        bottom: 6,
+        left: 6,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 4,
-        paddingHorizontal: 6,
-        paddingVertical: 3,
-        borderRadius: 8,
-        backgroundColor: 'rgba(0, 0, 0, 0.45)',
+        gap: 3,
         zIndex: 2,
     },
     viewsText: {
         color: '#FFFFFF',
-        fontSize: 11,
-        fontWeight: '700',
+        fontSize: 15,
+        fontWeight: '600',
         textShadowColor: 'rgba(0, 0, 0, 0.65)',
         textShadowOffset: { width: 0, height: 1 },
         textShadowRadius: 2,

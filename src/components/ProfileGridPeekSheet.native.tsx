@@ -581,12 +581,15 @@ const styles = StyleSheet.create({
         bottom: 0,
         paddingHorizontal: 14,
         paddingVertical: 12,
-        backgroundColor: 'rgba(88, 82, 76, 0.88)',
+        backgroundColor: 'transparent',
     },
     handleText: {
         color: '#FFFFFF',
         fontSize: 16,
         fontWeight: '700',
+        textShadowColor: 'rgba(0, 0, 0, 0.65)',
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 3,
     },
     muteButton: {
         position: 'absolute',
