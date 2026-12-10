@@ -48,6 +48,7 @@ import StoryShareSheet from '../components/stories/StoryShareSheet.native';
 import StoryInsightsSheet from '../components/stories/StoryInsightsSheet.native';
 import StoryBottomBar from '../components/stories/StoryBottomBar.native';
 import StoryViewerHeader from '../components/stories/StoryViewerHeader.native';
+import StoryViewerRim from '../components/stories/StoryViewerRim.native';
 import StoryTextOverlay from '../components/stories/StoryTextOverlay.native';
 import { firstUnviewedStoryIndex } from '../utils/storyViewerNav';
 import {
@@ -2511,6 +2512,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                     if (!showInlineReplyComposer) setPaused(false);
                 }}
             />
+            <StoryViewerRim />
         </Animated.View>
         </View>
     );
