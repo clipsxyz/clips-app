@@ -7,6 +7,7 @@ import {
   Platform,
 } from 'react-native';
 import { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { getFocusedRouteNameFromRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
@@ -56,6 +57,18 @@ export default function MainTabBar({
   }, [activeRouteName]);
 
   const showAddYours = showContributeCue && activeRouteName === 'Home';
+  const focusedTabRoute = tabRoutes[state?.index ?? 0];
+  const focusedTabStyle = StyleSheet.flatten(
+    focusedTabRoute ? descriptors[focusedTabRoute.key]?.options?.tabBarStyle : undefined,
+  );
+  const nestedRouteName = focusedTabRoute
+    ? getFocusedRouteNameFromRoute(focusedTabRoute)
+    : undefined;
+  // Post detail is a nested Inbox screen. The custom bar ignores tabBarStyle unless
+  // we skip rendering it here; Home, Boost, Create, Search, and Inbox stay visible.
+  if (focusedTabStyle?.display === 'none' || nestedRouteName === 'PostDetail') {
+    return null;
+  }
 
   return (
     <View

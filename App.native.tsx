@@ -10,7 +10,7 @@ import { AppState, Linking, LogBox, NativeModules, Platform, Pressable, ScrollVi
 LogBox.ignoreAllLogs(true);
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
-import { CommonActions, DarkTheme, NavigationContainer, StackActions } from '@react-navigation/native';
+import { CommonActions, DarkTheme, NavigationContainer, StackActions, getFocusedRouteNameFromRoute } from '@react-navigation/native';
 import { isMainTabName } from './src/navigation/mainTabs';
 import { resetRootToScreen, rootNavigationRef as navigationRef } from './src/navigation/rootNavigationRef';
 import { handleIncomingDeepLink, linking, wasDeepLinkProcessed } from './src/navigation/linking';
@@ -315,7 +315,13 @@ function MainTabs() {
       <Tab.Screen
         name="Inbox"
         component={InboxTabStack}
-        options={{ title: 'Inbox' }}
+        options={({ route }) => ({
+          title: 'Inbox',
+          tabBarStyle:
+            getFocusedRouteNameFromRoute(route) === 'PostDetail'
+              ? { display: 'none' }
+              : TAB_BAR_STYLE,
+        })}
         listeners={({ navigation }) => ({
           blur: () => {
             popInboxStackToList(navigation);

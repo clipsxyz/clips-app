@@ -7,8 +7,6 @@ import {
     Image,
     TouchableOpacity,
     ActivityIndicator,
-    Modal,
-    Pressable,
     ScrollView,
     KeyboardAvoidingView,
     Platform,
@@ -89,7 +87,7 @@ export default function PostDetailScreen({ route, navigation }: any) {
     const { user } = useAuth();
     const userId = user?.id ?? 'anon';
     const { width: screenWidth, height: windowHeight } = useWindowDimensions();
-    const tabBarClearance = 80 + Math.max(insets.bottom, 8);
+    const bottomSafePad = Math.max(insets.bottom, ox(12));
     const hideSaveAction = Boolean(fromCollection);
 
     const [post, setPost] = useState<Post | null>(() =>
@@ -106,7 +104,8 @@ export default function PostDetailScreen({ route, navigation }: any) {
     );
     const [isMuted, setIsMuted] = useState(true);
     const [shareModalOpen, setShareModalOpen] = useState(false);
-    const [commentsOpen, setCommentsOpen] = useState(!!openComments);
+    const [composerFocusNonce, setComposerFocusNonce] = useState(0);
+    const scrollRef = useRef<ScrollView>(null);
     const [overflowVisible, setOverflowVisible] = useState(false);
     const [boostSheetOpen, setBoostSheetOpen] = useState(false);
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -141,8 +140,29 @@ export default function PostDetailScreen({ route, navigation }: any) {
         void setGlobalVideoMutedNative(next);
     }, [isMuted]);
 
+    const focusCommentComposer = useCallback(() => {
+        setComposerFocusNonce((nonce) => nonce + 1);
+    }, []);
+
+    const composerScrollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const scrollComposerIntoView = useCallback(() => {
+        if (composerScrollTimer.current) clearTimeout(composerScrollTimer.current);
+        // One settle after the keyboard inset, so focus does not jump twice.
+        composerScrollTimer.current = setTimeout(() => {
+            composerScrollTimer.current = null;
+            scrollRef.current?.scrollToEnd({ animated: true });
+        }, Platform.OS === 'ios' ? 60 : 120);
+    }, []);
+
     useEffect(() => {
-        if (openComments) setCommentsOpen(true);
+        return () => {
+            if (composerScrollTimer.current) clearTimeout(composerScrollTimer.current);
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!openComments) return;
+        setComposerFocusNonce(1);
     }, [openComments, postId]);
 
     useEffect(() => {
@@ -451,6 +471,10 @@ export default function PostDetailScreen({ route, navigation }: any) {
             ambientVariant="passport"
             contentStyle={styles.pageFill}
         >
+            <KeyboardAvoidingView
+                style={styles.keyboardWrap}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            >
             <View style={styles.header}>
                 <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerSide}>
                     <Icon name="arrow-back" size={ox(24)} color="#FFFFFF" />
@@ -460,8 +484,12 @@ export default function PostDetailScreen({ route, navigation }: any) {
             </View>
 
             <ScrollView
+                ref={scrollRef}
                 style={styles.page}
-                contentContainerStyle={{ paddingBottom: tabBarClearance, flexGrow: 1 }}
+                contentContainerStyle={{
+                    paddingTop: ox(12),
+                    paddingBottom: bottomSafePad,
+                }}
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
             >
@@ -546,7 +574,7 @@ export default function PostDetailScreen({ route, navigation }: any) {
                                 onLike={() => {
                                     void handleLike();
                                 }}
-                                onComment={() => setCommentsOpen(true)}
+                                onComment={focusCommentComposer}
                                 onReclip={() => {
                                     void tryReclip();
                                 }}
@@ -578,53 +606,36 @@ export default function PostDetailScreen({ route, navigation }: any) {
                                 {post?.stats?.reclips ?? 0} reclips
                             </Text>
                         </View>
-                        <View style={styles.tabBarSpacer} />
                     </View>
                 </View>
-            </ScrollView>
 
-            <Modal
-                visible={commentsOpen}
-                transparent
-                animationType="slide"
-                onRequestClose={() => setCommentsOpen(false)}
-                statusBarTranslucent
-                presentationStyle="overFullScreen"
-                hardwareAccelerated
-            >
-                <KeyboardAvoidingView
-                    style={styles.commentsModalRoot}
-                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                >
-                    <Pressable
-                        style={styles.commentsModalBackdrop}
-                        onPress={() => setCommentsOpen(false)}
+                <View>
+                    <PostCommentsSheet
+                        postId={post.id}
+                        post={post}
+                        isOpen
+                        variant="detailInline"
+                        commentAuthorHandle={user?.handle ?? ''}
+                        currentUserHandle={user?.handle}
+                        focusComposerNonce={composerFocusNonce}
+                        onComposerFocus={scrollComposerIntoView}
+                        onCommentCountChange={(_pid, count) => {
+                            setPost((p) => {
+                                if (!p) return p;
+                                const next = {
+                                    ...p,
+                                    comments_count: count,
+                                    stats: { ...p.stats, comments: count },
+                                };
+                                syncPostOut(next);
+                                return next;
+                            });
+                        }}
+                        onClose={() => {}}
                     />
-                    <View style={styles.commentsModalSheet}>
-                        <PostCommentsSheet
-                            postId={post.id}
-                            post={post}
-                            isOpen={commentsOpen}
-                            variant="scenesEmbed"
-                            commentAuthorHandle={user?.handle ?? ''}
-                            currentUserHandle={user?.handle}
-                            onCommentCountChange={(_pid, count) => {
-                                setPost((p) => {
-                                    if (!p) return p;
-                                    const next = {
-                                        ...p,
-                                        comments_count: count,
-                                        stats: { ...p.stats, comments: count },
-                                    };
-                                    syncPostOut(next);
-                                    return next;
-                                });
-                            }}
-                            onClose={() => setCommentsOpen(false)}
-                        />
-                    </View>
-                </KeyboardAvoidingView>
-            </Modal>
+                </View>
+            </ScrollView>
+            </KeyboardAvoidingView>
 
             <FeedShareModal
                 post={post}
@@ -875,14 +886,14 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'space-between',
         paddingHorizontal: ox(16),
-        paddingVertical: ox(12),
+        paddingVertical: ox(8),
         borderBottomWidth: StyleSheet.hairlineWidth,
         borderBottomColor: 'rgba(255,255,255,0.12)',
         backgroundColor: FEED_PAGE_BG,
     },
     headerSide: {
-        width: ox(32),
-        height: ox(32),
+        width: ox(44),
+        height: ox(44),
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -895,7 +906,6 @@ const styles = StyleSheet.create({
         flex: 1,
         backgroundColor: FEED_PAGE_BG,
         paddingHorizontal: ox(16),
-        paddingTop: ox(8),
     },
     card: {
         backgroundColor: FEED_CARD_BG,
@@ -930,7 +940,6 @@ const styles = StyleSheet.create({
         borderTopColor: 'rgba(255,255,255,0.06)',
         minWidth: 0,
         backgroundColor: FEED_CARD_BG,
-        paddingBottom: ox(24),
     },
     statsContainer: {
         flexDirection: 'row',
@@ -945,28 +954,13 @@ const styles = StyleSheet.create({
         color: '#94A3B8',
         fontWeight: '600',
     },
-    tabBarSpacer: {
-        height: ox(100),
+    keyboardWrap: {
+        flex: 1,
     },
     errorText: {
         fontSize: ox(16),
         color: '#EF4444',
         textAlign: 'center',
         marginTop: ox(40),
-    },
-    commentsModalRoot: {
-        flex: 1,
-        backgroundColor: 'transparent',
-    },
-    commentsModalBackdrop: {
-        flex: 35,
-        backgroundColor: 'transparent',
-    },
-    commentsModalSheet: {
-        flex: 65,
-        backgroundColor: '#16112B',
-        borderTopLeftRadius: 18,
-        borderTopRightRadius: 18,
-        overflow: 'hidden',
     },
 });

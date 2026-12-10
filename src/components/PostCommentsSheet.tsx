@@ -91,8 +91,11 @@ type Props = {
     onAfterClose?: () => void;
     /** Keeps the post footer on the same total the sheet just changed. */
     onCommentCountChange?: (postId: string, count: number) => void;
-    /** `scenesEmbed` — no Modal; parent positions sheet (Scenes viewer). */
-    variant?: 'modal' | 'scenesEmbed';
+    /** `scenesEmbed` — no Modal; parent positions sheet (Scenes viewer). `detailInline` — list and composer flow in the parent scroll view. */
+    variant?: 'modal' | 'scenesEmbed' | 'detailInline';
+    /** Bump to focus the composer without remounting (post detail comment button). */
+    focusComposerNonce?: number;
+    onComposerFocus?: () => void;
 };
 
 function formatTime(timestamp: number): string {
@@ -168,22 +171,25 @@ function CommentAvatarRing({
     size,
     children,
     gap = 12,
+    centered = false,
 }: {
     size: number | 'sm' | 'md' | 'lg' | 'xl';
     children: React.ReactNode;
     gap?: number;
+    /** Sit on the row's cross axis instead of stretching with the thread column. */
+    centered?: boolean;
 }) {
     const { dim } = resolveAvatarDimensions(size);
     return (
         <View
             style={[
                 styles.avatarRing,
-                styles.avatarCol,
+                centered ? styles.avatarRingCentered : styles.avatarCol,
                 {
                     width: dim + 2,
                     height: dim + 2,
                     borderRadius: (dim + 2) / 2,
-                    marginRight: gap,
+                    marginRight: centered ? 0 : gap,
                 },
             ]}
         >
@@ -513,6 +519,7 @@ function CommentInput({
     textInputRef,
     onFocus,
     onBlur,
+    embedded = false,
 }: {
     placeholder: string;
     onSubmit: (text: string) => void;
@@ -524,6 +531,8 @@ function CommentInput({
     textInputRef?: React.RefObject<TextInput | null>;
     onFocus?: () => void;
     onBlur?: () => void;
+    /** Transparent shell so the field sits on the post page instead of the sheet fill. */
+    embedded?: boolean;
 }) {
     const { user } = useAuth();
     const [text, setText] = useState('');
@@ -566,7 +575,7 @@ function CommentInput({
     const InputComponent = useSheetTextInput ? BottomSheetTextInput : TextInput;
 
     return (
-        <View style={styles.commentInputShell}>
+        <View style={[styles.commentInputShell, embedded && styles.commentInputShellEmbedded]}>
             {replyingToHandle ? (
                 <View style={styles.replyingBanner}>
                     <Text style={styles.replyingBannerText} numberOfLines={1}>
@@ -594,12 +603,16 @@ function CommentInput({
                     </View>
                 </View>
             ) : null}
-            <View style={styles.commentInputRow}>
-                <CommentAvatarRing size="sm" gap={12}>
+            <View style={[styles.commentInputRow, embedded && styles.commentInputRowEmbedded]}>
+                <CommentAvatarRing size="sm" gap={embedded ? 0 : 12} centered={embedded}>
                     <Avatar src={user?.avatarUrl} name={user?.name || 'User'} size="sm" />
                 </CommentAvatarRing>
                 <Pressable
-                    style={[styles.emojiToggle, showEmojiPicker && styles.emojiToggleActive]}
+                    style={[
+                        styles.emojiToggle,
+                        embedded && styles.emojiToggleEmbedded,
+                        showEmojiPicker && styles.emojiToggleActive,
+                    ]}
                     onPress={() => setShowEmojiPicker((open) => !open)}
                     hitSlop={8}
                     accessibilityRole="button"
@@ -610,10 +623,15 @@ function CommentInput({
                         color={showEmojiPicker ? '#FFFFFF' : P.muted}
                     />
                 </Pressable>
-                <View style={styles.commentInputGradientWrap}>
+                <View
+                    style={[
+                        styles.commentInputGradientWrap,
+                        embedded && styles.commentInputGradientWrapEmbedded,
+                    ]}
+                >
                     <InputComponent
                         ref={inputRef as any}
-                        style={styles.commentInput}
+                        style={[styles.commentInput, embedded && styles.commentInputEmbedded]}
                         placeholder={placeholder}
                         placeholderTextColor={P.placeholder}
                         value={text}
@@ -628,7 +646,11 @@ function CommentInput({
                     />
                 </View>
                 <Pressable
-                    style={[styles.sendButton, !canSend && styles.sendButtonDisabled]}
+                    style={[
+                        styles.sendButton,
+                        embedded && styles.sendButtonEmbedded,
+                        !canSend && styles.sendButtonDisabled,
+                    ]}
                     onPressIn={handleSubmit}
                     accessibilityRole="button"
                     accessibilityLabel="Send comment"
@@ -651,8 +673,11 @@ export default function PostCommentsSheet({
     onAfterClose,
     onCommentCountChange,
     variant = 'modal',
+    focusComposerNonce = 0,
+    onComposerFocus,
 }: Props) {
     const isScenesEmbed = variant === 'scenesEmbed';
+    const isDetailInline = variant === 'detailInline';
     const [composerLift, setComposerLift] = useState(0);
     const composerInputRef = useRef<TextInput | null>(null);
     const footerRef = useRef<View>(null);
@@ -680,7 +705,7 @@ export default function PostCommentsSheet({
     const [submittingReply, setSubmittingReply] = useState(false);
 
     useEffect(() => {
-        if (!isOpen) {
+        if (!isOpen || isDetailInline) {
             composerLiftRef.current = 0;
             setComposerLift(0);
             keepKeyboardRef.current = false;
@@ -769,7 +794,13 @@ export default function PostCommentsSheet({
             showSub.remove();
             hideSub.remove();
         };
-    }, [isOpen]);
+    }, [isOpen, isDetailInline]);
+
+    useEffect(() => {
+        if (!isDetailInline || !focusComposerNonce) return undefined;
+        const t = setTimeout(() => composerInputRef.current?.focus(), 80);
+        return () => clearTimeout(t);
+    }, [isDetailInline, focusComposerNonce]);
 
     const viewerHandle = String(currentUserHandle || user?.handle || commentAuthorHandle || '').trim();
     const normalizedViewerHandle = viewerHandle.toLowerCase();
@@ -1352,16 +1383,20 @@ export default function PostCommentsSheet({
 
     const sheetTitleBar = (
         <View style={styles.modalHeaderBlock}>
-            <View style={styles.modalHeader}>
+            <View style={[styles.modalHeader, isDetailInline && styles.detailInlineHeaderRow]}>
                 <Text style={styles.modalTitle}>Comments</Text>
-                <View style={styles.modalHeaderRight}>
-                    <TouchableOpacity onPress={handleClose} style={styles.headerIconButton} accessibilityLabel="Close comments">
-                        <FeedCloseIcon size={20} color={SHEET_CREAM} />
-                    </TouchableOpacity>
-                </View>
+                {isDetailInline ? null : (
+                    <View style={styles.modalHeaderRight}>
+                        <TouchableOpacity onPress={handleClose} style={styles.headerIconButton} accessibilityLabel="Close comments">
+                            <FeedCloseIcon size={20} color={SHEET_CREAM} />
+                        </TouchableOpacity>
+                    </View>
+                )}
             </View>
-            <Text style={styles.communityNote}>Follow the community guidelines and keep comments respectful.</Text>
-            <View style={styles.filterRow}>
+            {isDetailInline ? null : (
+                <Text style={styles.communityNote}>Follow the community guidelines and keep comments respectful.</Text>
+            )}
+            <View style={[styles.filterRow, isDetailInline && styles.detailInlineHeaderRow]}>
                 <TouchableOpacity
                     onPress={() => setSortMode('top')}
                     style={[styles.filterChip, sortMode === 'top' && styles.filterChipActive]}
@@ -1381,6 +1416,73 @@ export default function PostCommentsSheet({
             </View>
         </View>
     );
+
+    if (isDetailInline) {
+        if (!isOpen) return null;
+        return (
+            <View style={styles.detailInlineRoot}>
+                {sheetTitleBar}
+                {loading ? (
+                    <View style={styles.detailInlineLoading}>
+                        <ActivityIndicator size="small" color={SHEET_LAVENDER} />
+                    </View>
+                ) : sortedComments.length === 0 ? (
+                    <View style={styles.emptyState}>
+                        <FeedMessageSquareIcon size={36} color={P.muted} opacity={0.5} />
+                        <Text style={styles.emptyTitle}>No comments yet</Text>
+                        <Text style={styles.emptySubtitle}>Be the first to comment!</Text>
+                    </View>
+                ) : (
+                    <View style={styles.detailInlineList}>
+                        {sortedComments.map((item, index) => (
+                            <View key={item.id}>
+                                {renderComment({
+                                    item,
+                                    index,
+                                    separators: {
+                                        highlight: () => undefined,
+                                        unhighlight: () => undefined,
+                                        updateProps: () => undefined,
+                                    },
+                                })}
+                            </View>
+                        ))}
+                        {commentsHasMore ? (
+                            <TouchableOpacity
+                                style={styles.loadMoreButton}
+                                disabled={commentsLoadingMore}
+                                onPress={handleLoadMoreComments}
+                            >
+                                <Text style={styles.loadMoreText}>
+                                    {commentsLoadingMore ? 'Loading...' : 'Load more comments'}
+                                </Text>
+                            </TouchableOpacity>
+                        ) : null}
+                    </View>
+                )}
+                <View style={styles.detailInlineComposer}>
+                    {commentAccess.canComment ? (
+                        <CommentInput
+                            embedded
+                            placeholder={replyingTo ? 'Write a reply...' : 'Add a comment...'}
+                            onSubmit={(text) => {
+                                void handleComposerSubmit(text);
+                            }}
+                            isLoading={submitting || submittingReply}
+                            replyingToHandle={replyingTo?.handle}
+                            onCancelReply={cancelReply}
+                            textInputRef={composerInputRef}
+                            onFocus={() => onComposerFocus?.()}
+                        />
+                    ) : (
+                        <View style={styles.commentsClosedBar}>
+                            <Text style={styles.commentsClosedText}>{commentAccess.message}</Text>
+                        </View>
+                    )}
+                </View>
+            </View>
+        );
+    }
 
     const sheetMediaPreview =
         post && (post.mediaUrl || isVideoPost(post) || authorHandle) ? (
@@ -2099,6 +2201,65 @@ const styles = StyleSheet.create({
     commentInputShell: {
         backgroundColor: SHEET_BG,
         paddingBottom: 4,
+    },
+    commentInputShellEmbedded: {
+        backgroundColor: 'transparent',
+        paddingBottom: 0,
+    },
+    detailInlineRoot: {
+        marginTop: 20,
+    },
+    detailInlineHeaderRow: {
+        paddingHorizontal: 0,
+    },
+    detailInlineLoading: {
+        paddingVertical: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    detailInlineList: {
+        paddingBottom: 4,
+    },
+    detailInlineComposer: {
+        marginTop: 12,
+    },
+    avatarRingCentered: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        alignSelf: 'center',
+    },
+    commentInputRowEmbedded: {
+        alignItems: 'center',
+        paddingHorizontal: 0,
+        paddingVertical: 8,
+        gap: 12,
+    },
+    emojiToggleEmbedded: {
+        width: 44,
+        height: 44,
+        marginRight: 0,
+        padding: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    commentInputGradientWrapEmbedded: {
+        marginRight: 0,
+        height: 44,
+        justifyContent: 'center',
+    },
+    commentInputEmbedded: {
+        paddingVertical: 0,
+        textAlignVertical: 'center',
+        includeFontPadding: false,
+    },
+    sendButtonEmbedded: {
+        width: 44,
+        height: 44,
+        marginLeft: 0,
+        padding: 0,
+        borderRadius: 22,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     emojiPickerWrap: {
         maxHeight: 148,
