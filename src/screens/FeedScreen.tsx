@@ -148,7 +148,6 @@ import FeedPageLayout, {
     FEED_CARD_BODY,
     FEED_CARD_CAPTION_PADDING,
     FEED_CARD_ENGAGEMENT_BAR_DIMMED,
-    FEED_CARD_ENGAGEMENT_LEFT,
     FEED_CARD_MEDIA_WRAP,
     FEED_CARD_SPONSORED_ROW,
     FEED_CARD_UPLOAD_OVERLAY,
@@ -1727,43 +1726,44 @@ const FeedCard = React.memo(function FeedCard({
                 />
                 <FeedPostNewsTicker post={post} carouselIndex={carouselIndex} />
                 <View style={styles.textOnlyEngagementRow}>
-                    <View style={styles.textOnlyEngagementLeft}>
-                        <FeedEngagementRow
-                            likeButtonRef={likeButtonRef}
-                            likes={effectiveLikes}
-                            comments={post.stats.comments}
-                            shares={post.stats.shares}
-                            reclips={post.stats.reclips}
-                            views={post.stats.views}
-                            userLiked={effectiveLiked}
-                            userReclipped={post.userReclipped}
-                            isSaved={post.isBookmarked}
-                            onLike={handleFeedLike}
-                            onLikesPress={() => {
-                                if (post.stats.likes > 0) onOpenLikesSheet?.();
-                            }}
-                            onComment={onComment}
-                            onShareToStories={() => onShareToStories?.()}
-                            onReclip={!isCurrentUser ? () => { void onReclip(); } : undefined}
-                            reclipDisabled={isCurrentUser}
-                            onSave={() => {
-                                void onBookmark();
-                            }}
-                            showReclip
-                            showSaveLabel={!showBoostMetrics}
-                            compact={showBoostMetrics}
-                            tone="feed"
-                        />
-                    </View>
-                    <FeedEngagementRightActions
-                        showMetrics={showBoostMetrics}
-                        metricsOpen={isMetricsOpen}
-                        onToggleMetrics={() => setIsMetricsOpen((v) => !v)}
+                    <FeedEngagementRow
+                        likeButtonRef={likeButtonRef}
+                        likes={effectiveLikes}
+                        comments={post.stats.comments}
                         shares={post.stats.shares}
+                        reclips={post.stats.reclips}
+                        views={post.stats.views}
+                        userLiked={effectiveLiked}
+                        userReclipped={post.userReclipped}
+                        isSaved={post.isBookmarked}
+                        boosted={Boolean(post.isBoosted)}
+                        onLike={handleFeedLike}
+                        onLikesPress={() => {
+                            if (post.stats.likes > 0) onOpenLikesSheet?.();
+                        }}
+                        onComment={onComment}
+                        onShareToStories={() => onShareToStories?.()}
+                        onReclip={!isCurrentUser ? () => { void onReclip(); } : undefined}
+                        reclipDisabled={isCurrentUser}
+                        onSave={() => {
+                            void onBookmark();
+                        }}
                         onShare={() => {
                             void onShare();
                         }}
+                        showShare
+                        showReclip
+                        showSaveLabel={false}
+                        distributed
+                        tone="feed"
                     />
+                    {showBoostMetrics ? (
+                        <FeedEngagementRightActions
+                            showMetrics
+                            metricsOpen={isMetricsOpen}
+                            onToggleMetrics={() => setIsMetricsOpen((v) => !v)}
+                        />
+                    ) : null}
                 </View>
                 </>
             ) : (
@@ -1899,44 +1899,45 @@ const FeedCard = React.memo(function FeedCard({
                                     FEED_CARD_ENGAGEMENT_BAR_DIMMED,
                             ]}
                         >
-                            <View style={FEED_CARD_ENGAGEMENT_LEFT}>
-                                <FeedEngagementRow
-                                    likeButtonRef={likeButtonRef}
-                                    likes={effectiveLikes}
-                                    comments={post.stats.comments}
-                                    shares={post.stats.shares}
-                                    reclips={post.stats.reclips}
-                                    views={post.stats.views}
-                                    userLiked={effectiveLiked}
-                                    userReclipped={post.userReclipped}
-                                    isSaved={post.isBookmarked}
-                                    onLike={handleFeedLike}
-                                    onLikesPress={() => {
-                                        if (post.stats.likes > 0) onOpenLikesSheet?.();
-                                    }}
-                                    onComment={onComment}
-                                    onShareToStories={() => onShareToStories?.()}
-                                    onReclip={!isCurrentUser ? () => { void onReclip(); } : undefined}
-                                    reclipDisabled={isCurrentUser}
-                                    onSave={() => {
-                                        void onBookmark();
-                                    }}
-                                    showReclip
-                                    showSaveLabel={!showBoostMetrics}
-                                    compact={showBoostMetrics}
-                                    tone="slate"
-                                />
-                            </View>
-                            <FeedEngagementRightActions
-                                showMetrics={showBoostMetrics}
-                                metricsOpen={isMetricsOpen}
-                                onToggleMetrics={() => setIsMetricsOpen((v) => !v)}
+                            <FeedEngagementRow
+                                likeButtonRef={likeButtonRef}
+                                likes={effectiveLikes}
+                                comments={post.stats.comments}
                                 shares={post.stats.shares}
+                                reclips={post.stats.reclips}
+                                views={post.stats.views}
+                                userLiked={effectiveLiked}
+                                userReclipped={post.userReclipped}
+                                isSaved={post.isBookmarked}
+                                boosted={Boolean(post.isBoosted)}
+                                onLike={handleFeedLike}
+                                onLikesPress={() => {
+                                    if (post.stats.likes > 0) onOpenLikesSheet?.();
+                                }}
+                                onComment={onComment}
+                                onShareToStories={() => onShareToStories?.()}
+                                onReclip={!isCurrentUser ? () => { void onReclip(); } : undefined}
+                                reclipDisabled={isCurrentUser}
+                                onSave={() => {
+                                    void onBookmark();
+                                }}
                                 onShare={() => {
                                     void onShare();
                                 }}
-                                tone="slate"
+                                showShare
+                                showReclip
+                                showSaveLabel={false}
+                                distributed
+                                tone="feed"
                             />
+                            {showBoostMetrics ? (
+                                <FeedEngagementRightActions
+                                    showMetrics
+                                    metricsOpen={isMetricsOpen}
+                                    onToggleMetrics={() => setIsMetricsOpen((v) => !v)}
+                                    tone="feed"
+                                />
+                            ) : null}
                         </View>
                     ) : null}
 
@@ -7315,7 +7316,8 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         alignItems: 'center',
         paddingHorizontal: 12,
-        paddingVertical: 10,
+        paddingVertical: 8,
+        columnGap: 8,
         backgroundColor: 'transparent',
         minWidth: 0,
         zIndex: 0,
@@ -7339,11 +7341,7 @@ const styles = StyleSheet.create({
         backgroundColor: 'transparent',
         borderTopWidth: StyleSheet.hairlineWidth,
         borderTopColor: '#1F2937',
-    },
-    textOnlyEngagementLeft: {
-        flex: 1,
-        minWidth: 0,
-        marginRight: 8,
+        columnGap: 8,
     },
     mediaBurstPortal: {
         ...StyleSheet.absoluteFill,

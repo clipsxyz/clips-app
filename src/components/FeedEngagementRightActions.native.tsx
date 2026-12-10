@@ -116,7 +116,8 @@ const styles = StyleSheet.create({
     },
     count: {
         fontSize: FEED_UI.type.actionCount,
-        fontWeight: '400',
+        fontWeight: '500',
+        includeFontPadding: false,
         color: '#FFFFFF',
         fontVariant: ['tabular-nums'],
     },

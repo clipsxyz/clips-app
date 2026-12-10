@@ -48,6 +48,8 @@ type FeedEngagementRowProps = {
     tone?: 'feed' | 'muted' | 'slate';
     /** NOW TV frosted pill chrome for each action cluster. */
     pillChrome?: boolean;
+    /** Filled sparkles when this post is actively boosted. */
+    boosted?: boolean;
 };
 
 export default function FeedEngagementRow({
@@ -78,16 +80,18 @@ export default function FeedEngagementRow({
     likeButtonRef,
     tone = 'feed',
     pillChrome = false,
+    boosted = false,
 }: FeedEngagementRowProps) {
     const slate = tone === 'slate';
     const iconColor = tone === 'feed' ? '#FFFFFF' : slate ? '#94A3B8' : '#D1D5DB';
     const countColor = tone === 'feed' ? '#FFFFFF' : slate ? '#94A3B8' : '#D1D5DB';
-    const reclipIdleColor = tone === 'feed' ? '#9CA3AF' : slate ? '#94A3B8' : '#D1D5DB';
-    const reclipCountColor = tone === 'feed' ? '#D1D5DB' : slate ? '#94A3B8' : '#9CA3AF';
-    const likeIconColor = slate && userLiked ? '#FFFFFF' : iconColor;
+    const reclipIdleColor = iconColor;
+    const reclipCountColor = countColor;
+    const likeIconColor = userLiked && tone !== 'muted' ? '#FFFFFF' : iconColor;
     const saveColor = tone === 'muted' ? (isSaved ? '#7A8AF0' : iconColor) : '#FFFFFF';
     const pillStyle = pillChrome ? styles.itemPill : null;
     const iconSize = pillChrome ? PILL_ACTION_ICON : ACTION_ICON;
+    const strokeWidth = pillChrome ? 1.5 : 2;
     const reclipInnerSize = pillChrome ? PILL_RECLIP_INNER : RECLIP_INNER_ICON;
     const countTextStyle = pillChrome ? styles.textPill : slate ? styles.textSlate : styles.text;
     const showSaveText = showSaveLabel && !pillChrome;
@@ -107,16 +111,19 @@ export default function FeedEngagementRow({
                 style={[styles.item, compact && styles.itemCompact, pillStyle, distributed && styles.itemDistributed]}
             >
                 <TouchableOpacity onPress={onLike} disabled={!onLike} activeOpacity={0.7}>
-                    <FeedLikeThumbsIcon size={iconSize} filled={userLiked} color={likeIconColor} />
+                    <FeedLikeThumbsIcon
+                        size={iconSize}
+                        filled={userLiked}
+                        color={likeIconColor}
+                        strokeWidth={strokeWidth}
+                    />
                 </TouchableOpacity>
                 <TouchableOpacity
                     onPress={onLikesPress || onLike}
                     disabled={!(onLikesPress || onLike)}
                     activeOpacity={0.7}
                 >
-                    <Text style={[countTextStyle, { color: countColor }, !pillChrome && styles.likeCount]}>
-                        {likes}
-                    </Text>
+                    <Text style={[countTextStyle, { color: countColor }]}>{likes}</Text>
                 </TouchableOpacity>
             </View>
 
@@ -127,7 +134,7 @@ export default function FeedEngagementRow({
                 activeOpacity={0.7}
                 accessibilityLabel={`Comments, ${comments}`}
             >
-                <FeedMessageSquareIcon size={iconSize} color={iconColor} />
+                <FeedMessageSquareIcon size={iconSize} color={iconColor} strokeWidth={strokeWidth} />
                 <Text style={[countTextStyle, { color: countColor }]}>{comments}</Text>
             </TouchableOpacity>
 
@@ -137,8 +144,13 @@ export default function FeedEngagementRow({
                     style={[styles.item, compact && styles.itemCompact, pillStyle, distributed && styles.itemDistributed]}
                     disabled={!onShareToStories}
                     activeOpacity={0.7}
+                    accessibilityState={{ selected: boosted }}
                 >
-                    <Icon name="sparkles-outline" size={iconSize} color={iconColor} />
+                    <Icon
+                        name={boosted ? 'sparkles' : 'sparkles-outline'}
+                        size={iconSize}
+                        color={iconColor}
+                    />
                     <Text style={[countTextStyle, { color: countColor }]}>{shares}</Text>
                 </TouchableOpacity>
             ) : null}
@@ -169,11 +181,15 @@ export default function FeedEngagementRow({
                                     pillChrome && { width: iconSize, height: iconSize, borderRadius: iconSize / 2 },
                                 ]}
                             >
-                                <FeedRepeatIcon size={reclipInnerSize} color="#FFFFFF" />
+                                <FeedRepeatIcon
+                                    size={reclipInnerSize}
+                                    color="#FFFFFF"
+                                    strokeWidth={strokeWidth}
+                                />
                             </View>
                         </LinearGradient>
                     ) : (
-                        <FeedRepeatIcon size={iconSize} color={reclipIdleColor} />
+                        <FeedRepeatIcon size={iconSize} color={reclipIdleColor} strokeWidth={strokeWidth} />
                     )}
                     <Text style={[countTextStyle, { color: reclipCountColor }]}>{reclips}</Text>
                 </TouchableOpacity>
@@ -188,7 +204,12 @@ export default function FeedEngagementRow({
                     accessibilityLabel={isSaved ? 'Saved' : 'Save post'}
                     accessibilityState={{ selected: isSaved }}
                 >
-                    <FeedBookmarkIcon size={iconSize} color={saveColor} filled={isSaved} />
+                    <FeedBookmarkIcon
+                        size={iconSize}
+                        color={saveColor}
+                        filled={isSaved}
+                        strokeWidth={strokeWidth}
+                    />
                     {showSaveText ? (
                         <Text style={[countTextStyle, { color: countColor }]}>
                             {isSaved ? 'Saved' : 'Save'}
@@ -222,8 +243,7 @@ const styles = StyleSheet.create({
     row: {
         flexDirection: 'row',
         alignItems: 'center',
-        // Web uses gap-4; on ~360dp phones that wraps once counts hit 3 digits + “Save”.
-        columnGap: 10,
+        columnGap: 12,
         flexShrink: 1,
         flexWrap: 'nowrap',
         minWidth: 0,
@@ -233,14 +253,14 @@ const styles = StyleSheet.create({
     },
     rowDistributed: {
         flex: 1,
-        width: '100%',
+        minWidth: 0,
         justifyContent: 'space-between',
-        columnGap: 0,
+        columnGap: 8,
     },
     itemDistributed: {
-        flex: 1,
-        justifyContent: 'center',
+        flexGrow: 0,
         flexShrink: 1,
+        justifyContent: 'center',
     },
     rowPill: {
         columnGap: 4,
@@ -250,9 +270,9 @@ const styles = StyleSheet.create({
     item: {
         flexDirection: 'row',
         alignItems: 'center',
-        columnGap: 3,
+        columnGap: 6,
         minHeight: 40,
-        paddingHorizontal: 2,
+        paddingHorizontal: 0,
         flexShrink: 0,
     },
     itemPill: {
@@ -271,8 +291,11 @@ const styles = StyleSheet.create({
     },
     text: {
         fontSize: FEED_UI.type.actionCount,
-        fontWeight: '400',
+        fontWeight: '500',
+        color: '#FFFFFF',
         fontVariant: ['tabular-nums'],
+        includeFontPadding: false,
+        textAlignVertical: 'center',
     },
     textSlate: {
         fontSize: 13,
@@ -283,9 +306,6 @@ const styles = StyleSheet.create({
         fontSize: 11,
         fontWeight: '600',
         fontVariant: ['tabular-nums'],
-    },
-    likeCount: {
-        minWidth: 28,
     },
     itemDisabled: {
         opacity: 0.3,
