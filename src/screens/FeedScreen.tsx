@@ -2377,6 +2377,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
      * contentOffset to 0 — the feed jumps to the top. We put the offset back.
      */
     const loadMoreScrollAnchorRef = useRef<number | null>(null);
+    /** True from touch-down until the finger lifts. Pagination must not steal that gesture. */
+    const feedFingerDownRef = useRef(false);
     const pinFeedScrollSoon = useCallback((explicitY?: number | null) => {
         const y = explicitY ?? feedScrollYRef.current;
         const apply = () => {
@@ -2389,8 +2391,13 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         });
     }, []);
     const holdLoadMoreScrollAnchor = useCallback(() => {
+        // scrollToOffset during an active drag cancels the gesture on Android, so the
+        // list flickers and then ignores the finger. Correct a clamp-to-top once, after
+        // the finger is up, and drop the anchor so it cannot loop.
+        if (feedFingerDownRef.current) return;
         const y = loadMoreScrollAnchorRef.current;
         if (y == null || y < 80) return;
+        loadMoreScrollAnchorRef.current = null;
         flatListRef.current?.scrollToOffset({ offset: y, animated: false });
     }, []);
     /** One feed-level burst Modal — per-card Modal show/hide jumps FlatList on Android. */
@@ -4443,7 +4450,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         loadingMoreRef.current = true;
         const gen = feedLoadGenRef.current;
         // Capture before the footer mounts. A later onScroll(0) must not replace this.
-        if (feedScrollYRef.current > 80) {
+        if (!feedFingerDownRef.current && feedScrollYRef.current > 80) {
             loadMoreScrollAnchorRef.current = feedScrollYRef.current;
         }
         setLoadingMore(true);
@@ -6485,6 +6492,7 @@ onVisitProfile={() =>
                 // list holds its frames; the measured-size cache keeps recycled cells stable.
                 removeClippedSubviews={false}
                 onScrollBeginDrag={() => {
+                    feedFingerDownRef.current = true;
                     // A finger on the list owns the offset. Drop the pagination anchor so
                     // we don't fight a real scroll while the next page is still loading.
                     loadMoreScrollAnchorRef.current = null;
@@ -6515,10 +6523,15 @@ onVisitProfile={() =>
                     // Momentum has stopped — release the scroll freeze immediately rather
                     // than waiting out the trailing debounce. Re-baseline the drag origin
                     // and clear the moved flag so the next touch-down starts clean.
+                    feedFingerDownRef.current = false;
                     const endY = e.nativeEvent.contentOffset.y;
                     const anchor = loadMoreScrollAnchorRef.current;
                     if (anchor != null && anchor > 120 && endY < 24) {
                         holdLoadMoreScrollAnchor();
+                        feedScrollYRef.current = anchor;
+                        feedScrollDragOriginRef.current = anchor;
+                        feedScrollDragMovedRef.current = false;
+                        markFeedScrolling(false);
                         return;
                     }
                     feedScrollYRef.current = endY;
@@ -6527,10 +6540,15 @@ onVisitProfile={() =>
                     markFeedScrolling(false);
                 }}
                 onScrollEndDrag={(e) => {
+                    feedFingerDownRef.current = false;
                     const y = e.nativeEvent.contentOffset.y;
                     const anchor = loadMoreScrollAnchorRef.current;
                     if (anchor != null && anchor > 120 && y < 24) {
                         holdLoadMoreScrollAnchor();
+                        feedScrollYRef.current = anchor;
+                        feedScrollDragOriginRef.current = anchor;
+                        feedScrollDragMovedRef.current = false;
+                        markFeedScrolling(false);
                         return;
                     }
                     feedScrollYRef.current = y;
