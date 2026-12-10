@@ -158,19 +158,19 @@ export default function FeedPostHeader({
                 </View>
             </TouchableOpacity>
             {showDmCompose ? (
-                <GesturePressable
+                <TouchableOpacity
                     style={styles.dmComposeBtn}
                     onPress={() => {
                         const handle = (post.userHandle || safeHandle).trim();
                         if (!handle || !onOpenDM) return;
                         onOpenDM(handle, post.id, true);
                     }}
-                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    hitSlop={{ top: 12, bottom: 12, left: 10, right: 10 }}
                     accessibilityRole="button"
                     accessibilityLabel={`Message ${safeHandle}`}
                 >
                     <Icon name="chatbubbles-outline" size={FEED_HEADER_DM_ICON} color="#FFFFFF" />
-                </GesturePressable>
+                </TouchableOpacity>
             ) : null}
         </View>
     );
@@ -416,8 +416,8 @@ const styles = StyleSheet.create({
     },
     dmComposeBtn: {
         marginLeft: 6,
-        paddingHorizontal: 2,
-        paddingVertical: 2,
+        minWidth: 32,
+        minHeight: 32,
         alignItems: 'center',
         justifyContent: 'center',
         flexShrink: 0,

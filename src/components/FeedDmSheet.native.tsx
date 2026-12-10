@@ -85,7 +85,7 @@ const FeedDmSheet = forwardRef<FeedDmSheetHandle, Props>(function FeedDmSheet(
             enableDynamicSizing
             bottomInset={0}
             horizontalInset={0}
-            autoPresent={false}
+            presentDelayMs={80}
             backgroundStyle={GAZETTEER_SHEET_INBOX.background}
             handleIndicatorStyle={GAZETTEER_SHEET_INBOX.handle}
             keyboardBehavior="interactive"

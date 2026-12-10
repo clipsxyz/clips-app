@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { gazetteerAlert } from '../utils/gazetteerAlertNative';
 import {
     Modal,
@@ -45,8 +45,6 @@ function useFeedDmComposer(viewerHandle: string | undefined) {
     const [dmSheetAnchorPostId, setDmSheetAnchorPostId] = useState<string | null>(null);
     const [dmSheetMessage, setDmSheetMessage] = useState('');
     const [dmSheetSending, setDmSheetSending] = useState(false);
-    const [pendingDmUser, setPendingDmUser] = useState<string | null>(null);
-    const [pendingDmPostId, setPendingDmPostId] = useState<string | null>(null);
     const [dmSheetEpoch, setDmSheetEpoch] = useState(0);
     const dmSessionRef = useRef(0);
     const suppressDismissRef = useRef(false);
@@ -64,33 +62,20 @@ function useFeedDmComposer(viewerHandle: string | undefined) {
             const nextHandle = (handle || '').trim();
             if (!nextHandle) return;
             dmSessionRef.current += 1;
+            const session = dmSessionRef.current;
             suppressDismissRef.current = true;
-            setPendingDmUser(nextHandle);
-            setPendingDmPostId(postId ? String(postId) : null);
             setDmSheetRecipientHandle(nextHandle);
             setDmSheetAnchorPostId(postId ? String(postId) : null);
             setDmSheetMessage('');
             setDmSheetSending(false);
-        },
-        [],
-    );
-
-    useEffect(() => {
-        if (!pendingDmUser) return undefined;
-        const session = dmSessionRef.current;
-        const t = setTimeout(() => {
-            if (session !== dmSessionRef.current) return;
             setDmSheetOpen(true);
-            setPendingDmUser(null);
-            setPendingDmPostId(null);
-            dmSheetRef.current?.present();
             if (unlockDismissTimerRef.current) clearTimeout(unlockDismissTimerRef.current);
             unlockDismissTimerRef.current = setTimeout(() => {
                 if (session === dmSessionRef.current) suppressDismissRef.current = false;
-            }, 400);
-        }, 250);
-        return () => clearTimeout(t);
-    }, [pendingDmUser, pendingDmPostId]);
+            }, 700);
+        },
+        [],
+    );
 
     const sendDmFromSheet = useCallback(async () => {
         const text = dmSheetMessage.trim();
@@ -116,8 +101,6 @@ function useFeedDmComposer(viewerHandle: string | undefined) {
     const closeDmSheet = useCallback(() => {
         if (suppressDismissRef.current) return;
         setDmSheetOpen(false);
-        setPendingDmUser(null);
-        setPendingDmPostId(null);
         setDmSheetRecipientHandle(null);
         setDmSheetAnchorPostId(null);
         setDmSheetMessage('');
