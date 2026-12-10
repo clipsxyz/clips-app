@@ -20,6 +20,7 @@ import type { Post, PostMediaItem, StickerOverlay } from '../types';
 import FeedStickerOverlays from './FeedStickerOverlays.native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import CachedImage from './CachedImage.native';
+import Avatar from './Avatar.native';
 import Video, { type VideoRef } from 'react-native-video';
 import {
     getActiveFeedVideoPostId,
@@ -2159,12 +2160,17 @@ const FeedPostMedia = React.memo(
                     >
                     <View style={styles.twoPlayCard}>
                         <View style={styles.twoPlayStamp}>
-                            {(() => {
-                                const authorPhoto = clipAuthorAvatar(post);
-                                return authorPhoto ? (
-                                    <Image source={{ uri: authorPhoto }} style={styles.twoPlayAuthor} />
-                                ) : null;
-                            })()}
+                            <Avatar
+                                src={clipAuthorAvatar(post)}
+                                name={
+                                    post.isReclipped && post.originalUserHandle
+                                        ? post.originalUserHandle
+                                        : post.userHandle || 'User'
+                                }
+                                size={16}
+                                hideBorder
+                                animate
+                            />
                             <Icon name="location-outline" size={12} color="#FFFFFF" />
                             <Text style={styles.twoPlayStampText} numberOfLines={1}>
                                 {clipPassportPlace(post)}
@@ -2376,12 +2382,6 @@ const styles = StyleSheet.create({
         gap: 4,
         marginBottom: 8,
         maxWidth: '100%',
-    },
-    twoPlayAuthor: {
-        width: 16,
-        height: 16,
-        borderRadius: 8,
-        backgroundColor: '#374151',
     },
     twoPlayStampText: {
         flexShrink: 1,

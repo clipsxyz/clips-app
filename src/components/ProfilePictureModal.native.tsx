@@ -267,68 +267,75 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
                         />
                     </View>
 
-                    <TouchableOpacity
-                        style={[styles.createBtn, busy && styles.changeBtnDisabled]}
-                        onPress={openAvatarCreator}
-                        disabled={busy}
-                    >
-                        <Icon name="color-wand-outline" size={22} color="#F5D0FE" />
-                        <Text style={styles.createBtnText}>Create avatar</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        style={[styles.presetsBtn, busy && styles.changeBtnDisabled]}
-                        onPress={() => setShowPresets((v) => !v)}
-                        disabled={busy}
-                    >
-                        <Icon name="sparkles-outline" size={22} color="#FDE68A" />
-                        <Text style={styles.presetsBtnText}>Animated presets</Text>
-                    </TouchableOpacity>
-
-                    {showPresets ? (
-                        <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={styles.presetRow}
+                    <View style={styles.menuStack}>
+                        <TouchableOpacity
+                            style={[styles.menuBtn, busy && styles.menuBtnDisabled]}
+                            onPress={handlePickImage}
+                            disabled={busy}
                         >
-                            {AVATAR_PRESET_CATALOG.map((preset) => {
-                                const selected = activePreset?.id === preset.id;
-                                return (
-                                    <TouchableOpacity
-                                        key={preset.id}
-                                        style={[styles.presetChip, selected && styles.presetChipOn]}
-                                        onPress={() => void applyPreset(preset.id)}
-                                        disabled={busy}
-                                        accessibilityLabel={`Use ${preset.label}`}
-                                    >
-                                        <PlushBearPresetLoop preset={preset} size={72} animate />
-                                        <Text style={styles.presetLabel}>{preset.label}</Text>
-                                    </TouchableOpacity>
-                                );
-                            })}
-                        </ScrollView>
-                    ) : null}
-
-                    <TouchableOpacity
-                        style={[styles.changeBtn, busy && styles.changeBtnDisabled]}
-                        onPress={handlePickImage}
-                        disabled={busy}
-                    >
-                        {busy ? (
-                            <ActivityIndicator color="#FFFFFF" />
-                        ) : (
-                            <>
-                                <Icon name="images-outline" size={22} color="#F3F4F6" />
-                                <Text style={styles.changeBtnText}>Change photo</Text>
-                            </>
-                        )}
-                    </TouchableOpacity>
-
-                    {avatarSrc ? (
-                        <TouchableOpacity style={styles.removeBtn} onPress={handleRemove} disabled={busy}>
-                            <Text style={styles.removeBtnText}>Remove photo</Text>
+                            {busy ? (
+                                <ActivityIndicator color="#FFFFFF" />
+                            ) : (
+                                <>
+                                    <Icon name="images-outline" size={20} color="#F3F4F6" />
+                                    <Text style={styles.menuBtnText}>Change photo</Text>
+                                </>
+                            )}
                         </TouchableOpacity>
-                    ) : null}
+
+                        <TouchableOpacity
+                            style={[styles.menuBtn, busy && styles.menuBtnDisabled]}
+                            onPress={openAvatarCreator}
+                            disabled={busy}
+                        >
+                            <Icon name="color-wand-outline" size={20} color="#F5D0FE" />
+                            <Text style={styles.menuBtnText}>Create avatar</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={[styles.menuBtn, busy && styles.menuBtnDisabled]}
+                            onPress={() => setShowPresets((v) => !v)}
+                            disabled={busy}
+                        >
+                            <Icon name="sparkles-outline" size={20} color="#FDE68A" />
+                            <Text style={styles.menuBtnText}>Animated presets</Text>
+                        </TouchableOpacity>
+
+                        {showPresets ? (
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={styles.presetRow}
+                            >
+                                {AVATAR_PRESET_CATALOG.map((preset) => {
+                                    const selected = activePreset?.id === preset.id;
+                                    return (
+                                        <TouchableOpacity
+                                            key={preset.id}
+                                            style={[styles.presetChip, selected && styles.presetChipOn]}
+                                            onPress={() => void applyPreset(preset.id)}
+                                            disabled={busy}
+                                            accessibilityLabel={`Use ${preset.label}`}
+                                        >
+                                            <PlushBearPresetLoop preset={preset} size={72} animate />
+                                            <Text style={styles.presetLabel}>{preset.label}</Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </ScrollView>
+                        ) : null}
+
+                        {avatarSrc ? (
+                            <TouchableOpacity
+                                style={styles.removeBtn}
+                                onPress={handleRemove}
+                                disabled={busy}
+                            >
+                                <Icon name="trash-outline" size={18} color="#F87171" />
+                                <Text style={styles.removeBtnText}>Remove photo</Text>
+                            </TouchableOpacity>
+                        ) : null}
+                    </View>
                 </View>
             </View>
 
@@ -364,7 +371,7 @@ const styles = StyleSheet.create({
     },
     backdrop: {
         ...StyleSheet.absoluteFill,
-        backgroundColor: 'rgba(0,0,0,0.82)',
+        backgroundColor: 'rgba(0,0,0,0.94)',
     },
     centerWrap: {
         width: '100%',
@@ -392,62 +399,29 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    changeBtn: {
+    menuStack: {
+        width: '100%',
+        gap: 10,
+    },
+    menuBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
-        paddingHorizontal: 24,
-        paddingVertical: 12,
-        borderRadius: 999,
-        backgroundColor: '#111827',
+        gap: 10,
+        width: '100%',
+        paddingHorizontal: 18,
+        paddingVertical: 14,
+        borderRadius: 16,
+        backgroundColor: '#1f1f1f',
         borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.15)',
-        minWidth: 140,
-        justifyContent: 'center',
+        borderColor: 'rgba(255,255,255,0.08)',
     },
-    changeBtnDisabled: {
+    menuBtnDisabled: {
         opacity: 0.7,
     },
-    changeBtnText: {
+    menuBtnText: {
         color: '#F3F4F6',
-        fontSize: 14,
+        fontSize: 15,
         fontWeight: '600',
-    },
-    createBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        paddingHorizontal: 24,
-        paddingVertical: 12,
-        borderRadius: 999,
-        backgroundColor: 'rgba(124, 58, 237, 0.35)',
-        borderWidth: 1,
-        borderColor: 'rgba(216, 180, 254, 0.45)',
-        minWidth: 140,
-        justifyContent: 'center',
-    },
-    createBtnText: {
-        color: '#F5D0FE',
-        fontSize: 14,
-        fontWeight: '700',
-    },
-    presetsBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        paddingHorizontal: 24,
-        paddingVertical: 12,
-        borderRadius: 999,
-        backgroundColor: 'rgba(120, 53, 15, 0.45)',
-        borderWidth: 1,
-        borderColor: 'rgba(253, 230, 138, 0.4)',
-        minWidth: 140,
-        justifyContent: 'center',
-    },
-    presetsBtnText: {
-        color: '#FDE68A',
-        fontSize: 14,
-        fontWeight: '700',
     },
     presetRow: {
         gap: 12,
@@ -475,11 +449,21 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     removeBtn: {
-        paddingVertical: 8,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        width: '100%',
+        marginTop: 6,
+        paddingVertical: 14,
+        borderRadius: 16,
+        backgroundColor: '#1f1f1f',
+        borderWidth: 1,
+        borderColor: 'rgba(248,113,113,0.4)',
     },
     removeBtnText: {
         color: '#F87171',
-        fontSize: 14,
+        fontSize: 15,
         fontWeight: '600',
     },
 });

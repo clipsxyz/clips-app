@@ -23,6 +23,7 @@ import {
     type BottomSheetFlatListMethods,
 } from '@gorhom/bottom-sheet';
 import Icon from 'react-native-vector-icons/Ionicons';
+import Svg, { Path } from 'react-native-svg';
 import {
     UCL_CANVAS_NAVY,
     UCL_TEXT_PLACEHOLDER,
@@ -198,6 +199,23 @@ function CommentAvatarRing({
     );
 }
 
+function ThreadElbow() {
+    // One stroke: vertical run, quarter bend, short tip. A bordered box keeps
+    // drawing the left edge past the radius on Android.
+    return (
+        <Svg width={18} height={16} viewBox="0 0 18 16" style={styles.threadElbow}>
+            <Path
+                d="M0.5 0 L0.5 8 Q0.5 15 7.5 15 L16 15"
+                stroke="#FFFFFF"
+                strokeWidth={1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                fill="none"
+            />
+        </Svg>
+    );
+}
+
 function CommenterName({
     name,
     isCreator,
@@ -340,7 +358,8 @@ function CommentItem({
     const showReadMore = !isHiddenForViewer && !expanded && commentLooksLong(body);
 
     return (
-        <View style={styles.commentItem}>
+        <View style={styles.commentThread}>
+            <View style={styles.commentItem}>
             <View style={styles.avatarCol}>
                 <Avatar
                     src={avatarSrc}
@@ -414,96 +433,97 @@ function CommentItem({
                         />
                     </TouchableOpacity>
                 </View>
+            </View>
+            </View>
 
-                {hasReplies ? (
-                    <View style={styles.threadToggleRow}>
-                        <View style={styles.threadElbow} />
-                        <TouchableOpacity
-                            style={styles.repliesToggleButton}
-                            onPress={() => setShowReplies((v) => !v)}
-                        >
-                            <Text style={styles.repliesToggleText}>
-                                {showReplies
-                                    ? 'Hide replies'
-                                    : `${replyCount} ${replyCount === 1 ? 'reply' : 'replies'}`}
-                            </Text>
-                            <Icon
-                                name={showReplies ? 'chevron-down' : 'chevron-forward'}
-                                size={14}
-                                color="#FFFFFF"
-                            />
-                        </TouchableOpacity>
-                    </View>
-                ) : null}
-                {hasReplies && showReplies && visibleReplies.length > 0 ? (
-                    <View style={styles.replyList}>
-                        {visibleReplies.map((reply) => {
-                            const replyAvatarSrc =
-                                reply.userHandle === user?.handle
-                                    ? user?.avatarUrl || getAvatarForHandle(reply.userHandle)
-                                    : getAvatarForHandle(reply.userHandle);
-                            const replyBody = reply.text || '';
-                            const replyOpen = Boolean(expandedReplies[reply.id]);
-                            const replyLong = !replyOpen && commentLooksLong(replyBody);
-                            return (
-                                <View key={reply.id} style={styles.replyItem}>
-                                    <Avatar
-                                        src={replyAvatarSrc}
-                                        name={reply.userHandle?.split('@')[0] || 'User'}
-                                        size={24}
-                                    />
-                                    <View style={styles.replyContent}>
-                                        <View style={styles.replyHeaderRow}>
-                                            <View style={styles.commentNameWrap}>
-                                                <CommenterName
-                                                    name={reply.userHandle}
-                                                    isCreator={commentWrittenByPostAuthor(reply, postAuthorHandle)}
-                                                    timeLabel={formatTime(reply.createdAt)}
-                                                    style={styles.replyUser}
-                                                />
-                                            </View>
-                                            <TouchableOpacity
-                                                onPress={() => openActions(reply, true)}
-                                                hitSlop={8}
-                                                accessibilityLabel="Reply actions"
-                                            >
-                                                <Icon name="ellipsis-horizontal" size={16} color={P.muted} />
-                                            </TouchableOpacity>
-                                        </View>
-                                        <Text
-                                            style={styles.replyText}
-                                            numberOfLines={replyOpen ? undefined : 3}
-                                        >
-                                            {renderTextWithMentions(replyBody, onMentionPress, styles.replyText)}
-                                        </Text>
-                                        {replyLong ? (
-                                            <TouchableOpacity
-                                                onPress={() =>
-                                                    setExpandedReplies((prev) => ({ ...prev, [reply.id]: true }))
-                                                }
-                                                hitSlop={6}
-                                            >
-                                                <Text style={styles.readMore}>Read more</Text>
-                                            </TouchableOpacity>
-                                        ) : null}
-                                        <TouchableOpacity
-                                            style={styles.replyLikeRow}
-                                            onPress={() => onLikeReply(comment.id, reply.id)}
-                                        >
-                                            <FeedLikeThumbsIcon
-                                                size={14}
-                                                filled={Boolean(reply.userLiked)}
-                                                color="#FFFFFF"
+            {hasReplies ? (
+                <View style={styles.threadToggleRow}>
+                    <ThreadElbow />
+                    <TouchableOpacity
+                        style={styles.repliesToggleButton}
+                        onPress={() => setShowReplies((v) => !v)}
+                    >
+                        <Text style={styles.repliesToggleText}>
+                            {showReplies
+                                ? 'Hide replies'
+                                : `${replyCount} ${replyCount === 1 ? 'reply' : 'replies'}`}
+                        </Text>
+                        <Icon
+                            name={showReplies ? 'chevron-down' : 'chevron-forward'}
+                            size={14}
+                            color="#FFFFFF"
+                        />
+                    </TouchableOpacity>
+                </View>
+            ) : null}
+            {hasReplies && showReplies && visibleReplies.length > 0 ? (
+                <View style={styles.replyList}>
+                    {visibleReplies.map((reply) => {
+                        const replyAvatarSrc =
+                            reply.userHandle === user?.handle
+                                ? user?.avatarUrl || getAvatarForHandle(reply.userHandle)
+                                : getAvatarForHandle(reply.userHandle);
+                        const replyBody = reply.text || '';
+                        const replyOpen = Boolean(expandedReplies[reply.id]);
+                        const replyLong = !replyOpen && commentLooksLong(replyBody);
+                        return (
+                            <View key={reply.id} style={styles.replyItem}>
+                                <Avatar
+                                    src={replyAvatarSrc}
+                                    name={reply.userHandle?.split('@')[0] || 'User'}
+                                    size={24}
+                                />
+                                <View style={styles.replyContent}>
+                                    <View style={styles.replyHeaderRow}>
+                                        <View style={styles.commentNameWrap}>
+                                            <CommenterName
+                                                name={reply.userHandle}
+                                                isCreator={commentWrittenByPostAuthor(reply, postAuthorHandle)}
+                                                timeLabel={formatTime(reply.createdAt)}
+                                                style={styles.replyUser}
                                             />
-                                            <Text style={styles.replyLikeCount}>{reply.likes ?? 0}</Text>
+                                        </View>
+                                        <TouchableOpacity
+                                            onPress={() => openActions(reply, true)}
+                                            hitSlop={8}
+                                            accessibilityLabel="Reply actions"
+                                        >
+                                            <Icon name="ellipsis-horizontal" size={16} color={P.muted} />
                                         </TouchableOpacity>
                                     </View>
+                                    <Text
+                                        style={styles.replyText}
+                                        numberOfLines={replyOpen ? undefined : 3}
+                                    >
+                                        {renderTextWithMentions(replyBody, onMentionPress, styles.replyText)}
+                                    </Text>
+                                    {replyLong ? (
+                                        <TouchableOpacity
+                                            onPress={() =>
+                                                setExpandedReplies((prev) => ({ ...prev, [reply.id]: true }))
+                                            }
+                                            hitSlop={6}
+                                        >
+                                            <Text style={styles.readMore}>Read more</Text>
+                                        </TouchableOpacity>
+                                    ) : null}
+                                    <TouchableOpacity
+                                        style={styles.replyLikeRow}
+                                        onPress={() => onLikeReply(comment.id, reply.id)}
+                                    >
+                                        <FeedLikeThumbsIcon
+                                            size={14}
+                                            filled={Boolean(reply.userLiked)}
+                                            color="#FFFFFF"
+                                        />
+                                        <Text style={styles.replyLikeCount}>{reply.likes ?? 0}</Text>
+                                    </TouchableOpacity>
                                 </View>
-                            );
-                        })}
-                    </View>
-                ) : null}
-            </View>
+                            </View>
+                        );
+                    })}
+                </View>
+            ) : null}
         </View>
     );
 }
@@ -1915,18 +1935,14 @@ const styles = StyleSheet.create({
     },
     threadToggleRow: {
         flexDirection: 'row',
-        alignItems: 'center',
-        marginTop: 8,
-        marginLeft: -26,
+        alignItems: 'flex-start',
+        marginTop: -1,
+        marginLeft: 15,
     },
     threadElbow: {
-        width: 16,
-        height: 14,
+        width: 18,
+        height: 16,
         marginRight: 6,
-        borderLeftWidth: 1,
-        borderBottomWidth: 1,
-        borderColor: '#FFFFFF',
-        borderBottomLeftRadius: 8,
     },
     authorRow: {
         flexDirection: 'row',
@@ -2011,10 +2027,12 @@ const styles = StyleSheet.create({
         color: BRAND_600,
         fontWeight: '600',
     },
+    commentThread: {
+        marginBottom: 18,
+    },
     commentItem: {
         flexDirection: 'row',
         alignItems: 'flex-start',
-        marginBottom: 18,
     },
     commentContent: {
         flex: 1,
@@ -2159,6 +2177,7 @@ const styles = StyleSheet.create({
     },
     replyList: {
         marginTop: 10,
+        marginLeft: 42,
     },
     replyItem: {
         flexDirection: 'row',
