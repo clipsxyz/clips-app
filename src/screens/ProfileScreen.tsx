@@ -5,7 +5,6 @@ import {
     StyleSheet,
     TouchableOpacity,
     Pressable,
-    Image,
     FlatList,
     ActivityIndicator,
     Modal,
@@ -98,7 +97,6 @@ import CollectionCoverThumb from '../components/CollectionCoverThumb.native';
 import ProfilePassportCards, { type ProfileCardId } from '../components/ProfilePassportCards.native';
 import ProfilePictureModal from '../components/ProfilePictureModal.native';
 import Avatar from '../components/Avatar.native';
-import { extractAvatarPresetId } from '../avatars/avatarPresets';
 import CommentSafetyModal from '../components/CommentSafetyModal.native';
 import AddToStorySheet from '../components/AddToStorySheet.native';
 import {
@@ -118,10 +116,15 @@ import {
 } from '../services/notifications';
 import { getRuntimeEnv, isLaravelApiEnabled } from '../config/runtimeEnv';
 import { persistAuthToken } from '../utils/authTokenBridge';
-import { getApiBaseUrl, resolvePublicMediaUrl } from '../api/apiBaseUrl';
+import { getApiBaseUrl } from '../api/apiBaseUrl';
 import { db } from '../utils/db';
 import { ox } from '../constants/nativeOpticalScale';
-import { formatProfileStatCount } from '../utils/effectivePlacesTraveled';
+import { formatProfileStatCount, getEffectivePlacesTraveled } from '../utils/effectivePlacesTraveled';
+import { isTextOnlyPost, isVideoPost } from '../utils/effectiveTextPostStyleNative';
+import { formatProfileDisplayHandle } from '../utils/profileShareUrl';
+import ShareProfileSheet from '../components/ShareProfileSheet.native';
+import VerifiedBadge from '../components/VerifiedBadge.native';
+import Flag from '../components/Flag.native';
 
 type ProfileAlertConfig = {
     title: string;
@@ -140,10 +143,6 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     const insets = useSafeAreaInsets();
     const { user, logout, login } = useAuth();
     const [posts, setPosts] = useState<Post[]>([]);
-    const [headerAvatarFailed, setHeaderAvatarFailed] = useState(false);
-    useEffect(() => {
-        setHeaderAvatarFailed(false);
-    }, [user?.avatarUrl]);
     const combinedStats = useMemo(() => {
         return posts.reduce(
             (totals, post) => ({
@@ -157,15 +156,16 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         const fromPost = posts.find((post) => typeof post.avatarUrl === 'string' && post.avatarUrl.trim())?.avatarUrl;
         return String(user?.avatarUrl || fromPost || '').trim();
     }, [user?.avatarUrl, posts]);
-    const headerAvatarIsPreset = !!extractAvatarPresetId(headerAvatarRaw);
-    const headerAvatarUri = useMemo(() => {
-        if (!headerAvatarRaw || headerAvatarIsPreset) return '';
-        return resolvePublicMediaUrl(headerAvatarRaw) || headerAvatarRaw;
-    }, [headerAvatarRaw, headerAvatarIsPreset]);
     const [collections, setCollections] = useState<Collection[]>([]);
     const [drafts, setDrafts] = useState<Draft[]>([]);
     const [loading, setLoading] = useState(true);
-    const [activeTab, setActiveTab] = useState<'posts' | 'collections'>('posts');
+    const [activeTab, setActiveTab] = useState<'grid' | 'saved' | 'videos' | 'photos' | 'text'>('grid');
+    const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+    const [placesSheetOpen, setPlacesSheetOpen] = useState(false);
+    const [shareProfileOpen, setShareProfileOpen] = useState(false);
+    const [tabsPinned, setTabsPinned] = useState(false);
+    const [profileHeaderHeight, setProfileHeaderHeight] = useState(0);
+    const [identityHeight, setIdentityHeight] = useState(0);
     const [collectionsOpen, setCollectionsOpen] = useState(false);
     const [draftsOpen, setDraftsOpen] = useState(false);
     const [commentSafetyOpen, setCommentSafetyOpen] = useState(false);
@@ -188,6 +188,60 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     const [addToStoryOpen, setAddToStoryOpen] = useState(false);
     const [showProfilePictureModal, setShowProfilePictureModal] = useState(false);
     const [openPassportCardRequest, setOpenPassportCardRequest] = useState<ProfileCardId | null>(null);
+    const socialLinks = user?.socialLinks || {};
+    const traveledPlaces = useMemo(() => getEffectivePlacesTraveled(user, user), [user]);
+    const favouritePlaces = user?.favouritePlaces ?? [];
+    const gridPosts = useMemo(() => {
+        if (activeTab === 'saved') return [];
+        if (activeTab === 'videos') return posts.filter(isVideoPost);
+        if (activeTab === 'photos') return posts.filter((post) => !!post.mediaUrl && !isVideoPost(post));
+        if (activeTab === 'text') return posts.filter(isTextOnlyPost);
+        return posts;
+    }, [activeTab, posts]);
+    const openExternalProfileLink = (url?: string) => {
+        const value = String(url || '').trim();
+        if (!value) return;
+        const href = /^https?:\/\//i.test(value) ? value : `https://${value}`;
+        void Linking.openURL(href).catch(() => {});
+    };
+    const openPlaces = () => {
+        if (traveledPlaces.length === 0 && favouritePlaces.length === 0) {
+            setOpenPassportCardRequest('places');
+            setEditSheetOpen(true);
+            return;
+        }
+        setPlacesSheetOpen(true);
+    };
+    const runMenuAction = (action: () => void) => {
+        setProfileMenuOpen(false);
+        action();
+    };
+    const renderMediaTabs = () => (
+        <View style={styles.mediaTabsRow}>
+            {(
+                [
+                    ['grid', 'Grid'],
+                    ['saved', 'Collections'],
+                    ['videos', 'Videos'],
+                    ['photos', 'Photos'],
+                    ['text', 'Text'],
+                ] as const
+            ).map(([id, label]) => {
+                const selected = activeTab === id;
+                return (
+                    <TouchableOpacity
+                        key={id}
+                        style={[styles.mediaTab, selected && styles.mediaTabActive]}
+                        onPress={() => setActiveTab(id)}
+                        accessibilityRole="tab"
+                        accessibilityState={{ selected }}
+                    >
+                        <Text style={[styles.mediaTabText, selected && styles.mediaTabTextActive]}>{label}</Text>
+                    </TouchableOpacity>
+                );
+            })}
+        </View>
+    );
     const [createGroupOpen, setCreateGroupOpen] = useState(false);
     const [isTogglingPrivacy, setIsTogglingPrivacy] = useState(false);
     const [profileAlert, setProfileAlert] = useState<ProfileAlertConfig | null>(null);
@@ -229,19 +283,6 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     const phoneConfirmationRef = useRef<FirebasePhoneConfirmation | null>(null);
     const [inviteMatchedFriends, setInviteMatchedFriends] = useState<FacebookMatchedFriend[]>([]);
     const [contactsSyncing, setContactsSyncing] = useState(false);
-    const [showTabsHint, setShowTabsHint] = useState(true);
-    const tabsHintAnim = React.useRef(new Animated.Value(0)).current;
-    const tabsScrollRef = React.useRef<ScrollView | null>(null);
-    const tabsAutoNudgingRef = React.useRef(false);
-    const tabsHintNudgeDoneRef = React.useRef(false);
-    const [tabsStripLayoutW, setTabsStripLayoutW] = useState(0);
-    const [tabsStripContentW, setTabsStripContentW] = useState(0);
-    const tabsStripOverflow = React.useMemo(
-        () =>
-            tabsStripLayoutW > 0 &&
-            Math.round(tabsStripContentW) > Math.round(tabsStripLayoutW) + 2,
-        [tabsStripLayoutW, tabsStripContentW]
-    );
     const settingsModalScrollMaxHeight = useMemo(
         () => Math.max(240, Math.round(windowHeight * 0.8 - 64)),
         [windowHeight]
@@ -396,49 +437,6 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     useEffect(() => subscribeStoriesRefresh(() => {
         void refreshActiveShorts();
     }), [refreshActiveShorts]);
-
-    useEffect(() => {
-        const loop = Animated.loop(
-            Animated.sequence([
-                Animated.timing(tabsHintAnim, {
-                    toValue: 5,
-                    duration: 420,
-                    easing: Easing.out(Easing.cubic),
-                    useNativeDriver: true,
-                }),
-                Animated.timing(tabsHintAnim, {
-                    toValue: 0,
-                    duration: 420,
-                    easing: Easing.in(Easing.cubic),
-                    useNativeDriver: true,
-                }),
-                Animated.delay(1100),
-            ])
-        );
-        if (showTabsHint && tabsStripOverflow) loop.start();
-        return () => loop.stop();
-    }, [showTabsHint, tabsStripOverflow, tabsHintAnim]);
-
-    /** One-time horizontal jog — matches web profile rail so users notice overflow */
-    useEffect(() => {
-        if (!showTabsHint || !tabsStripOverflow || tabsHintNudgeDoneRef.current) return;
-        if (tabsStripLayoutW <= 0 || Math.round(tabsStripContentW) <= Math.round(tabsStripLayoutW) + 2)
-            return;
-        const t = setTimeout(() => {
-            const el = tabsScrollRef.current;
-            if (!el) return;
-            tabsHintNudgeDoneRef.current = true;
-            tabsAutoNudgingRef.current = true;
-            el.scrollTo({ x: 28, animated: true });
-            setTimeout(() => {
-                el.scrollTo({ x: 0, animated: true });
-                setTimeout(() => {
-                    tabsAutoNudgingRef.current = false;
-                }, 200);
-            }, 340);
-        }, 500);
-        return () => clearTimeout(t);
-    }, [showTabsHint, tabsStripOverflow, tabsStripLayoutW, tabsStripContentW]);
 
     const closeSecurityModal = React.useCallback(() => {
         setSecurityModalOpen(false);
@@ -1186,36 +1184,11 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 end={{ x: 0.5, y: 1 }}
                 style={styles.passportCanvas}
             >
-            <View style={styles.header}>
+            <View
+                style={styles.header}
+                onLayout={(event) => setProfileHeaderHeight(event.nativeEvent.layout.height)}
+            >
                 <View style={styles.headerLeftActions}>
-                    <TouchableOpacity
-                        onPress={() => {
-                            setActiveFeedVideoPostId(null);
-                            setShowProfilePictureModal(true);
-                        }}
-                        accessibilityLabel="Profile photo"
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        style={styles.headerAvatarBtn}
-                    >
-                        {headerAvatarIsPreset ? (
-                            <Avatar
-                                src={headerAvatarRaw}
-                                name={user?.name || user?.handle || 'You'}
-                                size={ox(38)}
-                                hideBorder
-                                animate
-                            />
-                        ) : headerAvatarUri && !headerAvatarFailed ? (
-                            <Image
-                                source={{ uri: headerAvatarUri }}
-                                style={styles.headerAvatar}
-                                resizeMode="cover"
-                                onError={() => setHeaderAvatarFailed(true)}
-                            />
-                        ) : (
-                            <Icon name="person" size={ox(20)} color="#FFFFFF" />
-                        )}
-                    </TouchableOpacity>
                     <TouchableOpacity
                         onPress={() => {
                             setHasUnseenProfileViews(false);
@@ -1238,30 +1211,15 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                         </LinearGradient>
                         {hasUnseenProfileViews ? <View style={styles.profileViewsBadge} /> : null}
                     </TouchableOpacity>
-                </View>
-                <TouchableOpacity
-                    onPress={() => {
-                        setOpenPassportCardRequest('name');
-                        setEditSheetOpen(true);
-                    }}
-                    accessibilityLabel="Edit display name"
-                    style={styles.headerNameBtn}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                <Text style={styles.title} numberOfLines={1}>
-                    {user?.name || 'Passport'}
-                </Text>
-                <Icon name="create-outline" size={ox(16)} color="#FFFFFF" />
-            </TouchableOpacity>
-                <TouchableOpacity
-                    onPress={() => void openOwnShorts()}
-                    disabled={shortsBusy}
-                    accessibilityLabel={
-                        hasActiveShorts ? 'View your Shorts' : 'Upload to Shorts'
-                    }
-                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                    style={[styles.headerShortsBtn, shortsBusy ? styles.headerShortsBtnDisabled : null]}
-                >
+                    <TouchableOpacity
+                        onPress={() => void openOwnShorts()}
+                        disabled={shortsBusy}
+                        accessibilityLabel={
+                            hasActiveShorts ? 'View your Shorts' : 'Upload to Shorts'
+                        }
+                        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                        style={[styles.headerShortsBtn, shortsBusy ? styles.headerShortsBtnDisabled : null]}
+                    >
                     {hasActiveShorts ? (
                         <LinearGradient
                             colors={['#A78BFA', '#7C3AED', '#DB2777']}
@@ -1279,6 +1237,24 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                         </View>
                     )}
                     {hasActiveShorts ? <View style={styles.headerShortsBadge} /> : null}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        onPress={openPlaces}
+                        style={styles.headerPlacesBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Places"
+                    >
+                        <Icon name="location" size={16} color="#000000" />
+                        <Text style={styles.headerPlacesText}>Places</Text>
+                    </TouchableOpacity>
+                </View>
+                <TouchableOpacity
+                    onPress={() => setProfileMenuOpen(true)}
+                    accessibilityLabel="Menu"
+                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                    style={styles.headerMenuBtn}
+                >
+                    <Icon name="menu" size={ox(26)} color="#FFFFFF" />
                 </TouchableOpacity>
             </View>
 
@@ -1288,146 +1264,14 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 onCreateAvatar={() => navigation.navigate('AvatarCreator')}
             />
 
-            {/* Tabs: Messages, Drafts, Collections, Comment Safety, Settings */}
-            <View style={styles.tabsWrap} collapsable={false}>
-                {/*
-                  Fixed cue column (flex sibling) — avoids Android drawing ScrollView above overlays.
-                */}
-                <View style={styles.tabsRailShell} collapsable={false}>
-                    <ScrollView
-                        ref={tabsScrollRef}
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        removeClippedSubviews={false}
-                        style={styles.tabsScrollFlex}
-                        contentContainerStyle={styles.tabsContentContainer}
-                        fadingEdgeLength={Platform.OS === 'android' ? 32 : undefined}
-                        onLayout={(e) => setTabsStripLayoutW(e.nativeEvent.layout.width)}
-                        onContentSizeChange={(w) => setTabsStripContentW(w)}
-                        onScroll={(e) => {
-                            if (tabsAutoNudgingRef.current) return;
-                            if (e.nativeEvent.contentOffset.x > 8) setShowTabsHint(false);
-                        }}
-                        scrollEventThrottle={16}
-                    >
-                <TouchableOpacity
-                    style={[styles.tab, styles.tabNewGroup]}
-                    onPress={() => setCreateGroupOpen(true)}
-                >
-                    <Icon name="people" size={ox(20)} color="#FFFFFF" />
-                    <Text style={[styles.tabLabel, styles.tabLabelCyan]}>New group</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                    style={[styles.tab, styles.tabChip]}
-                    onPress={() => navigateMainTab(navigation, 'Inbox')}
-                >
-                    <Icon name="mail" size={ox(20)} color="#FFFFFF" />
-                    <Text style={styles.tabLabel}>Messages</Text>
-                    {unreadCount > 0 && (
-                        <View style={styles.badge}>
-                            <Text style={styles.badgeText}>
-                                {unreadCount > 9 ? '9+' : unreadCount}
-                            </Text>
-                        </View>
-                    )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                    style={[styles.tab, styles.tabChip]}
-                    onPress={() => {
-                        void getDrafts()
-                            .then(setDrafts)
-                            .catch(() => {})
-                            .finally(() => setDraftsOpen(true));
-                    }}
-                >
-                    <Icon name="document-text" size={ox(20)} color="#FFFFFF" />
-                    <Text style={styles.tabLabel}>Drafts</Text>
-                    {drafts.length > 0 && (
-                        <View style={styles.badge}>
-                            <Text style={styles.badgeText}>
-                                {drafts.length > 9 ? '9+' : drafts.length}
-                            </Text>
-                        </View>
-                    )}
-                    </TouchableOpacity>
-
-                <TouchableOpacity
-                    style={[styles.tab, styles.tabChip]}
-                    onPress={() => navigation.navigate('ScheduledPosts')}
-                >
-                    <Icon name="time-outline" size={ox(20)} color="#FFFFFF" />
-                    <Text style={styles.tabLabel}>Scheduled</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                    style={[styles.tab, styles.tabCommentSafety]}
-                    onPress={() => {
-                        setSettingsOpen(false);
-                        setCommentSafetyOpen(true);
-                    }}
-                >
-                    <Icon name="shield-checkmark" size={ox(20)} color="#FBBF24" />
-                    <Text style={styles.tabLabel}>Comment Safety</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                    style={[styles.tab, styles.tabSecurity]}
-                    onPress={() => {
-                        setSettingsOpen(false);
-                        setCommentSafetyOpen(false);
-                        setSecurityStep('phone');
-                        setSecurityModalOpen(true);
-                    }}
-                >
-                    <Icon name="shield-checkmark-outline" size={ox(20)} color="#6EE7B7" />
-                    <Text style={styles.tabLabelSecurity}>Security</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                    style={[styles.tab, styles.tabChip]}
-                    onPress={() => {
-                        setCommentSafetyOpen(false);
-                        setSettingsOpen(true);
-                    }}
-                >
-                    <Icon name="settings" size={ox(20)} color="#FFFFFF" />
-                    <Text style={styles.tabLabel}>Settings</Text>
-                </TouchableOpacity>
-                    </ScrollView>
-
-                    {tabsStripOverflow ? (
-                        <View style={styles.tabsCueColumn} pointerEvents="box-none" collapsable={false}>
-                            <LinearGradient
-                                pointerEvents="none"
-                                colors={['rgba(3,7,18,0)', '#030712']}
-                                start={{ x: 0, y: 0 }}
-                                end={{ x: 1, y: 0 }}
-                                style={StyleSheet.absoluteFill}
-                            />
-
-                            {showTabsHint ? (
-                                <Animated.View
-                                    pointerEvents="none"
-                                    style={[styles.tabsHintChipColumn, { transform: [{ translateY: tabsHintAnim }] }]}
-                                    collapsable={false}
-                                >
-                                    <Text style={styles.tabsHintTextColumn}>Swipe</Text>
-                                    <Text style={styles.tabsHintChevron}>›</Text>
-                                </Animated.View>
-                            ) : (
-                                <View pointerEvents="none" style={styles.tabsMoreCue} collapsable={false}>
-                                    <Text style={styles.tabsMoreCueGlyph}>›</Text>
-                                </View>
-                            )}
-                        </View>
-                    ) : null}
+            {tabsPinned ? (
+                <View style={[styles.pinnedMediaTabs, { top: profileHeaderHeight }]}>
+                    {renderMediaTabs()}
                 </View>
-            </View>
+            ) : null}
 
             <FlatList
-                data={activeTab === 'posts' ? posts : []}
+                data={gridPosts}
                 keyExtractor={profileGridKeyExtractor}
                 numColumns={3}
                 style={styles.profileScroll}
@@ -1437,93 +1281,144 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 initialNumToRender={12}
                 maxToRenderPerBatch={6}
                 windowSize={5}
+                scrollEventThrottle={16}
+                onScroll={(event) => {
+                    const y = event.nativeEvent.contentOffset.y;
+                    const nextPinned = identityHeight > 0 && y >= identityHeight - 1;
+                    setTabsPinned((prev) => (prev === nextPinned ? prev : nextPinned));
+                }}
                 renderItem={renderProfileGridItem}
                 ListHeaderComponent={
                     <>
-            <View style={styles.profileSection}>
-                <View style={styles.profileInfoCentered}>
-                    <View style={styles.userInfoCentered}>
-                        <Text style={styles.userName}>{user?.name || user?.handle}</Text>
-                        <Text style={styles.userHandle}>{user?.handle}</Text>
+            <View
+                style={styles.profileSection}
+                onLayout={(event) => setIdentityHeight(event.nativeEvent.layout.height)}
+            >
+                <View style={styles.identityRow}>
+                    <View style={styles.identityTextCol}>
+                        <Text style={styles.identityName} numberOfLines={2}>
+                            {user?.name || user?.handle || 'Passport'}
+                        </Text>
+                        <View style={styles.identityHandleRow}>
+                            <Text style={styles.identityHandle} numberOfLines={1}>
+                                {formatProfileDisplayHandle(user?.handle || '')}
+                            </Text>
+                            <VerifiedBadge accountType={user?.accountType} size={16} />
+                            {user?.countryFlag ? <Flag value={user.countryFlag} size={16} /> : null}
+                        </View>
                         {user?.accountType === 'business' ? (
                             <View style={styles.accountBadgeWrapCentered}>
                                 <AccountTypeBadge accountType="business" compact />
                             </View>
                         ) : null}
-                        {user?.bio && (
-                            <Text style={styles.userBioCentered}>{user.bio}</Text>
-                        )}
-                    </View>
-                </View>
-
-                <View style={styles.statsContainer}>
-                    <View style={styles.statItemGlass}>
-                        <Text style={styles.statNumber}>{formatProfileStatCount(posts.length)}</Text>
-                        <Text style={styles.statLabel}>Posts</Text>
-                    </View>
-                    <View style={styles.statItemGlass}>
-                        <Text style={styles.statNumber}>{formatProfileStatCount(combinedStats.views)}</Text>
-                        <Text style={styles.statLabel}>Views</Text>
-                    </View>
-                    <View style={styles.statItemGlass}>
-                        <Text style={styles.statNumber}>{formatProfileStatCount(combinedStats.likes)}</Text>
-                        <Text style={styles.statLabel}>Likes</Text>
                     </View>
                     <TouchableOpacity
-                        style={styles.statItemGlass}
+                        onPress={() => {
+                            setActiveFeedVideoPostId(null);
+                            setShowProfilePictureModal(true);
+                        }}
+                        accessibilityLabel="Profile photo"
                         activeOpacity={0.85}
-                        onPress={() => openAudience('followers')}
                     >
-                        <Text style={styles.statNumber}>{audienceCounts.followers}</Text>
-                        <Text style={styles.statLabel}>Followers</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                        style={styles.statItemGlass}
-                        activeOpacity={0.85}
-                        onPress={() => openAudience('following')}
-                    >
-                        <Text style={styles.statNumber}>{audienceCounts.following}</Text>
-                        <Text style={styles.statLabel}>Following</Text>
+                        <Avatar
+                            src={headerAvatarRaw || undefined}
+                            name={user?.name || user?.handle || 'You'}
+                            size={96}
+                            hideBorder
+                            animate
+                        />
                     </TouchableOpacity>
                 </View>
 
-                <View style={styles.profileActionsRow}>
+                <View style={styles.identityStats}>
+                    <View style={styles.identityStat}>
+                        <Text style={styles.identityStatNumber}>{formatProfileStatCount(posts.length)}</Text>
+                        <Text style={styles.identityStatLabel}>Posts</Text>
+                    </View>
+                    <View style={styles.identityStat}>
+                        <Text style={styles.identityStatNumber}>{formatProfileStatCount(combinedStats.views)}</Text>
+                        <Text style={styles.identityStatLabel}>Views</Text>
+                    </View>
+                    <View style={styles.identityStat}>
+                        <Text style={styles.identityStatNumber}>{formatProfileStatCount(combinedStats.likes)}</Text>
+                        <Text style={styles.identityStatLabel}>Likes</Text>
+                    </View>
+                    <TouchableOpacity style={styles.identityStat} activeOpacity={0.85} onPress={() => openAudience('followers')}>
+                        <Text style={styles.identityStatNumber}>{audienceCounts.followers}</Text>
+                        <Text style={styles.identityStatLabel}>Followers</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.identityStat} activeOpacity={0.85} onPress={() => openAudience('following')}>
+                        <Text style={styles.identityStatNumber}>{audienceCounts.following}</Text>
+                        <Text style={styles.identityStatLabel}>Following</Text>
+                    </TouchableOpacity>
+                </View>
+
+                <View style={styles.identityActions}>
                     <TouchableOpacity
-                        style={styles.editProfilePrimaryBtn}
+                        style={styles.identityActionBtn}
                         activeOpacity={0.85}
                         onPress={() => setEditSheetOpen(true)}
                     >
-                        <Icon name="create-outline" size={ox(16)} color="#0A194E" />
-                        <Text style={styles.editProfilePrimaryText}>Edit Profile</Text>
+                        <Text style={styles.identityActionText}>Edit Profile</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.identityActionBtn}
+                        activeOpacity={0.85}
+                        onPress={() => setShareProfileOpen(true)}
+                    >
+                        <Text style={styles.identityActionText}>Share Profile</Text>
                     </TouchableOpacity>
                 </View>
+
+                {user?.bio?.trim() ? <Text style={styles.identityBio}>{user.bio.trim()}</Text> : null}
+
+                {(socialLinks.website || socialLinks.x || socialLinks.instagram || socialLinks.tiktok || socialLinks.podcast) ? (
+                    <View style={styles.socialLinksRow}>
+                        {socialLinks.website ? (
+                            <TouchableOpacity style={styles.socialLinkIcon} onPress={() => openExternalProfileLink(socialLinks.website)} accessibilityLabel="Website">
+                                <Icon name="link-outline" size={ox(20)} color="#FFFFFF" />
+                            </TouchableOpacity>
+                        ) : null}
+                        {socialLinks.x ? (
+                            <TouchableOpacity
+                                style={styles.socialLinkIcon}
+                                onPress={() => openExternalProfileLink(`https://twitter.com/${String(socialLinks.x).replace('@', '')}`)}
+                                accessibilityLabel="X"
+                            >
+                                <Text style={styles.socialXGlyph}>𝕏</Text>
+                            </TouchableOpacity>
+                        ) : null}
+                        {socialLinks.instagram ? (
+                            <TouchableOpacity
+                                style={styles.socialLinkIcon}
+                                onPress={() => openExternalProfileLink(`https://instagram.com/${String(socialLinks.instagram).replace('@', '')}`)}
+                                accessibilityLabel="Instagram"
+                            >
+                                <Icon name="logo-instagram" size={ox(20)} color="#FFFFFF" />
+                            </TouchableOpacity>
+                        ) : null}
+                        {socialLinks.tiktok ? (
+                            <TouchableOpacity
+                                style={styles.socialLinkIcon}
+                                onPress={() => openExternalProfileLink(`https://tiktok.com/@${String(socialLinks.tiktok).replace('@', '')}`)}
+                                accessibilityLabel="TikTok"
+                            >
+                                <Icon name="logo-tiktok" size={ox(20)} color="#FFFFFF" />
+                            </TouchableOpacity>
+                        ) : null}
+                        {socialLinks.podcast ? (
+                            <TouchableOpacity style={styles.socialLinkIcon} onPress={() => openExternalProfileLink(socialLinks.podcast)} accessibilityLabel="Podcast">
+                                <Icon name="mic-outline" size={ox(20)} color="#FFFFFF" />
+                            </TouchableOpacity>
+                        ) : null}
+                    </View>
+                ) : null}
             </View>
 
             <View style={styles.postsSection}>
-                <View style={styles.postsHeader}>
-            <TouchableOpacity
-                onPress={() => setActiveTab('posts')}
-                style={[styles.postsTab, activeTab === 'posts' && styles.postsTabActive]}
-            >
-                <Icon 
-                    name="grid" 
-                    size={ox(20)} 
-                    color={activeTab === 'posts' ? "#FFFFFF" : "#94A3B8"} 
-                />
-            </TouchableOpacity>
-            <TouchableOpacity
-                onPress={() => setActiveTab('collections')}
-                style={[styles.postsTab, activeTab === 'collections' && styles.postsTabActive]}
-            >
-                <Icon 
-                    name="bookmark" 
-                    size={ox(20)} 
-                    color={activeTab === 'collections' ? "#FFFFFF" : "#94A3B8"} 
-                />
-            </TouchableOpacity>
-                </View>
+                {renderMediaTabs()}
 
-                {activeTab === 'collections' ? (
+                {activeTab === 'saved' ? (
                     collections.length === 0 ? (
                         <View style={styles.postsEmptyState}>
                             <Text style={styles.emptyText}>No collections yet</Text>
@@ -1571,12 +1466,152 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                     </>
                 }
                 ListEmptyComponent={
-                    activeTab === 'posts' ? (
+                    activeTab === 'saved' ? null : (
                         <View style={styles.postsEmptyState}>
-                            <Text style={styles.emptyText}>No posts yet</Text>
+                            <Text style={styles.emptyText}>
+                                {activeTab === 'grid' ? 'No posts yet' : `No ${activeTab} yet`}
+                            </Text>
                         </View>
-                    ) : null
+                    )
                 }
+            />
+
+            <Modal
+                visible={profileMenuOpen}
+                animationType="slide"
+                transparent
+                statusBarTranslucent
+                onRequestClose={() => setProfileMenuOpen(false)}
+            >
+                <View style={styles.menuOverlay}>
+                    <Pressable style={styles.menuBackdrop} onPress={() => setProfileMenuOpen(false)} />
+                    <View style={[styles.menuSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+                        <View style={styles.menuHandle} />
+                        <Text style={styles.menuTitle}>Menu</Text>
+                        {(
+                            [
+                                {
+                                    key: 'group',
+                                    label: 'New group',
+                                    icon: 'people-outline',
+                                    onPress: () => runMenuAction(() => setCreateGroupOpen(true)),
+                                },
+                                {
+                                    key: 'messages',
+                                    label: 'Messages',
+                                    icon: 'mail-outline',
+                                    badge: unreadCount,
+                                    onPress: () => runMenuAction(() => navigateMainTab(navigation, 'Inbox')),
+                                },
+                                {
+                                    key: 'drafts',
+                                    label: 'Drafts',
+                                    icon: 'document-text-outline',
+                                    badge: drafts.length,
+                                    onPress: () =>
+                                        runMenuAction(() => {
+                                            void getDrafts()
+                                                .then(setDrafts)
+                                                .catch(() => {})
+                                                .finally(() => setDraftsOpen(true));
+                                        }),
+                                },
+                                {
+                                    key: 'scheduled',
+                                    label: 'Scheduled',
+                                    icon: 'time-outline',
+                                    onPress: () => runMenuAction(() => navigation.navigate('ScheduledPosts')),
+                                },
+                                {
+                                    key: 'safety',
+                                    label: 'Comment Safety',
+                                    icon: 'shield-checkmark-outline',
+                                    onPress: () =>
+                                        runMenuAction(() => {
+                                            setSettingsOpen(false);
+                                            setCommentSafetyOpen(true);
+                                        }),
+                                },
+                                {
+                                    key: 'security',
+                                    label: 'Security',
+                                    icon: 'lock-closed-outline',
+                                    onPress: () =>
+                                        runMenuAction(() => {
+                                            setSettingsOpen(false);
+                                            setCommentSafetyOpen(false);
+                                            setSecurityStep('phone');
+                                            setSecurityModalOpen(true);
+                                        }),
+                                },
+                                {
+                                    key: 'settings',
+                                    label: 'Settings',
+                                    icon: 'settings-outline',
+                                    onPress: () =>
+                                        runMenuAction(() => {
+                                            setCommentSafetyOpen(false);
+                                            setSettingsOpen(true);
+                                        }),
+                                },
+                            ] as const
+                        ).map((row, index, rows) => (
+                            <TouchableOpacity
+                                key={row.key}
+                                style={[styles.menuRow, index === rows.length - 1 && styles.menuRowLast]}
+                                activeOpacity={0.7}
+                                onPress={row.onPress}
+                            >
+                                <Icon name={row.icon} size={24} color="#FFFFFF" />
+                                <Text style={styles.menuLabel}>{row.label}</Text>
+                                {'badge' in row && row.badge > 0 ? (
+                                    <View style={styles.menuBadge}>
+                                        <Text style={styles.menuBadgeText}>{row.badge > 9 ? '9+' : row.badge}</Text>
+                                    </View>
+                                ) : null}
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                </View>
+            </Modal>
+
+            <Modal
+                visible={placesSheetOpen}
+                animationType="slide"
+                transparent
+                statusBarTranslucent
+                onRequestClose={() => setPlacesSheetOpen(false)}
+            >
+                <View style={styles.menuOverlay}>
+                    <Pressable style={styles.menuBackdrop} onPress={() => setPlacesSheetOpen(false)} />
+                    <View style={[styles.menuSheet, { paddingBottom: Math.max(insets.bottom, 16), maxHeight: '70%' }]}>
+                        <View style={styles.menuHandle} />
+                        <Text style={styles.menuTitle}>Places</Text>
+                        <ScrollView>
+                            {traveledPlaces.map((place) => (
+                                <View key={`traveled-${place}`} style={styles.menuRow}>
+                                    <Icon name="airplane-outline" size={24} color="#FFFFFF" />
+                                    <Text style={styles.menuLabel}>{place}</Text>
+                                </View>
+                            ))}
+                            {favouritePlaces.map((place) => (
+                                <View key={`fav-${place}`} style={styles.menuRow}>
+                                    <Icon name="heart-outline" size={24} color="#FFFFFF" />
+                                    <Text style={styles.menuLabel}>{place}</Text>
+                                </View>
+                            ))}
+                        </ScrollView>
+                    </View>
+                </View>
+            </Modal>
+
+            <ShareProfileSheet
+                visible={shareProfileOpen}
+                onClose={() => setShareProfileOpen(false)}
+                handle={user?.handle || ''}
+                name={user?.name || user?.handle || ''}
+                avatarUrl={user?.avatarUrl}
+                navigation={navigation}
             />
 
             <Modal
@@ -2205,17 +2240,6 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                                 activeOpacity={0.85}
                                 onPress={() => {
                                     closeEditSheet();
-                                    navigation.navigate('ProfileCover');
-                                }}
-                            >
-                                <Icon name="image-outline" size={ox(18)} color="#FFFFFF" />
-                                <Text style={styles.editSheetOptionText}>Change Cover</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => {
-                                    closeEditSheet();
                                     void handleTogglePrivacy();
                                 }}
                                 disabled={isTogglingPrivacy}
@@ -2292,10 +2316,6 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                                 onPressPhoto={() => {
                                     closeEditSheet();
                                     setShowProfilePictureModal(true);
-                                }}
-                                onPressCover={() => {
-                                    closeEditSheet();
-                                    navigation.navigate('ProfileCover');
                                 }}
                                 openCardRequest={openPassportCardRequest}
                                 onOpenCardRequestHandled={() => setOpenPassportCardRequest(null)}
@@ -2457,10 +2477,212 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         alignItems: 'center',
         paddingHorizontal: ox(16),
         paddingVertical: ox(12),
-        borderBottomWidth: 1,
-        borderBottomColor: UEFA_GLASS_BORDER,
         backgroundColor: 'transparent',
         gap: ox(12),
+    },
+    headerMenuBtn: {
+        width: ox(38),
+        height: ox(38),
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    identityRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+    },
+    identityTextCol: {
+        flex: 1,
+        minWidth: 0,
+        paddingRight: 12,
+        paddingTop: 2,
+    },
+    identityName: {
+        fontSize: 34,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        letterSpacing: -0.6,
+        lineHeight: 38,
+    },
+    identityHandleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 2,
+    },
+    identityHandle: {
+        fontSize: 16,
+        fontWeight: '400',
+        color: '#8E8E93',
+        flexShrink: 1,
+    },
+    identityStats: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
+        marginTop: 16,
+    },
+    identityStat: {
+        flex: 1,
+        alignItems: 'flex-start',
+    },
+    identityStatNumber: {
+        fontSize: 17,
+        fontWeight: '700',
+        color: '#FFFFFF',
+    },
+    identityStatLabel: {
+        fontSize: 13,
+        color: '#8E8E93',
+        marginTop: 1,
+    },
+    identityActions: {
+        flexDirection: 'row',
+        gap: 8,
+        marginTop: 16,
+    },
+    identityActionBtn: {
+        flex: 1,
+        height: 44,
+        borderRadius: 12,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#FFFFFF',
+    },
+    identityActionText: {
+        color: '#000000',
+        fontSize: 16,
+        fontWeight: '600',
+    },
+    identityBio: {
+        marginTop: 12,
+        fontSize: 16,
+        lineHeight: 21,
+        color: '#FFFFFF',
+    },
+    headerPlacesBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        height: 44,
+        paddingHorizontal: 14,
+        borderRadius: 12,
+        backgroundColor: '#FFFFFF',
+    },
+    headerPlacesText: {
+        color: '#000000',
+        fontSize: 16,
+        fontWeight: '600',
+    },
+    socialLinksRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: ox(10),
+        marginTop: 10,
+    },
+    socialLinkIcon: {
+        width: ox(28),
+        height: ox(28),
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    socialXGlyph: {
+        color: '#FFFFFF',
+        fontSize: ox(18),
+        fontWeight: '700',
+    },
+    mediaTabsRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingBottom: 12,
+    },
+    mediaTab: {
+        height: 32,
+        paddingHorizontal: 14,
+        borderRadius: 999,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(255,255,255,0.08)',
+    },
+    mediaTabActive: {
+        backgroundColor: '#FFFFFF',
+    },
+    mediaTabText: {
+        color: '#FFFFFF',
+        fontSize: 14,
+        fontWeight: '600',
+    },
+    mediaTabTextActive: {
+        color: '#000000',
+    },
+    pinnedMediaTabs: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        zIndex: 8,
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        backgroundColor: UCL_CANVAS_NAVY,
+    },
+    menuOverlay: {
+        flex: 1,
+        justifyContent: 'flex-end',
+    },
+    menuBackdrop: {
+        ...StyleSheet.absoluteFill,
+        backgroundColor: 'rgba(0,0,0,0.45)',
+    },
+    menuSheet: {
+        backgroundColor: '#16161A',
+        borderTopLeftRadius: 20,
+        borderTopRightRadius: 20,
+    },
+    menuHandle: {
+        alignSelf: 'center',
+        width: 40,
+        height: 4,
+        borderRadius: 2,
+        marginTop: 8,
+        backgroundColor: 'rgba(255,255,255,0.28)',
+    },
+    menuTitle: {
+        textAlign: 'center',
+        color: '#FFFFFF',
+        fontSize: 16,
+        fontWeight: '700',
+        paddingVertical: 14,
+    },
+    menuRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        paddingVertical: 16,
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: 'rgba(255,255,255,0.08)',
+    },
+    menuRowLast: {
+        borderBottomWidth: 0,
+    },
+    menuLabel: {
+        flex: 1,
+        marginLeft: 14,
+        color: '#FFFFFF',
+        fontSize: 16,
+    },
+    menuBadge: {
+        minWidth: 22,
+        height: 22,
+        borderRadius: 11,
+        paddingHorizontal: 6,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#EF4444',
+    },
+    menuBadgeText: {
+        color: '#FFFFFF',
+        fontSize: 12,
+        fontWeight: '700',
     },
     headerLeftActions: {
         flexDirection: 'row',
@@ -2609,21 +2831,6 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         borderWidth: 1,
         borderColor: 'rgba(11,7,17,0.9)',
         zIndex: 2,
-    },
-    headerAvatarBtn: {
-        width: ox(38),
-        height: ox(38),
-        borderRadius: ox(19),
-        overflow: 'hidden',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: UEFA_GLASS_BG,
-        borderWidth: 1,
-        borderColor: UEFA_GLASS_BORDER,
-    },
-    headerAvatar: {
-        width: '100%',
-        height: '100%',
     },
     title: {
         flexShrink: 1,

@@ -4,9 +4,9 @@ export function buildProfileShareUrl(handle: string): string {
     return `https://gazetteer.app/user/${encodeURIComponent(bare)}`;
 }
 
+/** Gazetteer handles are `name@place`. The @ sits in front of the location only. */
 export function formatProfileDisplayHandle(handle: string): string {
-    const bare = String(handle || '').replace(/^@/, '').trim();
-    return bare ? `@${bare}` : '';
+    return String(handle || '').replace(/^@+/, '').trim();
 }
 
 export function getProfileShareMessage(name: string): string {

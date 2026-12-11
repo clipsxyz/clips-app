@@ -1300,7 +1300,7 @@ const result = await followOrRequest({
                             </Text>
                             <View style={styles.tiktokHandleRow}>
                                 <Text style={styles.tiktokHandle} numberOfLines={1}>
-                                    {`@${String(profileUser?.handle || decodedHandle || '').replace(/^@/, '')}`}
+                                    {String(profileUser?.handle || decodedHandle || '').replace(/^@+/, '').trim()}
                                 </Text>
                                 <VerifiedBadge accountType={profileAccountType} size={16} />
                                 {(isOwnProfile

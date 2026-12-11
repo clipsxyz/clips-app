@@ -63,7 +63,6 @@ type Props = {
     navigation: any;
     isPrivate?: boolean;
     onPressPhoto?: () => void;
-    onPressCover?: () => void;
     /** Open a card from the parent (e.g. tapping the passport header name). */
     openCardRequest?: ProfileCardId | null;
     onOpenCardRequestHandled?: () => void;
@@ -241,7 +240,6 @@ export default function ProfilePassportCards({
     navigation,
     isPrivate,
     onPressPhoto,
-    onPressCover,
     openCardRequest,
     onOpenCardRequestHandled,
     followersCount: followersCountProp,
@@ -1163,10 +1161,6 @@ export default function ProfilePassportCards({
                     <TouchableOpacity style={styles.quickBtn} onPress={onPressPhoto}>
                         <Icon name="camera-outline" size={16} color="#FFFFFF" />
                         <Text style={styles.quickBtnText}>Change Photo</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={styles.quickBtn} onPress={onPressCover}>
-                        <Icon name="image-outline" size={16} color="#FFFFFF" />
-                        <Text style={styles.quickBtnText}>Change Cover</Text>
                     </TouchableOpacity>
                     <TouchableOpacity style={styles.quickBtn} onPress={() => setSelectedCard('bio')}>
                         <Icon name="create-outline" size={16} color="#FFFFFF" />

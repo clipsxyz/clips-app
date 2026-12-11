@@ -89,6 +89,8 @@ export default function CollectionFeedScreen({ route, navigation }: any) {
         }, [collectionId, collectionName, initialCollection, user?.id]),
     );
 
+    const postCount = posts.length || collection?.postIds?.length || 0;
+
     if (loading) {
         return (
             <GazetteerScreenShell ambient={false} style={styles.shell} contentStyle={styles.loadingShell}>
@@ -102,22 +104,30 @@ export default function CollectionFeedScreen({ route, navigation }: any) {
         <GazetteerScreenShell ambient={false} style={styles.shell}>
             <LinearGradient colors={['#05050A', '#0B0F19']} style={styles.canvas}>
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={12}>
-                    <Icon name="arrow-back" size={ox(24)} color="#FFFFFF" />
+                <TouchableOpacity
+                    onPress={() => navigation.goBack()}
+                    accessibilityLabel="Back"
+                    style={styles.headerIconBtn}
+                >
+                    <Icon name="arrow-back" size={22} color="#FFFFFF" />
                 </TouchableOpacity>
-                <Text style={styles.headerTitle} numberOfLines={1}>
-                    {collectionName || collection?.name || 'Collection'}
-                </Text>
-                <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={12}>
-                    <Icon name="close" size={ox(24)} color="#FFFFFF" />
+                <View style={styles.headerTitleGroup}>
+                    <Text style={styles.headerTitle} numberOfLines={1}>
+                        {collectionName || collection?.name || 'Collection'}
+                    </Text>
+                    <View style={styles.countPill}>
+                        <Text style={styles.countPillText}>
+                            {postCount} {postCount === 1 ? 'post' : 'posts'}
+                        </Text>
+                    </View>
+                </View>
+                <TouchableOpacity
+                    onPress={() => navigation.goBack()}
+                    accessibilityLabel="Close"
+                    style={styles.headerIconBtn}
+                >
+                    <Icon name="close" size={22} color="#FFFFFF" />
                 </TouchableOpacity>
-            </View>
-
-            <View style={styles.infoContainer}>
-                <Text style={styles.postCount}>
-                    {posts.length || collection?.postIds?.length || 0}{' '}
-                    {(posts.length || collection?.postIds?.length || 0) === 1 ? 'post' : 'posts'}
-                </Text>
             </View>
 
             <FlatList
@@ -171,32 +181,48 @@ const styles = StyleSheet.create({
     header: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: ox(16),
-        paddingVertical: ox(14),
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: 'rgba(255,255,255,0.12)',
-        backgroundColor: 'rgba(15, 23, 42, 0.85)',
-        gap: ox(12),
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        backgroundColor: '#111116',
+        borderBottomWidth: 1,
+        borderBottomColor: 'rgba(255,255,255,0.08)',
+        gap: 10,
+    },
+    headerIconBtn: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#1A1A22',
+    },
+    headerTitleGroup: {
+        flex: 1,
+        minWidth: 0,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
     },
     headerTitle: {
-        flex: 1,
-        fontSize: ox(18),
+        flexShrink: 1,
+        fontSize: 18,
         fontWeight: '700',
         color: '#FFFFFF',
-        textAlign: 'center',
     },
-    infoContainer: {
-        paddingHorizontal: ox(16),
-        paddingVertical: ox(12),
-        backgroundColor: 'rgba(15, 23, 42, 0.85)',
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: 'rgba(255,255,255,0.08)',
+    countPill: {
+        flexShrink: 0,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 999,
+        backgroundColor: '#1C1C24',
+        borderWidth: 1,
+        borderColor: 'rgba(45,212,191,0.45)',
     },
-    postCount: {
-        fontSize: ox(14),
-        color: '#94A3B8',
-        fontWeight: '500',
+    countPillText: {
+        color: '#FFFFFF',
+        fontSize: 12,
+        fontWeight: '600',
     },
     list: {
         flex: 1,
