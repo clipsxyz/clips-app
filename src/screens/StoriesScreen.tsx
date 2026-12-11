@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { gazetteerAlert } from '../utils/gazetteerAlertNative';
 
 function storyHandlesMatch(a?: string | null, b?: string | null): boolean {
@@ -178,6 +178,24 @@ function storyTagPins(story: {
         .filter((pin) => pin.handle);
 }
 
+/** Still frame shown while a Short glides in. A second video player blanks Android. */
+function ShortGlideFace({ story }: { story?: Story }) {
+    const uri =
+        story?.videoPosterUrl ||
+        (story?.mediaType === 'image' ? story.mediaUrl : undefined);
+    return (
+        <View style={styles.cubeAdjacentFace} pointerEvents="none">
+            {uri ? (
+                <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            ) : (
+                <Text style={styles.cubeAdjacentHandle} numberOfLines={6}>
+                    {story?.text || ''}
+                </Text>
+            )}
+        </View>
+    );
+}
+
 export default function StoriesScreen({ route, navigation }: any) {
     const {
         openUserHandle,
@@ -286,6 +304,13 @@ export default function StoriesScreen({ route, navigation }: any) {
     const screenHSv = useSharedValue(Dimensions.get('window').height);
     /** Finger-follow cube between users (Instagram-style). */
     const cubeX = useSharedValue(0);
+    /** Hold the glide offset until the destination Short has committed, so the one you left cannot snap back. */
+    const glideResetRef = useRef(false);
+    useLayoutEffect(() => {
+        if (!glideResetRef.current) return;
+        glideResetRef.current = false;
+        cubeX.value = 0;
+    }, [currentStoryIndex, cubeX]);
     const userSkippingRef = useRef(false);
 
     const dismissShellStyle = useAnimatedStyle(() => {
@@ -298,26 +323,46 @@ export default function StoriesScreen({ route, navigation }: any) {
     const dismissBackdropStyle = useAnimatedStyle(() => ({
         opacity: interpolate(dismissProgress.value, [0, 1], [1, 0]),
     }));
-    /** Current user's face — rotates like a cube as the finger drags. */
+    /** Current face. Same-user Shorts slide flat with the finger; another person still cubes. */
+    const sameUserNext = currentStoryIndex < (storyGroups[currentGroupIndex]?.stories.length || 0) - 1;
+    const sameUserPrev = currentStoryIndex > 0;
     const cubeCurrentStyle = useAnimatedStyle(() => {
-        const p = cubeX.value / Math.max(1, width);
+        const x = cubeX.value;
+        const slidingShort = (x < 0 && sameUserNext) || (x > 0 && sameUserPrev);
+        if (slidingShort) {
+            return {
+                flex: 1,
+                transform: [{ translateX: x }],
+            };
+        }
+        const p = x / Math.max(1, width);
         return {
             flex: 1,
             backfaceVisibility: 'hidden' as const,
             transform: [
                 { perspective: width * 2.4 },
-                { translateX: cubeX.value * 0.5 },
+                { translateX: x * 0.5 },
                 { rotateY: `${-p * 90}deg` },
-                { translateX: -cubeX.value * 0.15 },
+                { translateX: -x * 0.15 },
             ],
         };
     });
+    const nextShortSlideStyle = useAnimatedStyle(() => ({
+        ...StyleSheet.absoluteFillObject,
+        opacity: sameUserNext && cubeX.value < 0 ? 1 : 0,
+        transform: [{ translateX: width + cubeX.value }],
+    }));
+    const prevShortSlideStyle = useAnimatedStyle(() => ({
+        ...StyleSheet.absoluteFillObject,
+        opacity: sameUserPrev && cubeX.value > 0 ? 1 : 0,
+        transform: [{ translateX: -width + cubeX.value }],
+    }));
     /** Next user face (enters from the right on swipe-left). */
     const cubeNextStyle = useAnimatedStyle(() => {
         const p = cubeX.value / Math.max(1, width);
         return {
             ...StyleSheet.absoluteFill,
-            opacity: cubeX.value < 0 ? Math.min(1, Math.abs(p) * 1.4) : 0,
+            opacity: !sameUserNext && cubeX.value < 0 ? Math.min(1, Math.abs(p) * 1.4) : 0,
             backfaceVisibility: 'hidden' as const,
             transform: [
                 { perspective: width * 2.4 },
@@ -332,7 +377,7 @@ export default function StoriesScreen({ route, navigation }: any) {
         const p = cubeX.value / Math.max(1, width);
         return {
             ...StyleSheet.absoluteFill,
-            opacity: cubeX.value > 0 ? Math.min(1, Math.abs(p) * 1.4) : 0,
+            opacity: !sameUserPrev && cubeX.value > 0 ? Math.min(1, Math.abs(p) * 1.4) : 0,
             backfaceVisibility: 'hidden' as const,
             transform: [
                 { perspective: width * 2.4 },
@@ -1136,6 +1181,18 @@ export default function StoriesScreen({ route, navigation }: any) {
             const groups = storyGroupsRef.current;
             const groupIndex = currentGroupIndexRef.current;
             if (direction === 'next' && groupIndex >= groups.length - 1) {
+                const storyIndex = currentStoryIndexRef.current;
+                const group = groups[groupIndex];
+                if (group && storyIndex < group.stories.length - 1) {
+                    cubeX.value = 0;
+                    const nextIndex = storyIndex + 1;
+                    currentStoryIndexRef.current = nextIndex;
+                    setCurrentStoryIndex(nextIndex);
+                    setProgress(0);
+                    progressRef.current = 0;
+                    startProgress();
+                    return;
+                }
                 cubeX.value = 0;
                 closeStories();
                 return;
@@ -1910,10 +1967,20 @@ export default function StoriesScreen({ route, navigation }: any) {
                         style={styles.mediaLayer}
                         cubeX={cubeX}
                         screenWidth={width}
-                        canSwipeNext={true}
+                        canSwipeNext={currentGroupIndex < storyGroups.length - 1}
                         canSwipePrev={currentGroupIndex > 0}
+                        canAdvanceStory={currentStoryIndex < currentGroup.stories.length - 1}
+                        canRetreatStory={currentStoryIndex > 0}
                         onSwipeLeft={() => skipToAdjacentUser('next')}
                         onSwipeRight={() => skipToAdjacentUser('prev')}
+                        onAdvanceStory={() => {
+                            glideResetRef.current = true;
+                            nextStory();
+                        }}
+                        onRetreatStory={() => {
+                            glideResetRef.current = true;
+                            previousStory();
+                        }}
                         onSwipeClaimed={suppressEdgeTapFromSwipe}
                     >
                         <View style={styles.cubeStage}>
@@ -1947,7 +2014,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                                     </View>
                                 </Animated.View>
                             ) : null}
-                            <Animated.View style={cubeCurrentStyle}>
+                            <Animated.View key={currentStory.id} style={cubeCurrentStyle}>
                                 <View
                                     collapsable={false}
                                     pointerEvents={
@@ -2001,34 +2068,38 @@ export default function StoriesScreen({ route, navigation }: any) {
                                     )}
                                 </View>
                             </Animated.View>
+                            <Animated.View style={nextShortSlideStyle} pointerEvents="none">
+                                <ShortGlideFace story={currentGroup.stories[currentStoryIndex + 1]} />
+                            </Animated.View>
+                            <Animated.View style={prevShortSlideStyle} pointerEvents="none">
+                                <ShortGlideFace story={currentGroup.stories[currentStoryIndex - 1]} />
+                            </Animated.View>
                         </View>
+                        <Pressable
+                            style={[
+                                styles.tapZoneLeft,
+                                { top: 64, bottom: 24, width: storyEdgeTapWidth },
+                            ]}
+                            onPress={handleTapPrevious}
+                            onLongPress={pauseForHold}
+                            onPressOut={releaseHold}
+                            delayLongPress={220}
+                            accessibilityRole="button"
+                            accessibilityLabel="Previous Short"
+                        />
+                        <Pressable
+                            style={[
+                                styles.tapZoneRight,
+                                { top: 64, bottom: 24, width: storyEdgeTapWidth },
+                            ]}
+                            onPress={handleTapNext}
+                            onLongPress={pauseForHold}
+                            onPressOut={releaseHold}
+                            delayLongPress={220}
+                            accessibilityRole="button"
+                            accessibilityLabel="Next Short"
+                        />
                     </StorySwipeLayer>
-
-                    {/* Instagram: tap left/right edges to step Shorts (keep clear of header + bottom bar). */}
-                    <Pressable
-                        style={[
-                            styles.tapZoneLeft,
-                            { top: 64, bottom: 24, width: storyEdgeTapWidth },
-                        ]}
-                        onPress={handleTapPrevious}
-                        onLongPress={pauseForHold}
-                        onPressOut={releaseHold}
-                        delayLongPress={220}
-                        accessibilityRole="button"
-                        accessibilityLabel="Previous Short"
-                    />
-                    <Pressable
-                        style={[
-                            styles.tapZoneRight,
-                            { top: 64, bottom: 24, width: storyEdgeTapWidth },
-                        ]}
-                        onPress={handleTapNext}
-                        onLongPress={pauseForHold}
-                        onPressOut={releaseHold}
-                        delayLongPress={220}
-                        accessibilityRole="button"
-                        accessibilityLabel="Next Short"
-                    />
 
                     <View
                         style={[styles.headerFadeWrap, isHoldingToPause && styles.headerFadeHidden]}

@@ -13,8 +13,14 @@ type Props = {
     screenWidth: number;
     canSwipeNext: boolean;
     canSwipePrev: boolean;
+    /** This author still has another Short. A left glide slides into it. */
+    canAdvanceStory?: boolean;
+    /** This author has an earlier Short. A right glide slides back to it. */
+    canRetreatStory?: boolean;
     onSwipeLeft: () => void;
     onSwipeRight: () => void;
+    onAdvanceStory?: () => void;
+    onRetreatStory?: () => void;
     onSwipeClaimed?: () => void;
     style?: StyleProp<ViewStyle>;
     children: React.ReactNode;
@@ -31,21 +37,31 @@ export default function StorySwipeLayer({
     screenWidth,
     canSwipeNext,
     canSwipePrev,
+    canAdvanceStory = false,
+    canRetreatStory = false,
     onSwipeLeft,
     onSwipeRight,
+    onAdvanceStory,
+    onRetreatStory,
     onSwipeClaimed,
     style,
     children,
 }: Props) {
     const onSwipeLeftRef = useRef(onSwipeLeft);
     const onSwipeRightRef = useRef(onSwipeRight);
+    const onAdvanceStoryRef = useRef(onAdvanceStory);
+    const onRetreatStoryRef = useRef(onRetreatStory);
     const onSwipeClaimedRef = useRef(onSwipeClaimed);
     onSwipeLeftRef.current = onSwipeLeft;
     onSwipeRightRef.current = onSwipeRight;
+    onAdvanceStoryRef.current = onAdvanceStory;
+    onRetreatStoryRef.current = onRetreatStory;
     onSwipeClaimedRef.current = onSwipeClaimed;
 
     const fireSwipeLeft = () => onSwipeLeftRef.current();
     const fireSwipeRight = () => onSwipeRightRef.current();
+    const fireAdvanceStory = () => onAdvanceStoryRef.current?.();
+    const fireRetreatStory = () => onRetreatStoryRef.current?.();
     const fireSwipeClaimed = () => onSwipeClaimedRef.current?.();
 
     const pan = useMemo(
@@ -63,17 +79,24 @@ export default function StorySwipeLayer({
                     if (!enabled) return;
                     const max = screenWidth;
                     let next = e.translationX;
-                    if (!canSwipeNext && next < 0) next *= 0.18;
-                    if (!canSwipePrev && next > 0) next *= 0.18;
+                    if (!canSwipeNext && !canAdvanceStory && next < 0) next *= 0.18;
+                    if (!canSwipePrev && !canRetreatStory && next > 0) next *= 0.18;
                     cubeX.value = Math.max(-max, Math.min(max, next));
                 })
                 .onEnd((e) => {
                     'worklet';
                     runOnJS(fireSwipeClaimed)();
                     const dx = e.translationX;
-                    const goNext = dx < -SWIPE_THRESHOLD && canSwipeNext;
-                    const goPrev = dx > SWIPE_THRESHOLD && canSwipePrev;
-                    if (goNext) {
+                    const goNextStory = dx < -SWIPE_THRESHOLD && canAdvanceStory;
+                    const goNext = dx < -SWIPE_THRESHOLD && !canAdvanceStory && canSwipeNext;
+                    const goPrevStory = dx > SWIPE_THRESHOLD && canRetreatStory;
+                    const goPrev = dx > SWIPE_THRESHOLD && !canRetreatStory && canSwipePrev;
+                    const glide = { damping: 26, stiffness: 220, overshootClamping: true };
+                    if (goNextStory) {
+                        cubeX.value = withSpring(-screenWidth, glide, (finished) => {
+                            if (finished) runOnJS(fireAdvanceStory)();
+                        });
+                    } else if (goNext) {
                         cubeX.value = withSpring(
                             -screenWidth,
                             { damping: 26, stiffness: 220, overshootClamping: true },
@@ -81,6 +104,10 @@ export default function StorySwipeLayer({
                                 if (finished) runOnJS(fireSwipeLeft)();
                             },
                         );
+                    } else if (goPrevStory) {
+                        cubeX.value = withSpring(screenWidth, glide, (finished) => {
+                            if (finished) runOnJS(fireRetreatStory)();
+                        });
                     } else if (goPrev) {
                         cubeX.value = withSpring(
                             screenWidth,
@@ -94,7 +121,7 @@ export default function StorySwipeLayer({
                     }
                 }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [enabled, canSwipeNext, canSwipePrev, screenWidth, cubeX],
+        [enabled, canSwipeNext, canSwipePrev, canAdvanceStory, canRetreatStory, screenWidth, cubeX],
     );
 
     return (
