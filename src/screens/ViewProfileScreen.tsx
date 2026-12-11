@@ -25,7 +25,6 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
-import PassportSheetCanvas from '../components/PassportSheetCanvas.native';
 import AccountTypeBadge from '../components/AccountTypeBadge.native';
 import VerifiedBadge from '../components/VerifiedBadge.native';
 import ProfileStoryRing from '../components/ProfileStoryRing.native';
@@ -124,6 +123,7 @@ export default function ViewProfileScreen({ route, navigation }: any) {
     const [profileIsPrivate, setProfileIsPrivate] = useState(false);
     const [stats, setStats] = useState({ following: 0, followers: 0, likes: 0, views: 0 });
     const [showTraveledModal, setShowTraveledModal] = useState(false);
+    const [placesTab, setPlacesTab] = useState<'traveled' | 'favourites'>('traveled');
     const [showProfileMenu, setShowProfileMenu] = useState(false);
     const [showProfileQR, setShowProfileQR] = useState(false);
     const [showInviteToGroup, setShowInviteToGroup] = useState(false);
@@ -990,6 +990,7 @@ const result = await followOrRequest({
             setShowNoPlacesAlert(true);
             return;
         }
+        setPlacesTab(effectivePlaces.length > 0 ? 'traveled' : 'favourites');
         setShowTraveledModal(true);
     };
 
@@ -1510,22 +1511,48 @@ const result = await followOrRequest({
                 <View style={styles.modalOverlay}>
                     <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowTraveledModal(false)} />
                     <View style={styles.modalContent}>
-                        <PassportSheetCanvas tone="ucl" contentStyle={{ paddingBottom: insets.bottom + 12 }}>
                         <View style={styles.modalHeader}>
                             <View style={styles.placesHandle} />
-                            <Text style={styles.placesKicker}>Gazetteer says</Text>
                             <View style={styles.placesTitleRow}>
                                 <Text style={styles.modalTitle}>Places</Text>
                                 <TouchableOpacity
                                     onPress={() => setShowTraveledModal(false)}
                                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                    accessibilityLabel="Close places"
                                 >
-                                    <Icon name="close" size={ox(22)} color="#FFFFFF" />
+                                    <Icon name="close" size={22} color="#FFFFFF" />
                                 </TouchableOpacity>
                             </View>
                         </View>
+                        <View style={styles.placesTabBar}>
+                            <TouchableOpacity
+                                style={[styles.placesTab, placesTab === 'traveled' && styles.placesTabActive]}
+                                activeOpacity={0.7}
+                                onPress={() => setPlacesTab('traveled')}
+                                accessibilityRole="tab"
+                                accessibilityState={{ selected: placesTab === 'traveled' }}
+                            >
+                                <Text style={[styles.placesTabLabel, placesTab === 'traveled' && styles.placesTabLabelActive]}>
+                                    Traveled
+                                </Text>
+                                <Text style={styles.placesTabCount}>{effectivePlaces.length}</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[styles.placesTab, placesTab === 'favourites' && styles.placesTabActive]}
+                                activeOpacity={0.7}
+                                onPress={() => setPlacesTab('favourites')}
+                                accessibilityRole="tab"
+                                accessibilityState={{ selected: placesTab === 'favourites' }}
+                            >
+                                <Text style={[styles.placesTabLabel, placesTab === 'favourites' && styles.placesTabLabelActive]}>
+                                    Favourites
+                                </Text>
+                                <Text style={styles.placesTabCount}>{favouritePlaces.length}</Text>
+                            </TouchableOpacity>
+                        </View>
                         <ScrollView
                             style={styles.modalBody}
+                            contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
                             refreshControl={
                                 <RefreshControl
                                     refreshing={loading}
@@ -1536,42 +1563,35 @@ const result = await followOrRequest({
                                 />
                             }
                         >
-                            <Text style={styles.placeSectionTitle}>Places traveled</Text>
-                            {effectivePlaces.length > 0 ? (
-                                effectivePlaces.map((place: string) => (
+                            {(placesTab === 'traveled' ? effectivePlaces : favouritePlaces).length > 0 ? (
+                                (placesTab === 'traveled' ? effectivePlaces : favouritePlaces).map((place: string) => (
                                     <TouchableOpacity
-                                        key={`traveled-${place}`}
-                                        style={styles.placeItem}
+                                        key={`${placesTab}-${place}`}
+                                        style={styles.placeRow}
+                                        activeOpacity={0.7}
                                         onPress={() => openPlaceNewsfeed(place)}
                                     >
-                                        <View style={styles.placeIcon}>
-                                            <Icon name="location" size={ox(20)} color="#FFFFFF" />
+                                        <View style={styles.placeThumb}>
+                                            <Icon
+                                                name={placesTab === 'traveled' ? 'location-outline' : 'heart-outline'}
+                                                size={22}
+                                                color="#FFFFFF"
+                                            />
                                         </View>
-                                        <Text style={styles.placeName}>{place}</Text>
+                                        <View style={styles.placeRowCopy}>
+                                            <Text style={styles.placeRowTitle} numberOfLines={1}>
+                                                {place}
+                                            </Text>
+                                            <Text style={styles.placeRowSubtitle}>See posts</Text>
+                                        </View>
                                     </TouchableOpacity>
                                 ))
                             ) : (
-                                <Text style={styles.emptyText}>No places traveled yet.</Text>
-                            )}
-                            <Text style={styles.placeSectionTitle}>Favourite places</Text>
-                            {favouritePlaces.length > 0 ? (
-                                favouritePlaces.map((place: string) => (
-                                    <TouchableOpacity
-                                        key={`favourite-${place}`}
-                                        style={styles.placeItem}
-                                        onPress={() => openPlaceNewsfeed(place)}
-                                    >
-                                        <View style={styles.placeIcon}>
-                                            <Icon name="heart" size={ox(18)} color="#FFFFFF" />
-                                        </View>
-                                        <Text style={styles.placeName}>{place}</Text>
-                                    </TouchableOpacity>
-                                ))
-                            ) : (
-                                <Text style={styles.emptyText}>No favourite places yet.</Text>
+                                <Text style={styles.emptyText}>
+                                    {placesTab === 'traveled' ? 'No places traveled yet.' : 'No favourite places yet.'}
+                                </Text>
                             )}
                         </ScrollView>
-                        </PassportSheetCanvas>
                     </View>
                 </View>
             </Modal>
@@ -2076,8 +2096,8 @@ secondaryActionBtn: {
     },
     followButton: {
         flex: 1,
-        height: 40,
-        borderRadius: 999,
+        height: 44,
+        borderRadius: 12,
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: '#FFFFFF',
@@ -2120,8 +2140,8 @@ secondaryActionBtn: {
       },
     messageButton: {
         flex: 1,
-        height: 40,
-        borderRadius: 999,
+        height: 44,
+        borderRadius: 12,
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: '#FFFFFF',
@@ -2264,51 +2284,72 @@ secondaryActionBtn: {
         backgroundColor: 'rgba(0,0,0,0.72)',
     },
     modalContent: {
-        borderTopLeftRadius: 24,
-        borderTopRightRadius: 24,
+        borderTopLeftRadius: 16,
+        borderTopRightRadius: 16,
         width: '100%',
         maxHeight: '78%',
         overflow: 'hidden',
-        backgroundColor: '#03091B',
-        borderWidth: 1,
-        borderBottomWidth: 0,
-        borderColor: 'rgba(255,255,255,0.08)',
+        backgroundColor: '#000000',
     },
     modalHeader: {
-        paddingHorizontal: ox(20),
-        paddingTop: ox(10),
-        paddingBottom: ox(4),
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        paddingBottom: 4,
     },
     placesHandle: {
         alignSelf: 'center',
-        width: 40,
+        width: 36,
         height: 4,
         borderRadius: 2,
-        backgroundColor: 'rgba(255,255,255,0.3)',
-        marginBottom: ox(12),
-    },
-    placesKicker: {
-        fontSize: ox(12),
-        fontWeight: '600',
-        letterSpacing: 0.6,
-        textTransform: 'uppercase',
-        color: '#FFFFFF',
-        textAlign: 'center',
-        marginBottom: ox(10),
+        backgroundColor: '#3A3A3C',
+        marginBottom: 14,
     },
     placesTitleRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
+        minHeight: 32,
     },
     modalTitle: {
-        fontSize: ox(18),
-        fontWeight: '600',
+        fontSize: 16,
+        fontWeight: '700',
         color: '#FFFFFF',
     },
+    placesTabBar: {
+        flexDirection: 'row',
+        marginTop: 8,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#262626',
+    },
+    placesTab: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        paddingVertical: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: 'transparent',
+        marginBottom: -StyleSheet.hairlineWidth,
+    },
+    placesTabActive: {
+        borderBottomColor: '#FFFFFF',
+    },
+    placesTabLabel: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#A8A8A8',
+    },
+    placesTabLabelActive: {
+        color: '#FFFFFF',
+    },
+    placesTabCount: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#A8A8A8',
+    },
     modalBody: {
-        paddingHorizontal: ox(20),
-        paddingBottom: ox(8),
+        flexGrow: 0,
     },
     connectionsModalContent: {
         borderRadius: ox(16),
@@ -2444,46 +2485,45 @@ secondaryActionBtn: {
         fontSize: ox(13),
         fontWeight: '700',
     },
-    placeItem: {
+    placeRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingVertical: ox(12),
-        paddingHorizontal: ox(12),
-        borderRadius: ox(14),
-        marginBottom: ox(8),
-        backgroundColor: 'rgba(255,255,255,0.06)',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.12)',
+        paddingLeft: 16,
+        paddingRight: 16,
+        gap: 12,
     },
-    placeIcon: {
-        width: ox(36),
-        height: ox(36),
-        borderRadius: ox(18),
-        backgroundColor: 'rgba(255,255,255,0.1)',
-        justifyContent: 'center',
+    placeThumb: {
+        width: 56,
+        height: 56,
+        borderRadius: 8,
+        backgroundColor: '#262626',
         alignItems: 'center',
-        marginRight: 12,
+        justifyContent: 'center',
     },
-    placeSectionTitle: {
-        color: '#FFFFFF',
-        fontSize: ox(13),
-        fontWeight: '700',
-        letterSpacing: 0.4,
-        textTransform: 'uppercase',
-        marginTop: ox(8),
-        marginBottom: ox(4),
-    },
-    placeName: {
+    placeRowCopy: {
         flex: 1,
-        fontSize: ox(16),
-        fontWeight: '500',
+        justifyContent: 'center',
+        minHeight: 72,
+        paddingVertical: 12,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#262626',
+    },
+    placeRowTitle: {
+        fontSize: 15,
+        fontWeight: '600',
         color: '#FFFFFF',
+    },
+    placeRowSubtitle: {
+        marginTop: 2,
+        fontSize: 13,
+        fontWeight: '400',
+        color: '#A8A8A8',
     },
     emptyText: {
-        fontSize: ox(15),
-        color: '#9CA3AF',
-        textAlign: 'center',
-        paddingVertical: ox(24),
+        fontSize: 14,
+        color: '#A8A8A8',
+        paddingHorizontal: 16,
+        paddingVertical: 28,
     },
 });
 
