@@ -41,7 +41,7 @@ import AudioRecorderPlayer from 'react-native-audio-recorder-player';
 import { useAuth } from '../context/Auth';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
-import { dedupeChatMessages, upsertChatMessage } from '../utils/dedupeChatMessages';
+import { collapseStoryPostCopies, dedupeChatMessages, upsertChatMessage } from '../utils/dedupeChatMessages';
 import { formatDmPresenceLabel } from '../utils/dmThreadStatus';
 import { peerHandleFromConversationId } from '../utils/pushNotificationNavigationNative';
 import {
@@ -1160,7 +1160,10 @@ export default function MessagesScreen({ route, navigation }: any) {
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [otherUserLastActiveAt, setOtherUserLastActiveAt] = useState<string | number | null>(null);
     const [presenceNow, setPresenceNow] = useState(() => Date.now());
-    const visibleMessages = useMemo(() => dedupeChatMessages(messages), [messages]);
+    const visibleMessages = useMemo(
+        () => collapseStoryPostCopies(dedupeChatMessages(messages)),
+        [messages],
+    );
     /** Newest-first for the inverted thread list so the first paint is the latest message. */
     const listMessages = useMemo(() => visibleMessages.slice().reverse(), [visibleMessages]);
     const dmPresenceLabel = useMemo(
@@ -2389,15 +2392,30 @@ export default function MessagesScreen({ route, navigation }: any) {
                 return;
             }
             try {
-                const updated = await editMessage(editingMessage.id, draftText, user.handle, handle);
+                const target = editingMessage;
+                setMessages((prev) => prev.map((m) => (m.id === target.id ? { ...m, text: draftText } : m)));
+                const updated = await editMessage(target.id, draftText, user.handle, handle);
                 if (updated) {
-                    setMessages((prev) => prev.map((m) => (m.id === editingMessage.id ? updated : m)));
+                    setMessages((prev) =>
+                        prev.map((m) =>
+                            m.id === target.id
+                                ? { ...m, ...updated, text: updated.text ?? draftText, replyTo: updated.replyTo ?? m.replyTo }
+                                : m,
+                        ),
+                    );
                 }
-            } catch (error) {
-                console.error('Error editing message:', error);
-            } finally {
                 setEditingMessage(null);
                 setMessageText('');
+            } catch (error) {
+                const target = editingMessage;
+                setMessages((prev) => prev.map((m) => (m.id === target.id ? target : m)));
+                console.error('Error editing message:', error);
+                showAlert({
+                    title: 'Could not edit',
+                    message: 'This message was not changed.',
+                    icon: 'info',
+                    confirmButtonText: 'OK',
+                });
             }
             return;
         }

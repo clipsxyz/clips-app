@@ -252,6 +252,7 @@ export default function InboxScreen({ navigation, route }: any) {
     const [seenInsightIds, setSeenInsightIds] = useState<Set<string>>(new Set());
     const [openSwipeHandle, setOpenSwipeHandle] = useState<string | null>(null);
     const [inboxChatInfo, setInboxChatInfo] = useState<ConversationSummary | null>(null);
+    const [inboxListsReady, setInboxListsReady] = useState(false);
     const avatarFetchInFlightRef = React.useRef<Set<string>>(new Set());
     /** The mount effect below already runs the first load; skip the focus effect's first
      *  pass so mounting never fires loadData twice. */
@@ -363,6 +364,7 @@ export default function InboxScreen({ navigation, route }: any) {
     );
 
     useEffect(() => {
+        setInboxListsReady(false);
         loadData();
         if (user?.handle) {
             void loadSeenInsights(user.handle);
@@ -569,14 +571,23 @@ export default function InboxScreen({ navigation, route }: any) {
     const unreadNotifications = inboxUnreadParts.notifications;
 
     useEffect(() => {
-        if (!user?.handle) return;
+        if (!user?.handle || !inboxListsReady) return;
         publishInboxUnreadParts({
             handle: user.handle,
             messages: unreadMessages,
             groups: unreadGroups + pendingInvites.length,
             notifications: unreadNotifications,
+            insights: unseenInsightsCount,
         });
-    }, [user?.handle, unreadMessages, unreadGroups, unreadNotifications, pendingInvites.length]);
+    }, [
+        user?.handle,
+        inboxListsReady,
+        unreadMessages,
+        unreadGroups,
+        unreadNotifications,
+        pendingInvites.length,
+        unseenInsightsCount,
+    ]);
 
     const openFollowedStoryFromRail = useCallback(
         (group: StoryGroup) => {
@@ -766,6 +777,7 @@ export default function InboxScreen({ navigation, route }: any) {
             setConversations([]);
         } finally {
             setLoading(false);
+            setInboxListsReady(true);
         }
     };
     loadDataRef.current = loadData;

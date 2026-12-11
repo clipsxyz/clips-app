@@ -13,9 +13,15 @@ type DeliverArgs = {
     sharedPostForContext?: Post | null;
 };
 
+/** Story like. Instagram keeps this off the inbox; only the owner sees it. */
+function isStoryLike(emoji: string): boolean {
+    const value = emoji.trim();
+    return value === '❤️' || value === '❤' || value === '♥️';
+}
+
 /**
- * Instagram-style: story text reply → DM thread with the story owner
- * (conversation bumps to top of their Messages inbox).
+ * Instagram-style: a typed story reply is one DM in the existing chat,
+ * with a single preview of the story on that message.
  *
  * Do NOT send a follow-up "You replied…" as the owner — on Laravel,
  * `appendMessage(from, to)` always sends as the authenticated user, so that
@@ -41,23 +47,9 @@ export async function deliverStoryReplyToInbox({
         sharedPostForContext,
     );
 
-    // Optional story sticker / thumb ahead of the reply (IG-style context).
-    if (storyThumb) {
-        try {
-            await appendMessage(fromHandle, toHandle, {
-                text: 'Replied to your story',
-                imageUrl: storyThumb,
-                storyId: story.id,
-                storyContextOwner: contextOwner || undefined,
-            });
-        } catch (error) {
-            console.warn('Story reply context message failed:', error);
-        }
-    }
-
     await appendMessage(fromHandle, toHandle, {
         text: normalized,
-        imageUrl: isVisualStory ? undefined : storyThumb,
+        imageUrl: storyThumb,
         storyId: story.id,
         storyContextText: isVisualStory ? undefined : storyContextText || undefined,
         storyContextOwner: contextOwner || undefined,
@@ -65,7 +57,8 @@ export async function deliverStoryReplyToInbox({
 }
 
 /**
- * Instagram-style: story emoji / heart reaction → DM with story context.
+ * A quick emoji is one short DM. It does not include the story image.
+ * A heart like is not a message at all.
  */
 export async function deliverStoryReactionToInbox({
     fromHandle,
@@ -76,10 +69,9 @@ export async function deliverStoryReactionToInbox({
     emoji,
 }: DeliverArgs & { emoji: string }): Promise<void> {
     const reaction = (emoji || '').trim();
-    if (!reaction || !fromHandle || !toHandle) return;
+    if (!reaction || isStoryLike(reaction) || !fromHandle || !toHandle) return;
     if (fromHandle.trim().toLowerCase() === toHandle.trim().toLowerCase()) return;
 
-    const storyThumb = await resolveStoryReplyThumbnail(story, originalPost, sharedPostForContext);
     const { contextOwner } = buildStoryReplyContext(
         story,
         toHandle,
@@ -87,9 +79,10 @@ export async function deliverStoryReactionToInbox({
         sharedPostForContext,
     );
 
+    // The typed reply is the one preview of the story. A quick emoji is only
+    // the emoji, so it cannot show up as a second copy of the same post.
     await appendMessage(fromHandle, toHandle, {
         text: reaction,
-        imageUrl: storyThumb,
         storyId: story.id,
         storyContextOwner: contextOwner || undefined,
         storyContextText: 'Reacted to your story',

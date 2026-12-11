@@ -72,13 +72,14 @@ describe('effectiveThreadUnread', () => {
 });
 
 describe('inbox badge aggregation', () => {
-    it('badges unread threads, not Notifs or raw message rows', () => {
+    it('badges unread threads and Notifs, not raw message rows', () => {
         expect(inboxBadgeTotal({ messages: 3, groups: 0, notifications: 0 })).toBe(3);
-        expect(inboxBadgeTotal({ messages: 0, groups: 1, notifications: 2 })).toBe(1);
-        expect(inboxBadgeTotal({ messages: 2, groups: 0, notifications: 6 })).toBe(2);
+        expect(inboxBadgeTotal({ messages: 0, groups: 1, notifications: 2 })).toBe(3);
+        expect(inboxBadgeTotal({ messages: 2, groups: 0, notifications: 6 })).toBe(8);
+        expect(inboxBadgeTotal({ messages: 0, groups: 0, notifications: 0, insights: 1 })).toBe(1);
     });
 
-    it('reads a full inboxUnreadChanged payload immediately without Notifs', () => {
+    it('reads a full inboxUnreadChanged payload, including Notifs', () => {
         expect(
             inboxBadgeFromEventPayload({
                 handle: 'Barry@Dublin',
@@ -87,7 +88,7 @@ describe('inbox badge aggregation', () => {
                 notifications: 2,
                 unread: 99,
             }),
-        ).toBe(0);
+        ).toBe(2);
         expect(
             inboxBadgeFromEventPayload({
                 handle: 'Barry@Dublin',
@@ -96,7 +97,7 @@ describe('inbox badge aggregation', () => {
                 notifications: 6,
                 unread: 99,
             }),
-        ).toBe(2);
+        ).toBe(8);
     });
 
     it('ignores message-only unread events so the tab can refetch', () => {
@@ -140,6 +141,6 @@ describe('inbox badge aggregation', () => {
                     [{ read: false, type: 'like' }],
                 ),
             ),
-        ).toBe(2);
+        ).toBe(3);
     });
 });

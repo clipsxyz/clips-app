@@ -311,7 +311,7 @@ export default function StoryInsightsSheet({
                 ) : tab === 'reactions' ? (
                     reactions.length === 0 ? (
                         <Text style={styles.empty}>
-                            No reactions from others yet. When someone reacts, it also appears in Messages with this story attached.
+                            No reactions from others yet. A like stays on this story. An emoji also appears once in Messages.
                         </Text>
                     ) : (
                         reactions.map((reaction) => (

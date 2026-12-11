@@ -754,6 +754,50 @@ class MessageController extends Controller
     }
 
     /**
+     * Replace the text of a message the authenticated user sent.
+     */
+    public function update(Request $request, string $messageId): JsonResponse
+    {
+        $validator = Validator::make(array_merge($request->all(), ['messageId' => $messageId]), [
+            'messageId' => 'required|uuid',
+            'text' => 'required|string|max:1000',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['errors' => $validator->errors()], 400);
+        }
+
+        $text = trim((string) $request->input('text'));
+        if ($text === '') {
+            return response()->json(['error' => 'Message text is required'], 400);
+        }
+
+        $user = Auth::user();
+        $message = Message::query()->find($messageId);
+
+        if (! $message) {
+            return response()->json(['error' => 'Message not found'], 404);
+        }
+
+        if ($message->sender_handle !== $user->handle) {
+            return response()->json(['error' => 'You can only edit your own messages'], 403);
+        }
+
+        if ($message->is_system_message) {
+            return response()->json(['error' => 'System messages cannot be edited'], 403);
+        }
+
+        $message->text = $text;
+        $message->save();
+
+        $payload = $message->fresh()->toArray();
+        $payload['source_post_id'] = $message->source_post_id;
+        $payload['sourcePostId'] = $message->source_post_id;
+
+        return response()->json($payload);
+    }
+
+    /**
      * Toggle one emoji on a message. The author gets an inbox notification only.
      * Removing a reaction does not send anything.
      */

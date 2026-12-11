@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { dedupeChatMessages, isSameChatMessage, upsertChatMessage } from './dedupeChatMessages';
+import {
+    collapseStoryPostCopies,
+    dedupeChatMessages,
+    isSameChatMessage,
+    upsertChatMessage,
+} from './dedupeChatMessages';
 import type { ChatMessage } from '../api/messages';
 
 const msg = (partial: Partial<ChatMessage> & Pick<ChatMessage, 'id' | 'senderHandle'>): ChatMessage => ({
@@ -55,5 +60,52 @@ describe('dedupeChatMessages', () => {
         const a = msg({ id: '1', senderHandle: 'Debs@Manchester', text: 'one', timestamp: 10 });
         const b = msg({ id: '2', senderHandle: 'Debs@Manchester', text: 'two', timestamp: 20 });
         expect(dedupeChatMessages([a, b])).toHaveLength(2);
+    });
+});
+
+describe('collapseStoryPostCopies', () => {
+    it('drops a like that is a second copy of the same post', () => {
+        const like = msg({
+            id: 'like',
+            senderHandle: 'Ava@Galway',
+            text: '❤️',
+            imageUrl: 'https://cdn.example/post.jpg',
+            timestamp: 10,
+        });
+        const reply = msg({
+            id: 'reply',
+            senderHandle: 'Ava@Galway',
+            text: 'this is great',
+            imageUrl: 'https://cdn.example/post.jpg?size=large',
+            timestamp: 20,
+        });
+        const visible = collapseStoryPostCopies([like, reply]);
+        expect(visible.map((row) => row.id)).toEqual(['reply']);
+    });
+
+    it('keeps a typed heart that is not attached to a post', () => {
+        const heart = msg({ id: 'heart', senderHandle: 'Ava@Galway', text: '❤️' });
+        expect(collapseStoryPostCopies([heart])).toHaveLength(1);
+    });
+
+    it('folds a quick emoji into the typed reply instead of a second post', () => {
+        const react = msg({
+            id: 'react',
+            senderHandle: 'Ava@Galway',
+            text: '😂',
+            imageUrl: 'https://cdn.example/a/story.jpg',
+            timestamp: 10,
+        });
+        const reply = msg({
+            id: 'reply',
+            senderHandle: 'Ava@Galway',
+            text: 'hello',
+            imageUrl: 'https://other.host/a/story.jpg',
+            timestamp: 12,
+        });
+        const visible = collapseStoryPostCopies([react, reply]);
+        expect(visible).toHaveLength(1);
+        expect(visible[0].id).toBe('reply');
+        expect(visible[0].reactions?.map((row) => row.emoji)).toEqual(['😂']);
     });
 });

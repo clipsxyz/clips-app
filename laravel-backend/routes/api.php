@@ -383,6 +383,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\TrackLastActive::class])
         Route::post('/send', [MessageController::class, 'sendMessage']);
         Route::post('/conversation/{otherHandle}/read', [MessageController::class, 'markConversationRead']);
         Route::post('/{messageId}/reactions', [MessageController::class, 'toggleReaction']);
+        Route::patch('/{messageId}', [MessageController::class, 'update']);
         Route::delete('/{messageId}', [MessageController::class, 'destroy']);
     });
 

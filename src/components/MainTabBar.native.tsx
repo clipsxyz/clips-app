@@ -180,11 +180,7 @@ export default function MainTabBar({
                 </View>
               ) : null}
               <TabSquareIcon name={iconName} focused={focused} />
-              {showInboxBadge ? (
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>{inboxBadgeCount > 9 ? '9+' : inboxBadgeCount}</Text>
-                </View>
-              ) : null}
+              {showInboxBadge ? <View style={styles.activityDot} accessibilityLabel="New inbox activity" /> : null}
             </View>
             <Text style={[styles.label, focused ? styles.labelActive : styles.labelInactive]}>{label}</Text>
           </TouchableOpacity>
@@ -264,25 +260,17 @@ const styles = StyleSheet.create({
   labelInactive: {
     color: '#FFFFFF',
   },
-  badge: {
+  activityDot: {
     position: 'absolute',
     top: 0,
-    right: 0,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
+    right: 4,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
     backgroundColor: '#EF4444',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
     borderWidth: 1.5,
     borderColor: '#030712',
-    zIndex: 5,
-  },
-  badgeText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '700',
+    zIndex: 6,
   },
   addYoursBubble: {
     position: 'absolute',

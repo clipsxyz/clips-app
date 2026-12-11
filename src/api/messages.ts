@@ -514,13 +514,21 @@ export async function fetchConversation(a: string, b: string): Promise<ChatMessa
     return conversations.get(id)?.slice().sort((m1, m2) => m2.timestamp - m1.timestamp) || [];
 }
 
+/** Laravel rejects `image_url` over 500 characters or anything that is not http(s). */
+function imageUrlAcceptedByLaravel(url?: string | null): string | undefined {
+    const value = String(url || '').trim();
+    if (!/^https?:\/\//i.test(value) || value.length > 500) return undefined;
+    return value;
+}
+
 export async function appendMessage(from: string, to: string, message: Omit<ChatMessage, 'id' | 'timestamp' | 'senderHandle'> & { timestamp?: number; sourcePostId?: string }): Promise<ChatMessage> {
     if (isLaravelApiEnabled() && (await hasAuthTokenAsync())) {
         try {
             const apiClient = await import('./client');
+            const imageUrl = imageUrlAcceptedByLaravel(message.imageUrl);
             const raw = await apiClient.sendMessage(to, {
                 text: message.text ?? undefined,
-                image_url: message.imageUrl ?? undefined,
+                image_url: imageUrl,
                 is_system_message: message.isSystemMessage ?? false,
                 source_post_id: message.sourcePostId ?? undefined,
                 reply_to_message_id: message.replyTo?.messageId ?? undefined,
@@ -621,8 +629,19 @@ export async function appendSystemNotice(to: string, from: string, text: string)
     await appendMessage(from, to, { text, isSystemMessage: true });
 }
 
-// Edit an existing message
+// Edit an existing message. Live threads persist the new text; otherwise the in-memory copy is updated.
 export async function editMessage(messageId: string, newText: string, from: string, to: string): Promise<ChatMessage | null> {
+    const text = newText.trim();
+    if (!text) return null;
+
+    if (useLiveInboxApi() && (await hasAuthTokenAsync()) && DURABLE_MESSAGE_ID.test(messageId)) {
+        const { updateMessage } = await import('./client');
+        const raw = await updateMessage(messageId, text);
+        const updated = laravelMsgToChatMessage(raw as Parameters<typeof laravelMsgToChatMessage>[0]);
+        dispatchBrowserEvent('conversationUpdated', { participants: [from, to], message: updated });
+        return updated;
+    }
+
     const id = getConversationId(from, to);
     const list = conversations.get(id) || [];
     const messageIndex = list.findIndex(msg => msg.id === messageId);
@@ -639,8 +658,7 @@ export async function editMessage(messageId: string, newText: string, from: stri
     // Update the message
     const updatedMessage: ChatMessage = {
         ...list[messageIndex],
-        text: newText,
-        // Mark as edited (we'll add this to the interface if needed)
+        text,
     };
     
     list[messageIndex] = updatedMessage;

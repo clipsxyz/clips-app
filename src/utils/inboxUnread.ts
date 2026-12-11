@@ -10,6 +10,8 @@ export type InboxUnreadParts = {
     messages: number;
     groups: number;
     notifications: number;
+    /** Unseen Shorts insights. A story like or reply lives here, not in Messages. */
+    insights?: number;
 };
 
 export type InboxUnreadConversation = {
@@ -103,9 +105,15 @@ export function inboxUnreadPartsFromLists(
     };
 }
 
-/** Footer / tab badge: visible unread threads only (Messages + Groups). Notifs stay on the Inbox pill. */
+/** Any new inbox activity lights the footer dot. The number is only used as on/off. */
 export function inboxBadgeTotal(parts: InboxUnreadParts): number {
-    return Math.max(0, (Number(parts.messages) || 0) + (Number(parts.groups) || 0));
+    return Math.max(
+        0,
+        (Number(parts.messages) || 0) +
+            (Number(parts.groups) || 0) +
+            (Number(parts.notifications) || 0) +
+            (Number(parts.insights) || 0),
+    );
 }
 
 export function publishInboxUnreadParts(
@@ -116,6 +124,7 @@ export function publishInboxUnreadParts(
         messages: Math.max(0, Number(parts.messages) || 0),
         groups: Math.max(0, Number(parts.groups) || 0),
         notifications: Math.max(0, Number(parts.notifications) || 0),
+        insights: Math.max(0, Number(parts.insights) || 0),
         unread: inboxBadgeTotal(parts),
     });
 }
@@ -144,14 +153,64 @@ export function inboxBadgeFromEventPayload(payload?: {
     messages?: number;
     groups?: number;
     notifications?: number;
+    insights?: number;
 }): number | null {
     if (!payload || typeof payload !== 'object') return null;
-    if (typeof payload.messages === 'number' || typeof payload.notifications === 'number') {
+    if (
+        typeof payload.messages === 'number' ||
+        typeof payload.notifications === 'number' ||
+        typeof payload.insights === 'number'
+    ) {
         return inboxBadgeTotal({
             messages: Number(payload.messages) || 0,
             groups: Number(payload.groups) || 0,
             notifications: Number(payload.notifications) || 0,
+            insights: Number(payload.insights) || 0,
         });
     }
     return null;
+}
+
+const insightsSeenKey = (handle: string) =>
+    `clips:insights-seen:${String(handle || '').trim().toLowerCase()}`;
+
+function insightHasActivity(item: {
+    views?: number;
+    likes?: number;
+    likers?: unknown;
+    reactions?: unknown;
+    replies?: unknown;
+}): boolean {
+    return (
+        (item.views || 0) > 0 ||
+        ((item.likes || 0) > 0 && Array.isArray(item.likers) && item.likers.length > 0) ||
+        (Array.isArray(item.reactions) && item.reactions.length > 0) ||
+        (Array.isArray(item.replies) && item.replies.length > 0)
+    );
+}
+
+/** Unseen Shorts insights, using the same seen-set the Inbox Insights pill uses. */
+export async function countUnseenStoryInsights(handle: string): Promise<number> {
+    const normalized = String(handle || '').trim();
+    if (!normalized) return 0;
+    try {
+        const [{ getStoryInsightsForUser }, storage] = await Promise.all([
+            import('../api/stories'),
+            import('@react-native-async-storage/async-storage'),
+        ]);
+        const insights = await getStoryInsightsForUser(normalized);
+        const raw = await storage.default.getItem(insightsSeenKey(normalized));
+        let seen = new Set<string>();
+        try {
+            const parsed = raw ? JSON.parse(raw) : [];
+            if (Array.isArray(parsed)) {
+                seen = new Set(parsed.filter((value) => typeof value === 'string' && value.trim().length > 0));
+            }
+        } catch {
+            seen = new Set();
+        }
+        return insights.filter((item) => item.storyId && insightHasActivity(item) && !seen.has(item.storyId)).length;
+    } catch {
+        return 0;
+    }
 }

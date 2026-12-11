@@ -19,7 +19,12 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { enableFreeze } from 'react-native-screens';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/context/Auth';
-import { inboxBadgeFromEventPayload, inboxBadgeTotal, loadInboxUnreadParts } from './src/utils/inboxUnread';
+import {
+  countUnseenStoryInsights,
+  inboxBadgeFromEventPayload,
+  inboxBadgeTotal,
+  loadInboxUnreadParts,
+} from './src/utils/inboxUnread';
 import {
   HomeTabStack,
   BoostTabStack,
@@ -214,11 +219,13 @@ function MainTabs() {
     const refresh = async () => {
       let failed = 0;
       try {
-        const parts = await loadInboxUnreadParts(handle);
-        if (mounted) setInboxBadgeCount(inboxBadgeTotal(parts));
+        const [parts, insights] = await Promise.all([
+          loadInboxUnreadParts(handle),
+          countUnseenStoryInsights(handle),
+        ]);
+        if (mounted) setInboxBadgeCount(inboxBadgeTotal({ ...parts, insights }));
       } catch {
         failed = 1;
-        if (mounted) setInboxBadgeCount(0);
       }
       consecutiveFailures = failed === 0 ? 0 : consecutiveFailures + 1;
       if (mounted && consecutiveFailures === 1) {
@@ -236,6 +243,7 @@ function MainTabs() {
       messages?: number;
       groups?: number;
       notifications?: number;
+      insights?: number;
     }) => {
       if (payload?.handle && payload.handle !== handle) return;
       const immediate = inboxBadgeFromEventPayload(payload);

@@ -1671,6 +1671,13 @@ export async function deleteMessage(messageId: string) {
     });
 }
 
+export async function updateMessage(messageId: string, text: string) {
+    return apiRequest(`/messages/${encodeURIComponent(messageId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ text }),
+    });
+}
+
 /** Group thread: metadata + messages array */
 export async function fetchGroupConversation(groupId: string) {
     return apiRequest(`/messages/group/${encodeURIComponent(groupId)}`);
