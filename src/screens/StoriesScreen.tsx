@@ -48,7 +48,6 @@ import StoryShareSheet from '../components/stories/StoryShareSheet.native';
 import StoryInsightsSheet from '../components/stories/StoryInsightsSheet.native';
 import StoryBottomBar from '../components/stories/StoryBottomBar.native';
 import StoryViewerHeader from '../components/stories/StoryViewerHeader.native';
-import StoryViewerRim from '../components/stories/StoryViewerRim.native';
 import StoryTextOverlay from '../components/stories/StoryTextOverlay.native';
 import { firstUnviewedStoryIndex } from '../utils/storyViewerNav';
 import {
@@ -88,15 +87,14 @@ import {
 } from '../utils/stories24Rail';
 import { storyHasRenderableMedia } from '../utils/storyMediaNative';
 import { isGazetteerWorldGroup, withGazetteerWorldGroup } from '../utils/gazetteerWorldStories';
-import { isStoryVideo } from '../utils/storyMediaNative';
 import {
     deliverStoryReactionToInbox,
     deliverStoryReplyToInbox,
 } from '../utils/sendStoryInteractionToInbox';
 import {
-    buildStoryMetadataItems,
     getStoryOverlayText,
     shouldShowSharedStoryCredit,
+    storyPostedAgo,
 } from '../utils/storyViewerMeta';
 import {
     getGlobalVideoMutedNative,
@@ -1719,13 +1717,12 @@ export default function StoriesScreen({ route, navigation }: any) {
         );
     }
 
-    const isCurrentStoryVideo = isStoryVideo(currentStory, originalPost);
     const currentStoryText = getStoryOverlayText(currentStory);
     // Pasted-link Shorts: the centered card must stay tappable. Full-width edge
     // zones (35% each) were eating those presses and only advancing the playlist.
     const pastedLinkStory = isPastedLinkStory(currentStory);
     const storyEdgeTapWidth = pastedLinkStory ? width * 0.12 : width * 0.35;
-    const storyMetadataItems = buildStoryMetadataItems(currentStory, originalPost);
+    const storyPostedLabel = storyPostedAgo(currentStory?.createdAt);
     const sharedCredit = shouldShowSharedStoryCredit(
         currentStory,
         originalPost,
@@ -1830,7 +1827,12 @@ export default function StoriesScreen({ route, navigation }: any) {
         );
     }
 
-    // Story viewer
+    // Gradient frame. Story media and the message row sit inside it; outside stays black.
+    const storyCardInsetX = 18;
+    const storyCardRadius = 28;
+    const storyBorder = 4;
+    const storyCardTop = insets.top + 14;
+    const storyCardBottom = Math.max(insets.bottom, 0) + 78;
     return (
         <View style={styles.storyViewerRoot}>
             <Animated.View
@@ -1838,11 +1840,44 @@ export default function StoriesScreen({ route, navigation }: any) {
                 style={[styles.storyDismissBackdrop, dismissBackdropStyle]}
             />
             <Animated.View style={[styles.storyViewer, dismissShellStyle]}>
-            {/* Progress bars — absolute so the full-bleed media layer can't paint over
-                them, and offset below the status-bar/notch inset. */}
-            {/* One thin segment per Short in the current author's playlist. */}
+            {/* One clipped frame. The story, header, and pills live inside it.
+                The screen around this frame stays black. */}
+            <LinearGradient
+                colors={['#FBBF24', '#F97316', '#EC4899', '#8B5CF6', '#3B82F6']}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                pointerEvents="box-none"
+                style={[
+                    styles.storyFrame,
+                    {
+                        top: storyCardTop,
+                        bottom: storyCardBottom,
+                        left: storyCardInsetX,
+                        right: storyCardInsetX,
+                        borderRadius: storyCardRadius,
+                        padding: storyBorder,
+                        backgroundColor: 'transparent',
+                    },
+                ]}
+            >
             <View
-                style={[styles.progressContainer, { paddingTop: insets.top + 4 }]}
+                pointerEvents="box-none"
+                style={[
+                    styles.storyFrameInner,
+                    { borderRadius: storyCardRadius - storyBorder },
+                ]}
+            >
+            <View
+                style={[
+                    styles.progressContainer,
+                    {
+                        top: 12,
+                        left: 16,
+                        right: 16,
+                        paddingTop: 0,
+                        paddingHorizontal: 0,
+                    },
+                ]}
                 pointerEvents="none"
                 accessibilityRole="progressbar"
                 accessibilityLabel={`Short ${currentStoryIndex + 1} of ${currentGroup?.stories.length || 0}`}
@@ -1914,7 +1949,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                             ) : null}
                             <Animated.View style={cubeCurrentStyle}>
                                 <View
-                                    style={StyleSheet.absoluteFill}
+                                    collapsable={false}
                                     pointerEvents={
                                         currentStory.sharedFromPost ||
                                         !!profileShareHandle ||
@@ -1922,6 +1957,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                                             ? 'box-none'
                                             : 'none'
                                     }
+                                    style={StyleSheet.absoluteFill}
                                 >
                                     {currentStory.sharedFromPost ? (
                                         suspendStoryMedia ? (
@@ -1972,7 +2008,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                     <Pressable
                         style={[
                             styles.tapZoneLeft,
-                            { top: insets.top + 56, bottom: 110, width: storyEdgeTapWidth },
+                            { top: 64, bottom: 24, width: storyEdgeTapWidth },
                         ]}
                         onPress={handleTapPrevious}
                         onLongPress={pauseForHold}
@@ -1984,7 +2020,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                     <Pressable
                         style={[
                             styles.tapZoneRight,
-                            { top: insets.top + 56, bottom: 110, width: storyEdgeTapWidth },
+                            { top: 64, bottom: 24, width: storyEdgeTapWidth },
                         ]}
                         onPress={handleTapNext}
                         onLongPress={pauseForHold}
@@ -2002,6 +2038,8 @@ export default function StoriesScreen({ route, navigation }: any) {
                         avatarRef={avatarRef}
                         avatarUrl={currentGroup.avatarUrl}
                         userHandle={currentGroup.userHandle}
+                        postedAgo={storyPostedLabel}
+                        contentTop={18}
                         accountType={
                             user?.handle === currentGroup.userHandle
                                 ? user?.accountType
@@ -2018,8 +2056,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                             openedAsPromoted &&
                             storyHandlesMatch(currentGroup.userHandle, normalizedOpenUserHandle)
                         }
-                        metadataItems={storyMetadataItems}
-                        showVideoMute={isCurrentStoryVideo}
+                        showVideoMute={false}
                         isMuted={isMuted}
                         onAvatarPress={() => {
                             setShowStoryProfileCard((v) => !v);
@@ -2036,11 +2073,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                                   }
                                 : undefined
                         }
-                        onReport={
-                            !isViewingOwnStory && currentStory?.id
-                                ? openReportCurrentShort
-                                : undefined
-                        }
+                        onReport={undefined}
                     />
                     </View>
                     {showStoryProfileCard ? (
@@ -2241,47 +2274,51 @@ export default function StoriesScreen({ route, navigation }: any) {
                         </TouchableOpacity>
                     ))}
 
-                    <StoryBottomBar
-                        hidden={isHoldingToPause}
-                        ownerMode={isViewingOwnStory}
-                        ownerSummary={`${currentStory.views ?? 0} views • Tap for insights`}
-                        onOpenInsights={() => {
-                            const id = currentStory.id;
-                            if (!id) return;
-                            setInsightsStoryId(id);
-                            setShowInsightsSheet(true);
-                            setPaused(true);
-                        }}
-                        showReplyComposer={showInlineReplyComposer && !isViewingOwnStory}
-                        replyText={replyText}
-                        replyPlaceholder="Message..."
-                        isSending={isSendingReply}
-                        hasReaction={hasHeartReaction}
-                        activeQuickEmoji={
-                            heartReaction === '😍' || heartReaction === '😂' ? heartReaction : null
-                        }
-                        onReplyTextChange={setReplyText}
-                        onOpenReply={() => {
-                            if (isViewingOwnStory) return;
-                            setShowInlineReplyComposer(true);
-                            setPaused(true);
-                        }}
-                        onCancelReply={() => {
-                            setShowInlineReplyComposer(false);
-                            setReplyText('');
-                            setPaused(false);
-                        }}
-                        onSendReply={() => void handleReply()}
-                        onLike={triggerLikeAction}
-                        onShare={() => setShowStoryShareModal(true)}
-                        onQuickReact={triggerQuickReact}
-                    />
-
                     {deliveryFx ? (
                         <StoryDeliveryFx fx={deliveryFx} onComplete={handleDeliveryFxComplete} />
                     ) : null}
                 </>
             )}
+            </View>
+            </LinearGradient>
+            {currentStory && currentGroup ? (
+                <StoryBottomBar
+                    hidden={isHoldingToPause}
+                    dockBottom={Math.max(insets.bottom, 8)}
+                    ownerMode={isViewingOwnStory}
+                    ownerSummary={`${currentStory.views ?? 0} views • Tap for insights`}
+                    onOpenInsights={() => {
+                        const id = currentStory.id;
+                        if (!id) return;
+                        setInsightsStoryId(id);
+                        setShowInsightsSheet(true);
+                        setPaused(true);
+                    }}
+                    showReplyComposer={showInlineReplyComposer && !isViewingOwnStory}
+                    replyText={replyText}
+                    replyPlaceholder="Message..."
+                    isSending={isSendingReply}
+                    hasReaction={hasHeartReaction}
+                    activeQuickEmoji={
+                        heartReaction === '😍' || heartReaction === '😂' ? heartReaction : null
+                    }
+                    onReplyTextChange={setReplyText}
+                    onOpenReply={() => {
+                        if (isViewingOwnStory) return;
+                        setShowInlineReplyComposer(true);
+                        setPaused(true);
+                    }}
+                    onCancelReply={() => {
+                        setShowInlineReplyComposer(false);
+                        setReplyText('');
+                        setPaused(false);
+                    }}
+                    onSendReply={() => void handleReply()}
+                    onLike={triggerLikeAction}
+                    onShare={() => setShowStoryShareModal(true)}
+                    onQuickReact={triggerQuickReact}
+                />
+            ) : null}
 
             <Modal
                 visible={pendingStoryLink != null}
@@ -2512,7 +2549,6 @@ export default function StoriesScreen({ route, navigation }: any) {
                     if (!showInlineReplyComposer) setPaused(false);
                 }}
             />
-            <StoryViewerRim />
         </Animated.View>
         </View>
     );
@@ -2617,7 +2653,7 @@ const styles = StyleSheet.create({
     },
     storyViewerRoot: {
         flex: 1,
-        backgroundColor: 'transparent',
+        backgroundColor: '#000000',
     },
     storyDismissBackdrop: {
         ...StyleSheet.absoluteFill,
@@ -2627,8 +2663,23 @@ const styles = StyleSheet.create({
         flex: 1,
         backgroundColor: '#000000',
     },
+    storyFrame: {
+        position: 'absolute',
+        overflow: 'hidden',
+    },
+    storyFrameInner: {
+        flex: 1,
+        overflow: 'hidden',
+        backgroundColor: '#000000',
+    },
     mediaLayer: {
         ...StyleSheet.absoluteFill,
+    },
+    storyCard: {
+        left: 0,
+        right: 0,
+        borderRadius: 22,
+        overflow: 'hidden',
     },
     cubeStage: {
         flex: 1,
@@ -2659,11 +2710,11 @@ const styles = StyleSheet.create({
         top: 0,
         left: 0,
         right: 0,
-        zIndex: 120,
-        elevation: 120,
+        zIndex: 135,
+        elevation: 135,
         flexDirection: 'row',
-        paddingHorizontal: ox(8),
-        gap: ox(4),
+        paddingHorizontal: 12,
+        gap: 3,
     },
     headerFadeWrap: {
         position: 'absolute',
@@ -2678,7 +2729,7 @@ const styles = StyleSheet.create({
     },
     progressBarContainer: {
         flex: 1,
-        height: 2.5,
+        height: 2,
         backgroundColor: 'rgba(255, 255, 255, 0.28)',
         borderRadius: 999,
         overflow: 'hidden',

@@ -15,6 +15,8 @@ const QUICK_REACTIONS = ['😍', '😂'] as const;
 
 type Props = {
     hidden?: boolean;
+    /** Distance from the screen bottom so the bar sits inside the rounded story card. */
+    dockBottom?: number;
     /** Owner viewing their own story — insights + share footer (no Message composer). */
     ownerMode?: boolean;
     ownerSummary?: string;
@@ -37,11 +39,12 @@ type Props = {
 };
 
 /**
- * TikTok-style story footer: bordered Message pill · spaced emojis · heart · share.
- * Owner mode: insights pill · share (Instagram owner chrome).
+ * TikTok story footer: dark Message pill, then emoji reactions, heart, and send.
+ * Owner mode keeps insights in the same pill shape.
  */
 export default function StoryBottomBar({
     hidden,
+    dockBottom = 0,
     ownerMode = false,
     ownerSummary = 'Tap for insights',
     onOpenInsights,
@@ -65,7 +68,13 @@ export default function StoryBottomBar({
 
     return (
         <View
-            style={[styles.host, { paddingBottom: Math.max(insets.bottom, ox(12)) }]}
+            style={[
+                styles.host,
+                {
+                    bottom: dockBottom,
+                    paddingBottom: dockBottom > 0 ? 0 : Math.max(insets.bottom, ox(12)),
+                },
+            ]}
             pointerEvents="box-none"
         >
             {ownerMode ? (
@@ -101,7 +110,7 @@ export default function StoryBottomBar({
                         accessibilityRole="button"
                         accessibilityLabel="Share story"
                     >
-                        <Icon name="arrow-redo-outline" size={ox(22)} color="#FFFFFF" />
+                        <Icon name="paper-plane-outline" size={ox(22)} color="#FFFFFF" />
                     </TouchableOpacity>
                 </View>
             ) : showReplyComposer ? (
@@ -179,7 +188,7 @@ export default function StoryBottomBar({
                     >
                         <Icon
                             name={hasReaction ? 'heart' : 'heart-outline'}
-                            size={ox(28)}
+                            size={28}
                             color={hasReaction ? '#FF2D55' : '#FFFFFF'}
                         />
                     </TouchableOpacity>
@@ -192,7 +201,7 @@ export default function StoryBottomBar({
                         accessibilityRole="button"
                         accessibilityLabel="Share story"
                     >
-                        <Icon name="arrow-redo-outline" size={ox(28)} color="#FFFFFF" />
+                        <Icon name="arrow-redo-outline" size={26} color="#FFFFFF" />
                     </TouchableOpacity>
                 </View>
             )}
@@ -200,7 +209,7 @@ export default function StoryBottomBar({
     );
 }
 
-const ACTION = ox(44);
+const ACTION = 44;
 
 const styles = StyleSheet.create({
     host: {
@@ -210,8 +219,8 @@ const styles = StyleSheet.create({
         bottom: 0,
         zIndex: 120,
         elevation: Platform.OS === 'android' ? 120 : 24,
-        paddingHorizontal: ox(16),
-        paddingTop: ox(28),
+        paddingHorizontal: 18,
+        paddingTop: 8,
     },
     ownerRow: {
         flexDirection: 'row',
@@ -220,13 +229,10 @@ const styles = StyleSheet.create({
     },
     insightsPill: {
         flex: 1,
-        minHeight: ox(44),
-        borderRadius: ox(999),
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.28)',
-        backgroundColor: 'rgba(0,0,0,0.58)',
-        paddingHorizontal: ox(16),
-        paddingVertical: ox(12),
+        minHeight: 48,
+        borderRadius: 24,
+        backgroundColor: 'rgba(84,84,88,0.62)',
+        paddingHorizontal: 16,
         justifyContent: 'center',
         zIndex: 121,
         elevation: Platform.OS === 'android' ? 121 : 0,
@@ -238,13 +244,9 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     ownerShareBtn: {
-        width: ox(44),
-        height: ox(44),
-        marginLeft: ox(8),
-        borderRadius: ox(22),
-        backgroundColor: 'rgba(0,0,0,0.5)',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.22)',
+        width: 40,
+        height: 44,
+        marginLeft: 4,
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 121,
@@ -269,32 +271,27 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         width: '100%',
-        borderRadius: ox(999),
-        borderWidth: 1.5,
-        borderColor: 'rgba(255,255,255,0.65)',
-        backgroundColor: 'rgba(0,0,0,0.38)',
-        paddingLeft: ox(4),
-        paddingRight: ox(6),
-        paddingVertical: ox(4),
-        minHeight: ox(52),
+        minHeight: 48,
+        gap: 6,
     },
     messagePill: {
         flex: 1,
-        minWidth: ox(110),
+        minWidth: 120,
+        height: 48,
+        borderRadius: 24,
+        backgroundColor: 'rgba(84,84,88,0.62)',
         justifyContent: 'center',
-        paddingHorizontal: ox(14),
-        paddingVertical: Platform.OS === 'android' ? ox(10) : ox(11),
-        marginRight: ox(4),
+        paddingHorizontal: 18,
+        marginRight: 6,
     },
     messagePillText: {
-        color: 'rgba(255,255,255,0.75)',
-        fontSize: ox(15),
-        fontWeight: '500',
+        color: 'rgba(255,255,255,0.9)',
+        fontSize: 16,
+        fontWeight: '400',
     },
     actionBtn: {
         width: ACTION,
         height: ACTION,
-        marginLeft: ox(2),
         borderRadius: ACTION / 2,
         alignItems: 'center',
         justifyContent: 'center',
@@ -304,17 +301,20 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(255,255,255,0.16)',
     },
     emoji: {
-        fontSize: ox(28),
-        lineHeight: ox(34),
+        fontSize: 28,
+        lineHeight: 34,
         textAlign: 'center',
     },
     input: {
         flex: 1,
         minWidth: 0,
+        height: 48,
+        borderRadius: 24,
+        backgroundColor: 'rgba(84,84,88,0.62)',
         color: '#FFFFFF',
-        fontSize: ox(15),
-        paddingHorizontal: ox(14),
-        paddingVertical: Platform.OS === 'android' ? ox(10) : ox(11),
+        fontSize: 15,
+        paddingHorizontal: 16,
+        paddingVertical: 0,
     },
     sendBtn: {
         width: ACTION,

@@ -6,6 +6,19 @@ export type StoryMetadataItem = {
     type: 'location' | 'venue' | 'audience' | 'timestamp';
 };
 
+/** Compact TikTok-style stamp: "33m ago", "15h ago". */
+export function storyPostedAgo(createdAt: number | undefined): string {
+    if (typeof createdAt !== 'number' || Number.isNaN(createdAt) || createdAt <= 0) return '';
+    const seconds = Math.max(0, Math.floor((Date.now() - createdAt) / 1000));
+    if (seconds < 60) return 'now';
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return `${minutes}m ago`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `${hours}h ago`;
+    const days = Math.floor(hours / 24);
+    return `${days}d ago`;
+}
+
 export function buildStoryMetadataItems(
     story: Story | undefined,
     originalPost: Post | null,

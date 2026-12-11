@@ -1,27 +1,28 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Avatar from '../Avatar';
 import PromotedBadge from '../PromotedBadge.native';
 import VerifiedBadge from '../VerifiedBadge.native';
-import type { StoryMetadataItem } from '../../utils/storyViewerMeta';
 
 type Props = {
     avatarRef: React.RefObject<View | null>;
     avatarUrl?: string;
     userHandle: string;
+    /** Compact stamp beside the name, e.g. "33m ago". */
+    postedAgo?: string;
+    /** Top of the rounded story card, so the row sits under the progress line. */
+    contentTop?: number;
     accountType?: string | null;
     showFollowBadge: boolean;
     followLoading?: boolean;
     /** Paid Short opened from the newsfeed Shorts rail. */
     showPromoted?: boolean;
-    metadataItems: StoryMetadataItem[];
     showVideoMute: boolean;
     isMuted: boolean;
     onAvatarPress: () => void;
-    /** Instagram-style: + on avatar follows immediately */
+    /** + on the avatar follows immediately */
     onFollowPress?: () => void;
     onToggleMute: () => void;
     onClose: () => void;
@@ -35,11 +36,12 @@ export default function StoryViewerHeader({
     avatarRef,
     avatarUrl,
     userHandle,
+    postedAgo = '',
+    contentTop = 0,
     accountType,
     showFollowBadge,
     followLoading,
     showPromoted = false,
-    metadataItems,
     showVideoMute,
     isMuted,
     onAvatarPress,
@@ -49,32 +51,16 @@ export default function StoryViewerHeader({
     onDelete,
     onReport,
 }: Props) {
-    const [metaIndex, setMetaIndex] = useState(0);
-    // Push the close "X", mute control, avatar and handle below the status-bar notch.
-    const insets = useSafeAreaInsets();
-
-    useEffect(() => {
-        setMetaIndex(0);
-    }, [metadataItems.map((m) => m.label).join('|')]);
-
-    useEffect(() => {
-        if (metadataItems.length <= 1) return;
-        const t = setInterval(() => {
-            setMetaIndex((i) => (i + 1) % metadataItems.length);
-        }, 3000);
-        return () => clearInterval(t);
-    }, [metadataItems.length]);
-
-    const currentMeta = metadataItems[metaIndex];
+    const displayName = userHandle.replace(/^@/, '');
 
     return (
         <View
-            style={[styles.header, { paddingTop: insets.top + 8 }]}
+            style={[styles.header, { paddingTop: contentTop }]}
             pointerEvents="box-none"
         >
             <LinearGradient
                 pointerEvents="none"
-                colors={['rgba(0,0,0,0.72)', 'rgba(0,0,0,0.28)', 'transparent']}
+                colors={['rgba(0,0,0,0.45)', 'rgba(0,0,0,0.12)', 'transparent']}
                 locations={[0, 0.55, 1]}
                 style={styles.headerFade}
             />
@@ -84,8 +70,9 @@ export default function StoryViewerHeader({
                         <TouchableOpacity onPress={onAvatarPress} activeOpacity={0.85}>
                             <Avatar
                                 src={avatarUrl}
-                                name={userHandle.split('@')[0]}
+                                name={displayName}
                                 size="sm"
+                                hideBorder
                             />
                         </TouchableOpacity>
                         {showFollowBadge ? (
@@ -105,18 +92,19 @@ export default function StoryViewerHeader({
                 <TouchableOpacity style={styles.nameCol} onPress={onAvatarPress} activeOpacity={0.85}>
                     <View style={styles.handleRow}>
                         <Text style={styles.handle} numberOfLines={1}>
-                            {userHandle}
+                            {displayName}
                         </Text>
                         <VerifiedBadge accountType={accountType} size={13} />
+                        {postedAgo ? (
+                            <Text style={styles.timeText} numberOfLines={1}>
+                                {postedAgo}
+                            </Text>
+                        ) : null}
                     </View>
                     {showPromoted ? (
                         <View style={styles.promotedWrap}>
                             <PromotedBadge />
                         </View>
-                    ) : currentMeta ? (
-                        <Text style={styles.metaText} numberOfLines={1}>
-                            {currentMeta.label}
-                        </Text>
                     ) : null}
                 </TouchableOpacity>
             </View>
@@ -166,7 +154,7 @@ export default function StoryViewerHeader({
                     accessibilityRole="button"
                     accessibilityLabel="Close story"
                 >
-                    <Icon name="close" size={26} color="#fff" />
+                        <Icon name="close" size={22} color="#fff" />
                 </TouchableOpacity>
             </View>
         </View>
@@ -184,8 +172,8 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: 16,
-        paddingBottom: 28,
+        paddingHorizontal: 12,
+        paddingBottom: 10,
     },
     headerFade: {
         ...StyleSheet.absoluteFill,
@@ -226,12 +214,21 @@ const styles = StyleSheet.create({
         minWidth: 0,
         maxWidth: '100%',
     },
-    handle: { color: '#fff', fontSize: 14, fontWeight: '700', flexShrink: 1 },
-    metaText: {
-        color: 'rgba(255,255,255,0.82)',
-        fontSize: 12,
-        fontWeight: '500',
+    handle: {
+        color: '#fff',
+        fontSize: 15,
+        fontWeight: '700',
         flexShrink: 1,
+        textShadowColor: 'rgba(0,0,0,0.45)',
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 2,
+    },
+    timeText: {
+        color: 'rgba(255,255,255,0.78)',
+        fontSize: 13,
+        fontWeight: '500',
+        flexShrink: 0,
+        marginLeft: 2,
     },
     right: {
         flexDirection: 'row',
@@ -241,11 +238,7 @@ const styles = StyleSheet.create({
         elevation: Platform.OS === 'android' ? 140 : 0,
     },
     muteBtn: {
-        padding: 8,
-        borderRadius: 999,
-        backgroundColor: 'rgba(0,0,0,0.45)',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.2)',
+        padding: 6,
         zIndex: 141,
         elevation: Platform.OS === 'android' ? 141 : 0,
     },

@@ -7,10 +7,8 @@ import {
     StyleSheet,
     ActivityIndicator,
     Platform,
-    useWindowDimensions,
     type ImageSourcePropType,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import Avatar from '../Avatar';
@@ -221,14 +219,10 @@ type Props = {
 };
 
 function InsetCardColumn({ children }: { children: React.ReactNode }) {
-    const insets = useSafeAreaInsets();
     return (
         <View
             pointerEvents="box-none"
-            style={[
-                styles.cardColumn,
-                { paddingTop: insets.top + ox(78), paddingBottom: insets.bottom + ox(92) },
-            ]}
+            style={[styles.cardColumn, { paddingTop: 64, paddingBottom: 20 }]}
         >
             {children}
         </View>
@@ -250,8 +244,6 @@ function FeedStyleTextShare({
     onPress: () => void;
     onAuthorPress: () => void;
 }) {
-    const insets = useSafeAreaInsets();
-    const { width, height } = useWindowDimensions();
     const card = isTextCardStyleId(cardStyle) ? TEXT_CARD_STYLES[cardStyle] : null;
     const type = feedTextCardType(text);
     const color = card?.textColor || '#F1F5F9';
@@ -261,7 +253,7 @@ function FeedStyleTextShare({
         <TouchableOpacity
             activeOpacity={0.96}
             onPress={onPress}
-            style={[styles.feedTextCanvas, { width, height, backgroundColor: fill }]}
+            style={[styles.feedTextCanvas, { backgroundColor: fill }]}
         >
             {card && card.colors.length >= 2 ? (
                 <LinearGradient
@@ -273,7 +265,7 @@ function FeedStyleTextShare({
             <View
                 style={[
                     styles.feedTextBody,
-                    { paddingTop: insets.top + ox(72), paddingBottom: insets.bottom + ox(88) },
+                    { paddingTop: 64, paddingBottom: 20 },
                 ]}
             >
                 <Text
@@ -443,9 +435,8 @@ const styles = StyleSheet.create({
     },
     fallbackText: { color: '#fff', fontSize: 14 },
     feedTextCanvas: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
+        ...StyleSheet.absoluteFillObject,
+        overflow: 'hidden',
     },
     feedTextBody: {
         flex: 1,
