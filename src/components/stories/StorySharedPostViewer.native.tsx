@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
     View,
     Text,
@@ -7,6 +7,7 @@ import {
     StyleSheet,
     ActivityIndicator,
     Platform,
+    ScrollView,
     type ImageSourcePropType,
 } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
@@ -23,9 +24,8 @@ import {
     resolveStoryMediaUrl,
     storyVideoSource,
 } from '../../utils/storyMediaNative';
+import { getPostBodyText, isTextOnlyPost } from '../../utils/effectiveTextPostStyleNative';
 import { isTextCardStyleId, TEXT_CARD_STYLES } from '../../utils/textCardStyles';
-import { FEED_TEXT_CARD_FONT_NATIVE, feedTextCardType } from '../../utils/textCardFeedType';
-import { getPostBodyText } from '../../utils/effectiveTextPostStyleNative';
 import { getAvatarForHandle } from '../../api/users';
 import { ox } from '../../constants/nativeOpticalScale';
 
@@ -229,79 +229,174 @@ function InsetCardColumn({ children }: { children: React.ReactNode }) {
     );
 }
 
-function FeedStyleTextShare({
+function firstFilledString(...vals: unknown[]): string {
+    let best = '';
+    for (const value of vals) {
+        if (typeof value !== 'string') continue;
+        const trimmed = value.trim();
+        if (trimmed.length > best.length) best = trimmed;
+    }
+    return best;
+}
+
+function metaString(meta: Post['sourceMetadata'], key: string): string {
+    const value = meta?.[key];
+    return typeof value === 'string' ? value.trim() : '';
+}
+
+/** Body, headline, or digest copy for a newsfeed post shared into a story. */
+function resolveSharedStoryText(post: Post, story: Story): string {
+    const extra = post as Post & {
+        content?: string;
+        title?: string;
+        headline?: string;
+        digest?: string;
+        body?: string;
+    };
+    return firstFilledString(
+        getPostBodyText(post),
+        extra.content,
+        extra.body,
+        extra.digest,
+        extra.headline,
+        extra.title,
+        post.sourceTitle,
+        post.bannerText,
+        post.captionText,
+        metaString(post.sourceMetadata, 'digest'),
+        metaString(post.sourceMetadata, 'summary'),
+        metaString(post.sourceMetadata, 'description'),
+        metaString(post.sourceMetadata, 'content'),
+        metaString(post.sourceMetadata, 'headline'),
+        metaString(post.sourceMetadata, 'title'),
+        story.text,
+    );
+}
+
+function authorSubtitle(post: Post): string {
+    const handle = (post.userHandle || '').replace(/^@/, '').trim().toLowerCase();
+    const publisher = (post.sourcePublisher || '').trim();
+    const place = [post.venue, post.locationLabel]
+        .map((value) => (typeof value === 'string' ? value.trim() : ''))
+        .find((value) => value.length > 0 && value.toLowerCase() !== 'unknown location');
+    const source =
+        publisher && publisher.toLowerCase() !== handle ? publisher : '';
+    if (source && place) return `${source} · ${place}`;
+    return source || place || '';
+}
+
+function resolveTemplateFill(post: Post, story: Story): { colors: string[]; textColor: string } {
+    if (isTextCardStyleId(post.cardStyle)) {
+        const spec = TEXT_CARD_STYLES[post.cardStyle];
+        const colors = spec.colors.length >= 2 ? spec.colors : [spec.colors[0], spec.colors[0]];
+        return { colors, textColor: spec.textColor };
+    }
+    const background = post.textStyle?.background || story.textStyle?.background || '';
+    const hexes = background.match(/#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}/g) || [];
+    const textColor = post.textStyle?.color || story.textStyle?.color || '#F4F4F5';
+    if (hexes.length >= 2) return { colors: hexes, textColor };
+    if (hexes.length === 1) return { colors: [hexes[0], hexes[0]], textColor };
+    return { colors: ['#1C1C24', '#14141A'], textColor };
+}
+
+function EditorialTextCard({
     text,
-    cardStyle,
     authorHandle,
     authorAvatar,
+    subtitle,
+    colors,
+    textColor,
     onPress,
     onAuthorPress,
 }: {
     text: string;
-    cardStyle?: string | null;
     authorHandle: string;
     authorAvatar?: string;
+    subtitle?: string;
+    colors: string[];
+    textColor: string;
     onPress: () => void;
     onAuthorPress: () => void;
 }) {
-    const card = isTextCardStyleId(cardStyle) ? TEXT_CARD_STYLES[cardStyle] : null;
-    const type = feedTextCardType(text);
-    const color = card?.textColor || '#F1F5F9';
-    const fill = card?.colors[0] || '#121721';
     const displayHandle = authorHandle.replace(/^@/, '').trim();
+    const [hostHeight, setHostHeight] = useState(0);
+    const paragraphs = text
+        .split(/\n\s*\n/)
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0);
+    const blocks = paragraphs.length > 0 ? paragraphs : [text];
+    // Pixel height. flex:1 inside this absolute story layer collapses to a thin strip on Android.
+    const cardHeight = hostHeight > 120 ? hostHeight - 96 : 480;
     return (
-        <TouchableOpacity
-            activeOpacity={0.96}
-            onPress={onPress}
-            style={[styles.feedTextCanvas, { backgroundColor: fill }]}
+        <View
+            style={styles.editorialHost}
+            pointerEvents="box-none"
+            onLayout={(event) => {
+                const next = event.nativeEvent.layout.height;
+                if (next > 0 && Math.abs(next - hostHeight) > 1) setHostHeight(next);
+            }}
         >
-            {card && card.colors.length >= 2 ? (
+            <TouchableOpacity
+                activeOpacity={0.96}
+                onPress={onPress}
+                style={[styles.editorialCard, { height: cardHeight }]}
+            >
                 <LinearGradient
-                    colors={card.colors}
+                    colors={colors}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
                     style={StyleSheet.absoluteFill}
                     pointerEvents="none"
                 />
-            ) : null}
-            <View
-                style={[
-                    styles.feedTextBody,
-                    { paddingTop: 64, paddingBottom: 20 },
-                ]}
-            >
-                <Text
-                    style={[
-                        styles.feedText,
-                        {
-                            color,
-                            fontSize: type.fontSize,
-                            lineHeight: Math.round(type.fontSize * 1.25),
-                            fontFamily: Platform.select(FEED_TEXT_CARD_FONT_NATIVE),
-                        },
-                    ]}
-                >
-                    {text}
-                </Text>
+                <View style={styles.editorialColumn} pointerEvents="box-none">
                 {displayHandle ? (
                     <TouchableOpacity
-                        style={styles.feedTextCredit}
+                        style={styles.editorialHeader}
                         onPress={onAuthorPress}
                         activeOpacity={0.85}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                         accessibilityRole="button"
                         accessibilityLabel={`View ${displayHandle}`}
                     >
                         <Avatar
                             src={authorAvatar || getAvatarForHandle(authorHandle)}
-                            name={displayHandle.split('@')[0] || displayHandle}
-                            size={ox(28)}
+                            name={displayHandle}
+                            size={36}
                         />
-                        <Text style={[styles.feedTextCreditHandle, { color }]} numberOfLines={1}>
-                            {displayHandle}
-                        </Text>
+                        <View style={styles.editorialHeaderText}>
+                            <Text style={[styles.editorialAuthor, { color: textColor }]} numberOfLines={1}>
+                                {displayHandle}
+                            </Text>
+                            {subtitle ? (
+                                <Text style={[styles.editorialSub, { color: textColor }]} numberOfLines={1}>
+                                    {subtitle}
+                                </Text>
+                            ) : null}
+                        </View>
                     </TouchableOpacity>
                 ) : null}
-            </View>
-        </TouchableOpacity>
+                <ScrollView
+                    style={styles.editorialScroll}
+                    contentContainerStyle={styles.editorialScrollContent}
+                    showsVerticalScrollIndicator={false}
+                    nestedScrollEnabled
+                >
+                    {blocks.map((paragraph, index) => (
+                        <Text
+                            key={`${index}-${paragraph.slice(0, 12)}`}
+                            style={[
+                                styles.editorialBody,
+                                { color: textColor },
+                                index < blocks.length - 1 ? styles.editorialParagraph : null,
+                            ]}
+                        >
+                            {paragraph}
+                        </Text>
+                    ))}
+                </ScrollView>
+                </View>
+            </TouchableOpacity>
+        </View>
     );
 }
 
@@ -373,6 +468,29 @@ export default function StorySharedPostViewer({
         );
     }
 
+    const readableText = resolveSharedStoryText(post, story);
+    const showTextCard = Boolean(
+        readableText && (isTextOnlyPost(post) || !hasRealMedia || !mediaUrl),
+    );
+    if (showTextCard) {
+        const authorHandle = post.userHandle || story.sharedFromUser || '';
+        const template = resolveTemplateFill(post, story);
+        return (
+            <EditorialTextCard
+                text={readableText}
+                authorHandle={authorHandle}
+                authorAvatar={post.avatarUrl}
+                subtitle={authorSubtitle(post)}
+                colors={template.colors}
+                textColor={template.textColor}
+                onPress={onOpenModal}
+                onAuthorPress={() => {
+                    if (authorHandle) onOpenProfile(authorHandle);
+                }}
+            />
+        );
+    }
+
     if (hasRealMedia && mediaUrl) {
         const imageText = String(post.imageText || '').trim();
         const isCarousel = (post.mediaItems?.length || 0) > 1;
@@ -403,23 +521,6 @@ export default function StorySharedPostViewer({
         );
     }
 
-    const sharedText = (getPostBodyText(post) || post.text || '').trim();
-    if (!hasRealMedia && sharedText) {
-        const authorHandle = post.userHandle || story.sharedFromUser || '';
-        return (
-            <FeedStyleTextShare
-                text={sharedText}
-                cardStyle={post.cardStyle}
-                authorHandle={authorHandle}
-                authorAvatar={post.avatarUrl}
-                onPress={onOpenModal}
-                onAuthorPress={() => {
-                    if (authorHandle) onOpenProfile(authorHandle);
-                }}
-            />
-        );
-    }
-
     return (
         <View style={[StyleSheet.absoluteFill, styles.loading]}>
             <Text style={styles.fallbackText}>Shared post</Text>
@@ -434,33 +535,62 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     fallbackText: { color: '#fff', fontSize: 14 },
-    feedTextCanvas: {
+    editorialHost: {
         ...StyleSheet.absoluteFillObject,
-        overflow: 'hidden',
-    },
-    feedTextBody: {
-        flex: 1,
-        width: '100%',
         justifyContent: 'center',
-        paddingHorizontal: 28,
+        paddingHorizontal: 20,
+        paddingTop: 72,
+        paddingBottom: 24,
     },
-    feedText: {
-        fontWeight: '600',
-        textAlign: 'center',
-        letterSpacing: -0.3,
+    editorialCard: {
+        width: '100%',
+        borderRadius: 18,
+        overflow: 'hidden',
+        backgroundColor: '#14141A',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.12)',
+        padding: 20,
     },
-    feedTextCredit: {
+    editorialColumn: {
+        flex: 1,
+        zIndex: 1,
+    },
+    editorialHeader: {
         flexDirection: 'row',
         alignItems: 'center',
-        alignSelf: 'center',
-        gap: 8,
-        marginTop: 22,
-        maxWidth: '100%',
+        gap: 10,
+        marginBottom: 14,
+        zIndex: 1,
     },
-    feedTextCreditHandle: {
+    editorialHeaderText: {
+        flex: 1,
+        minWidth: 0,
+    },
+    editorialAuthor: {
         fontSize: 15,
         fontWeight: '700',
-        flexShrink: 1,
+    },
+    editorialSub: {
+        marginTop: 2,
+        fontSize: 13,
+        opacity: 0.72,
+    },
+    editorialScroll: {
+        flex: 1,
+        zIndex: 1,
+    },
+    editorialScrollContent: {
+        flexGrow: 1,
+        justifyContent: 'center',
+        paddingBottom: 28,
+    },
+    editorialBody: {
+        fontSize: 17,
+        lineHeight: 23,
+        fontWeight: '500',
+    },
+    editorialParagraph: {
+        marginBottom: 12,
     },
     backdropMedia: { opacity: 0.58 },
     backdropDim: {
