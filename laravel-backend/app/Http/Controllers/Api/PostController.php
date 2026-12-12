@@ -302,7 +302,7 @@ class PostController extends Controller
         $postData['userRegional'] = $regional;
         $postData['userNational'] = $national;
         $accountType = $author->account_type ?? null;
-        if ($accountType === 'business' || $accountType === 'personal') {
+        if ($accountType === 'business' || $accountType === 'personal' || $accountType === 'general') {
             if (is_array($postData['user'] ?? null)) {
                 $postData['user']['account_type'] = $accountType;
                 $postData['user']['accountType'] = $accountType;

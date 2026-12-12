@@ -94,8 +94,8 @@ class AuthController extends Controller
             'locationLocal' => 'nullable|string|max:100',
             'locationRegional' => 'nullable|string|max:100',
             'locationNational' => 'nullable|string|max:100',
-            'accountType' => 'nullable|in:personal,business',
-            'account_type' => 'nullable|in:personal,business',
+            'accountType' => 'nullable|in:personal,creator,business,general',
+            'account_type' => 'nullable|in:personal,creator,business,general',
             'isBusiness' => 'nullable|boolean',
             'is_business' => 'nullable|boolean',
             'businessAddress' => 'nullable|string|max:500',
@@ -131,8 +131,9 @@ class AuthController extends Controller
         );
 
         $businessFields = $this->businessAddressAttributes($request, $this->requestIsBusinessAccount($request));
+        $accountType = $this->requestAccountType($request);
 
-        $user = DB::transaction(function () use ($request, $locationLocal, $locationRegional, $locationNational, $locationIso2, $avatarUrl, $inviter, $businessFields) {
+        $user = DB::transaction(function () use ($request, $locationLocal, $locationRegional, $locationNational, $locationIso2, $avatarUrl, $inviter, $businessFields, $accountType) {
             $attributes = [
                 'username' => $request->username,
                 'email' => strtolower(trim((string) $request->email)),
@@ -151,6 +152,9 @@ class AuthController extends Controller
             }
             if ($inviter && Schema::hasColumn('users', 'invited_by_user_id')) {
                 $attributes['invited_by_user_id'] = $inviter->id;
+            }
+            if ($accountType !== null && Schema::hasColumn('users', 'account_type')) {
+                $attributes['account_type'] = $accountType;
             }
 
             $user = User::create($attributes);
@@ -395,8 +399,8 @@ class AuthController extends Controller
             'location_regional' => 'sometimes|nullable|string|max:100',
             'location_national' => 'sometimes|nullable|string|max:100',
             'location_iso2' => 'sometimes|nullable|string|size:2',
-            'accountType' => 'sometimes|nullable|in:personal,business',
-            'account_type' => 'sometimes|nullable|in:personal,business',
+            'accountType' => 'sometimes|nullable|in:personal,creator,business,general',
+            'account_type' => 'sometimes|nullable|in:personal,creator,business,general',
             'isBusiness' => 'sometimes|boolean',
             'is_business' => 'sometimes|boolean',
             'businessAddress' => 'sometimes|nullable|string|max:500',
@@ -448,7 +452,13 @@ class AuthController extends Controller
             || $request->exists('isBusiness')
             || $request->exists('is_business');
         if ($accountTypeSent && Schema::hasColumn('users', 'account_type')) {
-            $user->account_type = $this->requestIsBusinessAccount($request) ? 'business' : 'personal';
+            $resolvedAccountType = $this->requestAccountType($request);
+            if ($resolvedAccountType !== null) {
+                $user->account_type = $resolvedAccountType;
+                if (Schema::hasColumn('users', 'is_business')) {
+                    $user->is_business = $resolvedAccountType === 'business';
+                }
+            }
         }
         if (array_key_exists('profile_background_url', $data)) {
             $raw = $data['profile_background_url'];
@@ -1332,17 +1342,33 @@ class AuthController extends Controller
         return array_values(array_unique($out));
     }
 
-    private function requestIsBusinessAccount(Request $request): bool
+    private function requestAccountType(Request $request): ?string
     {
         $type = strtolower(trim((string) ($request->input('accountType') ?? $request->input('account_type') ?? '')));
-        if ($type === 'business') {
-            return true;
+        if ($type === 'business' || $type === 'general') {
+            return $type;
         }
-        if ($type === 'personal') {
-            return false;
+        if ($type === 'personal' || $type === 'creator') {
+            return 'personal';
+        }
+        if ($request->boolean('isBusiness') || $request->boolean('is_business')) {
+            return 'business';
+        }
+        if (
+            $request->exists('accountType')
+            || $request->exists('account_type')
+            || $request->exists('isBusiness')
+            || $request->exists('is_business')
+        ) {
+            return 'personal';
         }
 
-        return $request->boolean('isBusiness') || $request->boolean('is_business');
+        return null;
+    }
+
+    private function requestIsBusinessAccount(Request $request): bool
+    {
+        return $this->requestAccountType($request) === 'business';
     }
 
     private function nullableCoord(mixed $value): ?float

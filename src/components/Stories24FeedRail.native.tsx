@@ -57,6 +57,7 @@ import {
     STORY_GRADIENT_RING_COLORS,
     STORY_GRADIENT_RING_END,
     STORY_GRADIENT_RING_START,
+    STORY_RING_SEEN_COLOR,
 } from '../utils/storyRingNative';
 import {
     OWN_SHORTS_CANVAS_SIZE,
@@ -369,13 +370,15 @@ function StoryCard({
                     pointerEvents="none"
                 />
                 {hasViewed ? (
-                    <View style={styles.cardAvatarSeen}>
-                        <Avatar
-                            src={avatarSrc}
-                            name={avatarName}
-                            size={CARD_AVATAR_PHOTO}
-                            hideBorder
-                        />
+                    <View style={[styles.cardAvatarRing, styles.cardAvatarSeen]}>
+                        <View style={styles.cardAvatarRingInner}>
+                            <Avatar
+                                src={avatarSrc}
+                                name={avatarName}
+                                size={CARD_AVATAR_PHOTO}
+                                hideBorder
+                            />
+                        </View>
                     </View>
                 ) : (
                     <LinearGradient
@@ -1289,15 +1292,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     cardAvatarSeen: {
-        width: CARD_AVATAR_RING,
-        height: CARD_AVATAR_RING,
-        borderRadius: CARD_AVATAR_RING / 2,
-        borderWidth: 1.5,
-        borderColor: 'rgba(255,255,255,0.22)',
-        alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'hidden',
-        backgroundColor: '#03091B',
+        backgroundColor: STORY_RING_SEEN_COLOR,
     },
     cardAvatarRingInner: {
         width: '100%',

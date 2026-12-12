@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useIsFocused } from '@react-navigation/native';
+import { useAuth } from '../context/Auth';
+import { accountTypeShownForHandle } from '../utils/verifiedBadge';
 import { gazetteerAlert } from '../utils/gazetteerAlertNative';
 import { isAbortLikeError } from '../utils/abortSafe';
 import {
@@ -148,6 +150,7 @@ export default function ScenesViewer({
     navigation,
     onBoost,
 }: ScenesViewerProps) {
+    const { user } = useAuth();
     const insets = useSafeAreaInsets();
     const isViewerFocused = useIsFocused();
     // Reactive (not Dimensions.get) so the media viewport tracks rotation/resize.
@@ -1003,7 +1006,14 @@ export default function ScenesViewer({
                                 <Text style={styles.handleText} numberOfLines={1}>
                                     {displayHandle.replace(/^@/, '')}
                                 </Text>
-                                <VerifiedBadge accountType={activePost.userAccountType} size={12} />
+                                <VerifiedBadge
+                                    accountType={accountTypeShownForHandle(
+                                        activePost.userHandle,
+                                        activePost.userAccountType,
+                                        user,
+                                    )}
+                                    size={12}
+                                />
                             </View>
                         </Pressable>
                         {activePost.locationLabel ? (

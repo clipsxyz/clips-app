@@ -222,7 +222,6 @@ export default function InboxConversationRow({
                             name={name}
                             size={52}
                             initialUnseen={!!conv.hasUnviewedStories}
-                            probe={false}
                             onPress={() => (onAvatarPress || handleOpen)()}
                         />
                     )}

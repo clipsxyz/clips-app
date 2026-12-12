@@ -2128,7 +2128,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                             openedAsPromoted &&
                             storyHandlesMatch(currentGroup.userHandle, normalizedOpenUserHandle)
                         }
-                        showVideoMute={false}
+                        showVideoMute={true}
                         isMuted={isMuted}
                         onAvatarPress={() => {
                             setShowStoryProfileCard((v) => !v);

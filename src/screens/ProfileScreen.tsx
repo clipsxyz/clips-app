@@ -97,6 +97,7 @@ import CollectionCoverThumb from '../components/CollectionCoverThumb.native';
 import ProfilePassportCards, { type ProfileCardId } from '../components/ProfilePassportCards.native';
 import ProfilePictureModal from '../components/ProfilePictureModal.native';
 import ProfileStoryRing from '../components/ProfileStoryRing.native';
+import { useStoryRingState } from '../hooks/useHasActiveStories';
 import CommentSafetyModal from '../components/CommentSafetyModal.native';
 import AddToStorySheet from '../components/AddToStorySheet.native';
 import {
@@ -124,6 +125,7 @@ import { isTextOnlyPost, isVideoPost } from '../utils/effectiveTextPostStyleNati
 import { formatProfileDisplayHandle } from '../utils/profileShareUrl';
 import ShareProfileSheet from '../components/ShareProfileSheet.native';
 import VerifiedBadge from '../components/VerifiedBadge.native';
+import { normalizeStoredAccountType } from '../utils/verifiedBadge';
 import Flag from '../components/Flag.native';
 
 type ProfileAlertConfig = {
@@ -142,6 +144,11 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     const { height: windowHeight, width: windowWidth } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const { user, logout, login } = useAuth();
+    const ownStoryRing = useStoryRingState(String(user?.handle || ''), {
+        viewerId: user?.id != null ? String(user.id) : undefined,
+        isCurrentUser: true,
+        enabled: Boolean(user?.handle),
+    });
     const [posts, setPosts] = useState<Post[]>([]);
     const combinedStats = useMemo(() => {
         return posts.reduce(
@@ -317,7 +324,7 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
 
     // Repair sessions created before Auth.login persisted accountType.
     useEffect(() => {
-        if (!user?.email || user.accountType === 'business' || user.accountType === 'personal') return;
+        if (!user?.email || normalizeStoredAccountType(user.accountType)) return;
         let cancelled = false;
         void (async () => {
             try {
@@ -325,8 +332,8 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 if (!raw || cancelled) return;
                 const reg = JSON.parse(raw) as Record<string, { userData?: { accountType?: string } }>;
                 const rec = reg[String(user.email).trim().toLowerCase()];
-                const t = rec?.userData?.accountType;
-                if (t !== 'business' && t !== 'personal') return;
+                const t = normalizeStoredAccountType(rec?.userData?.accountType);
+                if (!t) return;
                 if (cancelled) return;
                 login({ ...user, accountType: t });
             } catch {
@@ -1310,11 +1317,9 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                             <VerifiedBadge accountType={user?.accountType} size={16} />
                             {user?.countryFlag ? <Flag value={user.countryFlag} size={16} /> : null}
                         </View>
-                        {user?.accountType === 'business' ? (
-                            <View style={styles.accountBadgeWrapCentered}>
-                                <AccountTypeBadge accountType="business" compact />
-                            </View>
-                        ) : null}
+                        <View style={styles.accountBadgeWrapCentered}>
+                            <AccountTypeBadge accountType={user?.accountType} compact />
+                        </View>
                     </View>
                     <TouchableOpacity
                         onPress={() => {
@@ -1328,7 +1333,7 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                             src={headerAvatarRaw || undefined}
                             name={user?.name || user?.handle || 'You'}
                             size={96}
-                            showRing={hasActiveShorts}
+                            ring={ownStoryRing.state}
                         />
                     </TouchableOpacity>
                 </View>
@@ -2291,6 +2296,14 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                                 <Text style={styles.editSheetOptionText}>
                                     {isPrivate ? 'Private account' : 'Public account'}
                                 </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.editSheetOption}
+                                activeOpacity={0.85}
+                                onPress={() => setOpenPassportCardRequest('account')}
+                            >
+                                <Icon name="ribbon-outline" size={ox(18)} color="#FFFFFF" />
+                                <Text style={styles.editSheetOptionText}>Account type</Text>
                             </TouchableOpacity>
                             <TouchableOpacity
                                 style={styles.editSheetOption}

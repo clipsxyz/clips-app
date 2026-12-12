@@ -18,6 +18,7 @@ import { addComment, addReply, approveHiddenComment, commentWrittenByPostAuthor,
 import { resolvePostThumbnail } from '../api/collections';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import { formatProfileStatCount } from '../utils/effectivePlacesTraveled';
+import { normalizeStoredAccountType } from '../utils/verifiedBadge';
 import { formatViewCount } from '../utils/feedPostNewsTicker';
 import { getPostBodyText, getTextOnlyBackgroundColor, getTextOnlyTextColor, isTextOnlyPost, isVideoPost } from '../utils/effectiveTextPostStyleNative';
 import { isTextCardStyleId, TEXT_CARD_STYLES } from '../utils/textCardStyles';
@@ -280,7 +281,9 @@ export default function ProfilePage() {
   const [favouritePlaces, setFavouritePlaces] = React.useState<string[]>(user?.favouritePlaces ?? []);
   const [favouritePlaceQuery, setFavouritePlaceQuery] = React.useState('');
   const [savingCard, setSavingCard] = React.useState(false);
-  const [accountType, setAccountType] = React.useState<'personal' | 'business'>(user?.accountType === 'business' ? 'business' : 'personal');
+  const [accountType, setAccountType] = React.useState<'personal' | 'business' | 'general'>(
+    normalizeStoredAccountType(user?.accountType) || 'personal',
+  );
   const [showProfilePictureModal, setShowProfilePictureModal] = React.useState(false);
   const [headerAvatarFailed, setHeaderAvatarFailed] = React.useState(false);
   const [notificationPrefs, setNotificationPrefs] = React.useState<NotificationPreferences>(getNotificationPreferences());
@@ -654,7 +657,7 @@ export default function ProfilePage() {
   }
 
   React.useEffect(() => {
-    setAccountType(user?.accountType === 'business' ? 'business' : 'personal');
+    setAccountType(normalizeStoredAccountType(user?.accountType) || 'personal');
   }, [user?.accountType]);
 
   React.useEffect(() => {
@@ -2542,11 +2545,11 @@ export default function ProfilePage() {
                       <label className="mb-1.5 block text-[13px] font-semibold text-[#D1D5DB]">
                         Account Type
                       </label>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-3 gap-2">
                         <button
                           type="button"
                           onClick={() => setAccountType('personal')}
-                          className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold ${
+                          className={`rounded-xl border px-2 py-2.5 text-xs font-semibold sm:text-sm ${
                             accountType === 'personal'
                               ? 'border-[#f472b6] bg-[rgba(244,114,182,0.12)] text-[#FBCFE8]'
                               : 'border-white/15 bg-white/[0.04] text-[#D1D5DB]'
@@ -2556,8 +2559,19 @@ export default function ProfilePage() {
                         </button>
                         <button
                           type="button"
+                          onClick={() => setAccountType('general')}
+                          className={`rounded-xl border px-2 py-2.5 text-xs font-semibold sm:text-sm ${
+                            accountType === 'general'
+                              ? 'border-[#f472b6] bg-[rgba(244,114,182,0.12)] text-[#FBCFE8]'
+                              : 'border-white/15 bg-white/[0.04] text-[#D1D5DB]'
+                          }`}
+                        >
+                          General
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setAccountType('business')}
-                          className={`flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold ${
+                          className={`rounded-xl border px-2 py-2.5 text-xs font-semibold sm:text-sm ${
                             accountType === 'business'
                               ? 'border-[#f472b6] bg-[rgba(244,114,182,0.12)] text-[#FBCFE8]'
                               : 'border-white/15 bg-white/[0.04] text-[#D1D5DB]'

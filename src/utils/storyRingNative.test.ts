@@ -30,9 +30,9 @@ describe('storyRingColor', () => {
         expect(STORY_RING_UNSEEN_COLOR).toBe('#7C3AED');
     });
 
-    it('maps seen to the idle outline (no colored Shorts ring)', () => {
+    it('maps seen to a grey ring', () => {
         expect(storyRingColor('seen')).toBe(STORY_RING_SEEN_COLOR);
-        expect(STORY_RING_SEEN_COLOR).toBe(STORY_RING_NONE_COLOR);
+        expect(STORY_RING_SEEN_COLOR).toBe('#9CA3AF');
     });
 
     it('maps none to the faint idle outline', () => {
@@ -41,9 +41,9 @@ describe('storyRingColor', () => {
 });
 
 describe('storyRingVisible', () => {
-    it('is true only for unseen — viewed Shorts drop the colored border', () => {
+    it('draws a ring for unwatched and watched Shorts, and none when there are no Shorts', () => {
         expect(storyRingVisible('unseen')).toBe(true);
-        expect(storyRingVisible('seen')).toBe(false);
+        expect(storyRingVisible('seen')).toBe(true);
         expect(storyRingVisible('none')).toBe(false);
     });
 });

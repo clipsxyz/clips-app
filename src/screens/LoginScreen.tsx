@@ -12,8 +12,10 @@ import {
     Linking,
     Keyboard,
     KeyboardAvoidingView,
+    Animated,
     type KeyboardEvent,
 } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
@@ -33,6 +35,7 @@ import { persistAuthToken } from '../utils/authTokenBridge';
 import { resetRootToScreen, rootNavigationRef } from '../navigation/rootNavigationRef';
 import { buildGazetteerHandle, businessUsernameFromName, sanitizeSignupUsernameInput, validateSignupUsername } from '../utils/gazetteerHandle';
 import { signupPasswordIssue } from '../utils/signupPassword';
+import { normalizeStoredAccountType, VERIFIED_CHECK_PATH, VERIFIED_SEAL_PATH } from '../utils/verifiedBadge';
 import { clearLaravelUnreachable } from '../config/runtimeEnv';
 import Avatar from '../components/Avatar';
 import PlaceAutocompleteField from '../components/PlaceAutocompleteField.native';
@@ -89,6 +92,134 @@ const MONTHS = [
 
 const MIN_AGE = 13;
 
+type SignupAccountChoice = 'personal' | 'business' | 'general';
+
+const SIGNUP_ACCOUNT_OPTIONS: Array<{
+    type: SignupAccountChoice;
+    title: string;
+    subtitle: string;
+    accent: string;
+}> = [
+    {
+        type: 'personal',
+        title: 'Creator',
+        subtitle: 'Share videos, stories & build a following',
+        accent: '#FFFFFF',
+    },
+    {
+        type: 'business',
+        title: 'Business',
+        subtitle: 'Promote your venue, brand or local spot',
+        accent: '#3B82F6',
+    },
+    {
+        type: 'general',
+        title: 'General',
+        subtitle: "Explore places & post what's happening",
+        accent: '#FF5B7F',
+    },
+];
+
+function SignupAccountTick({ type, size }: { type: SignupAccountChoice; size: number }) {
+    const fill = type === 'business' ? '#3B82F6' : type === 'general' ? '#FF5B7F' : '#FFFFFF';
+    const check = type === 'personal' ? '#0F172A' : '#FFFFFF';
+    return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+            <Path d={VERIFIED_SEAL_PATH} fill={fill} />
+            <Path d={VERIFIED_CHECK_PATH} fill={check} />
+        </Svg>
+    );
+}
+
+function SignupAccountPill({
+    title,
+    subtitle,
+    accent,
+    type,
+    selected,
+    dimmed,
+    onPress,
+}: {
+    title: string;
+    subtitle: string;
+    accent: string;
+    type: SignupAccountChoice;
+    selected: boolean;
+    dimmed: boolean;
+    onPress: () => void;
+}) {
+    const tickScale = useRef(new Animated.Value(1)).current;
+    const fade = useRef(new Animated.Value(1)).current;
+    const wasSelected = useRef(false);
+
+    useEffect(() => {
+        if (selected && !wasSelected.current) {
+            tickScale.setValue(0.6);
+            Animated.sequence([
+                Animated.spring(tickScale, {
+                    toValue: 1.18,
+                    friction: 5,
+                    tension: 180,
+                    useNativeDriver: true,
+                }),
+                Animated.spring(tickScale, {
+                    toValue: 1,
+                    friction: 6,
+                    tension: 140,
+                    useNativeDriver: true,
+                }),
+            ]).start();
+        }
+        wasSelected.current = selected;
+    }, [selected, tickScale]);
+
+    useEffect(() => {
+        Animated.timing(fade, {
+            toValue: dimmed ? 0.55 : 1,
+            duration: 180,
+            useNativeDriver: true,
+        }).start();
+    }, [dimmed, fade]);
+
+    return (
+        <Animated.View style={{ opacity: fade }}>
+            <TouchableOpacity
+                activeOpacity={0.88}
+                onPress={onPress}
+                accessibilityRole="radio"
+                accessibilityState={{ selected }}
+                style={[
+                    styles.accountTypePill,
+                    selected && {
+                        borderColor: accent,
+                        backgroundColor: type === 'personal' ? 'rgba(255,255,255,0.10)' : `${accent}29`,
+                    },
+                ]}
+            >
+                <Animated.View style={{ transform: [{ scale: tickScale }] }}>
+                    <SignupAccountTick type={type} size={30} />
+                </Animated.View>
+                <View style={styles.accountTypeCopy}>
+                    <Text style={styles.accountTypeTitle}>{title}</Text>
+                    <Text style={styles.accountTypeSubtitle} numberOfLines={1}>
+                        {subtitle}
+                    </Text>
+                </View>
+                <View
+                    style={[
+                        styles.accountTypeRadio,
+                        selected && { borderColor: accent, backgroundColor: accent },
+                    ]}
+                >
+                    {selected ? (
+                        <Icon name="checkmark" size={14} color={type === 'personal' ? '#0B0B0E' : '#FFFFFF'} />
+                    ) : null}
+                </View>
+            </TouchableOpacity>
+        </Animated.View>
+    );
+}
+
 export default function LoginScreen({ navigation, route }: any) {
     const { login } = useAuth();
     const [mode, setMode] = useState<AuthMode>(() => resolveAuthMode(route?.params?.mode));
@@ -117,7 +248,36 @@ export default function LoginScreen({ navigation, route }: any) {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
-    const [accountType, setAccountType] = useState<'personal' | 'business' | ''>('');
+    const [accountType, setAccountType] = useState<'personal' | 'business' | 'general' | ''>('');
+    const nextScale = useRef(new Animated.Value(1)).current;
+    const confirmOpacity = useRef(new Animated.Value(0)).current;
+    const confirmShift = useRef(new Animated.Value(8)).current;
+    const revealedAccountType = useRef(false);
+    useEffect(() => {
+        if (accountType && !revealedAccountType.current) {
+            revealedAccountType.current = true;
+            nextScale.setValue(0.92);
+            Animated.spring(nextScale, {
+                toValue: 1,
+                friction: 6,
+                tension: 160,
+                useNativeDriver: true,
+            }).start();
+            Animated.parallel([
+                Animated.timing(confirmOpacity, {
+                    toValue: 1,
+                    duration: 220,
+                    useNativeDriver: true,
+                }),
+                Animated.spring(confirmShift, {
+                    toValue: 0,
+                    friction: 7,
+                    tension: 120,
+                    useNativeDriver: true,
+                }),
+            ]).start();
+        }
+    }, [accountType, confirmOpacity, confirmShift, nextScale]);
     const [businessAddress, setBusinessAddress] = useState('');
     const [businessLatitude, setBusinessLatitude] = useState<number | null>(null);
     const [businessLongitude, setBusinessLongitude] = useState<number | null>(null);
@@ -446,10 +606,7 @@ export default function LoginScreen({ navigation, route }: any) {
             locationLocal: String(u.local || ''),
             locationRegional: String(u.regional || ''),
             locationNational: String(u.national || ''),
-            accountType:
-                u.accountType === 'business' || u.accountType === 'personal'
-                    ? u.accountType
-                    : 'personal',
+            accountType: normalizeStoredAccountType(u.accountType) || 'personal',
             isBusiness: u.accountType === 'business',
         });
         if (apiResponse?.token) {
@@ -682,7 +839,7 @@ export default function LoginScreen({ navigation, route }: any) {
         }
         if (signupScreen === 'type') {
             if (!accountType) {
-                setErrorText('Choose Creator or Business.');
+                setErrorText('Select one.');
                 return;
             }
             setStep(step + 1);
@@ -829,7 +986,7 @@ export default function LoginScreen({ navigation, route }: any) {
         if (passwordNorm && confirmPasswordNorm && passwordNorm !== confirmPasswordNorm) {
             nextErrors.confirmPassword = 'Passwords do not match.';
         }
-        if (!accountType) nextErrors.accountType = 'Choose Creator or Business.';
+        if (!accountType) nextErrors.accountType = 'Select one.';
         if (Object.keys(nextErrors).length > 0) {
             setFieldErrors(nextErrors);
             setErrorText('Please fix the highlighted fields.');
@@ -983,7 +1140,7 @@ export default function LoginScreen({ navigation, route }: any) {
                 locationLocal: String(local || '').trim(),
                 locationRegional: String(regional || '').trim(),
                 locationNational: String(national || '').trim(),
-                accountType: accountType as 'personal' | 'business',
+                accountType: accountType as 'personal' | 'business' | 'general',
                 isBusiness: accountType === 'business',
                 businessAddress: accountType === 'business' ? businessAddress.trim() || undefined : undefined,
                 latitude: accountType === 'business' ? businessLatitude : undefined,
@@ -1018,7 +1175,7 @@ export default function LoginScreen({ navigation, route }: any) {
                 regional: String(mapped.regional || userData.regional || '').trim(),
                 national: String(mapped.national || userData.national || '').trim(),
                 avatarUrl: hostedAvatar || userData.avatarUrl,
-                accountType: (mapped.accountType as 'personal' | 'business') || userData.accountType,
+                accountType: (mapped.accountType as 'personal' | 'business' | 'general') || userData.accountType,
                 is_private: mapped.is_private,
             };
             await saveLocalRegistration(email.trim(), password, mergedUser);
@@ -1254,19 +1411,20 @@ export default function LoginScreen({ navigation, route }: any) {
 
                     {mode === 'signup' && signupScreen === 'type' && (
                         <View style={styles.stepContent}>
-                            <View style={styles.profileTabsRow}>
-                                <TouchableOpacity
-                                    onPress={() => setAccountType('personal')}
-                                    style={[styles.profileTabButton, accountType === 'personal' && styles.profileTabButtonActive]}
-                                >
-                                    <Text style={[styles.profileTabText, accountType === 'personal' && styles.profileTabTextActive]}>Creator</Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    onPress={() => setAccountType('business')}
-                                    style={[styles.profileTabButton, accountType === 'business' && styles.profileTabButtonActive]}
-                                >
-                                    <Text style={[styles.profileTabText, accountType === 'business' && styles.profileTabTextActive]}>Business</Text>
-                                </TouchableOpacity>
+                            <Text style={styles.accountTypePrompt}>Select one</Text>
+                            <View style={styles.accountTypeList}>
+                                {SIGNUP_ACCOUNT_OPTIONS.map((option) => (
+                                    <SignupAccountPill
+                                        key={option.type}
+                                        type={option.type}
+                                        title={option.title}
+                                        subtitle={option.subtitle}
+                                        accent={option.accent}
+                                        selected={accountType === option.type}
+                                        dimmed={Boolean(accountType) && accountType !== option.type}
+                                        onPress={() => setAccountType(option.type)}
+                                    />
+                                ))}
                             </View>
                         </View>
                     )}
@@ -1482,6 +1640,24 @@ export default function LoginScreen({ navigation, route }: any) {
 
             {mode === 'signup' ? (
                 <View ref={signupDockRef} style={[styles.signupDock, keyboardPad > 0 ? { marginBottom: keyboardPad } : null]}>
+                    {signupScreen === 'type' && accountType ? (
+                        <Animated.View
+                            style={[
+                                styles.accountTypeConfirm,
+                                { opacity: confirmOpacity, transform: [{ translateY: confirmShift }] },
+                            ]}
+                        >
+                            <SignupAccountTick type={accountType} size={ox(18)} />
+                            <Text style={styles.accountTypeConfirmText}>
+                                {accountType === 'business'
+                                    ? 'Business'
+                                    : accountType === 'general'
+                                      ? 'General'
+                                      : 'Creator'}{' '}
+                                selected
+                            </Text>
+                        </Animated.View>
+                    ) : null}
                     <View style={styles.footerActionsRow}>
                         {step > 1 ? (
                             <TouchableOpacity
@@ -1492,15 +1668,32 @@ export default function LoginScreen({ navigation, route }: any) {
                                 <Text style={styles.footerBackButtonText}>Back</Text>
                             </TouchableOpacity>
                         ) : null}
-                        <TouchableOpacity
-                            onPress={() => void goSignupNext()}
-                            style={[styles.footerPrimaryButton, busy && styles.submitButtonDisabled]}
-                            disabled={busy}
+                        <Animated.View
+                            style={[
+                                styles.footerNextSlot,
+                                signupScreen === 'type' ? { transform: [{ scale: nextScale }] } : null,
+                            ]}
                         >
-                            <Text style={styles.submitButtonText}>
-                                {busy ? 'Please wait...' : signupScreen === 'photo' ? 'Create account' : 'Next'}
-                            </Text>
-                        </TouchableOpacity>
+                            <TouchableOpacity
+                                onPress={() => void goSignupNext()}
+                                style={[
+                                    styles.footerPrimaryButton,
+                                    styles.footerNextFill,
+                                    signupScreen === 'type' && styles.footerNextPill,
+                                    busy && styles.submitButtonDisabled,
+                                ]}
+                                disabled={busy}
+                            >
+                                <Text
+                                    style={[
+                                        styles.submitButtonText,
+                                        signupScreen === 'type' && styles.footerNextText,
+                                    ]}
+                                >
+                                    {busy ? 'Please wait...' : signupScreen === 'photo' ? 'Create account' : 'Next'}
+                                </Text>
+                            </TouchableOpacity>
+                        </Animated.View>
                     </View>
                 </View>
             ) : null}
@@ -2009,43 +2202,83 @@ const styles = StyleSheet.create({
     accountTypeBadgeTextBusiness: {
         color: '#FBBF24',
     },
-    profileTabsWrap: {
-        marginTop: ox(2),
-        paddingHorizontal: ox(6),
-        paddingVertical: ox(6),
-        borderRadius: ox(10),
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(255,255,255,0.1)',
-        backgroundColor: 'rgba(0,0,0,0.92)',
-    },
-    profileTabsRow: {
-        flexDirection: 'row',
-        gap: ox(6),
-    },
-    profileTabButton: {
-        flex: 1,
-        minHeight: ox(40),
-        borderRadius: ox(8),
-        paddingVertical: ox(10),
-        paddingHorizontal: ox(12),
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#000000',
-        borderWidth: 3,
-        borderColor: '#FFFFFF',
-    },
-    profileTabButtonActive: {
-        backgroundColor: '#FFFFFF',
-        borderColor: '#FFFFFF',
-    },
-    profileTabText: {
+    accountTypePrompt: {
         color: '#FFFFFF',
-        fontSize: ox(12),
+        fontSize: ox(15),
+        fontWeight: '600',
+        textAlign: 'center',
+        marginBottom: ox(4),
+    },
+    accountTypeList: {
+        gap: 12,
+    },
+    accountTypePill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        borderRadius: 18,
+        paddingVertical: 14,
+        paddingHorizontal: 14,
+        backgroundColor: 'rgba(255,255,255,0.04)',
+        borderWidth: 1.5,
+        borderColor: 'rgba(255,255,255,0.12)',
+    },
+    accountTypeCopy: {
+        flex: 1,
+        minWidth: 0,
+    },
+    accountTypeTitle: {
+        color: '#FFFFFF',
+        fontSize: 16,
         fontWeight: '700',
     },
-    profileTabTextActive: {
-        color: '#000000',
-        fontSize: ox(12),
+    accountTypeSubtitle: {
+        color: '#9CA3AF',
+        fontSize: 12,
+        marginTop: 2,
+    },
+    accountTypeRadio: {
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        borderWidth: 1.5,
+        borderColor: 'rgba(255,255,255,0.28)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    accountTypeConfirm: {
+        alignSelf: 'center',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 8,
+        paddingVertical: 8,
+        paddingHorizontal: 14,
+        borderRadius: 999,
+        backgroundColor: 'rgba(255,255,255,0.06)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.12)',
+    },
+    accountTypeConfirmText: {
+        color: '#FFFFFF',
+        fontSize: 14,
+        fontWeight: '600',
+    },
+    footerNextSlot: {
+        flex: 1,
+    },
+    footerNextFill: {
+        width: '100%',
+        flexGrow: 0,
+        flexShrink: 0,
+        minHeight: ox(48),
+    },
+    footerNextPill: {
+        borderRadius: 999,
+        backgroundColor: '#FFFFFF',
+    },
+    footerNextText: {
+        color: '#0B0B0E',
         fontWeight: '700',
     },
     checkRow: {
@@ -2302,7 +2535,7 @@ const styles = StyleSheet.create({
         paddingTop: ox(8),
         paddingBottom: ox(12),
         gap: ox(8),
-        backgroundColor: '#000000',
+        backgroundColor: 'transparent',
     },
     submitButton: {
         width: '100%',
@@ -2342,11 +2575,11 @@ const styles = StyleSheet.create({
         fontWeight: '600',
     },
     footerPrimaryButton: {
-        flex: 1,
-        paddingVertical: ox(12),
+        paddingVertical: ox(14),
         backgroundColor: '#FFFFFF',
         borderRadius: ox(12),
         alignItems: 'center',
+        justifyContent: 'center',
     },
     loginSubmitButton: {
         marginTop: ox(8),

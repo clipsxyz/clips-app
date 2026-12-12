@@ -1,4 +1,5 @@
 import type { User } from '../types';
+import { normalizeStoredAccountType } from './verifiedBadge';
 
 /** Last successful profile, including avatar_url and name, for cold start. */
 export const USER_PROFILE_CACHE_KEY = '@gazetteer_user_profile';
@@ -42,11 +43,8 @@ export function userFromProfileCache(raw: Record<string, unknown> | null | undef
         bio: text(raw.bio) || undefined,
         is_private: typeof raw.is_private === 'boolean' ? raw.is_private : undefined,
         accountType:
-            raw.accountType === 'business' || raw.account_type === 'business'
-                ? 'business'
-                : raw.accountType === 'personal' || raw.account_type === 'personal'
-                  ? 'personal'
-                  : undefined,
+            normalizeStoredAccountType(raw.accountType) ||
+            normalizeStoredAccountType(raw.account_type),
     };
 }
 

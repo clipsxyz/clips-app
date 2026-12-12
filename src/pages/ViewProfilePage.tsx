@@ -61,6 +61,7 @@ import {
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import { buildSuggestedConnections } from '../utils/suggestedConnections';
 import { formatProfileStatCount, getEffectivePlacesTraveled } from '../utils/effectivePlacesTraveled';
+import { normalizeStoredAccountType } from '../utils/verifiedBadge';
 import { formatViewCount } from '../utils/feedPostNewsTicker';
 import {
   getPostBodyText,
@@ -235,7 +236,10 @@ export default function ViewProfilePage() {
   const flagValue = isOwnProfile ? user?.countryFlag || '' : profileUser?.countryFlag || getFlagForHandle(profileUser?.handle || decodedHandle) || '';
   const accountType = String(profileUser?.accountType || (isOwnProfile ? user?.accountType : '') || '').toLowerCase();
   const ringVisible = storyRingVisible(storyRingState);
-  const shortsRingEdge = `linear-gradient(90deg, ${SHORTS_INDICATOR_RING_COLORS.join(', ')})`;
+  const shortsRingEdge =
+    storyRingState === 'seen'
+      ? '#9CA3AF'
+      : `linear-gradient(90deg, ${SHORTS_INDICATOR_RING_COLORS.join(', ')})`;
 
   const loadProfile = React.useCallback(async () => {
     if (!decodedHandle) return;
@@ -306,13 +310,10 @@ export default function ViewProfilePage() {
         ? (profileData?.favouritePlaces || profileData?.favourite_places).filter((item: unknown) => typeof item === 'string')
         : undefined;
       const resolvedType =
-        profileData?.accountType === 'business' || profileData?.account_type === 'business' || profileData?.is_business === true
-          ? 'business'
-          : profileData?.accountType === 'personal' || profileData?.account_type === 'personal'
-            ? 'personal'
-            : isOwnProfile
-              ? user?.accountType
-              : undefined;
+        normalizeStoredAccountType(profileData?.accountType) ||
+        normalizeStoredAccountType(profileData?.account_type) ||
+        (profileData?.is_business === true ? 'business' : undefined) ||
+        (isOwnProfile ? user?.accountType : undefined);
       setProfileUser({
         id: profileData?.id != null ? String(profileData.id) : undefined,
         handle: profileData?.handle || decodedHandle,

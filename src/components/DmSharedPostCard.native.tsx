@@ -8,6 +8,8 @@ import { getPostById, loadSharedPost } from '../api/posts';
 import { getAvatarForHandle } from '../api/users';
 import Avatar from './Avatar';
 import VerifiedBadge from './VerifiedBadge.native';
+import { useAuth } from '../context/Auth';
+import { accountTypeShownForHandle } from '../utils/verifiedBadge';
 import { timeAgo } from '../utils/timeAgo';
 import { ox } from '../constants/nativeOpticalScale';
 import { DM_MEDIA_ASPECT_RATIO, DM_MEDIA_MAX_WIDTH } from '../constants/dmMedia.native';
@@ -90,6 +92,7 @@ type SharedPostCardProps = {
 
 /** Glass (frosted dark) shared post card — native DM parity with web MessagesPage. */
 export function DmSharedPostCard({ post, onTap }: SharedPostCardProps) {
+    const { user } = useAuth();
     const suppressTap = useDmTapSuppressed();
     const { url: displayUrl, posterUrl, isVideo } = resolveDisplayMedia(post);
     const mediaStill = isVideo ? posterUrl : displayUrl;
@@ -115,7 +118,10 @@ export function DmSharedPostCard({ post, onTap }: SharedPostCardProps) {
                         <Text style={styles.handleLight} numberOfLines={1}>
                             {post.userHandle}
                         </Text>
-                        <VerifiedBadge accountType={post.userAccountType} size={ox(12)} />
+                        <VerifiedBadge
+                            accountType={accountTypeShownForHandle(post.userHandle, post.userAccountType, user)}
+                            size={ox(12)}
+                        />
                     </View>
                     <PostMeta post={post} light />
                 </View>

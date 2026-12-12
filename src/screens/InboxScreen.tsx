@@ -59,6 +59,7 @@ import {
     STORY_GRADIENT_RING_COLORS,
     STORY_GRADIENT_RING_END,
     STORY_GRADIENT_RING_START,
+    STORY_RING_SEEN_COLOR,
 } from '../utils/storyRingNative';
 import StoryInsightsOverview from '../components/StoryInsightsOverview.native';
 import { storyInsightRowStats, summarizeStoryInsights } from '../utils/storyInsightsAnalytics';
@@ -1474,7 +1475,9 @@ export default function InboxScreen({ navigation, route }: any) {
                                 onPress={() => openFollowedStoryFromRail(group)}
                             >
                                 {allViewed ? (
-                                    <View style={styles.storyRingSeen}>{avatar}</View>
+                                    <View style={[styles.storyRing, styles.storyRingSeen]}>
+                                        <View style={styles.storyRingInner}>{avatar}</View>
+                                    </View>
                                 ) : (
                                     <LinearGradient
                                         colors={[...STORY_GRADIENT_RING_COLORS]}
@@ -2327,13 +2330,7 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
     },
     storyRingSeen: {
-        width: ox(56),
-        height: ox(56),
-        borderRadius: ox(28),
-        alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'hidden',
-        backgroundColor: '#000',
+        backgroundColor: STORY_RING_SEEN_COLOR,
     },
     storyRailLabel: {
         maxWidth: ox(72),

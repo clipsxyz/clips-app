@@ -6,12 +6,9 @@ import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { getAvatarForHandle } from '../api/users';
 import type { Stories24RailItem } from '../utils/stories24Rail';
 import { storyRailLinkLabel } from '../utils/storyLinkBrand';
-import {
-    STORY_GRADIENT_RING_COLORS,
-    STORY_GRADIENT_RING_END,
-    STORY_GRADIENT_RING_START,
-} from '../utils/storyRingNative';
-import Avatar from './Avatar.native';
+import { useAuth } from '../context/Auth';
+import { useStoryRingState } from '../hooks/useHasActiveStories';
+import ProfileStoryRing from './ProfileStoryRing.native';
 import CachedImage from './CachedImage.native';
 
 type Props = {
@@ -51,6 +48,11 @@ function leadStill(uri?: string): string | undefined {
 }
 
 export default function RecentShortsPromoCard({ lead, onAddYours, onViewShorts }: Props) {
+    const { user } = useAuth();
+    const leadRing = useStoryRingState(lead?.handle || '', {
+        viewerId: user?.id != null ? String(user.id) : undefined,
+        enabled: Boolean(lead?.handle),
+    });
     const caption = lead ? leadCaption(lead.title) : '';
     const handleLabel = lead ? displayHandle(lead.handle) : '';
     const headline = caption || (lead ? handleLabel : 'No Shorts right now');
@@ -96,21 +98,12 @@ export default function RecentShortsPromoCard({ lead, onAddYours, onViewShorts }
                     <View style={styles.body}>
                         <View style={styles.identity}>
                             {lead ? (
-                                <LinearGradient
-                                    colors={[...STORY_GRADIENT_RING_COLORS]}
-                                    start={STORY_GRADIENT_RING_START}
-                                    end={STORY_GRADIENT_RING_END}
-                                    style={styles.avatarRing}
-                                >
-                                    <View style={styles.avatarInner}>
-                                        <Avatar
-                                            src={avatarSrc}
-                                            name={avatarName}
-                                            size={AVATAR}
-                                            hideBorder
-                                        />
-                                    </View>
-                                </LinearGradient>
+                                <ProfileStoryRing
+                                    src={avatarSrc}
+                                    name={avatarName}
+                                    size={AVATAR + RING_PAD * 2}
+                                    ring={leadRing.state === 'none' ? 'unseen' : leadRing.state}
+                                />
                             ) : null}
                             <View style={styles.copy}>
                                 <View style={styles.badge}>

@@ -16,13 +16,14 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import { useAuth } from '../context/Auth';
 import Avatar from './Avatar.native';
 import Flag from './Flag.native';
+import VerifiedBadge from './VerifiedBadge.native';
 import PlaceAutocompleteField from './PlaceAutocompleteField.native';
 import { fetchFollowers, fetchFollowing, mapLaravelUserToAppFields, updateAuthProfile } from '../api/client';
 import { getFollowedUsers } from '../api/posts';
 import { getAvatarForHandle } from '../api/users';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import { nextHandleAfterNameChange, normalizeHandle as handleKey } from '../utils/gazetteerHandle';
-import { renameUserHandleEverywhere } from '../api/posts';
+import { rememberAccountTypeForHandle, renameUserHandleEverywhere } from '../api/posts';
 import { fetchCitiesForRegion, fetchRegionsForCountry } from '../utils/googleMaps';
 import { parsedPlaceFeedFromSuggestion } from '../utils/placeFeedLevels';
 import type { LocationSuggestion } from '../api/locations';
@@ -42,6 +43,7 @@ export type ProfileCardId =
     | 'bio'
     | 'social'
     | 'personal'
+    | 'account'
     | 'places'
     | 'location'
     | 'interests'
@@ -279,8 +281,8 @@ export default function ProfilePassportCards({
     const [preferredLocationQuery, setPreferredLocationQuery] = useState('');
     const [favouritePlaces, setFavouritePlaces] = useState<string[]>(user?.favouritePlaces ?? []);
     const [favouritePlaceQuery, setFavouritePlaceQuery] = useState('');
-    const [accountType, setAccountType] = useState<'personal' | 'business'>(
-        user?.accountType === 'business' ? 'business' : 'personal',
+    const [accountType, setAccountType] = useState<'personal' | 'business' | 'general'>(
+        user?.accountType === 'business' ? 'business' : user?.accountType === 'general' ? 'general' : 'personal',
     );
 
     const [followersCount, setFollowersCount] = useState(0);
@@ -308,7 +310,7 @@ export default function ProfilePassportCards({
         setLocal(user?.local || '');
         setPreferredLocations(user?.placesTraveled ?? []);
         setFavouritePlaces(user?.favouritePlaces ?? []);
-        setAccountType(user?.accountType === 'business' ? 'business' : 'personal');
+        setAccountType(user?.accountType === 'business' ? 'business' : user?.accountType === 'general' ? 'general' : 'personal');
     }, [user]);
 
     useEffect(() => {
@@ -344,6 +346,7 @@ export default function ProfilePassportCards({
                     }
                     (next as Record<string, unknown>)[key] = val;
                 }
+                if (patch.account_type) next.accountType = patch.account_type;
                 login(next);
                 return true;
             } catch (error) {
@@ -506,6 +509,8 @@ export default function ProfilePassportCards({
                 return 'Social Links';
             case 'personal':
                 return 'Account & preferred locations';
+            case 'account':
+                return 'Account type';
             case 'places':
                 return 'Places';
             case 'location':
@@ -630,6 +635,25 @@ export default function ProfilePassportCards({
                 placesTraveled: places.length ? places : undefined,
                 accountType,
             });
+        } finally {
+            setSaving(false);
+            setSelectedCard(null);
+        }
+    };
+
+    const saveAccountType = async () => {
+        if (!user) return;
+        setSaving(true);
+        try {
+            const ok = await persistLaravelProfile({
+                account_type: accountType,
+                is_business: accountType === 'business',
+            });
+            if (!ok) login({ ...user, accountType });
+            rememberAccountTypeForHandle(user.handle, accountType);
+        } catch {
+            login({ ...user, accountType });
+            rememberAccountTypeForHandle(user.handle, accountType);
         } finally {
             setSaving(false);
             setSelectedCard(null);
@@ -933,12 +957,54 @@ export default function ProfilePassportCards({
             );
         }
 
+        if (selectedCard === 'account') {
+            const choices = [
+                { type: 'personal' as const, label: 'Creator', detail: 'Share videos, stories and build a following' },
+                { type: 'business' as const, label: 'Business', detail: 'Promote your venue, brand or local spot' },
+                { type: 'general' as const, label: 'General', detail: "Explore places and post what's happening" },
+            ];
+            return (
+                <>
+                    <Text style={styles.fieldHint}>
+                        Your tick and account chip update everywhere you appear.
+                    </Text>
+                    <View style={styles.accountChoiceList}>
+                        {choices.map((choice) => {
+                            const selected = accountType === choice.type;
+                            return (
+                                <TouchableOpacity
+                                    key={choice.type}
+                                    style={[styles.accountChoice, selected && styles.accountChoiceOn]}
+                                    onPress={() => setAccountType(choice.type)}
+                                    activeOpacity={0.85}
+                                >
+                                    <VerifiedBadge accountType={choice.type} size={22} />
+                                    <View style={styles.accountChoiceCopy}>
+                                        <Text style={styles.accountChoiceTitle}>{choice.label}</Text>
+                                        <Text style={styles.accountChoiceDetail}>{choice.detail}</Text>
+                                    </View>
+                                    {selected ? <Icon name="checkmark" size={18} color="#FFFFFF" /> : null}
+                                </TouchableOpacity>
+                            );
+                        })}
+                    </View>
+                    <TouchableOpacity style={styles.saveBtn} onPress={() => void saveAccountType()} disabled={saving}>
+                        {saving ? (
+                            <ActivityIndicator color="#111827" />
+                        ) : (
+                            <Text style={styles.saveBtnText}>Save account type</Text>
+                        )}
+                    </TouchableOpacity>
+                </>
+            );
+        }
+
         if (selectedCard === 'personal') {
             return (
                 <>
                     <Text style={styles.fieldLabel}>Account Type</Text>
                     <View style={styles.accountTypeRow}>
-                        {(['personal', 'business'] as const).map((type) => (
+                        {(['personal', 'business', 'general'] as const).map((type) => (
                             <TouchableOpacity
                                 key={type}
                                 style={[styles.accountTypeBtn, accountType === type && styles.accountTypeBtnActive]}
@@ -949,8 +1015,10 @@ export default function ProfilePassportCards({
                                         styles.accountTypeBtnText,
                                         accountType === type && styles.accountTypeBtnTextActive,
                                     ]}
+                                    numberOfLines={1}
+                                    adjustsFontSizeToFit
                                 >
-                                    {type === 'personal' ? 'Personal' : 'Business'}
+                                    {type === 'business' ? 'Business' : type === 'general' ? 'General' : 'Creator'}
                                 </Text>
                             </TouchableOpacity>
                         ))}
@@ -1243,9 +1311,9 @@ export default function ProfilePassportCards({
                 <View style={styles.cardRow}>
                     <ProfileCardButton
                         cardId="personal"
-                        icon={accountType === 'business' ? 'storefront-outline' : 'person-outline'}
+                        icon={accountType === 'business' ? 'storefront-outline' : accountType === 'general' ? 'people-outline' : 'person-outline'}
                         title="Preferences"
-                        subtitle={accountType === 'business' ? 'Business account' : 'Personal account'}
+                        subtitle={accountType === 'business' ? 'Business account' : accountType === 'general' ? 'General account' : 'Creator account'}
                         cardWidth={cardWidth}
                         onPress={() => setSelectedCard('personal')}
                     />
@@ -1420,6 +1488,25 @@ const styles = StyleSheet.create({
         borderBottomColor: 'rgba(255,255,255,0.08)',
     },
     personHandle: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+    accountChoiceList: { gap: 10, marginTop: 12 },
+    accountChoice: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingVertical: 12,
+        paddingHorizontal: 14,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.12)',
+        backgroundColor: 'rgba(255,255,255,0.04)',
+    },
+    accountChoiceOn: {
+        borderColor: 'rgba(255,255,255,0.7)',
+        backgroundColor: 'rgba(255,255,255,0.1)',
+    },
+    accountChoiceCopy: { flex: 1 },
+    accountChoiceTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+    accountChoiceDetail: { color: '#9CA3AF', fontSize: 12, marginTop: 2 },
     accountTypeRow: { flexDirection: 'row', gap: 8 },
     accountTypeBtn: {
         flex: 1,
@@ -1434,7 +1521,7 @@ const styles = StyleSheet.create({
         borderColor: '#f472b6',
         backgroundColor: 'rgba(244,114,182,0.12)',
     },
-    accountTypeBtnText: { color: '#D1D5DB', fontWeight: '600', fontSize: 14 },
+    accountTypeBtnText: { color: '#D1D5DB', fontWeight: '600', fontSize: 12 },
     accountTypeBtnTextActive: { color: '#FBCFE8' },
     chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
     chip: {

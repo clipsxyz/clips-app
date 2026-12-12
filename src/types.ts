@@ -35,7 +35,7 @@ export type User = {
   can_view?: boolean; // Whether current user can view this profile
   has_pending_request?: boolean; // Whether current user has pending follow request
   /** Explicit account classification from signup/profile. */
-  accountType?: 'personal' | 'business';
+  accountType?: 'personal' | 'business' | 'general';
 };
 
 export type PostMediaItem = {
@@ -212,7 +212,7 @@ export type Post = {
   userRegional?: string;
   userNational?: string;
   /** Optional author account classification mirrored from backend/user profile. */
-  userAccountType?: 'personal' | 'business';
+  userAccountType?: 'personal' | 'business' | 'general';
   // Boost data
   /** Server classification for the Boost screen tabs. */
   boostStatus?: 'ready' | 'active' | 'ended';

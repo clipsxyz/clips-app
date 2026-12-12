@@ -1,52 +1,64 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import { PASSPORT_PALETTE } from '../utils/discoverAmbientPalette';
 import { ox } from '../constants/nativeOpticalScale';
+import {
+    VERIFIED_BADGE_BLUE,
+    VERIFIED_BADGE_PERSONAL_CHECK,
+    VERIFIED_BADGE_RED,
+    normalizeStoredAccountType,
+    type AccountType,
+} from '../utils/verifiedBadge';
 
 type Props = {
-    accountType?: 'personal' | 'business' | string | null;
-    /** When true, also show a Personal chip. Default: business only. */
-    showPersonal?: boolean;
+    accountType?: string | null;
     compact?: boolean;
 };
 
-function resolveType(accountType?: string | null): 'personal' | 'business' | null {
-    const raw = String(accountType || '').trim().toLowerCase();
-    if (raw === 'business') return 'business';
-    if (raw === 'personal') return 'personal';
-    return null;
-}
+const BADGE: Record<
+    AccountType,
+    { label: string; icon: string; background: string; foreground: string }
+> = {
+    personal: {
+        label: 'Creator account',
+        icon: 'person-outline',
+        background: '#FFFFFF',
+        foreground: VERIFIED_BADGE_PERSONAL_CHECK,
+    },
+    business: {
+        label: 'Business account',
+        icon: 'storefront-outline',
+        background: VERIFIED_BADGE_BLUE,
+        foreground: '#FFFFFF',
+    },
+    general: {
+        label: 'General account',
+        icon: 'compass-outline',
+        background: VERIFIED_BADGE_RED,
+        foreground: '#FFFFFF',
+    },
+};
 
-/** Passport / View Profile chip for account type. */
-export default function AccountTypeBadge({ accountType, showPersonal = false, compact = false }: Props) {
-    const type = resolveType(accountType);
-    if (!type) return null;
-    if (type === 'personal' && !showPersonal) return null;
-
-    const isBusiness = type === 'business';
+/** Profile chip in the same colors as that account’s verification tick. */
+export default function AccountTypeBadge({ accountType, compact = false }: Props) {
+    const type = normalizeStoredAccountType(accountType) ?? 'personal';
+    const badge = BADGE[type];
 
     return (
         <View
             style={[
                 styles.badge,
                 compact && styles.badgeCompact,
-                isBusiness ? styles.badgeBusiness : styles.badgePersonal,
+                { backgroundColor: badge.background, borderColor: badge.background },
             ]}
         >
             <Icon
-                name={isBusiness ? 'storefront-outline' : 'person-outline'}
+                name={badge.icon}
                 size={compact ? ox(12) : ox(14)}
-                color={isBusiness ? '#FBBF24' : PASSPORT_PALETTE.wavePrimary}
+                color={badge.foreground}
             />
-            <Text
-                style={[
-                    styles.text,
-                    compact && styles.textCompact,
-                    isBusiness ? styles.textBusiness : styles.textPersonal,
-                ]}
-            >
-                {isBusiness ? 'Business account' : 'Personal account'}
+            <Text style={[styles.text, compact && styles.textCompact, { color: badge.foreground }]}>
+                {badge.label}
             </Text>
         </View>
     );
@@ -68,25 +80,11 @@ const styles = StyleSheet.create({
         paddingHorizontal: ox(8),
         gap: ox(4),
     },
-    badgePersonal: {
-        borderColor: 'rgba(61,155,143,0.45)',
-        backgroundColor: 'rgba(61,155,143,0.12)',
-    },
-    badgeBusiness: {
-        borderColor: 'rgba(251,191,36,0.45)',
-        backgroundColor: 'rgba(251,191,36,0.12)',
-    },
     text: {
         fontSize: ox(12),
         fontWeight: '700',
     },
     textCompact: {
         fontSize: ox(11),
-    },
-    textPersonal: {
-        color: PASSPORT_PALETTE.wavePrimary,
-    },
-    textBusiness: {
-        color: '#FBBF24',
     },
 });

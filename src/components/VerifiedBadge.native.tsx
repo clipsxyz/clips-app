@@ -2,14 +2,9 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import {
-    resolveVerifiedAccountType,
-    VERIFIED_BADGE_BLUE,
-    VERIFIED_BADGE_PERSONAL_CHECK,
-    VERIFIED_BADGE_PERSONAL_FILL,
-    VERIFIED_BADGE_PERSONAL_STROKE,
+    verifiedBadgeColors,
     VERIFIED_CHECK_PATH,
     VERIFIED_SEAL_PATH,
-    type VerifiedAccountType,
 } from '../utils/verifiedBadge';
 
 type Props = {
@@ -17,27 +12,24 @@ type Props = {
     size?: number;
 };
 
-/** Instagram / X–style scalloped verified seal (personal = white, business = blue). */
+/** Instagram / X–style scalloped verified seal (creator = white, business = blue, general = red). */
 export default function VerifiedBadge({ accountType, size = 15 }: Props) {
-    const type: VerifiedAccountType = resolveVerifiedAccountType(accountType);
-    const isBusiness = type === 'business';
-    const fill = isBusiness ? VERIFIED_BADGE_BLUE : VERIFIED_BADGE_PERSONAL_FILL;
-    const check = isBusiness ? '#FFFFFF' : VERIFIED_BADGE_PERSONAL_CHECK;
+    const colors = verifiedBadgeColors(accountType);
 
     return (
         <View
             accessible
-            accessibilityLabel={isBusiness ? 'Business verified' : 'Verified'}
+            accessibilityLabel={colors.label}
             style={[styles.badge, { width: size, height: size }]}
         >
             <Svg width={size} height={size} viewBox="0 0 24 24">
                 <Path
                     d={VERIFIED_SEAL_PATH}
-                    fill={fill}
-                    stroke={isBusiness ? 'none' : VERIFIED_BADGE_PERSONAL_STROKE}
-                    strokeWidth={isBusiness ? 0 : 0.75}
+                    fill={colors.fill}
+                    stroke={colors.stroke}
+                    strokeWidth={colors.strokeWidth}
                 />
-                <Path d={VERIFIED_CHECK_PATH} fill={check} />
+                <Path d={VERIFIED_CHECK_PATH} fill={colors.check} />
             </Svg>
         </View>
     );

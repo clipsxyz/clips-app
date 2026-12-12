@@ -14,7 +14,7 @@ import {
 export interface UseHasActiveStoriesOptions {
     /** Viewing user id; lets the endpoint report has_viewed so the unviewed ring is accurate. */
     viewerId?: string;
-    /** Own profile: ring means "has any stories". Others: ring means "has unviewed stories". */
+    /** Own profile menus still treat any Short as active. The ring itself follows watched vs unwatched. */
     isCurrentUser?: boolean;
     /** Raw "has any story" result, consumed by feed menus. Read through a ref — identity changes must not re-trigger the probe effect. */
     onHasStoryChange?: (hasStory: boolean) => void;
@@ -55,13 +55,11 @@ function useStoryProbe(
         let cancelled = false;
         async function checkStory() {
             const anyStory = await userHasStoriesByHandle(handle, viewerId);
-            const unviewed = isCurrentUser
-                ? anyStory
-                : await userHasUnviewedStoriesByHandle(handle, viewerId);
+            const unviewed = await userHasUnviewedStoriesByHandle(handle, viewerId);
             if (cancelled) return;
             // Only clear the "seen" latch when a probe finds truly new unwatched Shorts
             // after a prior watch — never on every feed-card mount (that crashed scroll).
-            if (unviewed && !isCurrentUser && isHandleStoryRingSeen(handle)) {
+            if (unviewed && isHandleStoryRingSeen(handle)) {
                 reviveStoryRingForHandle(handle);
             }
             const next: StoryRingResult = {
@@ -89,9 +87,9 @@ function useStoryProbe(
         };
     }, [handle, viewerId, isCurrentUser, enabled, handleSeen]);
 
-    // Instant darken after open — stay dark while the handle latch is set.
-    // A later probe that finds new Shorts clears the latch via reviveStoryRingForHandle.
-    if (handleSeen && result.hasStory) {
+    // Grey only once a probe says every Short is watched. The latch alone is set
+    // on the first view, so it must not hide remaining unwatched Shorts.
+    if (handleSeen && result.hasStory && !result.hasUnviewed) {
         return {
             ...result,
             hasUnviewed: false,

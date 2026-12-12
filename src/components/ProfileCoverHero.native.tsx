@@ -2,20 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
-import Avatar from './Avatar.native';
 import {
     DEFAULT_PROFILE_COVER_SOURCE,
     hasCustomProfileCover,
     resolveProfileCoverSource,
 } from '../utils/profileCoverNative';
-import {
-    STORY_GRADIENT_RING_COLORS,
-    STORY_GRADIENT_RING_END,
-    STORY_GRADIENT_RING_START,
-    STORY_RING_WIDTH,
-    storyRingVisible,
-    type StoryRingState,
-} from '../utils/storyRingNative';
+import type { StoryRingState } from '../utils/storyRingNative';
+import ProfileStoryRing from './ProfileStoryRing.native';
 import { UEFA_GLASS_BG, UEFA_GLASS_BORDER } from '../theme/gazetteerAmbientNative';
 
 type Props = {
@@ -36,9 +29,6 @@ type Props = {
 };
 
 const PROFILE_AVATAR_SIZE = 88;
-/** Background-colored standoff between the profile photo and its Shorts ring. */
-const PROFILE_AVATAR_RING_GAP = 3;
-const PROFILE_AVATAR_GAP_COLOR = '#020B26';
 
 export default function ProfileCoverHero({
     coverUrl,
@@ -64,54 +54,20 @@ export default function ProfileCoverHero({
 
     const showMuted = !customCover || coverFailed;
 
-    const ringVisible = storyRingState
-        ? storyRingVisible(storyRingState)
-        : !!hasStory;
+    const ring: StoryRingState = storyRingState
+        ? storyRingState
+        : hasStory
+          ? 'unseen'
+          : 'none';
 
     const avatarOuter = compact ? 72 : PROFILE_AVATAR_SIZE;
-    const photoSize = ringVisible
-        ? avatarOuter - (STORY_RING_WIDTH + PROFILE_AVATAR_RING_GAP) * 2
-        : avatarOuter;
-
-    const photo = (
-        <Avatar
+    const avatar = (
+        <ProfileStoryRing
             src={avatarUrl}
             name={name || 'User'}
-            size={photoSize}
-            hideBorder
-            animate
+            size={avatarOuter}
+            ring={ring}
         />
-    );
-
-    const avatar = ringVisible ? (
-        <LinearGradient
-            colors={[...STORY_GRADIENT_RING_COLORS]}
-            start={STORY_GRADIENT_RING_START}
-            end={STORY_GRADIENT_RING_END}
-            style={[
-                styles.shortsRing,
-                {
-                    width: avatarOuter,
-                    height: avatarOuter,
-                    borderRadius: avatarOuter / 2,
-                    padding: STORY_RING_WIDTH,
-                },
-            ]}
-        >
-            <View
-                style={[
-                    styles.shortsRingInner,
-                    {
-                        borderRadius: Math.max(1, (avatarOuter - STORY_RING_WIDTH * 2) / 2),
-                        padding: PROFILE_AVATAR_RING_GAP,
-                    },
-                ]}
-            >
-                {photo}
-            </View>
-        </LinearGradient>
-    ) : (
-        photo
     );
 
     return (
@@ -140,12 +96,12 @@ export default function ProfileCoverHero({
             <View style={[styles.identityBlock, compact && styles.identityBlockCompact]}>
                 {onAvatarPress ? (
                     <TouchableOpacity onPress={onAvatarPress} activeOpacity={0.85}>
-                        <View style={[styles.avatarGlowWrap, ringVisible && styles.avatarGlowShorts]}>
+                        <View style={[styles.avatarGlowWrap, ring !== 'none' && styles.avatarGlowShorts]}>
                             {avatar}
                         </View>
                     </TouchableOpacity>
                 ) : (
-                    <View style={[styles.avatarGlowWrap, ringVisible && styles.avatarGlowShorts]}>
+                    <View style={[styles.avatarGlowWrap, ring !== 'none' && styles.avatarGlowShorts]}>
                         {avatar}
                     </View>
                 )}
@@ -187,18 +143,6 @@ const styles = StyleSheet.create({
     avatarGlowShorts: {
         shadowColor: '#7C3AED',
         shadowOpacity: 0.55,
-    },
-    shortsRing: {
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    shortsRingInner: {
-        flex: 1,
-        width: '100%',
-        alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'hidden',
-        backgroundColor: PROFILE_AVATAR_GAP_COLOR,
     },
     coverImage: {
         ...StyleSheet.absoluteFill,

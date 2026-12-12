@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import LinearGradient from 'react-native-linear-gradient';
 import { useAuth } from '../context/Auth';
-import { SHORTS_INDICATOR_RING_COLORS } from '../utils/storyRingNative';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { extractAvatarPresetId } from '../avatars/avatarPresets';
 import Avatar from './Avatar.native';
@@ -41,6 +39,35 @@ export default function HeaderPassportButton({ onPress }: Props) {
     const userInitial = user?.name?.trim() ? user.name.trim().charAt(0).toUpperCase() : 'P';
     const uri = hasPhoto ? resolvePublicMediaUrl(avatarUrl) || avatarUrl : '';
     const avatarSize = Number(FEED_HEADER_PASSPORT_AVATAR.width) || ox(36);
+    const photo = (
+        <View style={FEED_HEADER_PASSPORT_AVATAR}>
+            {hasPreset ? (
+                <Avatar
+                    src={avatarUrl}
+                    name={user?.name || user?.handle || 'P'}
+                    size={avatarSize}
+                    hideBorder
+                    cornerRadius={10}
+                    animate
+                />
+            ) : hasPhoto ? (
+                <Image
+                    key={`${uri}:${attempt}`}
+                    source={{ uri }}
+                    style={styles.image}
+                    onError={() => {
+                        if (attempt < 1) {
+                            setAttempt((current) => current + 1);
+                            return;
+                        }
+                        setImageError(true);
+                    }}
+                />
+            ) : (
+                <Text style={FEED_HEADER_PASSPORT_INITIALS}>{userInitial}</Text>
+            )}
+        </View>
+    );
 
     return (
         <TouchableOpacity
@@ -49,42 +76,7 @@ export default function HeaderPassportButton({ onPress }: Props) {
             accessibilityLabel="My Passport"
         >
             <View style={styles.wrap}>
-                <LinearGradient
-                    colors={[...SHORTS_INDICATOR_RING_COLORS]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.frame}
-                >
-                <View style={FEED_HEADER_PASSPORT_AVATAR}>
-                    {hasPreset ? (
-                        <Avatar
-                            src={avatarUrl}
-                            name={user?.name || user?.handle || 'P'}
-                            size={avatarSize}
-                            hideBorder
-                            cornerRadius={10}
-                            animate
-                        />
-                    ) : hasPhoto ? (
-                        <Image
-                            key={`${uri}:${attempt}`}
-                            source={{ uri }}
-                            style={styles.image}
-                            onError={() => {
-                                // Metro reload often aborts the first request. Try once more
-                                // before falling back to the letter.
-                                if (attempt < 1) {
-                                    setAttempt((current) => current + 1);
-                                    return;
-                                }
-                                setImageError(true);
-                            }}
-                        />
-                    ) : (
-                        <Text style={FEED_HEADER_PASSPORT_INITIALS}>{userInitial}</Text>
-                    )}
-                </View>
-                </LinearGradient>
+                {photo}
                 <Text style={FEED_HEADER_SIDE_LABEL}>Passport</Text>
             </View>
         </TouchableOpacity>
@@ -94,10 +86,6 @@ export default function HeaderPassportButton({ onPress }: Props) {
 const styles = StyleSheet.create({
     wrap: {
         alignItems: 'center',
-    },
-    frame: {
-        borderRadius: 12,
-        padding: 2,
     },
     image: {
         width: '100%',

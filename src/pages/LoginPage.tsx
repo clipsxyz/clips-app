@@ -16,6 +16,8 @@ import { clearLaravelUnreachable } from '../config/runtimeEnv';
 import { db } from '../utils/db';
 import { buildGazetteerHandle, businessUsernameFromName, sanitizeSignupUsernameInput, validateSignupUsername } from '../utils/gazetteerHandle';
 import { signupPasswordIssue } from '../utils/signupPassword';
+import { normalizeStoredAccountType } from '../utils/verifiedBadge';
+import VerifiedBadge from '../components/VerifiedBadge';
 
 const LOCAL_REGISTRATIONS_KEY = 'gazetteer_local_registrations';
 const avatarStorageKey = (id: string) => `clips_app_avatar_${id}`;
@@ -149,7 +151,7 @@ export default function LoginPage() {
   const [birthMonth, setBirthMonth] = React.useState('');
   const [birthDay, setBirthDay] = React.useState('');
   const [birthYear, setBirthYear] = React.useState('');
-  const [accountType, setAccountType] = React.useState<'personal' | 'business' | null>(null);
+  const [accountType, setAccountType] = React.useState<'personal' | 'business' | 'general' | null>(null);
   const [interests, setInterests] = React.useState<string[]>([]);
   const [acceptedTerms, setAcceptedTerms] = React.useState(false);
   const [acceptedGuidelines, setAcceptedGuidelines] = React.useState(false);
@@ -301,7 +303,7 @@ export default function LoginPage() {
     setSignupError('');
     if (signupScreen === 'type') {
       if (!accountType) {
-        setSignupError('Choose Creator or Business.');
+        setSignupError('Select one.');
         return;
       }
       updateStep(step + 1);
@@ -475,7 +477,7 @@ export default function LoginPage() {
         locationLocal: local.trim(),
         locationRegional: regional.trim(),
         locationNational: national.trim(),
-        accountType: (accountType ?? 'personal') as 'personal' | 'business',
+        accountType: (accountType ?? 'personal') as 'personal' | 'business' | 'general',
         isBusiness: accountType === 'business',
         inviteHandle: inviteHandle || undefined,
       });
@@ -524,7 +526,7 @@ export default function LoginPage() {
         regional: String(mapped.regional || userData.regional),
         national: String(mapped.national || userData.national),
         avatarUrl: hostedAvatar || userData.avatarUrl,
-        accountType: (mapped.accountType as 'personal' | 'business') || userData.accountType,
+        accountType: (mapped.accountType as 'personal' | 'business' | 'general') || userData.accountType,
         is_private: mapped.is_private,
       };
       login(mergedUser);
@@ -639,12 +641,10 @@ export default function LoginPage() {
           avatarUrl: mapped.avatarUrl || apiUser.avatar_url,
           is_private: mapped.is_private || apiUser.is_private || false,
           accountType:
-            mapped.accountType === 'business' ||
-            apiUser.account_type === 'business' ||
-            apiUser.accountType === 'business' ||
-            apiUser.is_business === true
-              ? 'business'
-              : 'personal',
+            normalizeStoredAccountType(mapped.accountType) ||
+            normalizeStoredAccountType(apiUser.account_type) ||
+            normalizeStoredAccountType(apiUser.accountType) ||
+            (apiUser.is_business === true ? 'business' : undefined),
         };
         login(userData);
         nav(getPostAuthRedirect(), { replace: true });
@@ -703,10 +703,7 @@ export default function LoginPage() {
                 locationLocal: String(u.local || ''),
                 locationRegional: String(u.regional || ''),
                 locationNational: String(u.national || ''),
-                accountType:
-                  u.accountType === 'business' || u.accountType === 'personal'
-                    ? u.accountType
-                    : 'personal',
+                accountType: normalizeStoredAccountType(u.accountType) || 'personal',
                 isBusiness: u.accountType === 'business',
               });
               if (apiResponse?.token) await persistAuthToken(apiResponse.token);
@@ -1100,25 +1097,31 @@ export default function LoginPage() {
         )}
 
         {signupScreen === 'type' && (
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setAccountType('personal')}
-              className={`rounded-xl border-[3px] border-white px-3 py-6 text-sm font-semibold ${
-                accountType === 'personal' ? 'bg-white text-black' : 'bg-transparent text-white'
-              }`}
-            >
-              Creator
-            </button>
-            <button
-              type="button"
-              onClick={() => setAccountType('business')}
-              className={`rounded-xl border-[3px] border-white px-3 py-6 text-sm font-semibold ${
-                accountType === 'business' ? 'bg-white text-black' : 'bg-transparent text-white'
-              }`}
-            >
-              Business
-            </button>
+          <div>
+            <p className="mb-3 text-center text-sm font-semibold text-white">Select one</p>
+            <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                ['personal', 'Creator'],
+                ['business', 'Business'],
+                ['general', 'General'],
+              ] as const
+            ).map(([type, label]) => (
+              <button
+                key={type}
+                type="button"
+                onClick={() => setAccountType(type)}
+                className={`flex flex-col items-center gap-2 rounded-xl border-[3px] border-white px-1 py-4 text-xs font-semibold sm:text-sm ${
+                  accountType === type ? 'bg-white text-black' : 'bg-transparent text-white'
+                }`}
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-black">
+                  <VerifiedBadge accountType={type} size={16} />
+                </span>
+                {label}
+              </button>
+            ))}
+            </div>
           </div>
         )}
 

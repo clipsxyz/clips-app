@@ -18,6 +18,7 @@ import { withActiveBoost } from '../utils/boostFeedTracking';
 import type { BoostFeedType } from '../components/BoostSelectionModal';
 import { postHasVideoMedia } from '../utils/postMedia';
 import { isTextOnlyPost } from '../utils/effectiveTextPostStyleNative';
+import { normalizeStoredAccountType } from '../utils/verifiedBadge';
 import { isTextCardStyleId, TEXT_CARD_STYLE_OPTIONS, type TextCardStyleId } from '../utils/textCardStyles';
 import { mapApiLinkPreview } from '../utils/linkPreview';
 import { MOCK_FEED_VIDEO_URLS } from '../constants/mockFeedVideos';
@@ -1276,7 +1277,7 @@ export function setReclipState(userId: string, postId: string, reclipped: boolea
 /** Look up personal/business from an in-memory post by author handle. */
 export function getAccountTypeForHandle(
   handle: string | undefined | null,
-): 'personal' | 'business' | undefined {
+): 'personal' | 'business' | 'general' | undefined {
   const norm = String(handle || '')
     .replace(/^@/, '')
     .trim()
@@ -1289,10 +1290,26 @@ export function getAccountTypeForHandle(
       .toLowerCase();
     return h === norm;
   });
-  if (match?.userAccountType === 'business' || match?.userAccountType === 'personal') {
-    return match.userAccountType;
+  return normalizeStoredAccountType(match?.userAccountType);
+}
+
+/** Stamp a changed account type onto posts already held in memory for that author. */
+export function rememberAccountTypeForHandle(
+  handle: string | undefined | null,
+  accountType: 'personal' | 'business' | 'general',
+): void {
+  const norm = String(handle || '')
+    .replace(/^@/, '')
+    .trim()
+    .toLowerCase();
+  if (!norm) return;
+  for (const post of posts) {
+    const author = String(post.userHandle || '')
+      .replace(/^@/, '')
+      .trim()
+      .toLowerCase();
+    if (author === norm) post.userAccountType = accountType;
   }
-  return undefined;
 }
 
 /**
@@ -1860,15 +1877,10 @@ width: response.width ?? existing?.width,
     subtitleText: response.subtitle_text || response.subtitleText,
     ...normalizedLocations,
     userAccountType:
-      response.user?.account_type === 'business' || response.user?.account_type === 'personal'
-        ? response.user.account_type
-        : response.user_account_type === 'business' || response.user_account_type === 'personal'
-          ? response.user_account_type
-          : response.userAccountType === 'business' || response.userAccountType === 'personal'
-            ? response.userAccountType
-            : response.user?.is_business === true || response.is_business === true
-              ? 'business'
-              : undefined,
+      normalizeStoredAccountType(response.user?.account_type) ||
+      normalizeStoredAccountType(response.user_account_type) ||
+      normalizeStoredAccountType(response.userAccountType) ||
+      (response.user?.is_business === true || response.is_business === true ? 'business' : undefined),
     renderJobId: response.render_job_id || response.renderJobId,
   } as Post;
 }
@@ -4504,9 +4516,7 @@ export async function createPost(
     try {
       const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('user') : null;
       const parsed = raw ? JSON.parse(raw) : null;
-      return parsed?.accountType === 'business' || parsed?.accountType === 'personal'
-        ? parsed.accountType
-        : undefined;
+      return normalizeStoredAccountType(parsed?.accountType);
     } catch {
       return undefined;
     }

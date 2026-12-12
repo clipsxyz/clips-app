@@ -1,16 +1,8 @@
 import React from 'react';
-import { View, TouchableOpacity, StyleSheet } from 'react-native';
-import LinearGradient from 'react-native-linear-gradient';
-import Avatar from './Avatar.native';
+import { TouchableOpacity } from 'react-native';
+import ProfileStoryRing from './ProfileStoryRing.native';
 import { useStoryRingState } from '../hooks/useHasActiveStories';
-import {
-    STORY_GRADIENT_RING_COLORS,
-    STORY_GRADIENT_RING_END,
-    STORY_GRADIENT_RING_START,
-    STORY_RING_GAP,
-    STORY_RING_WIDTH,
-    storyRingVisible,
-} from '../utils/storyRingNative';
+import type { StoryRingState } from '../utils/storyRingNative';
 import { isHandleStoryRingSeen } from '../utils/storyViewedStore';
 
 type Props = {
@@ -29,8 +21,8 @@ type Props = {
 };
 
 /**
- * Profile photo with the Shorts violet→purple→pink ring only while this author
- * still has Shorts the viewer has not watched.
+ * Profile photo ring: gradient while Shorts are unwatched, grey once they are
+ * all watched, and no ring when there are no Shorts.
  */
 export default function StoryRingAvatar({
     handle,
@@ -51,44 +43,16 @@ export default function StoryRingAvatar({
         enabled: probe,
         onHasStoryChange,
     });
-    const hasStory = ring.hasStory || (!probe && !!initialUnseen);
-    const showRing = probe
-        ? storyRingVisible(ring.state)
-        : !!initialUnseen && !isHandleStoryRingSeen(handle);
+    const state: StoryRingState = probe
+        ? ring.state
+        : initialUnseen
+          ? isHandleStoryRingSeen(handle)
+              ? 'seen'
+              : 'unseen'
+          : 'none';
+    const hasStory = probe ? ring.hasStory : state !== 'none';
 
-    const photoSize = showRing ? size - (STORY_RING_WIDTH + STORY_RING_GAP) * 2 : size;
-    const photo = <Avatar src={src} name={name} size={photoSize} hideBorder animate />;
-
-    const body = showRing ? (
-        <LinearGradient
-            colors={[...STORY_GRADIENT_RING_COLORS]}
-            start={STORY_GRADIENT_RING_START}
-            end={STORY_GRADIENT_RING_END}
-            style={[
-                styles.ring,
-                {
-                    width: size,
-                    height: size,
-                    borderRadius: size / 2,
-                    padding: STORY_RING_WIDTH,
-                },
-            ]}
-        >
-            <View
-                style={[
-                    styles.ringInner,
-                    {
-                        borderRadius: Math.max(1, (size - STORY_RING_WIDTH * 2) / 2),
-                        padding: STORY_RING_GAP,
-                    },
-                ]}
-            >
-                {photo}
-            </View>
-        </LinearGradient>
-    ) : (
-        photo
-    );
+    const body = <ProfileStoryRing src={src} name={name} size={size} ring={state} />;
 
     if (!onPress) return body;
 
@@ -103,18 +67,3 @@ export default function StoryRingAvatar({
         </TouchableOpacity>
     );
 }
-
-const styles = StyleSheet.create({
-    ring: {
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    ringInner: {
-        flex: 1,
-        width: '100%',
-        alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'hidden',
-        backgroundColor: '#03091B',
-    },
-});

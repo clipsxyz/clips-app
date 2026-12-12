@@ -1,9 +1,5 @@
 import {
-    resolveVerifiedAccountType,
-    VERIFIED_BADGE_BLUE,
-    VERIFIED_BADGE_PERSONAL_CHECK,
-    VERIFIED_BADGE_PERSONAL_FILL,
-    VERIFIED_BADGE_PERSONAL_STROKE,
+    verifiedBadgeColors,
     VERIFIED_CHECK_PATH,
     VERIFIED_SEAL_PATH,
 } from '../utils/verifiedBadge';
@@ -14,12 +10,10 @@ type Props = {
     className?: string;
 };
 
-/** Instagram / X–style scalloped verified seal (personal = white, business = blue). */
+/** Instagram / X–style scalloped verified seal (creator = white, business = blue, general = red). */
 export default function VerifiedBadge({ accountType, size = 15, className = '' }: Props) {
-    const isBusiness = resolveVerifiedAccountType(accountType) === 'business';
-    const fill = isBusiness ? VERIFIED_BADGE_BLUE : VERIFIED_BADGE_PERSONAL_FILL;
-    const check = isBusiness ? '#FFFFFF' : VERIFIED_BADGE_PERSONAL_CHECK;
-    const label = isBusiness ? 'Business verified' : 'Verified';
+    const colors = verifiedBadgeColors(accountType);
+    const colored = colors.type !== 'personal';
 
     return (
         <span
@@ -27,21 +21,21 @@ export default function VerifiedBadge({ accountType, size = 15, className = '' }
             style={{
                 width: size,
                 height: size,
-                filter: isBusiness
+                filter: colored
                     ? 'drop-shadow(0 0.5px 0.5px rgba(0,0,0,0.22))'
                     : 'drop-shadow(0 0.5px 0.5px rgba(0,0,0,0.28))',
             }}
-            title={label}
-            aria-label={label}
+            title={colors.label}
+            aria-label={colors.label}
         >
             <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
                 <path
                     d={VERIFIED_SEAL_PATH}
-                    fill={fill}
-                    stroke={isBusiness ? 'none' : VERIFIED_BADGE_PERSONAL_STROKE}
-                    strokeWidth={isBusiness ? 0 : 0.75}
+                    fill={colors.fill}
+                    stroke={colors.stroke}
+                    strokeWidth={colors.strokeWidth}
                 />
-                <path d={VERIFIED_CHECK_PATH} fill={check} />
+                <path d={VERIFIED_CHECK_PATH} fill={colors.check} />
             </svg>
         </span>
     );

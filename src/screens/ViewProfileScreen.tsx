@@ -33,15 +33,15 @@ import {
     glassSurface,
 } from '../theme/gazetteerAmbientNative';
 import { PASSPORT_PALETTE } from '../utils/discoverAmbientPalette';
+import { normalizeStoredAccountType } from '../utils/verifiedBadge';
 import { useAuth } from '../context/Auth';
 import { fetchPostsByUser, getFollowedUsers, posts as allPosts, mapLaravelProfilePosts } from '../api/posts';
 import { fetchUserProfile, fetchFollowers, fetchFollowing, removeFollower } from '../api/client';
 import { followOrRequest } from '../utils/followOrRequest';
 import { emitFollowStatusChanged } from '../hooks/useFollowState';
 import { getAvatarForHandle, getFlagForHandle } from '../api/users';
-import { clearActiveStoryProbes, markStoryAsViewedLocal, userHasStoriesByHandle, userHasUnviewedStoriesByHandle } from '../api/stories';
-import { storyRingState as resolveStoryRingState, storyRingVisible } from '../utils/storyRingNative';
-import type { StoryRingState } from '../utils/storyRingNative';
+import { clearActiveStoryProbes, markStoryAsViewedLocal, userHasStoriesByHandle } from '../api/stories';
+import { useStoryRingState } from '../hooks/useHasActiveStories';
 import {
     isProfilePrivate,
     canViewProfile,
@@ -109,7 +109,6 @@ export default function ViewProfileScreen({ route, navigation }: any) {
     const [isFollowing, setIsFollowing] = useState<boolean>(
         hasRouteFollowState ? routeIsFollowing === true : false,
     );
-    const [storyRingState, setStoryRingState] = useState<StoryRingState>('none');
     const [hasStory, setHasStory] = useState(false);
     const [canView, setCanView] = useState(true);
     const [hasPendingRequest, setHasPendingRequest] = useState(false);
@@ -156,13 +155,21 @@ export default function ViewProfileScreen({ route, navigation }: any) {
     const socialLinks = (profileUser?.socialLinks || profileUser?.social_links || {}) as Record<string, string | undefined>;
     const decodedHandle = decodeURIComponent(handle || '');
     const isOwnProfile = Boolean(user?.handle && decodedHandle === user.handle);
+    const storyRing = useStoryRingState(decodedHandle, {
+        viewerId: user?.id != null ? String(user.id) : undefined,
+        isCurrentUser: isOwnProfile,
+        enabled: Boolean(decodedHandle),
+    });
+    const profileHasShorts = storyRing.hasStory || hasStory;
     const profileAccountType = (() => {
         const raw =
             profileUser?.accountType ||
             profileUser?.account_type ||
-            (profileUser?.is_business || profileUser?.isBusiness ? 'business' : undefined) ||
             (isOwnProfile ? user?.accountType : undefined);
-        return String(raw || '').toLowerCase() === 'business' ? 'business' : String(raw || '').toLowerCase() === 'personal' ? 'personal' : undefined;
+        return (
+            normalizeStoredAccountType(raw) ||
+            (profileUser?.is_business || profileUser?.isBusiness ? 'business' : undefined)
+        );
     })();
 
     useEffect(() => {
@@ -397,16 +404,10 @@ if (isLaravelApiEnabled()) {
                 }
 
                 const resolvedAccountType =
-                    apiData?.accountType === 'business' ||
-                    apiData?.account_type === 'business' ||
-                    apiData?.is_business === true ||
-                    apiData?.isBusiness === true
-                        ? 'business'
-                        : apiData?.accountType === 'personal' || apiData?.account_type === 'personal'
-                          ? 'personal'
-                          : isOwn
-                            ? user?.accountType
-                            : undefined;
+                    normalizeStoredAccountType(apiData?.accountType) ||
+                    normalizeStoredAccountType(apiData?.account_type) ||
+                    (apiData?.is_business === true || apiData?.isBusiness === true ? 'business' : undefined) ||
+                    (isOwn ? user?.accountType : undefined);
 
                 setProfileUser({
                     handle: decodedHandle,
@@ -467,21 +468,12 @@ if (isLaravelApiEnabled()) {
 
             const viewerId = user?.id != null ? String(user.id) : getStableUserId(user);
             void userHasStoriesByHandle(decodedHandle, viewerId)
-                .then(async (has) => {
-                    if (cancelled()) return;
-                    const unviewed = has
-                        ? await userHasUnviewedStoriesByHandle(decodedHandle, viewerId)
-                        : false;
-                    if (cancelled()) return;
-                    setHasStory(has);
-                    setStoryRingState(resolveStoryRingState({ any: has, unviewed }));
+                .then((has) => {
+                    if (!cancelled()) setHasStory(has);
                 })
                 .catch((err) => {
                     console.error('[ViewProfile] stories lookup failed', err);
-                    if (!cancelled()) {
-                        setHasStory(false);
-                        setStoryRingState('none');
-                    }
+                    if (!cancelled()) setHasStory(false);
                 });
         } catch (error) {
             console.error('Error loading profile:', error);
@@ -1084,7 +1076,7 @@ const result = await followOrRequest({
     const followLabel = hasPendingRequest ? 'Requested' : isFollowing ? 'Following' : 'Follow';
 
     const onProfileAvatarPress = () => {
-        if (hasStory) handleStoryPress();
+        if (profileHasShorts) handleStoryPress();
         else setShowProfileMenu(true);
     };
 
@@ -1225,7 +1217,7 @@ const result = await followOrRequest({
                             src={profileUser?.avatarUrl || getAvatarForHandle(decodedHandle)}
                             name={profileDisplayName}
                             size={30}
-                            showRing={storyRingVisible(storyRingState)}
+                            ring={storyRing.state}
                         />
                     </TouchableOpacity>
                 </Animated.View>
@@ -1316,11 +1308,9 @@ const result = await followOrRequest({
                                     />
                                 ) : null}
                             </View>
-                            {profileAccountType === 'business' ? (
-                                <View style={styles.coverBadgeWrap}>
-                                    <AccountTypeBadge accountType="business" compact />
-                                </View>
-                            ) : null}
+                            <View style={styles.coverBadgeWrap}>
+                                <AccountTypeBadge accountType={profileAccountType} compact />
+                            </View>
                             <TouchableOpacity
                                 onPress={handlePlacesPress}
                                 style={styles.placesChip}
@@ -1340,7 +1330,7 @@ const result = await followOrRequest({
                                 src={profileUser?.avatarUrl || getAvatarForHandle(decodedHandle)}
                                 name={profileDisplayName}
                                 size={96}
-                                showRing={storyRingVisible(storyRingState)}
+                                ring={storyRing.state}
                             />
                         </TouchableOpacity>
                     </View>
@@ -1602,7 +1592,7 @@ const result = await followOrRequest({
                 cancelLabel="Cancel"
                 onDismiss={() => setShowProfileMenu(false)}
                 options={[
-                    ...(hasStory
+                    ...(profileHasShorts
                         ? [{ label: 'View Stories', icon: 'play', onPress: () => handleStoryPress() }]
                         : []),
                     ...(!isOwnProfile

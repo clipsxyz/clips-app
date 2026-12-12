@@ -3,8 +3,8 @@
  * active stories.
  *
  * - `unseen` — active stories the viewer has NOT watched: colored Shorts spectrum ring.
- * - `seen`   — active stories the viewer has already watched: no colored ring.
- * - `none`   — no active stories: no colored ring (idle avatar outline only).
+ * - `seen`   — active stories the viewer has already watched: grey ring.
+ * - `none`   — no active stories: no ring.
  *
  * Kept free of React Native imports so it can be unit-tested in a bare Node/jsdom
  * environment (importing `Avatar.native` would pull in the native module chain).
@@ -16,8 +16,8 @@ export const SHORTS_INDICATOR_RING_COLORS = ['#A78BFA', '#7C3AED', '#DB2777'] as
 
 /** Unseen ring: Shorts indicator spectrum (solid fallback for non-gradient strokes). */
 export const STORY_RING_UNSEEN_COLOR = SHORTS_INDICATOR_RING_COLORS[1];
-/** Seen: no colored Shorts ring — reuse the idle outline if a stroke is needed. */
-export const STORY_RING_SEEN_COLOR = 'rgba(255, 255, 255, 0.15)';
+/** Seen: grey ring so Shorts still read as present after they have been watched. */
+export const STORY_RING_SEEN_COLOR = '#9CA3AF';
 /** No-stories ring: the faint idle outline used for plain avatars. Mirrors `AVATAR_IDLE_BORDER_COLOR`. */
 export const STORY_RING_NONE_COLOR = 'rgba(255, 255, 255, 0.15)';
 
@@ -49,7 +49,7 @@ export function storyRingColor(state: StoryRingState): string {
     }
 }
 
-/** Colored Shorts ring only while the viewer still has unwatched stories. */
+/** A ring is drawn for unwatched (gradient) and watched (grey) Shorts. None means no ring. */
 export function storyRingVisible(state: StoryRingState): boolean {
-    return state === 'unseen';
+    return state === 'unseen' || state === 'seen';
 }

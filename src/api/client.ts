@@ -10,6 +10,7 @@ import {
 } from './httpClient';
 import { isMockMode } from './apiMode';
 import { applyRemoteCommentControls } from '../utils/commentModeration';
+import { normalizeStoredAccountType } from '../utils/verifiedBadge';
 
 function throwMockConnectionRefused(): never {
     // Mock mode / allowlist miss is not a downed server. Never poison the session
@@ -202,7 +203,7 @@ export async function registerUser(userData: {
     locationLocal?: string;
     locationRegional?: string;
     locationNational?: string;
-    accountType?: 'personal' | 'business';
+    accountType?: 'personal' | 'business' | 'general';
     isBusiness?: boolean;
     businessAddress?: string;
     latitude?: number | null;
@@ -665,9 +666,8 @@ export function mapLaravelUserToAppFields(apiUser: Record<string, unknown>): Rec
     const fp = apiUser.favourite_places ?? apiUser.favouritePlaces;
     const rawAccountType = (apiUser.account_type ?? apiUser.accountType) as string | undefined;
     const accountType =
-        rawAccountType === 'business' || rawAccountType === 'personal'
-            ? rawAccountType
-            : (apiUser.is_business === true ? 'business' : undefined);
+        normalizeStoredAccountType(rawAccountType) ||
+        (apiUser.is_business === true ? 'business' : undefined);
     return {
         id: apiUser.id != null ? String(apiUser.id) : undefined,
         name: (apiUser.display_name ?? apiUser.name) as string | undefined,
@@ -738,7 +738,7 @@ export async function updateAuthProfile(data: {
     location_national?: string | null;
     social_links?: Record<string, string | undefined>;
     profile_background_url?: string | null;
-    account_type?: 'personal' | 'business';
+    account_type?: 'personal' | 'business' | 'general';
     is_business?: boolean;
     is_private?: boolean;
     email_digest_enabled?: boolean;

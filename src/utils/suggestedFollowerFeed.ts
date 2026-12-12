@@ -28,7 +28,7 @@ export type SuggestedFollowerSuggestion = {
   displayName: string;
   avatarUrl?: string;
   contextLabel: string;
-  accountType?: 'personal' | 'business';
+  accountType?: 'personal' | 'business' | 'general';
   previews: SuggestedFollowerPreview[];
   /** Licensed bed preview URL for "Sample music" on the card (feed videos stay muted). */
   musicPreviewUrl: string;

@@ -3,6 +3,8 @@ import { View, Text, StyleSheet } from 'react-native';
 import type { Post } from '../types';
 import Avatar from './Avatar';
 import VerifiedBadge from './VerifiedBadge.native';
+import { useAuth } from '../context/Auth';
+import { accountTypeShownForHandle } from '../utils/verifiedBadge';
 import { getAvatarForHandle } from '../api/users';
 import { timeAgo } from '../utils/timeAgo';
 
@@ -26,6 +28,7 @@ function bodyFontSize(size?: TextStyle['size']): number {
 
 /** White “Twitter card” preview for text carousel slides (web ScenesModal parity). */
 export default function ScenesTextPostCard({ post, text, textStyle }: Props) {
+    const { user } = useAuth();
     const textColor = textStyle?.color || '#FFFFFF';
     const textBg = textStyle?.background || '#000000';
     const handle = post.userHandle;
@@ -41,7 +44,10 @@ export default function ScenesTextPostCard({ post, text, textStyle }: Props) {
                             <Text style={styles.handle} numberOfLines={1}>
                                 {handle}
                             </Text>
-                            <VerifiedBadge accountType={post.userAccountType} size={14} />
+                            <VerifiedBadge
+                                accountType={accountTypeShownForHandle(post.userHandle, post.userAccountType, user)}
+                                size={14}
+                            />
                         </View>
                         {post.locationLabel ? (
                             <Text style={styles.meta} numberOfLines={1}>

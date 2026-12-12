@@ -7,6 +7,7 @@ import { clearFollowStatusCache, setFollowStatusViewer } from '../hooks/useFollo
 import { connectSocket, disconnectSocket } from '../services/socketio';
 import { db } from '../utils/db';
 import { normalizeCountryFlagInput } from '../utils/countryFlag';
+import { normalizeStoredAccountType } from '../utils/verifiedBadge';
 import {
     clearAuthToken,
     getAuthTokenAsync,
@@ -194,11 +195,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             socialLinks: parsed.socialLinks || undefined,
             placesTraveled: parsed.placesTraveled || undefined,
             accountType:
-              parsed.accountType === 'business' || parsed.account_type === 'business' || parsed.is_business === true
-                ? 'business'
-                : parsed.accountType === 'personal' || parsed.account_type === 'personal'
-                  ? 'personal'
-                  : undefined,
+              normalizeStoredAccountType(parsed.accountType) ||
+              normalizeStoredAccountType(parsed.account_type) ||
+              (parsed.is_business === true ? 'business' : undefined),
             is_private: migratedPrivate,
           };
           if (cancelled) return;
@@ -372,14 +371,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     authRefreshGenRef.current += 1;
     const refreshGen = authRefreshGenRef.current;
     const resolvedAccountType =
-      userData.accountType === 'business' ||
-      userData.account_type === 'business' ||
-      userData.isBusiness === true ||
-      userData.is_business === true
-        ? 'business'
-        : userData.accountType === 'personal' || userData.account_type === 'personal'
-          ? 'personal'
-          : undefined;
+      normalizeStoredAccountType(userData.accountType) ||
+      normalizeStoredAccountType(userData.account_type) ||
+      (userData.isBusiness === true || userData.is_business === true ? 'business' : undefined);
     const u: User = {
       id:
         userData.id != null && String(userData.id).trim() !== ''
