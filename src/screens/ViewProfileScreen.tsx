@@ -1321,6 +1321,15 @@ const result = await followOrRequest({
                                     <AccountTypeBadge accountType="business" compact />
                                 </View>
                             ) : null}
+                            <TouchableOpacity
+                                onPress={handlePlacesPress}
+                                style={styles.placesChip}
+                                accessibilityRole="button"
+                                accessibilityLabel="Places"
+                            >
+                                <Icon name="location" size={15} color="#000000" />
+                                <Text style={styles.placesChipText}>Places</Text>
+                            </TouchableOpacity>
                         </View>
                         <TouchableOpacity
                             onPress={onProfileAvatarPress}
@@ -1383,16 +1392,6 @@ const result = await followOrRequest({
                 {profileUser?.bio?.trim() ? (
                     <Text style={styles.bio}>{profileUser.bio.trim()}</Text>
                 ) : null}
-
-                <TouchableOpacity
-                    onPress={handlePlacesPress}
-                    style={styles.placesChip}
-                    accessibilityRole="button"
-                    accessibilityLabel="Places"
-                >
-                    <Icon name="location" size={15} color="#000000" />
-                    <Text style={styles.placesChipText}>Places</Text>
-                </TouchableOpacity>
 
                 {(socialLinks.website ||
                     socialLinks.x ||
@@ -2056,8 +2055,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 4,
-        marginLeft: 16,
-        marginTop: 12,
+        marginTop: 10,
         height: 32,
         paddingHorizontal: 12,
         borderRadius: 999,

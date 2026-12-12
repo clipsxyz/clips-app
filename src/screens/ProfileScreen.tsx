@@ -159,7 +159,7 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     const [collections, setCollections] = useState<Collection[]>([]);
     const [drafts, setDrafts] = useState<Draft[]>([]);
     const [loading, setLoading] = useState(true);
-    const [activeTab, setActiveTab] = useState<'grid' | 'saved' | 'videos' | 'photos' | 'text'>('grid');
+    const [activeTab, setActiveTab] = useState<'saved' | 'videos' | 'photos' | 'text'>('videos');
     const [profileMenuOpen, setProfileMenuOpen] = useState(false);
     const [placesSheetOpen, setPlacesSheetOpen] = useState(false);
     const [shareProfileOpen, setShareProfileOpen] = useState(false);
@@ -184,6 +184,7 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     const [hasUnseenProfileViews, setHasUnseenProfileViews] = useState(false);
     const [hasActiveShorts, setHasActiveShorts] = useState(false);
     const [shortsEmptyOpen, setShortsEmptyOpen] = useState(false);
+    const [shortsChoiceOpen, setShortsChoiceOpen] = useState(false);
     const [shortsBusy, setShortsBusy] = useState(false);
     const [addToStoryOpen, setAddToStoryOpen] = useState(false);
     const [showProfilePictureModal, setShowProfilePictureModal] = useState(false);
@@ -205,11 +206,6 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         void Linking.openURL(href).catch(() => {});
     };
     const openPlaces = () => {
-        if (traveledPlaces.length === 0 && favouritePlaces.length === 0) {
-            setOpenPassportCardRequest('places');
-            setEditSheetOpen(true);
-            return;
-        }
         setPlacesSheetOpen(true);
     };
     const runMenuAction = (action: () => void) => {
@@ -220,11 +216,10 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         <View style={styles.mediaTabsRow}>
             {(
                 [
-                    ['grid', 'Grid'],
-                    ['saved', 'Collections'],
                     ['videos', 'Videos'],
                     ['photos', 'Photos'],
                     ['text', 'Text'],
+                    ['saved', 'Collections'],
                 ] as const
             ).map(([id, label]) => {
                 const selected = activeTab === id;
@@ -1128,7 +1123,11 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     const renderProfileGridItem = useCallback(
         ({ item }: { item: Post }) => (
             <ProfileGridTapCell post={item} style={styles.postItem} onOpen={openGridTap}>
-                <ProfileGridThumb post={item} />
+                <ProfileGridThumb
+                    post={item}
+                    flush
+                    overlay={isVideoPost(item) ? 'playViews' : 'views'}
+                />
             </ProfileGridTapCell>
         ),
         [openGridTap],
@@ -1212,11 +1211,8 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                         {hasUnseenProfileViews ? <View style={styles.profileViewsBadge} /> : null}
                     </TouchableOpacity>
                     <TouchableOpacity
-                        onPress={() => void openOwnShorts()}
-                        disabled={shortsBusy}
-                        accessibilityLabel={
-                            hasActiveShorts ? 'View your Shorts' : 'Upload to Shorts'
-                        }
+                        onPress={() => setShortsChoiceOpen(true)}
+                        accessibilityLabel="Shorts"
                         hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                         style={[styles.headerShortsBtn, shortsBusy ? styles.headerShortsBtnDisabled : null]}
                     >
@@ -1239,13 +1235,21 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                     {hasActiveShorts ? <View style={styles.headerShortsBadge} /> : null}
                     </TouchableOpacity>
                     <TouchableOpacity
-                        onPress={openPlaces}
-                        style={styles.headerPlacesBtn}
-                        accessibilityRole="button"
-                        accessibilityLabel="Places"
+                        onPress={() => navigation.navigate('Discover')}
+                        accessibilityLabel="Discover"
+                        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                        style={styles.profileViewsBtn}
                     >
-                        <Icon name="location" size={16} color="#000000" />
-                        <Text style={styles.headerPlacesText}>Places</Text>
+                        <LinearGradient
+                            colors={['#A78BFA', '#7C3AED', '#DB2777']}
+                            start={{ x: 0, y: 0.5 }}
+                            end={{ x: 1, y: 0.5 }}
+                            style={styles.profileViewsRing}
+                        >
+                            <View style={styles.profileViewsInner}>
+                                <Icon name="compass-outline" size={ox(20)} color="#FFFFFF" />
+                            </View>
+                        </LinearGradient>
                     </TouchableOpacity>
                 </View>
                 <TouchableOpacity
@@ -1358,14 +1362,28 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                         activeOpacity={0.85}
                         onPress={() => setEditSheetOpen(true)}
                     >
-                        <Text style={styles.identityActionText}>Edit Profile</Text>
+                        <Text style={styles.identityActionText} numberOfLines={1} adjustsFontSizeToFit>
+                            Edit Profile
+                        </Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                         style={styles.identityActionBtn}
                         activeOpacity={0.85}
                         onPress={() => setShareProfileOpen(true)}
                     >
-                        <Text style={styles.identityActionText}>Share Profile</Text>
+                        <Text style={styles.identityActionText} numberOfLines={1} adjustsFontSizeToFit>
+                            Share Profile
+                        </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.identityActionBtn}
+                        activeOpacity={0.85}
+                        onPress={openPlaces}
+                        accessibilityLabel="Places"
+                    >
+                        <Text style={styles.identityActionText} numberOfLines={1} adjustsFontSizeToFit>
+                            Places
+                        </Text>
                     </TouchableOpacity>
                 </View>
 
@@ -1468,7 +1486,7 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                     activeTab === 'saved' ? null : (
                         <View style={styles.postsEmptyState}>
                             <Text style={styles.emptyText}>
-                                {activeTab === 'grid' ? 'No posts yet' : `No ${activeTab} yet`}
+                                {`No ${activeTab} yet`}
                             </Text>
                         </View>
                     )
@@ -1587,6 +1605,9 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                         <View style={styles.menuHandle} />
                         <Text style={styles.menuTitle}>Places</Text>
                         <ScrollView>
+                            {traveledPlaces.length === 0 && favouritePlaces.length === 0 ? (
+                                <Text style={styles.placesSheetEmpty}>No places yet</Text>
+                            ) : null}
                             {traveledPlaces.map((place) => (
                                 <View key={`traveled-${place}`} style={styles.menuRow}>
                                     <Icon name="airplane-outline" size={24} color="#FFFFFF" />
@@ -2215,6 +2236,14 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                             <TouchableOpacity
                                 style={styles.editSheetOption}
                                 activeOpacity={0.85}
+                                onPress={() => setOpenPassportCardRequest('places')}
+                            >
+                                <Icon name="map-outline" size={ox(18)} color="#FFFFFF" />
+                                <Text style={styles.editSheetOptionText}>Places</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.editSheetOption}
+                                activeOpacity={0.85}
                                 onPress={() => {
                                     closeEditSheet();
                                     setShowProfilePictureModal(true);
@@ -2283,14 +2312,6 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                             >
                                 <Icon name="location-outline" size={ox(18)} color="#FFFFFF" />
                                 <Text style={styles.editSheetOptionText}>Location</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => setOpenPassportCardRequest('places')}
-                            >
-                                <Icon name="map-outline" size={ox(18)} color="#FFFFFF" />
-                                <Text style={styles.editSheetOptionText}>Places</Text>
                             </TouchableOpacity>
                             <TouchableOpacity
                                 style={styles.editSheetOption}
@@ -2402,6 +2423,45 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 }}
                 onDismiss={dismissProfileAlert}
             />
+
+            <Modal
+                visible={shortsChoiceOpen}
+                animationType="slide"
+                transparent
+                statusBarTranslucent
+                onRequestClose={() => setShortsChoiceOpen(false)}
+            >
+                <View style={styles.menuOverlay}>
+                    <Pressable style={styles.menuBackdrop} onPress={() => setShortsChoiceOpen(false)} />
+                    <View style={[styles.menuSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+                        <View style={styles.menuHandle} />
+                        <Text style={styles.menuTitle}>Shorts</Text>
+                        <TouchableOpacity
+                            style={styles.menuRow}
+                            activeOpacity={0.7}
+                            onPress={() => {
+                                setShortsChoiceOpen(false);
+                                setAddToStoryOpen(true);
+                            }}
+                        >
+                            <Icon name="add-circle-outline" size={24} color="#FFFFFF" />
+                            <Text style={styles.menuLabel}>Add shorts</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={styles.menuRow}
+                            activeOpacity={0.7}
+                            disabled={shortsBusy}
+                            onPress={() => {
+                                setShortsChoiceOpen(false);
+                                void openOwnShorts();
+                            }}
+                        >
+                            <Icon name="play-circle-outline" size={24} color="#FFFFFF" />
+                            <Text style={styles.menuLabel}>View shorts</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            </Modal>
 
             <Modal
                 visible={shortsEmptyOpen}
@@ -2536,7 +2596,7 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     },
     identityActions: {
         flexDirection: 'row',
-        gap: 8,
+        gap: 6,
         marginTop: 16,
     },
     identityActionBtn: {
@@ -2545,11 +2605,12 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         borderRadius: 12,
         alignItems: 'center',
         justifyContent: 'center',
+        paddingHorizontal: 4,
         backgroundColor: '#FFFFFF',
     },
     identityActionText: {
         color: '#000000',
-        fontSize: 16,
+        fontSize: 13,
         fontWeight: '600',
     },
     identityBio: {
@@ -2557,21 +2618,6 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         fontSize: 16,
         lineHeight: 21,
         color: '#FFFFFF',
-    },
-    headerPlacesBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        height: 44,
-        paddingHorizontal: 14,
-        borderRadius: 12,
-        backgroundColor: '#FFFFFF',
-    },
-    headerPlacesText: {
-        color: '#000000',
-        fontSize: 16,
-        fontWeight: '600',
     },
     socialLinksRow: {
         flexDirection: 'row',
@@ -2682,6 +2728,13 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         color: '#FFFFFF',
         fontSize: 12,
         fontWeight: '700',
+    },
+    placesSheetEmpty: {
+        color: 'rgba(255,255,255,0.62)',
+        fontSize: 15,
+        textAlign: 'center',
+        paddingVertical: 28,
+        paddingHorizontal: 16,
     },
     headerLeftActions: {
         flexDirection: 'row',
@@ -3032,7 +3085,7 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     postItem: {
         width: '33.3333%',
         aspectRatio: 3 / 4,
-        padding: 1.5,
+        padding: 1,
     },
     editSheetOverlay: {
         flex: 1,

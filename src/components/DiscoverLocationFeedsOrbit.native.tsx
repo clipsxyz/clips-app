@@ -13,6 +13,11 @@ import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { ox } from '../constants/nativeOpticalScale';
+import {
+    SHORTS_INDICATOR_RING_COLORS,
+    STORY_GRADIENT_RING_END,
+    STORY_GRADIENT_RING_START,
+} from '../utils/storyRingNative';
 import Avatar from './Avatar';
 
 function usableHubAvatarUri(raw?: string | null): string | undefined {
@@ -22,9 +27,6 @@ function usableHubAvatarUri(raw?: string | null): string | undefined {
     const resolved = (resolvePublicMediaUrl(trimmed) || trimmed).trim();
     return resolved || undefined;
 }
-
-/** Same spectrum as the Create-tab “Add Yours” badge border. */
-const ADD_YOURS_RING_COLORS = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
 
 export type OrbitLocationCard = {
     city: string;
@@ -103,9 +105,9 @@ function MiniLocationCard({
                 ]}
             >
                 <LinearGradient
-                    colors={[...ADD_YOURS_RING_COLORS]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
+                    colors={[...SHORTS_INDICATOR_RING_COLORS]}
+                    start={STORY_GRADIENT_RING_START}
+                    end={STORY_GRADIENT_RING_END}
                     style={[styles.miniCardRing, { borderRadius: size / 2 }]}
                 >
                     <View style={[styles.miniCardMedia, { borderRadius: size / 2 - 1.5 }]}>
