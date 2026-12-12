@@ -21,13 +21,14 @@ export const STORY_RING_SEEN_COLOR = 'rgba(255, 255, 255, 0.15)';
 /** No-stories ring: the faint idle outline used for plain avatars. Mirrors `AVATAR_IDLE_BORDER_COLOR`. */
 export const STORY_RING_NONE_COLOR = 'rgba(255, 255, 255, 0.15)';
 
-/** Gradient stroke for unviewed Shorts avatars (feed header, rail, etc.). */
+/** Gradient stroke for unviewed Shorts avatars (feed, profile, inbox, rail). */
 export const STORY_GRADIENT_RING_COLORS = SHORTS_INDICATOR_RING_COLORS;
-export const STORY_GRADIENT_RING_START = { x: 0, y: 0.5 } as const;
-export const STORY_GRADIENT_RING_END = { x: 1, y: 0.5 } as const;
+/** Same diagonal sweep as the Shorts rail card border. */
+export const STORY_GRADIENT_RING_START = { x: 0, y: 0 } as const;
+export const STORY_GRADIENT_RING_END = { x: 1, y: 1 } as const;
 
-/** Ring thickness — matches the newsfeed header avatar stroke. */
-export const STORY_RING_WIDTH = 0.75;
+/** Ring thickness — matches the 2px Shorts rail card border. */
+export const STORY_RING_WIDTH = 2;
 /** Transparent standoff between the ring and the photo — matches the newsfeed header. */
 export const STORY_RING_GAP = 2.5;
 

@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import LinearGradient from 'react-native-linear-gradient';
 import { useAuth } from '../context/Auth';
+import { SHORTS_INDICATOR_RING_COLORS } from '../utils/storyRingNative';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
 import { extractAvatarPresetId } from '../avatars/avatarPresets';
 import Avatar from './Avatar.native';
 import {
     FEED_HEADER_PASSPORT_AVATAR,
-    FEED_HEADER_PASSPORT_AVATAR_RING,
     FEED_HEADER_PASSPORT_INITIALS,
     FEED_HEADER_SIDE_ACTION,
     FEED_HEADER_SIDE_LABEL,
@@ -48,6 +49,12 @@ export default function HeaderPassportButton({ onPress }: Props) {
             accessibilityLabel="My Passport"
         >
             <View style={styles.wrap}>
+                <LinearGradient
+                    colors={[...SHORTS_INDICATOR_RING_COLORS]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.frame}
+                >
                 <View style={FEED_HEADER_PASSPORT_AVATAR}>
                     {hasPreset ? (
                         <Avatar
@@ -76,8 +83,8 @@ export default function HeaderPassportButton({ onPress }: Props) {
                     ) : (
                         <Text style={FEED_HEADER_PASSPORT_INITIALS}>{userInitial}</Text>
                     )}
-                    <View pointerEvents="none" style={FEED_HEADER_PASSPORT_AVATAR_RING} />
                 </View>
+                </LinearGradient>
                 <Text style={FEED_HEADER_SIDE_LABEL}>Passport</Text>
             </View>
         </TouchableOpacity>
@@ -87,6 +94,10 @@ export default function HeaderPassportButton({ onPress }: Props) {
 const styles = StyleSheet.create({
     wrap: {
         alignItems: 'center',
+    },
+    frame: {
+        borderRadius: 12,
+        padding: 2,
     },
     image: {
         width: '100%',

@@ -1,10 +1,11 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Stop } from 'react-native-svg';
+import { SHORTS_INDICATOR_RING_COLORS } from '../utils/storyRingNative';
 import Avatar from './Avatar.native';
 
-const STOPS = ['#FBBF24', '#F97316', '#EC4899', '#8B5CF6', '#3B82F6'] as const;
-const STROKE = 2.5;
+const STOPS = SHORTS_INDICATOR_RING_COLORS;
+const STROKE = 2;
 const GAP = 2.5;
 
 type Props = {
@@ -14,7 +15,7 @@ type Props = {
     showRing: boolean;
 };
 
-/** Circular story ring: gold → orange → pink → violet → blue, same stroke as the story viewer. */
+/** Circular story ring: violet → purple → pink, same stroke as the Shorts rail. */
 export default function ProfileStoryRing({ size, src, name, showRing }: Props) {
     const photoSize = showRing ? Math.max(1, size - (STROKE + GAP) * 2) : size;
     const photo = <Avatar src={src} name={name} size={photoSize} hideBorder animate />;
@@ -32,7 +33,7 @@ export default function ProfileStoryRing({ size, src, name, showRing }: Props) {
                         id={gradientId}
                         x1="0"
                         y1="0"
-                        x2="0"
+                        x2={size}
                         y2={size}
                         gradientUnits="userSpaceOnUse"
                     >

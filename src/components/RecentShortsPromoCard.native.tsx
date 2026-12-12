@@ -21,7 +21,8 @@ type Props = {
     onViewShorts: () => void;
 };
 
-const BORDER_COLORS = ['#A78BFA', '#38BDF8', '#2DD4BF'] as const;
+/** Same violet → purple → pink ring as the front Shorts rail card. */
+const BORDER_COLORS = ['#A78BFA', '#7C3AED', '#DB2777'] as const;
 const CAPTION_PLACEHOLDERS = new Set(['shared a post', 'new story', 'add yours']);
 const AVATAR = 44;
 const RING_PAD = 2;

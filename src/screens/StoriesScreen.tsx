@@ -32,6 +32,7 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import LinearGradient from 'react-native-linear-gradient';
+import { SHORTS_INDICATOR_RING_COLORS } from '../utils/storyRingNative';
 import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
 import StoriesPopIcon from '../components/StoriesPopIcon.native';
 import StoryViewerMedia from '../components/stories/StoryViewerMedia.native';
@@ -1900,9 +1901,9 @@ export default function StoriesScreen({ route, navigation }: any) {
             {/* One clipped frame. The story, header, and pills live inside it.
                 The screen around this frame stays black. */}
             <LinearGradient
-                colors={['#FBBF24', '#F97316', '#EC4899', '#8B5CF6', '#3B82F6']}
-                start={{ x: 0.5, y: 0 }}
-                end={{ x: 0.5, y: 1 }}
+                colors={[...SHORTS_INDICATOR_RING_COLORS]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
                 pointerEvents="box-none"
                 style={[
                     styles.storyFrame,

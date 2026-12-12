@@ -2313,7 +2313,7 @@ const styles = StyleSheet.create({
         width: ox(56),
         height: ox(56),
         borderRadius: ox(28),
-        padding: 1,
+        padding: 2,
         alignItems: 'center',
         justifyContent: 'center',
     },

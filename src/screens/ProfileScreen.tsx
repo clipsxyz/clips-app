@@ -96,7 +96,7 @@ import FeedShareModal from '../components/FeedShareModal';
 import CollectionCoverThumb from '../components/CollectionCoverThumb.native';
 import ProfilePassportCards, { type ProfileCardId } from '../components/ProfilePassportCards.native';
 import ProfilePictureModal from '../components/ProfilePictureModal.native';
-import Avatar from '../components/Avatar.native';
+import ProfileStoryRing from '../components/ProfileStoryRing.native';
 import CommentSafetyModal from '../components/CommentSafetyModal.native';
 import AddToStorySheet from '../components/AddToStorySheet.native';
 import {
@@ -1320,12 +1320,11 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                         accessibilityLabel="Profile photo"
                         activeOpacity={0.85}
                     >
-                        <Avatar
+                        <ProfileStoryRing
                             src={headerAvatarRaw || undefined}
                             name={user?.name || user?.handle || 'You'}
                             size={96}
-                            hideBorder
-                            animate
+                            showRing={hasActiveShorts}
                         />
                     </TouchableOpacity>
                 </View>
