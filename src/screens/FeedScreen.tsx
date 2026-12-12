@@ -5724,25 +5724,28 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 );
             }
             if (item.kind === 'stories_promo') {
-                const viewerName = (user?.handle || '').replace(/^@/, '').split('@')[0] || 'You';
-                const promoCreators = stories24Items
-                    .filter((row) => !isStories24AddYoursHandle(row.handle))
-                    .map((row) => ({
-                        handle: row.handle,
-                        // Prefer handle for labels — `title` is the Short caption, not a name.
-                        name: row.handle,
-                        avatarUrl: row.avatarUrl,
-                    }));
+                const viewerKey = normalizeStories24Handle(user?.handle || '');
+                const orderedRail = orderStories24RailItems(stories24Items, user?.handle);
+                const leadShort =
+                    orderedRail.find((row) => {
+                        if (!row.handle || isStories24AddYoursHandle(row.handle)) return false;
+                        if (viewerKey && normalizeStories24Handle(row.handle) === viewerKey) return false;
+                        return true;
+                    }) ?? null;
+                const railHandles = orderedRail
+                    .map((row) => row.handle)
+                    .filter((handle) => !!handle && !isStories24AddYoursHandle(handle));
                 return wrapRow(
                     <RecentShortsPromoCard
-                        creators={promoCreators}
-                        fallbackAvatarUrl={user?.avatarUrl}
-                        fallbackName={viewerName}
-                        viewerHandle={user?.handle}
+                        lead={leadShort}
+                        onAddYours={() => setAddToStoryOpen(true)}
                         onViewShorts={() => {
+                            if (leadShort) {
+                                openStoryFromRail(leadShort, railHandles);
+                                return;
+                            }
                             void openStories24FromHeader({ skipRailReturn: true });
                         }}
-                        onAddYours={() => setAddToStoryOpen(true)}
                     />,
                 );
             }

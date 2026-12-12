@@ -38,6 +38,11 @@ export type Stories24RailItem = {
     /** Paid story bubble. Organic rail order is unchanged apart from this slot. */
     sponsored?: boolean;
     boostId?: number;
+    /**
+     * Colors of a text-only Short. Painted only when that Short has no picture,
+     * so the card is the text card itself and not another Short's photo.
+     */
+    coverColors?: string[];
 };
 
 /** RN AsyncStorage key — keep in sync with web `clips:stories24OpenedFromRailHandle` semantics. */
@@ -304,6 +309,113 @@ export function buildStories24StoryNavParams(
     };
 }
 
+type RailCoverStory = {
+    mediaUrl?: string;
+    mediaType?: 'image' | 'video';
+    text?: string;
+    textStyle?: { background?: string };
+    stickers?: Array<{ textContent?: string; sticker?: { category?: string } }>;
+    videoPosterUrl?: string;
+    linkPreview?: { imageUrl?: string };
+    sharedFromPost?: string;
+};
+
+type RailSharedPost = {
+    mediaUrl?: string;
+    mediaType?: string;
+    videoPosterUrl?: string;
+    mediaItems?: Array<{ type?: string; url?: string; posterUrl?: string }>;
+};
+
+export type RailCover = {
+    thumb?: string;
+    previewVideoUrl?: string;
+    /** Words from this Short only. Empty when the Short has no caption. */
+    words: string;
+    coverColors?: string[];
+};
+
+function coverColorsFromBackground(background?: string): string[] {
+    const bg = (background || '').trim();
+    if (bg.startsWith('#')) return [bg, bg];
+    const hex = bg.match(/#[0-9a-fA-F]{3,8}/g);
+    if (hex && hex.length >= 2) return [hex[0], hex[hex.length - 1]];
+    if (hex && hex.length === 1) return [hex[0], hex[0]];
+    return ['#1A1A1A', '#1A1A1A'];
+}
+
+/** Camera captions live on a text sticker, not on story.text. */
+function wordsFromStory(story: RailCoverStory): string {
+    const direct = (story.text || (story as { text_content?: string }).text_content || '').trim();
+    if (direct) return direct;
+    for (const overlay of story.stickers || []) {
+        const text = (overlay.textContent || '').trim();
+        if (!text) continue;
+        const category = (overlay.sticker?.category || '').trim().toLowerCase();
+        if (category === 'location') continue;
+        return text;
+    }
+    return '';
+}
+
+/**
+ * Picture and words for one Shorts card. Always the newest Short.
+ * An older Short's photo is never used under this Short's caption.
+ */
+export function railCoverFromStories(
+    stories: RailCoverStory[],
+    sharedPost?: RailSharedPost | null,
+): RailCover {
+    const latest = stories[0];
+    if (!latest) return { words: '' };
+
+    const latestMediaUrl = pickStoryMediaUri(latest) || resolveStoryMediaUrl(latest.mediaUrl);
+    const latestMediaType = latest.mediaType;
+    const usablePoster = (url?: string | null) => {
+        const raw = (url || '').trim();
+        if (!raw || raw === 'public' || raw === 'close_friends' || raw === 'only_me') {
+            return undefined;
+        }
+        if (isVideoUrl(raw) || /^(file:|content:|blob:|ph:)/i.test(raw)) return undefined;
+        const resolved = resolveStoryMediaUrl(raw);
+        if (!resolved || isVideoUrl(resolved)) return undefined;
+        if (!/^https?:\/\//i.test(resolved) && !resolved.startsWith('/')) return undefined;
+        return resolved;
+    };
+    const jpegBesideVideo = (url?: string | null) => {
+        const raw = (url || '').trim();
+        if (!isVideoUrl(raw)) return undefined;
+        const swapped = raw.replace(/\.(mp4|webm|mov|m4v)(\?|#|$)/i, '.jpg$2');
+        return swapped === raw ? undefined : usablePoster(swapped);
+    };
+    const still =
+        usablePoster(pickStoryPosterUri(latest) || latest.videoPosterUrl) ||
+        usablePoster(latest.linkPreview?.imageUrl) ||
+        usablePoster(sharedPost?.videoPosterUrl) ||
+        usablePoster(sharedPost?.mediaItems?.find((item) => item?.type === 'video' && item.posterUrl)?.posterUrl) ||
+        usablePoster(sharedPost?.mediaItems?.find((item) => item?.type === 'image' && item.url)?.url) ||
+        usablePoster(sharedPost?.mediaType === 'image' ? sharedPost.mediaUrl : undefined) ||
+        (latestMediaType === 'video' || isVideoUrl(latestMediaUrl)
+            ? undefined
+            : usablePoster(latestMediaUrl)) ||
+        jpegBesideVideo(latestMediaUrl);
+    const previewVideoUrl =
+        latestMediaType === 'video' || isVideoUrl(latestMediaUrl)
+            ? resolveStoryVideoPlaybackUrl(latestMediaUrl)
+            : sharedPost?.mediaType === 'video'
+              ? resolveStoryVideoPlaybackUrl(sharedPost.mediaUrl)
+              : undefined;
+    const words = wordsFromStory(latest);
+    const coverColors =
+        !still && !previewVideoUrl && words ? coverColorsFromBackground(latest.textStyle?.background) : undefined;
+    return {
+        thumb: still,
+        previewVideoUrl,
+        words,
+        coverColors,
+    };
+}
+
 export async function buildStories24RailItems(
     userId: string,
     userHandle?: string | null,
@@ -326,41 +438,12 @@ export async function buildStories24RailItems(
         const latest = sortedStories[0];
         if (!latest) continue;
 
-        const latestMediaUrl = pickStoryMediaUri(latest) || resolveStoryMediaUrl(latest.mediaUrl);
-        const latestMediaType = latest.mediaType;
-        const firstImage = resolveStoryMediaUrl(
-            sortedStories.find((s) => s.mediaType === 'image' && !!s.mediaUrl)?.mediaUrl,
-        );
         const sharedPost = latest.sharedFromPost
             ? localPosts.find((p) => String(p.id) === String(latest.sharedFromPost))
             : undefined;
-        const usablePoster = (url?: string | null) => {
-            const raw = (url || '').trim();
-            // Guard against audience values mistakenly stored as video_poster_url.
-            if (!raw || raw === 'public' || raw === 'close_friends' || raw === 'only_me') {
-                return undefined;
-            }
-            if (isVideoUrl(raw) || /^(file:|content:|blob:|ph:)/i.test(raw)) return undefined;
-            const resolved = resolveStoryMediaUrl(raw);
-            if (!resolved || isVideoUrl(resolved)) return undefined;
-            if (!/^https?:\/\//i.test(resolved) && !resolved.startsWith('/')) return undefined;
-            return resolved;
-        };
-        const sharedPoster =
-            usablePoster(pickStoryPosterUri(latest) || latest.videoPosterUrl) ||
-            usablePoster(sharedPost?.videoPosterUrl) ||
-            usablePoster(
-                sharedPost?.mediaItems?.find((m) => m?.type === 'video' && m.posterUrl)?.posterUrl,
-            ) ||
-            usablePoster(
-                sharedPost?.mediaItems?.find((m) => m?.type === 'image' && m.url)?.url,
-            );
-        const previewVideoUrl =
-            latestMediaType === 'video' || isVideoUrl(latestMediaUrl)
-                ? resolveStoryVideoPlaybackUrl(latestMediaUrl)
-                : sharedPost?.mediaType === 'video'
-                  ? resolveStoryVideoPlaybackUrl(sharedPost.mediaUrl)
-                  : undefined;
+        const cover = railCoverFromStories(sortedStories, sharedPost);
+        const thumb = cover.thumb;
+        const previewVideoUrl = cover.previewVideoUrl;
         // Prefer API / story payload avatars. Mock handle map is last-resort only for
         // seed handles — never let it override a real (or intentionally empty) API value
         // when the group already carried an avatarUrl from Laravel.
@@ -370,25 +453,8 @@ export async function buildStories24RailItems(
             undefined;
         const avatarUrl = apiAvatar || getAvatarForHandle(group.userHandle);
         const posterAvatarUrl = avatarUrl || undefined;
-        // Prefer real story/post stills. Never use profile avatars as video thumbs — on press
-        // the rail pauses previews and would flash the avatar instead of the shared clip.
-        let thumb =
-            sharedPoster ||
-            firstImage ||
-            (latestMediaType !== 'video' && !previewVideoUrl && !isVideoUrl(latestMediaUrl)
-                ? latestMediaUrl
-                : undefined);
-        if (thumb && avatarUrl && thumb === avatarUrl) {
-            thumb = undefined;
-        }
-        if (!thumb && !previewVideoUrl) {
-            thumb = avatarUrl;
-        }
-        const text =
-            (latest.text || (latest as { text_content?: string }).text_content || '').trim() ||
-            (latest.sharedFromPost ? 'Shared a post' : 'New story');
-        const linkLabel = storyRailLinkLabel(text);
-        const titleSource = linkLabel || text;
+        const linkLabel = storyRailLinkLabel(cover.words);
+        const titleSource = linkLabel || cover.words;
         const title = titleSource.length > 42 ? `${titleSource.slice(0, 40)}…` : titleSource;
         const subtitle = formatTextOnlyFeedByline(group.userHandle, latest.location);
 
@@ -404,6 +470,7 @@ export async function buildStories24RailItems(
             subtitle,
             thumb,
             previewVideoUrl,
+            coverColors: cover.coverColors,
             storyId: latest.id,
             storyIds,
             hasViewed,

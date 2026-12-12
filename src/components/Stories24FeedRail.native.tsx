@@ -351,10 +351,18 @@ function StoryCard({
                         resizeMode="cover"
                         pointerEvents="none"
                     />
+                ) : item.coverColors && item.coverColors.length >= 2 ? (
+                    <LinearGradient
+                        colors={[item.coverColors[0], item.coverColors[item.coverColors.length - 1]]}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={StyleSheet.absoluteFill}
+                        pointerEvents="none"
+                    />
                 ) : null}
                 <LinearGradient
-                    colors={['#03091B', 'rgba(3,9,27,0.82)', 'rgba(3,9,27,0.2)']}
-                    locations={[0, 0.46, 1]}
+                    colors={['rgba(3,9,27,0.88)', 'rgba(3,9,27,0.45)', 'rgba(3,9,27,0.2)']}
+                    locations={[0, 0.48, 1]}
                     start={{ x: 0, y: 0.5 }}
                     end={{ x: 1, y: 0.5 }}
                     style={StyleSheet.absoluteFill}
@@ -499,6 +507,13 @@ function Stories24ExpandOverlay({
                     />
                     {stillUri ? (
                         <CachedImage source={{ uri: stillUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                    ) : item.coverColors && item.coverColors.length >= 2 ? (
+                        <LinearGradient
+                            colors={[item.coverColors[0], item.coverColors[item.coverColors.length - 1]]}
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 1 }}
+                            style={StyleSheet.absoluteFill}
+                        />
                     ) : (
                         <View style={[StyleSheet.absoluteFill, { backgroundColor: PREVIEW_POSTER_FALLBACK }]} />
                     )}
@@ -1263,12 +1278,7 @@ const styles = StyleSheet.create({
         backgroundColor: '#03091B',
     },
     cardWash: {
-        position: 'absolute',
-        top: 0,
-        right: 0,
-        bottom: 0,
-        width: 108,
-        opacity: 0.9,
+        ...StyleSheet.absoluteFill,
     },
     cardAvatarRing: {
         width: CARD_AVATAR_RING,

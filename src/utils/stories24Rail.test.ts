@@ -4,6 +4,7 @@ import {
     STORIES24_RAIL_MAX_CARDS,
     orderStories24RailItems,
     orderStoryGroupsLikeRail,
+    railCoverFromStories,
     rankStories24RailItems,
     type Stories24RailItem,
 } from './stories24Rail';
@@ -123,6 +124,57 @@ describe('orderStories24RailItems', () => {
             'ann',
             'ben',
         ]);
+    });
+});
+
+describe('railCoverFromStories', () => {
+    it('keeps a text-only Short on its own card and does not borrow an older photo', () => {
+        const cover = railCoverFromStories([
+            {
+                text: 'Hello from the text card',
+                textStyle: { background: 'linear-gradient(135deg, #7C3AED 0%, #DB2777 100%)' },
+            },
+            {
+                mediaUrl: 'https://cdn.example/older-short.jpg',
+                mediaType: 'image',
+                text: 'Older caption',
+            },
+        ]);
+        expect(cover.thumb).toBeUndefined();
+        expect(cover.words).toBe('Hello from the text card');
+        expect(cover.coverColors).toEqual(['#7C3AED', '#DB2777']);
+    });
+
+    it('uses the newest Short’s own photo and its own caption', () => {
+        const cover = railCoverFromStories([
+            {
+                mediaUrl: 'https://cdn.example/newest.jpg',
+                mediaType: 'image',
+                stickers: [{ textContent: 'Just posted', sticker: { category: 'Text' } }],
+            },
+            {
+                text: 'Older text card',
+                mediaUrl: 'https://cdn.example/older-short.jpg',
+                mediaType: 'image',
+            },
+        ]);
+        expect(cover.thumb).toBe('https://cdn.example/newest.jpg');
+        expect(cover.words).toBe('Just posted');
+        expect(cover.coverColors).toBeUndefined();
+    });
+
+    it('uses a video poster from that Short, not the clip itself', () => {
+        const cover = railCoverFromStories([
+            {
+                mediaUrl: 'https://cdn.example/clip.mp4',
+                mediaType: 'video',
+                videoPosterUrl: 'https://cdn.example/clip.jpg',
+                text: 'Watch this',
+            },
+        ]);
+        expect(cover.thumb).toBe('https://cdn.example/clip.jpg');
+        expect(cover.previewVideoUrl).toContain('clip.mp4');
+        expect(cover.words).toBe('Watch this');
     });
 });
 
