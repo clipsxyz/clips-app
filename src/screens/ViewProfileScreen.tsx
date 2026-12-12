@@ -1572,7 +1572,7 @@ const result = await followOrRequest({
                                     >
                                         <View style={styles.placeThumb}>
                                             <Icon
-                                                name={placesTab === 'traveled' ? 'location-outline' : 'heart-outline'}
+                                                name={placesTab === 'traveled' ? 'airplane-outline' : 'heart-outline'}
                                                 size={22}
                                                 color="#FFFFFF"
                                             />

@@ -1603,7 +1603,18 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                     <Pressable style={styles.menuBackdrop} onPress={() => setPlacesSheetOpen(false)} />
                     <View style={[styles.menuSheet, { paddingBottom: Math.max(insets.bottom, 16), maxHeight: '70%' }]}>
                         <View style={styles.menuHandle} />
-                        <Text style={styles.menuTitle}>Places</Text>
+                        <View style={styles.placesSheetTitleRow}>
+                            <View style={styles.placesSheetEditSlot} />
+                            <Text style={[styles.menuTitle, styles.placesSheetTitle]}>Places</Text>
+                            <TouchableOpacity
+                                style={styles.placesSheetEditSlot}
+                                onPress={() => setOpenPassportCardRequest('places')}
+                                accessibilityRole="button"
+                                accessibilityLabel="Edit places"
+                            >
+                                <Text style={styles.placesSheetEdit}>Edit</Text>
+                            </TouchableOpacity>
+                        </View>
                         <ScrollView>
                             {traveledPlaces.length === 0 && favouritePlaces.length === 0 ? (
                                 <Text style={styles.placesSheetEmpty}>No places yet</Text>
@@ -2329,21 +2340,22 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                                 <Icon name="flag-outline" size={ox(18)} color="#FFFFFF" />
                                 <Text style={styles.editSheetOptionText}>Country Flag</Text>
                             </TouchableOpacity>
-                            <ProfilePassportCards
-                                navigation={navigation}
-                                isPrivate={isPrivate}
-                                editorsOnly
-                                onPressPhoto={() => {
-                                    closeEditSheet();
-                                    setShowProfilePictureModal(true);
-                                }}
-                                openCardRequest={openPassportCardRequest}
-                                onOpenCardRequestHandled={() => setOpenPassportCardRequest(null)}
-                            />
                         </ScrollView>
                     </Animated.View>
                 </View>
             </Modal>
+
+            <ProfilePassportCards
+                navigation={navigation}
+                isPrivate={isPrivate}
+                editorsOnly
+                onPressPhoto={() => {
+                    closeEditSheet();
+                    setShowProfilePictureModal(true);
+                }}
+                openCardRequest={openPassportCardRequest}
+                onOpenCardRequestHandled={() => setOpenPassportCardRequest(null)}
+            />
 
             <ViewProfileConnectionsModal
                 visible={audienceSheetOpen}
@@ -2735,6 +2747,24 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         textAlign: 'center',
         paddingVertical: 28,
         paddingHorizontal: 16,
+    },
+    placesSheetTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 8,
+    },
+    placesSheetTitle: {
+        flex: 1,
+    },
+    placesSheetEditSlot: {
+        width: 64,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    placesSheetEdit: {
+        color: '#FFFFFF',
+        fontSize: 16,
+        fontWeight: '600',
     },
     headerLeftActions: {
         flexDirection: 'row',
