@@ -165,6 +165,8 @@ const POSTER_FALLBACK_COLOR = '#241F1B';
  * card should read as "media is coming", not as a dead black hole.
  */
 const MEDIA_PLACEHOLDER_NEUTRAL = '#2E3138';
+/** Poster → video handoff: crisp enough to avoid a late jump, soft enough to hide a late frame. */
+const POSTER_REVEAL_MS = 40;
 
 type FeedNativeVideoProps = {
     /** Full remount key: identity + slide + epoch. A change here MUST rebuild the player. */
@@ -187,6 +189,8 @@ type FeedNativeVideoProps = {
     /** Post viewer / My Feed: no opacity wrapper, no transparent shutter. */
     opaqueSurface?: boolean;
     videoRef: React.Ref<VideoRef>;
+    /** ms between onProgress ticks. Feed uses a faster interval until first poster reveal. */
+    progressUpdateInterval?: number;
     onLoadStart: React.ComponentProps<typeof Video>['onLoadStart'];
     onReadyForDisplay: React.ComponentProps<typeof Video>['onReadyForDisplay'];
     onLoad: React.ComponentProps<typeof Video>['onLoad'];
@@ -224,6 +228,7 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
     frameHeight,
     opaqueSurface = false,
     videoRef,
+    progressUpdateInterval = 100,
     onLoadStart,
     onReadyForDisplay,
     onLoad,
@@ -324,7 +329,7 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
             useTextureView
             hideShutterView={!opaqueSurface}
             shutterColor={opaqueSurface ? '#000000' : 'transparent'}
-            progressUpdateInterval={100}
+            progressUpdateInterval={progressUpdateInterval}
             {...androidListSafeVideoProps()}
             pointerEvents="none"
             onLoadStart={onLoadStart}
@@ -350,7 +355,8 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
     prev.isViewable === next.isViewable &&
     prev.opaqueSurface === next.opaqueSurface &&
     prev.frameWidth === next.frameWidth &&
-    prev.frameHeight === next.frameHeight,
+    prev.frameHeight === next.frameHeight &&
+    prev.progressUpdateInterval === next.progressUpdateInterval,
 );
 
 export type FeedPostMediaHandle = {
@@ -515,11 +521,18 @@ const FeedPostMedia = React.memo(
      * `onReadyForDisplay` maps to ExoPlayer `STATE_READY` (buffers loaded), which can fire a
      * few frames BEFORE the first frame is composited onto the TextureView. Fading the poster
      * on it therefore exposed the unpainted surface as a black flash. The progress handler is
-     * only restarted in STATE_READY and cleared in STATE_BUFFERING, so a tick with a non-zero
-     * position proves the decoder is rendering. iOS `onReadyForDisplay` is
+     * only restarted in STATE_READY and cleared in STATE_BUFFERING, so a tick with a small
+     * non-zero position proves the decoder is rendering. iOS `onReadyForDisplay` is
      * `AVPlayerLayer.isReadyForDisplay` (first frame present), so it needs no extra gate.
      */
     const progressReadyRef = useRef(false);
+    /**
+     * Faster onProgress ticks until the Android feed poster lifts, then relax to 100ms.
+     * Keeps the black-flash guard (still need a progress tick) but shortens wait for it.
+     */
+    const [progressTickMs, setProgressTickMs] = useState(
+        () => (mode === 'feed' && Platform.OS === 'android' ? 50 : 100),
+    );
     /** Opaque poster (or the black mask, when there is no thumbnail) is in this frame. */
     const posterCoveringRef = useRef(true);
     /**
@@ -578,12 +591,15 @@ const FeedPostMedia = React.memo(
             setVideoSurfaceReady(true);
             mediaRevealRef.current = Animated.timing(posterOpacity, {
                 toValue: 0,
-                duration: 100,
+                duration: POSTER_REVEAL_MS,
                 useNativeDriver: true,
             });
             mediaRevealRef.current.start(() => {
                 mediaRevealRef.current = null;
                 posterCoveringRef.current = false;
+                // Relax progress ticks only after the cover is down — changing the interval
+                // mid-reveal re-rendered FeedNativeVideo during the handoff.
+                setProgressTickMs((ms) => (ms === 100 ? ms : 100));
             });
             return;
         }
@@ -596,7 +612,7 @@ const FeedPostMedia = React.memo(
             // reveals nothing but the poster underneath (no void flash).
             mediaRevealRef.current = Animated.timing(videoOpacity, {
                 toValue: 1,
-                duration: 100,
+                duration: POSTER_REVEAL_MS,
                 useNativeDriver: true,
             });
             mediaRevealRef.current.start(() => {
@@ -858,16 +874,17 @@ const FeedPostMedia = React.memo(
     // Feed-only: hold the native surface mounted (paused) while a viewer route covers us.
     const feedVideoHeld = mode === 'feed' && holdNativeVideo;
     /**
-     * Whether this card's native surface should exist. UNION of the settled decoder owner
-     * and the live audio focus: the audio signal can only MOUNT the incoming card early, it
-     * never removes the settled card (`isViewable`) mid-fling — so no premature TextureView
-     * teardown. Exactly one card is `isAudioPrimary`, so at most one ever plays.
+     * Whether this card's native surface should exist. Settled decoder owner ONLY
+     * (`isViewable` / activePostId). Mid-fling `isAudioPrimary` must only pause/mute
+     * already-mounted players — never mount a new TextureView while the list is moving.
      */
-    const feedSurfaceMounted = isViewable || isAudioPrimary;
+    const feedSurfaceMounted = isViewable;
     /**
      * Silent preload neighbor: mount a paused, muted surface EARLY so the codec alloc,
      * container parse and first-segment fetch happen off-primary and settling on this card
      * plays instantly. Mount-only — it never claims audio focus (see `paused`/`muted` below).
+     * Preload ids publish on finger-up/coast (landing candidate) and again when idle
+     * (next neighbor) — never while the finger is still dragging.
      */
     const isPreloadNeighbor =
         mode === 'feed' &&
@@ -875,8 +892,8 @@ const FeedPostMedia = React.memo(
         !feedSurfaceMounted &&
         storePreloadPostIds.includes(String(post.id));
     /**
-     * Whether the native surface should exist at all: the settled decoder owner, the live
-     * audio focus, or a silent preload neighbor. The first two may PLAY; the third only warms.
+     * Whether the native surface should exist at all: the settled decoder owner or a
+     * silent preload neighbor. Playback is gated separately on `isAudioPrimary`.
      */
     const feedVideoMounted = feedSurfaceMounted || isPreloadNeighbor;
     /**
@@ -888,11 +905,8 @@ const FeedPostMedia = React.memo(
     posterRevealAllowedRef.current = isAudioPrimary;
 
     // Reveal the warmed poster -> video swap the instant this card becomes the player.
-    // A preload neighbor's surface is already prepared, so unmuting + lifting the poster
-    // happen together with no re-create / re-buffer and no frozen frame (readiness is still
-    // gated inside `fadeOutPosterCover`: the poster stays opaque until the video is
-    // advancing). Detail / profile viewers use the same path so audio cannot run under
-    // an opaque cover.
+    // Readiness stays inside `fadeOutPosterCover` (onReadyForDisplay + Android progress
+    // tick) — no double-rAF force-reveal, which could lift the cover before a real frame.
     useEffect(() => {
         if (!isAudioPrimary) return;
         fadeOutPosterCover();
@@ -1318,6 +1332,7 @@ const FeedPostMedia = React.memo(
             // Android feed: TextureView stays opaque under the poster (never opacity 0).
             videoOpacity.setValue(Platform.OS === 'android' ? 1 : 0);
             setVideoSurfaceReady(false);
+            if (mode === 'feed' && Platform.OS === 'android') setProgressTickMs(50);
             // Seed the pending-overlay flag from the resident bitmaps: a poster that already
             // decoded keeps suppressing the spinner across the re-mount / re-swipe.
             setPosterPaintedForSlide(coverAlreadyPainted);
@@ -1823,7 +1838,13 @@ const FeedPostMedia = React.memo(
                 paused={
                     viewerSurface
                         ? paused || !propIsActive
-                        : !isAudioPrimary || slideDragHeld || feedVideoHeld || feedTwoPlayHold
+                        : // Preload mounts must stay paused even if mid-coast audio focus
+                          // already points here — play only once settled owner / viewable.
+                          !isAudioPrimary ||
+                          isPreloadNeighbor ||
+                          slideDragHeld ||
+                          feedVideoHeld ||
+                          feedTwoPlayHold
                 }
                 muted={
                     viewerSurface
@@ -1844,6 +1865,7 @@ const FeedPostMedia = React.memo(
                     viewerSurface ||
                     (Platform.OS === 'android' && mode === 'feed')
                 }
+                progressUpdateInterval={progressTickMs}
                 videoRef={feedVideoRef}
                 onLoadStart={() => {
                     beginUrlLoad(slideRawUrl);
@@ -1884,7 +1906,9 @@ const FeedPostMedia = React.memo(
                     const t = e?.currentTime;
                     if (typeof t === 'number' && Number.isFinite(t)) {
                         playbackTimeRef.current = t;
-                        if (!progressReadyRef.current && t > 0.05) {
+                        // Minimal playhead advance after onReadyForDisplay — first 50ms
+                        // progress tick can lift the poster without a late jump/flicker.
+                        if (!progressReadyRef.current && t > 0.01) {
                             progressReadyRef.current = true;
                             // Hold-key resets clear firstFrameReady without remounting ExoPlayer,
                             // so onReadyForDisplay may never re-fire. Progress proves frames are
@@ -1892,6 +1916,8 @@ const FeedPostMedia = React.memo(
                             if (Platform.OS === 'android') {
                                 firstFrameReadyRef.current = true;
                             }
+                            // Do not bump progressTickMs here — that re-rendered the native
+                            // Video mid-reveal. Interval relaxes after the poster fade completes.
                             fadeOutPosterCover();
                         }
                         const duration = feedDurationRef.current;
@@ -1939,17 +1965,19 @@ const FeedPostMedia = React.memo(
                                     paintedPosterUrisRef.current.add(slidePosterUri);
                                     if (!slideIsCurrent) return;
                                     if (slidePosterUri !== activePosterUriRef.current) return;
-                                    posterCoveringRef.current = true;
                                     setPosterPaintedForSlide(true);
                                     markUrlLoaded(slideRawUrl);
+                                    // Never re-assert covering after reveal started/finished —
+                                    // a late decode used to snap the poster back over video.
+                                    if (!posterCoveringRef.current) return;
                                     fadeOutPosterCover();
                                 }}
                                 onError={() => {
                                     paintedPosterUrisRef.current.add(slidePosterUri);
                                     if (!slideIsCurrent) return;
-                                    posterCoveringRef.current = true;
                                     setPosterPaintedForSlide(true);
                                     markUrlLoaded(slideRawUrl);
+                                    if (!posterCoveringRef.current) return;
                                     fadeOutPosterCover();
                                 }}
                             />

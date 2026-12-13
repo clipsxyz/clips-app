@@ -1381,7 +1381,6 @@ const FeedCard = React.memo(function FeedCard({
         width: number;
         height: number;
     } | null>(null);
-    const mediaFrameHeightRef = React.useRef(0);
     const pendingIntrinsicRef = React.useRef<{
         postId: string;
         slideIndex: number;
@@ -1427,11 +1426,9 @@ const FeedCard = React.memo(function FeedCard({
     const handleIntrinsicMedia = React.useCallback(
         (size: { width: number; height: number }) => {
             if (intrinsicRatio(size.width, size.height) == null) return;
-            const nextHeight = Math.round(
-                feedMediaHeight(cardMediaWidth, size.width, size.height, feedHeightOpts),
-            );
-            // Growing the frame mid-fling pushes rows below and fights the scroll offset.
-            if (feedListIsScrolling && nextHeight > mediaFrameHeightRef.current + 1) {
+            // Never resize a card mid-scroll — grows AND shrinks fight FlatList's offset
+            // (especially without getItemLayout). Queue until true idle settle.
+            if (feedListIsScrolling) {
                 pendingIntrinsicRef.current = {
                     postId: String(post.id),
                     slideIndex: carouselIndex,
@@ -1443,18 +1440,32 @@ const FeedCard = React.memo(function FeedCard({
             pendingIntrinsicRef.current = null;
             applyMeasuredMedia(size, carouselIndex);
         },
-        [applyMeasuredMedia, cardMediaWidth, carouselIndex, feedHeightOpts, post.id],
+        [applyMeasuredMedia, carouselIndex, post.id],
     );
 
     React.useEffect(() => {
         return subscribeFeedListScrollSettle(() => {
             const pending = pendingIntrinsicRef.current;
             if (!pending || pending.postId !== String(post.id)) return;
+            // Settle callback runs when busy clears; if a new gesture already flipped
+            // scrolling back on, leave the queue for the next true idle.
+            if (feedListIsScrolling) return;
             pendingIntrinsicRef.current = null;
-            applyMeasuredMedia(
-                { width: pending.width, height: pending.height },
-                pending.slideIndex,
-            );
+            const size = { width: pending.width, height: pending.height };
+            const slideIndex = pending.slideIndex;
+            // Apply after the scroll-end frame so FlatList is not mid-offset update.
+            requestAnimationFrame(() => {
+                if (feedListIsScrolling) {
+                    pendingIntrinsicRef.current = {
+                        postId: String(post.id),
+                        slideIndex,
+                        width: size.width,
+                        height: size.height,
+                    };
+                    return;
+                }
+                applyMeasuredMedia(size, slideIndex);
+            });
         });
     }, [applyMeasuredMedia, post.id]);
 
@@ -1486,7 +1497,7 @@ const FeedCard = React.memo(function FeedCard({
      * Unknown video starts at the portrait 4:5 box (RATIO_FALLBACK) so vertical
      * MP4s do not paint short then snap taller when naturalSize arrives. Unknown
      * non-video still uses the neutral 16:9 feed box. Measured sizes apply as soon
-     * as they land, except upward changes deferred while the list is flinging.
+     * as they land when idle; ALL frame-height changes are deferred while scrolling.
      */
     const mediaFrameHeight = React.useMemo(() => {
         const contentHeight = feedMediaHeight(
@@ -1501,7 +1512,6 @@ const FeedCard = React.memo(function FeedCard({
         );
         return Math.round(contentHeight);
     }, [cardMediaWidth, feedHeightOpts, intrinsicMedia?.width, intrinsicMedia?.height]);
-    mediaFrameHeightRef.current = mediaFrameHeight;
     // Auto-detect image dimensions if not provided
     const isClientUploading = post.clientUploadStatus === 'uploading';
     const isClientUploadFailed = post.clientUploadStatus === 'failed';
@@ -2164,7 +2174,8 @@ const measuredMediaSizeByPostId = new Map<string, { width: number; height: numbe
 
 /**
  * Mirrors `feedScrollingRef` for FeedCard cells (same file, no pause side-effects).
- * Upward `naturalSize` height changes are deferred until settle so the list does not jump.
+ * ALL `naturalSize` frame-height changes (grow and shrink) are deferred until settle
+ * so the list does not jump mid-drag or mid-fling.
  */
 let feedListIsScrolling = false;
 const feedListScrollSettleListeners = new Set<() => void>();
@@ -2555,6 +2566,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const feedScrollDragOriginRef = useRef(0);
     const feedScrollDragMovedRef = useRef(false);
     const lastViewableVideoPostIdRef = useRef<string | null>(null);
+    /**
+     * Live audio-focus id (may change mid-fling). Used only as a settle-time preload
+     * anchor — never to publish neighbors while the list is moving.
+     */
+    const feedAudioFocusPostIdRef = useRef<string | null>(null);
     /** Video that was playing (or the video card under the overlay) — restore on overlay close. */
     const overlayResumeVideoPostIdRef = useRef<string | null>(null);
 
@@ -2929,8 +2945,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const scheduleActiveFeedVideoRef = useRef(scheduleActiveFeedVideo);
     scheduleActiveFeedVideoRef.current = scheduleActiveFeedVideo;
 
-    /** Longer than scrollEventThrottle (32ms) so throttled onScroll events cannot look like rest. */
-    const FEED_SCROLL_SETTLE_MS = 60;
+    /**
+     * Longer than scrollEventThrottle (32ms) and long enough that a brief mid-drag pause
+     * or direction reverse cannot look like rest and flush queued height updates.
+     */
+    const FEED_SCROLL_SETTLE_MS = 200;
 
     /**
      * Drag-release velocity (points/ms, per Android VelocityHelper / UIKit) below which the
@@ -2966,18 +2985,35 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             setFeedScrollBusy(false);
             return;
         }
-        scheduleActiveFeedVideoRef.current(
-            feedAutoplayAllowedRef.current ? lastViewableVideoPostIdRef.current : null,
-            false,
-        );
+        // Settle must apply active SYNCHRONOUSLY (force=true). The non-force path uses
+        // setTimeout(0); swapping preload to the next neighbor before that fires dropped
+        // the landing card from preload while active was still unset → feedVideoMounted
+        // 1→0→1, TextureView unmount/remount, and the start→stall→poster→play flicker.
+        const landingId = feedAutoplayAllowedRef.current
+            ? lastViewableVideoPostIdRef.current
+            : null;
+        scheduleActiveFeedVideoRef.current(landingId, true);
+        // Warm the next video neighbor only once active already owns the landing card.
+        if (feedAutoplayAllowedRef.current && landingId) {
+            const next = nextPreloadNeighborIds(flatForRenderRef.current, landingId);
+            if (next.length > 0) setFeedPreloadPostIds(next);
+        }
         setFeedScrollBusy(false);
     };
 
-    /** Fallback for continuous slow drags that never emit a scroll/momentum end. */
+    /**
+     * Fallback for continuous slow drags that never emit a scroll/momentum end.
+     * Never flush while the finger is still down — brief pauses / reverses mid-drag
+     * must keep height and active-id frozen until lift + true idle.
+     */
     const armFeedScrollSettle = () => {
         if (feedScrollIdleTimerRef.current) clearTimeout(feedScrollIdleTimerRef.current);
         feedScrollIdleTimerRef.current = setTimeout(() => {
             feedScrollIdleTimerRef.current = null;
+            if (feedFingerDownRef.current) {
+                armFeedScrollSettle();
+                return;
+            }
             releaseFeedScroll();
         }, FEED_SCROLL_SETTLE_MS);
     };
@@ -3096,13 +3132,22 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             // cut the instant it leaves primary focus and the incoming card start promptly,
             // without churning TextureViews (mount stays on the settle-driven active id).
             setFeedAudioFocusPostId(nextId);
-            // NOTE: the silent preload neighbor is NOT published here. Viewability only
-            // fires once a card is already ~60% on screen, so warming off it mounts the
-            // neighbor far too late to matter and off the mid-fling candidate rather than
-            // the settled owner. It is owner-anchored instead (see the preload effect near
-            // `flatForRender`) and cleared while the list is in motion (markFeedScrolling).
+            // Finger up + coasting: silently warm the landing candidate (paused/muted
+            // preload mount) so ExoPlayer can buffer before settle promotes it to active.
+            // Do NOT call setActiveFeedVideoPostId here — that stays settle-gated. Height
+            // freeze stays on feedListIsScrolling / feedScrollingRef as usual.
+            if (
+                feedScrollingRef.current &&
+                !feedFingerDownRef.current &&
+                nextId &&
+                feedAutoplayAllowedRef.current &&
+                !feedAutoplayOverlayBlocks()
+            ) {
+                setFeedPreloadPostIds([String(nextId)]);
+            }
             // While the finger is down or the list is flinging, only remember the
-            // candidate. Mounting here creates and destroys ExoPlayer on every card.
+            // candidate for the active decoder. Mounting the ACTIVE player here creates
+            // and destroys ExoPlayer on every card.
             if (feedScrollingRef.current) return;
             if (nextId) queueMarkSeenRef.current(nextId);
             scheduleActiveFeedVideoRef.current(nextId);
@@ -5181,23 +5226,17 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     flatForRenderRef.current = flatForRender;
 
-    // Track the LIVE audio focus so the silent preload can be anchored to whatever card the
-    // viewport currently considers primary (the same signal that drives playback). The
-    // neighbor is always "the card after the focused one", so it can never disagree with
-    // the playing card and a handoff never has to clear + re-warm the surface.
-    const feedAudioFocusPostIdRef = useRef<string | null>(null);
-
-    // Focus-anchored silent preload: keep exactly ONE upcoming video neighbor's native
-    // surface warming (mounted, prepared, buffered — paused + muted) so settling onto it
-    // plays instantly from frame 0 with no re-create / re-buffer. Anchored to the LIVE
-    // audio focus (the same signal that drives playback), so the warm target always agrees
-    // with the playing card; the neighbor is simply "the next video after the focused one".
-    // It is republished only when focus moves — `setFeedPreloadPostIds` bails on identical
-    // content — so there is no per-frame state thrash.
+    // Idle-only silent preload: keep exactly ONE upcoming video neighbor warming when the
+    // settled owner changes (or the list data changes while idle). Mid-fling audio-focus
+    // churn must not remount warm TextureViews — releaseFeedScroll also republishes once
+    // the list is truly idle. `setFeedPreloadPostIds` bails on identical content.
     useEffect(() => {
         if (!feedAutoplayAllowed) return;
         if (feedNativeVideoSuspended || feedAutoplayOverlayBlocks()) return;
-        const anchor = feedAudioFocusPostIdRef.current;
+        if (feedScrollingRef.current || feedListIsScrolling) return;
+        const anchor =
+            feedAudioFocusPostIdRef.current ??
+            (activeVideoPostId != null ? String(activeVideoPostId) : null);
         if (!anchor) return;
         setFeedPreloadPostIds(nextPreloadNeighborIds(flatForRender, anchor));
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -5209,20 +5248,12 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         feedAutoplayOverlayBlocks,
     ]);
 
-    // Re-run the focus-anchored preload whenever the live audio focus changes. During a
-    // fling focus changes every frame; publishing the (often empty) mid-travel neighbor set
-    // churned the warm surface off and on and forced a decoder re-Init on the next settle.
-    // So we only publish a NON-empty neighbor here; an empty result leaves the last warm
-    // target in place until the next real anchor. The set is still cleared explicitly on
-    // suspend / autoplay-off / unmount.
+    // Track live audio focus for settle-time preload anchors only. Do not publish
+    // neighbors here — mid-fling focus changes every frame.
     useEffect(
         () =>
             subscribeFeedAudioFocusPostId((id) => {
                 feedAudioFocusPostIdRef.current = id;
-                if (!feedAutoplayAllowedRef.current) return;
-                const next = nextPreloadNeighborIds(flatForRenderRef.current, id);
-                if (next.length === 0) return;
-                setFeedPreloadPostIds(next);
             }),
         [],
     );
@@ -6607,6 +6638,15 @@ onVisitProfile={() =>
                     }
                     feedScrollDragMovedRef.current = true;
                     markFeedScrolling();
+                    // Coast warm: finger is already up; seed the landing candidate so
+                    // ExoPlayer can prepare during momentum (active + height stay frozen).
+                    if (
+                        feedAutoplayAllowedRef.current &&
+                        !feedAutoplayOverlayBlocks() &&
+                        lastViewableVideoPostIdRef.current
+                    ) {
+                        setFeedPreloadPostIds([String(lastViewableVideoPostIdRef.current)]);
+                    }
                 }}
                 onMomentumScrollEnd={(e) => {
                     // Momentum has stopped — release the scroll freeze immediately rather
@@ -6652,11 +6692,21 @@ onVisitProfile={() =>
                         // so stay silent instead of re-running release/autoplay.
                         return;
                     }
+                    // Finger up: warm the current landing candidate as a paused preload so
+                    // momentum coast can buffer before settle promotes it to active. Does
+                    // not touch setActiveFeedVideoPostId or the height freeze.
+                    if (
+                        feedAutoplayAllowedRef.current &&
+                        !feedAutoplayOverlayBlocks() &&
+                        lastViewableVideoPostIdRef.current
+                    ) {
+                        setFeedPreloadPostIds([String(lastViewableVideoPostIdRef.current)]);
+                    }
                     // Gate on release velocity: if the finger lifted at rest (vy ~ 0),
                     // hand the active slot to the top-most visible card instantly. If it
                     // still had velocity, treat as a fling — keep the freeze so
                     // onMomentumScrollEnd lands the handoff when momentum actually stops
-                    // (the 60ms settle stays as fallback if momentum never starts).
+                    // (FEED_SCROLL_SETTLE_MS stays as fallback if momentum never starts).
                     const vy = e.nativeEvent.velocity?.y;
                     const isFlinging =
                         vy === undefined || Math.abs(vy) >= FEED_SCROLL_REST_VELOCITY;
