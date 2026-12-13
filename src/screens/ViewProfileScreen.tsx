@@ -4,14 +4,11 @@ import {
     View,
     Text,
     StyleSheet,
-    ScrollView,
     Image,
     TouchableOpacity,
     Pressable,
     ActivityIndicator,
-    Modal,
     Clipboard,
-    RefreshControl,
     Linking,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -23,7 +20,6 @@ import Animated, {
     useAnimatedStyle,
     useSharedValue,
 } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
 import AccountTypeBadge from '../components/AccountTypeBadge.native';
 import VerifiedBadge from '../components/VerifiedBadge.native';
@@ -83,6 +79,7 @@ import FeedShareModal from '../components/FeedShareModal';
 import { isTextOnlyPost, isVideoPost } from '../utils/effectiveTextPostStyleNative';
 import { getEffectivePlacesTraveled, formatProfileStatCount } from '../utils/effectivePlacesTraveled';
 import { writePendingLocationFeed } from '../utils/pendingLocationNative';
+import ProfilePlacesSheet from '../components/ProfilePlacesSheet.native';
 import { navigateMainTab } from '../navigation/mainTabs';
 import { getStableUserId } from '../utils/userId';
 import type { ProfilePostNotifyLevel } from '../utils/profilePostNotifyPrefs';
@@ -97,7 +94,6 @@ import { fetchProfilePostNotifyLevel, saveProfilePostNotifyLevel } from '../api/
 export default function ViewProfileScreen({ route, navigation }: any) {
     const { handle, sourcePostId, isFollowing: routeIsFollowing } = route.params ?? {};
     const { user } = useAuth();
-    const insets = useSafeAreaInsets();
     // The feed knows the author's follow state from the very post whose quick menu
     // was tapped. Seed with it so the action pill never flashes "Follow" on open
     // while the authoritative profile fetch is in flight.
@@ -122,7 +118,6 @@ export default function ViewProfileScreen({ route, navigation }: any) {
     const [profileIsPrivate, setProfileIsPrivate] = useState(false);
     const [stats, setStats] = useState({ following: 0, followers: 0, likes: 0, views: 0 });
     const [showTraveledModal, setShowTraveledModal] = useState(false);
-    const [placesTab, setPlacesTab] = useState<'traveled' | 'favourites'>('traveled');
     const [showProfileMenu, setShowProfileMenu] = useState(false);
     const [showProfileQR, setShowProfileQR] = useState(false);
     const [showInviteToGroup, setShowInviteToGroup] = useState(false);
@@ -982,7 +977,6 @@ const result = await followOrRequest({
             setShowNoPlacesAlert(true);
             return;
         }
-        setPlacesTab(effectivePlaces.length > 0 ? 'traveled' : 'favourites');
         setShowTraveledModal(true);
     };
 
@@ -1489,101 +1483,17 @@ const result = await followOrRequest({
                 }
             />
 
-            {/* Traveled Modal */}
-            <Modal
+            <ProfilePlacesSheet
                 visible={showTraveledModal}
-                animationType="slide"
-                transparent
-                statusBarTranslucent
-                onRequestClose={() => setShowTraveledModal(false)}
-            >
-                <View style={styles.modalOverlay}>
-                    <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowTraveledModal(false)} />
-                    <View style={styles.modalContent}>
-                        <View style={styles.modalHeader}>
-                            <View style={styles.placesHandle} />
-                            <View style={styles.placesTitleRow}>
-                                <Text style={styles.modalTitle}>Places</Text>
-                                <TouchableOpacity
-                                    onPress={() => setShowTraveledModal(false)}
-                                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                    accessibilityLabel="Close places"
-                                >
-                                    <Icon name="close" size={22} color="#FFFFFF" />
-                                </TouchableOpacity>
-                            </View>
-                        </View>
-                        <View style={styles.placesTabBar}>
-                            <TouchableOpacity
-                                style={[styles.placesTab, placesTab === 'traveled' && styles.placesTabActive]}
-                                activeOpacity={0.7}
-                                onPress={() => setPlacesTab('traveled')}
-                                accessibilityRole="tab"
-                                accessibilityState={{ selected: placesTab === 'traveled' }}
-                            >
-                                <Text style={[styles.placesTabLabel, placesTab === 'traveled' && styles.placesTabLabelActive]}>
-                                    Traveled
-                                </Text>
-                                <Text style={styles.placesTabCount}>{effectivePlaces.length}</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={[styles.placesTab, placesTab === 'favourites' && styles.placesTabActive]}
-                                activeOpacity={0.7}
-                                onPress={() => setPlacesTab('favourites')}
-                                accessibilityRole="tab"
-                                accessibilityState={{ selected: placesTab === 'favourites' }}
-                            >
-                                <Text style={[styles.placesTabLabel, placesTab === 'favourites' && styles.placesTabLabelActive]}>
-                                    Favourites
-                                </Text>
-                                <Text style={styles.placesTabCount}>{favouritePlaces.length}</Text>
-                            </TouchableOpacity>
-                        </View>
-                        <ScrollView
-                            style={styles.modalBody}
-                            contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
-                            refreshControl={
-                                <RefreshControl
-                                    refreshing={loading}
-                                    onRefresh={() => {
-                                        void loadProfile();
-                                    }}
-                                    tintColor="#FFFFFF"
-                                />
-                            }
-                        >
-                            {(placesTab === 'traveled' ? effectivePlaces : favouritePlaces).length > 0 ? (
-                                (placesTab === 'traveled' ? effectivePlaces : favouritePlaces).map((place: string) => (
-                                    <TouchableOpacity
-                                        key={`${placesTab}-${place}`}
-                                        style={styles.placeRow}
-                                        activeOpacity={0.7}
-                                        onPress={() => openPlaceNewsfeed(place)}
-                                    >
-                                        <View style={styles.placeThumb}>
-                                            <Icon
-                                                name={placesTab === 'traveled' ? 'airplane-outline' : 'heart-outline'}
-                                                size={22}
-                                                color="#FFFFFF"
-                                            />
-                                        </View>
-                                        <View style={styles.placeRowCopy}>
-                                            <Text style={styles.placeRowTitle} numberOfLines={1}>
-                                                {place}
-                                            </Text>
-                                            <Text style={styles.placeRowSubtitle}>See posts</Text>
-                                        </View>
-                                    </TouchableOpacity>
-                                ))
-                            ) : (
-                                <Text style={styles.emptyText}>
-                                    {placesTab === 'traveled' ? 'No places traveled yet.' : 'No favourite places yet.'}
-                                </Text>
-                            )}
-                        </ScrollView>
-                    </View>
-                </View>
-            </Modal>
+                traveled={effectivePlaces}
+                favourites={favouritePlaces}
+                onDismiss={() => setShowTraveledModal(false)}
+                onSelectPlace={openPlaceNewsfeed}
+                refreshing={loading}
+                onRefresh={() => {
+                    void loadProfile();
+                }}
+            />
 
             <GazetteerMenuSheet
                 visible={showProfileMenu}
@@ -2266,79 +2176,6 @@ secondaryActionBtn: {
     traveledButtonDisabled: {
         opacity: 0.5,
     },
-    modalOverlay: {
-        flex: 1,
-        justifyContent: 'flex-end',
-        backgroundColor: 'rgba(0,0,0,0.72)',
-    },
-    modalContent: {
-        borderTopLeftRadius: 16,
-        borderTopRightRadius: 16,
-        width: '100%',
-        maxHeight: '78%',
-        overflow: 'hidden',
-        backgroundColor: '#000000',
-    },
-    modalHeader: {
-        paddingHorizontal: 16,
-        paddingTop: 8,
-        paddingBottom: 4,
-    },
-    placesHandle: {
-        alignSelf: 'center',
-        width: 36,
-        height: 4,
-        borderRadius: 2,
-        backgroundColor: '#3A3A3C',
-        marginBottom: 14,
-    },
-    placesTitleRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        minHeight: 32,
-    },
-    modalTitle: {
-        fontSize: 16,
-        fontWeight: '700',
-        color: '#FFFFFF',
-    },
-    placesTabBar: {
-        flexDirection: 'row',
-        marginTop: 8,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: '#262626',
-    },
-    placesTab: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        paddingVertical: 12,
-        borderBottomWidth: 1,
-        borderBottomColor: 'transparent',
-        marginBottom: -StyleSheet.hairlineWidth,
-    },
-    placesTabActive: {
-        borderBottomColor: '#FFFFFF',
-    },
-    placesTabLabel: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: '#A8A8A8',
-    },
-    placesTabLabelActive: {
-        color: '#FFFFFF',
-    },
-    placesTabCount: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: '#A8A8A8',
-    },
-    modalBody: {
-        flexGrow: 0,
-    },
     connectionsModalContent: {
         borderRadius: ox(16),
         maxWidth: 500,
@@ -2472,46 +2309,6 @@ secondaryActionBtn: {
         color: '#E5E7EB',
         fontSize: ox(13),
         fontWeight: '700',
-    },
-    placeRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingLeft: 16,
-        paddingRight: 16,
-        gap: 12,
-    },
-    placeThumb: {
-        width: 56,
-        height: 56,
-        borderRadius: 8,
-        backgroundColor: '#262626',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    placeRowCopy: {
-        flex: 1,
-        justifyContent: 'center',
-        minHeight: 72,
-        paddingVertical: 12,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: '#262626',
-    },
-    placeRowTitle: {
-        fontSize: 15,
-        fontWeight: '600',
-        color: '#FFFFFF',
-    },
-    placeRowSubtitle: {
-        marginTop: 2,
-        fontSize: 13,
-        fontWeight: '400',
-        color: '#A8A8A8',
-    },
-    emptyText: {
-        fontSize: 14,
-        color: '#A8A8A8',
-        paddingHorizontal: 16,
-        paddingVertical: 28,
     },
 });
 

@@ -33,6 +33,22 @@ type RunNeighbor = {
     isSystem?: boolean;
 };
 
+/** Incoming avatar sits on the last bubble of a consecutive run (Instagram). */
+export function isIncomingSenderRunEnd(input: {
+    isFromMe: boolean;
+    isSystem?: boolean;
+    senderHandle?: string | null;
+    next?: RunNeighbor | null;
+}): boolean {
+    if (input.isFromMe || input.isSystem) return false;
+    const next = input.next;
+    if (!next || next.isSystem || next.isFromMe) return true;
+    return (
+        String(next.senderHandle || '').trim().toLowerCase() !==
+        String(input.senderHandle || '').trim().toLowerCase()
+    );
+}
+
 /** Name is shown on the first incoming message of a consecutive run from that person. */
 export function isGroupSenderRunStart(input: {
     isGroup: boolean;

@@ -3,11 +3,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 /** Instagram-style received bubble (charcoal). */
 export const DM_RECEIVED = '#262626';
 
+/** Instagram outgoing bubble (purple → pink). */
+export const DM_SENT_INSTAGRAM = '#C13584';
+export const DM_SENT_INSTAGRAM_GRADIENT = ['#A033FF', '#C13584', '#E24AA2'] as const;
+
 /** Sea glass is the camera-border spectrum. Brass stays the warm metal. */
-export const DM_SENT_PASSPORT = '#22C55E';
+export const DM_SENT_PASSPORT = DM_SENT_INSTAGRAM;
 export const DM_SENT_BRASS = '#c4a574';
 
-export const DM_SENT_PASSPORT_GRADIENT = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
+export const DM_SENT_PASSPORT_GRADIENT = DM_SENT_INSTAGRAM_GRADIENT;
 export const DM_SENT_BRASS_GRADIENT = ['#3a2e1c', '#8a7348', '#c4a574'] as const;
 
 /** @deprecated use DM_SENT_PASSPORT — kept for call sites during rename. */

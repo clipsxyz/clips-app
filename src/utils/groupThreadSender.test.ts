@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { groupSenderColor, groupSenderLabel, isGroupSenderRunStart } from './groupThreadSender';
+import {
+    groupSenderColor,
+    groupSenderLabel,
+    isGroupSenderRunStart,
+    isIncomingSenderRunEnd,
+} from './groupThreadSender';
 
 describe('group thread sender labels', () => {
     it('keeps one color for the same handle', () => {
@@ -33,5 +38,36 @@ describe('group thread sender labels', () => {
             }),
         ).toBe(false);
         expect(groupSenderLabel('Gavin@CA')).toBe('Gavin@CA');
+    });
+
+    it('shows the incoming avatar on the last bubble of a run', () => {
+        expect(
+            isIncomingSenderRunEnd({
+                isFromMe: false,
+                senderHandle: 'Calipe',
+                next: null,
+            }),
+        ).toBe(true);
+        expect(
+            isIncomingSenderRunEnd({
+                isFromMe: false,
+                senderHandle: 'Calipe',
+                next: { senderHandle: 'Calipe', isFromMe: false },
+            }),
+        ).toBe(false);
+        expect(
+            isIncomingSenderRunEnd({
+                isFromMe: false,
+                senderHandle: 'Calipe',
+                next: { senderHandle: 'me', isFromMe: true },
+            }),
+        ).toBe(true);
+        expect(
+            isIncomingSenderRunEnd({
+                isFromMe: true,
+                senderHandle: 'me',
+                next: null,
+            }),
+        ).toBe(false);
     });
 });

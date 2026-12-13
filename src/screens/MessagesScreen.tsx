@@ -85,6 +85,8 @@ import { getAvatarForHandle } from '../api/users';
 import { getFollowedUsers, getState, getFollowState, loadSharedPost } from '../api/posts';
 import { fetchUserProfile } from '../api/client';
 import { parsePlacesFromBio } from '../utils/suggestedPlaces';
+import { writePendingLocationFeed } from '../utils/pendingLocationNative';
+import ProfilePlacesSheet from '../components/ProfilePlacesSheet.native';
 import {
     extractSharedPostRef,
     sharedPostRefKey,
@@ -96,7 +98,7 @@ import { followOrRequest } from '../utils/followOrRequest';
 import type { Post } from '../types';
 import { unifiedSearch } from '../api/search';
 import { timeAgo } from '../utils/timeAgo';
-import { groupSenderColor, groupSenderLabel, isGroupSenderRunStart } from '../utils/groupThreadSender';
+import { groupSenderColor, groupSenderLabel, isGroupSenderRunStart, isIncomingSenderRunEnd } from '../utils/groupThreadSender';
 import Avatar from '../components/Avatar';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import PassportSheetCanvas from '../components/PassportSheetCanvas.native';
@@ -107,8 +109,6 @@ import {
     UCL_SHEET_SURFACE,
     UCL_TEXT_PLACEHOLDER,
     UCL_TEXT_PRIMARY,
-    UEFA_PASSPORT_GRADIENT,
-    UEFA_PASSPORT_GRADIENT_LOCATIONS,
 } from '../theme/gazetteerAmbientNative';
 import GazetteerMenuSheet, { type GazetteerMenuOption } from '../components/GazetteerMenuSheet.native';
 import DmMessageActionsSheet, { type DmMessageAction } from '../components/DmMessageActionsSheet.native';
@@ -121,6 +121,7 @@ import DmSharedStoryCard from '../components/DmSharedStoryCard.native';
 import { storyShareFromMessageText } from '../utils/dmStoryShare';
 import IMessageDmBubbleShell from '../components/IMessageDmBubbleShell.native';
 import {
+    DM_RECEIVED,
     DM_SENT_BRASS,
     DM_SENT_PASSPORT,
     dmSentBubbleColor,
@@ -138,7 +139,12 @@ import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import { siblingJpegFromVideoUrl } from '../utils/postMedia';
 import { toFileUri } from '../utils/ffmpegNative';
 import { ox } from '../constants/nativeOpticalScale';
-import { DM_MEDIA_ASPECT_RATIO, DM_MEDIA_MAX_WIDTH } from '../constants/dmMedia.native';
+import {
+    DM_MEDIA_ASPECT_RATIO,
+    DM_MEDIA_MAX_WIDTH,
+    DM_MEDIA_RADIUS,
+    dmMediaCardWidth,
+} from '../constants/dmMedia.native';
 import { setScenesLaunchPayload } from '../utils/scenesLaunchNative';
 
 /** Laravel `image_url` is `nullable|url|max:500` — never send file://, content://, or data: URLs. */
@@ -166,6 +172,24 @@ function dmMediaIsVideo(mime?: string, name?: string, uri?: string): boolean {
 function dmMediaIsVisual(mime?: string, name?: string, uri?: string): boolean {
     const hint = `${mime || ''} ${name || ''} ${uri || ''}`.toLowerCase();
     return hint.includes('image/') || dmMediaIsVideo(mime, name, uri) || /\.(jpe?g|png|gif|webp)(\?|#|$)/i.test(hint);
+}
+
+async function resolveDmPreviewUri(uri: string, isVideo: boolean): Promise<string | undefined> {
+    const fileUri = toFileUri(String(uri || '').trim());
+    if (!fileUri) return undefined;
+    if (!isVideo) return fileUri;
+    try {
+        const mod = await import('react-native-compressor');
+        const stripped = fileUri.replace(/^file:\/\//, '');
+        const frame = await mod
+            .createVideoThumbnail(fileUri, { quality: 0.7 })
+            .catch(() => mod.createVideoThumbnail(stripped, { quality: 0.7 }));
+        const path = typeof frame?.path === 'string' ? frame.path.trim() : '';
+        if (path) return path.startsWith('file://') ? path : `file://${path}`;
+    } catch (err) {
+        console.warn('DM preview thumbnail failed', err);
+    }
+    return siblingJpegFromVideoUrl(fileUri) || undefined;
 }
 
 function cameraClipSeconds(raw: unknown): number {
@@ -531,6 +555,7 @@ type DmMessageRowProps = {
     threadHandle?: string;
     isGroupThread: boolean;
     showGroupSenderName: boolean;
+    showIncomingAvatar: boolean;
     dmSentStyle: DmSentBubbleStyle;
     reactions?: DmReaction[];
     isPlayingAudio: boolean;
@@ -549,6 +574,7 @@ type DmMessageRowProps = {
     swipeMessageIdRef: React.MutableRefObject<string | null>;
     reactionPillRefs: React.MutableRefObject<Record<string, View | null>>;
     handlers: React.MutableRefObject<DmRowHandlers>;
+    mediaWidth: number;
 };
 
 /**
@@ -562,6 +588,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
     threadHandle,
     isGroupThread,
     showGroupSenderName,
+    showIncomingAvatar,
     dmSentStyle,
     reactions,
     isPlayingAudio,
@@ -578,6 +605,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
     swipeMessageIdRef,
     reactionPillRefs,
     handlers,
+    mediaWidth,
 }: DmMessageRowProps) {
     const ctx = handlers.current;
     const suppressTapRef = useRef(false);
@@ -675,10 +703,18 @@ const DmMessageRow = React.memo(function DmMessageRow({
         },
     });
 
-    const renderReactionPills = () => {
+    const renderReactionPills = (placement: 'media' | 'text' = 'media') => {
         if (!reactions?.length) return null;
         return (
-            <View style={styles.reactionsRow}>
+            <View
+                style={[
+                    styles.reactionsRow,
+                    placement === 'media' ? styles.reactionsOnMedia : styles.reactionsOnText,
+                    placement === 'text' && isFromMe ? styles.reactionsOnTextMe : null,
+                    placement === 'text' && !isFromMe ? styles.reactionsOnTextOther : null,
+                ]}
+                pointerEvents="box-none"
+            >
                 {reactions.map((reaction) => {
                     const pillKey = `${item.id}::${reaction.emoji}`;
                     return (
@@ -712,6 +748,19 @@ const DmMessageRow = React.memo(function DmMessageRow({
             </View>
         );
     };
+
+    const withReactionOverlay = (node: React.ReactNode, placement: 'media' | 'text' = 'media') => (
+        <View
+            style={[
+                styles.reactionAnchor,
+                placement === 'text' && reactions?.length ? styles.reactionAnchorText : null,
+            ]}
+            pointerEvents="box-none"
+        >
+            {node}
+            {renderReactionPills(placement)}
+        </View>
+    );
 
     const onDoubleTap = () => ctx.handleReactWithAnimation(item.id, '❤️');
 
@@ -749,7 +798,11 @@ const DmMessageRow = React.memo(function DmMessageRow({
         inner = (
             <>
                 {!isFromMe ? (
-                    <Avatar src={senderAvatar} name={item.senderHandle.split('@')[0]} size={ox(32)} />
+                    showIncomingAvatar ? (
+                        <Avatar src={senderAvatar} name={item.senderHandle.split('@')[0]} size={ox(28)} />
+                    ) : (
+                        <View style={styles.incomingAvatarSpacer} />
+                    )
                 ) : null}
                     <View style={[styles.messageColumn, isFromMe ? styles.messageColumnMe : styles.messageColumnOther]}>
                         {groupSenderName}
@@ -766,28 +819,29 @@ const DmMessageRow = React.memo(function DmMessageRow({
                         }}
                         onLongPress={() => ctx.openMessageActions(item)}
                     >
-                        <View style={[styles.storyStickerCard, isFromMe && styles.storyStickerCardMine]}>
-                            {item.imageUrl ? (
-                                <Image source={{ uri: item.imageUrl }} style={styles.storyStickerThumb} />
-                            ) : (
-                                <View style={[styles.storyStickerThumb, styles.storyStickerThumbFallback]}>
-                                    <Icon name="images-outline" size={22} color="#9CA3AF" />
+                        {withReactionOverlay(
+                            <View style={[styles.storyStickerCard, isFromMe && styles.storyStickerCardMine]}>
+                                {item.imageUrl ? (
+                                    <Image source={{ uri: item.imageUrl }} style={styles.storyStickerThumb} />
+                                ) : (
+                                    <View style={[styles.storyStickerThumb, styles.storyStickerThumbFallback]}>
+                                        <Icon name="images-outline" size={22} color="#9CA3AF" />
+                                    </View>
+                                )}
+                                <View style={styles.storyStickerMeta}>
+                                    <Text style={styles.storyStickerLabel}>{label}</Text>
+                                    {bodyText ? (
+                                        <Text style={styles.storyStickerBody} numberOfLines={3}>
+                                            {bodyText}
+                                        </Text>
+                                    ) : null}
+                                    {item.storyId ? (
+                                        <Text style={styles.storyStickerHint}>Tap to view story</Text>
+                                    ) : null}
                                 </View>
-                            )}
-                            <View style={styles.storyStickerMeta}>
-                                <Text style={styles.storyStickerLabel}>{label}</Text>
-                                {bodyText ? (
-                                    <Text style={styles.storyStickerBody} numberOfLines={3}>
-                                        {bodyText}
-                                    </Text>
-                                ) : null}
-                                {item.storyId ? (
-                                    <Text style={styles.storyStickerHint}>Tap to view story</Text>
-                                ) : null}
                             </View>
-                        </View>
+                        )}
                     </TouchableOpacity>
-                    {renderReactionPills()}
                 </View>
             </>
         );
@@ -807,21 +861,25 @@ const DmMessageRow = React.memo(function DmMessageRow({
             inner = (
                 <>
                     {!isFromMe ? (
-                        <TouchableOpacity
-                            onPress={() => {
-                                if (item.senderHandle) {
-                                    navigation.navigate('ViewProfile', {
-                                        handle: item.senderHandle,
-                                    });
-                                }
-                            }}
-                        >
-                            <Avatar
-                                src={senderAvatar}
-                                name={item.senderHandle?.split('@')[0] || 'User'}
-                                size={ox(28)}
-                            />
-                        </TouchableOpacity>
+                        showIncomingAvatar ? (
+                            <TouchableOpacity
+                                onPress={() => {
+                                    if (item.senderHandle) {
+                                        navigation.navigate('ViewProfile', {
+                                            handle: item.senderHandle,
+                                        });
+                                    }
+                                }}
+                            >
+                                <Avatar
+                                    src={senderAvatar}
+                                    name={item.senderHandle?.split('@')[0] || 'User'}
+                                    size={ox(28)}
+                                />
+                            </TouchableOpacity>
+                        ) : (
+                            <View style={styles.incomingAvatarSpacer} />
+                        )
                     ) : null}
                     <View
                         style={[
@@ -833,7 +891,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
                         {groupSenderName}
                         {replyPreview ? <DmQuotedReply preview={replyPreview} /> : null}
                         <DmMessagePressable onLongPress={() => ctx.openMessageActions(item)} onDoubleTap={onDoubleTap} suppressTapRef={suppressTapRef}>
-                            {sharedCard}
+                            {withReactionOverlay(sharedCard)}
                         </DmMessagePressable>
                         {item.text?.trim() && !/^https?:\/\/\S+$/.test(item.text.trim()) ? (
                             <Text
@@ -846,7 +904,6 @@ const DmMessageRow = React.memo(function DmMessageRow({
                                 {item.text.trim()}
                             </Text>
                         ) : null}
-                        {renderReactionPills()}
                         <View
                             style={[
                                 styles.messageMetaRow,
@@ -865,19 +922,23 @@ const DmMessageRow = React.memo(function DmMessageRow({
             inner = (
                 <>
                     {!isFromMe ? (
-                        <TouchableOpacity
-                            onPress={() => {
-                                if (item.senderHandle) {
-                                    navigation.navigate('ViewProfile', { handle: item.senderHandle });
-                                }
-                            }}
-                        >
-                            <Avatar
-                                src={senderAvatar}
-                                name={item.senderHandle?.split('@')[0] || 'User'}
-                                size={ox(28)}
-                            />
-                        </TouchableOpacity>
+                        showIncomingAvatar ? (
+                            <TouchableOpacity
+                                onPress={() => {
+                                    if (item.senderHandle) {
+                                        navigation.navigate('ViewProfile', { handle: item.senderHandle });
+                                    }
+                                }}
+                            >
+                                <Avatar
+                                    src={senderAvatar}
+                                    name={item.senderHandle?.split('@')[0] || 'User'}
+                                    size={ox(28)}
+                                />
+                            </TouchableOpacity>
+                        ) : (
+                            <View style={styles.incomingAvatarSpacer} />
+                        )
                     ) : null}
                     <View
                         style={[
@@ -887,16 +948,18 @@ const DmMessageRow = React.memo(function DmMessageRow({
                         ]}
                     >
                         {groupSenderName}
-                        <DmSharedStoryCard
-                            handle={storyShare.handle}
-                            storyId={storyShare.storyId}
-                            onPress={() =>
-                                navigation.navigate('Stories', {
-                                    openUserHandle: storyShare.handle,
-                                    openStoryId: storyShare.storyId,
-                                })
-                            }
-                        />
+                        {withReactionOverlay(
+                            <DmSharedStoryCard
+                                handle={storyShare.handle}
+                                storyId={storyShare.storyId}
+                                onPress={() =>
+                                    navigation.navigate('Stories', {
+                                        openUserHandle: storyShare.handle,
+                                        openStoryId: storyShare.storyId,
+                                    })
+                                }
+                            />
+                        )}
                         {storyShare.caption ? (
                             <Text
                                 style={[
@@ -917,53 +980,48 @@ const DmMessageRow = React.memo(function DmMessageRow({
         } else {
             const sentBubbleColor = dmSentBubbleColor(dmSentStyle);
             const sentGradient = dmSentBubbleGradient(dmSentStyle);
+            const hasMedia = Boolean(item.imageUrl);
+            const hasText = Boolean(item.text?.trim());
             const isMediaOnlyMessage = Boolean(
-                item.imageUrl && !item.text?.trim() && !item.audioUrl && !(item as any).replyTo
+                hasMedia && !hasText && !item.audioUrl && !(item as any).replyTo
             );
-            const bubbleFill = isFromMe ? sentBubbleColor : 'rgba(255,255,255,0.08)';
+            const bubbleFill = isFromMe ? sentBubbleColor : DM_RECEIVED;
+
+            const mediaBlock = item.imageUrl ? (
+                ctx.isLikelyVideoUrl(item.imageUrl) ? (
+                    <DmInlineVideoMessage
+                        uri={rewriteMediaUrlForClient(item.imageUrl)}
+                        posterUrl={sharedPost?.videoPosterUrl ?? sharedPost?.thumbnailUrl}
+                        posterCandidates={[
+                            sharedPost?.mediaItems?.[0]?.posterUrl,
+                            sharedPost?.mediaItems?.[0]?.thumbnailUrl,
+                        ]}
+                        width={mediaWidth}
+                        isActive={isActive}
+                    />
+                ) : (
+                    <View style={[styles.messageImageCard, { width: mediaWidth }]}>
+                        <Image
+                            source={{ uri: rewriteMediaUrlForClient(item.imageUrl) }}
+                            style={styles.messageImage}
+                        />
+                    </View>
+                )
+            ) : null;
 
             const bubbleContent = (
                 <>
                     {showGroupSenderName && !isMediaOnlyMessage ? groupSenderName : null}
                     {replyPreview ? <DmQuotedReply preview={replyPreview} /> : null}
-                    {item.text ? (
+                    {hasText ? (
                         <Text
                             style={[
                                 styles.messageText,
-                                isMediaOnlyMessage ? styles.messageTextPlain : null,
-                                isFromMe
-                                    ? dmSentStyle === 'blue'
-                                        ? styles.messageTextOnSpectrum
-                                        : styles.messageTextFromMe
-                                    : styles.messageTextFromOther,
+                                isFromMe ? styles.messageTextFromMe : styles.messageTextFromOther,
                             ]}
                         >
                             {item.text}
                         </Text>
-                    ) : null}
-                    {item.imageUrl ? (
-                        ctx.isLikelyVideoUrl(item.imageUrl) ? (
-                            <DmInlineVideoMessage
-                                uri={rewriteMediaUrlForClient(item.imageUrl)}
-                                posterUrl={sharedPost?.videoPosterUrl ?? sharedPost?.thumbnailUrl}
-                                posterCandidates={[
-                                    sharedPost?.mediaItems?.[0]?.posterUrl,
-                                    sharedPost?.mediaItems?.[0]?.thumbnailUrl,
-                                ]}
-                                width={DM_MEDIA_MAX_WIDTH}
-                                isActive={isActive}
-                            />
-                        ) : (
-                            <LinearGradient
-                                colors={[...UEFA_PASSPORT_GRADIENT]}
-                                locations={[...UEFA_PASSPORT_GRADIENT_LOCATIONS]}
-                                start={{ x: 0.5, y: 0 }}
-                                end={{ x: 0.5, y: 1 }}
-                                style={styles.messageImageCard}
-                            >
-                                <Image source={{ uri: rewriteMediaUrlForClient(item.imageUrl) }} style={styles.messageImage} />
-                            </LinearGradient>
-                        )
                     ) : null}
                     {item.audioUrl ? (
                         <TouchableOpacity
@@ -983,7 +1041,6 @@ const DmMessageRow = React.memo(function DmMessageRow({
                             </Text>
                         </TouchableOpacity>
                     ) : null}
-                    {renderReactionPills()}
                 </>
             );
 
@@ -1000,45 +1057,28 @@ const DmMessageRow = React.memo(function DmMessageRow({
                 </View>
             );
 
-            const bubbleShell = (
+            const textBubble = hasText || replyPreview || item.audioUrl ? (
                 <IMessageDmBubbleShell
                     isFromMe={isFromMe}
                     tailBackgroundColor={bubbleFill}
                     showTail={false}
-                    gradientColors={isFromMe && !isMediaOnlyMessage ? [...sentGradient] : undefined}
-                    bubbleStyle={
-                        isMediaOnlyMessage
-                            ? {
-                                  backgroundColor: 'transparent',
-                                  paddingHorizontal: 0,
-                                  paddingVertical: 0,
-                                  shadowOpacity: 0,
-                                  elevation: 0,
-                                  borderBottomLeftRadius: 18,
-                                  borderBottomRightRadius: 18,
-                              }
-                            : [
-                                  !isFromMe
-                                      ? {
-                                            borderWidth: 1,
-                                            borderColor: 'rgba(255,255,255,0.12)',
-                                        }
-                                      : null,
-                                  reactions?.length ? { paddingBottom: ox(22) } : null,
-                                  replyPreview
-                                      ? { alignSelf: 'stretch', minWidth: ox(196) }
-                                      : null,
-                              ]
-                    }
+                    gradientColors={isFromMe ? [...sentGradient] : undefined}
+                    bubbleStyle={[
+                        replyPreview ? { alignSelf: 'stretch', minWidth: ox(196) } : null,
+                    ]}
                 >
                     {bubbleContent}
                 </IMessageDmBubbleShell>
-            );
+            ) : null;
 
             inner = (
                 <>
                     {!isFromMe ? (
-                        <Avatar src={senderAvatar} name={item.senderHandle.split('@')[0]} size={ox(32)} />
+                        showIncomingAvatar ? (
+                            <Avatar src={senderAvatar} name={item.senderHandle.split('@')[0]} size={ox(28)} />
+                        ) : (
+                            <View style={styles.incomingAvatarSpacer} />
+                        )
                     ) : null}
                     {!isFromMe && isSwiping ? (
                         <Animated.View
@@ -1072,7 +1112,14 @@ const DmMessageRow = React.memo(function DmMessageRow({
                             style={!isFromMe && isSwiping ? { transform: [{ translateX: swipeAnim }] } : undefined}
                         >
                             <DmMessagePressable onLongPress={() => ctx.openMessageActions(item)} onDoubleTap={onDoubleTap} suppressTapRef={suppressTapRef}>
-                                {bubbleShell}
+                                <View style={styles.igStack}>
+                                    {mediaBlock ? withReactionOverlay(mediaBlock, 'media') : null}
+                                    {textBubble
+                                        ? hasMedia
+                                            ? textBubble
+                                            : withReactionOverlay(textBubble, 'text')
+                                        : null}
+                                </View>
                             </DmMessagePressable>
                         </Animated.View>
                         {messageMeta}
@@ -1252,6 +1299,8 @@ export default function MessagesScreen({ route, navigation }: any) {
     const [otherUserPlacesTraveled, setOtherUserPlacesTraveled] = useState<string[] | undefined>(
         undefined,
     );
+    const [otherUserFavouritePlaces, setOtherUserFavouritePlaces] = useState<string[]>([]);
+    const [placesSheetOpen, setPlacesSheetOpen] = useState(false);
 
     useEffect(() => {
         void getDmSentBubblePreference().then(setDmSentStyle);
@@ -1781,12 +1830,14 @@ export default function MessagesScreen({ route, navigation }: any) {
             if (!handle || isGroupThread) {
                 if (!cancelled) {
                     setOtherUserPlacesTraveled(undefined);
+                    setOtherUserFavouritePlaces([]);
                     setOtherUserLastActiveAt(null);
                 }
                 return;
             }
             try {
                 let places: string[] = [];
+                let favourites: string[] = [];
                 if (user?.id) {
                     try {
                         const profile = await fetchUserProfile(handle, user.id);
@@ -1796,9 +1847,16 @@ export default function MessagesScreen({ route, navigation }: any) {
                         const apiPlaces =
                             (profile as any).places_traveled || (profile as any).placesTraveled;
                         if (Array.isArray(apiPlaces) && apiPlaces.length > 0) {
-                            places = apiPlaces;
+                            places = apiPlaces.filter((s: unknown) => typeof s === 'string' && String(s).trim());
                         } else if (typeof (profile as any).bio === 'string') {
                             places = parsePlacesFromBio((profile as any).bio);
+                        }
+                        const apiFavs =
+                            (profile as any).favourite_places ||
+                            (profile as any).favouritePlaces ||
+                            (profile as any).favoritePlaces;
+                        if (Array.isArray(apiFavs) && apiFavs.length > 0) {
+                            favourites = apiFavs.filter((s: unknown) => typeof s === 'string' && String(s).trim());
                         }
                     } catch {
                         // fall through to mock fallback
@@ -1809,10 +1867,12 @@ export default function MessagesScreen({ route, navigation }: any) {
                 }
                 if (!cancelled) {
                     setOtherUserPlacesTraveled(places && places.length > 0 ? places : []);
+                    setOtherUserFavouritePlaces(favourites);
                 }
             } catch {
                 if (!cancelled) {
                     setOtherUserPlacesTraveled([]);
+                    setOtherUserFavouritePlaces([]);
                     setOtherUserLastActiveAt(null);
                 }
             }
@@ -1956,21 +2016,41 @@ export default function MessagesScreen({ route, navigation }: any) {
 
     const openPlacesTraveled = () => {
         if (!handle) return;
-        if (!otherUserPlacesTraveled || otherUserPlacesTraveled.length === 0) {
+        const traveled = otherUserPlacesTraveled ?? [];
+        if (traveled.length === 0 && otherUserFavouritePlaces.length === 0) {
             showAlert({
-                title: 'No Places Traveled',
-                message: `${handle} hasn't added any places they've traveled to their profile yet.`,
+                title: 'No places yet',
+                message: `${handle} hasn't added places traveled or favourite places yet.`,
                 icon: 'alert',
-                confirmButtonText: 'OK',
+                confirmButtonText: 'Done',
             });
             return;
         }
-        showAlert({
-            title: 'Places Traveled',
-            message: otherUserPlacesTraveled.join('\n'),
-            icon: 'info',
-            confirmButtonText: 'OK',
-        });
+        setPlacesSheetOpen(true);
+    };
+
+    const openPlaceNewsfeedFromDm = (place: string) => {
+        const label = place.trim();
+        if (!label) return;
+        setPlacesSheetOpen(false);
+        void (async () => {
+            await writePendingLocationFeed({
+                filter: label,
+                label,
+                scope: 'regional',
+                filterType: 'location',
+            });
+            navigateMainTab(navigation, 'Home', {
+                screen: 'Feed',
+                params: {
+                    location: label,
+                    locationLabel: label,
+                    locationScope: 'regional',
+                    filterType: 'location',
+                    resetHomeFeedAt: null,
+                },
+            });
+        })();
     };
 
     const handleFollowFromHeader = async () => {
@@ -2482,8 +2562,8 @@ export default function MessagesScreen({ route, navigation }: any) {
                 },
             });
         }
-        if (fromMe && !isGroupThread) {
-            actions.unshift({
+        if (fromMe) {
+            actions.push({
                 key: 'edit',
                 label: 'Edit',
                 icon: 'create-outline',
@@ -2494,15 +2574,6 @@ export default function MessagesScreen({ route, navigation }: any) {
                 },
             });
         }
-        actions.push({
-            key: 'sticker',
-            label: 'Add sticker',
-            icon: 'happy-outline',
-            onPress: () => {
-                setStickerTargetMessageId(item.id);
-                setShowStickerPicker(true);
-            },
-        });
         actions.push({
             key: 'forward',
             label: 'Forward',
@@ -2938,6 +3009,15 @@ export default function MessagesScreen({ route, navigation }: any) {
 
     const presentDmCompose = (draft: Omit<DmComposeDraft, 'caption'>) => {
         setImageCompose({ ...draft, caption: '' });
+        if (draft.previewUri) return;
+        const source = draft.imageUrl;
+        const isVideo = draft.isVideo === true;
+        void resolveDmPreviewUri(source, isVideo).then((previewUri) => {
+            if (!previewUri) return;
+            setImageCompose((prev) =>
+                prev && prev.imageUrl === source && !prev.previewUri ? { ...prev, previewUri } : prev,
+            );
+        });
     };
 
     const openAttachSheet = () => {
@@ -3000,29 +3080,13 @@ export default function MessagesScreen({ route, navigation }: any) {
             });
             return;
         }
-        void (async () => {
-            let previewUri = uri;
-            if (isVideo) {
-                previewUri = '';
-                try {
-                    const mod = await import('react-native-compressor');
-                    const source = uri.replace(/^file:\/\//, '');
-                    const frame = await mod.createVideoThumbnail(source).catch(() => mod.createVideoThumbnail(uri));
-                    const path = typeof frame?.path === 'string' ? frame.path.trim() : '';
-                    if (path) previewUri = path.startsWith('file://') ? path : `file://${path}`;
-                } catch (err) {
-                    console.warn('DM camera thumbnail failed', err);
-                }
-            }
-            setDmCameraMode(null);
-            presentDmCompose({
-                imageUrl: uri,
-                mime: media.type,
-                fileName: media.fileName,
-                previewUri: previewUri || undefined,
-                isVideo,
-            });
-        })();
+        setDmCameraMode(null);
+        presentDmCompose({
+            imageUrl: uri,
+            mime: media.type,
+            fileName: media.fileName,
+            isVideo,
+        });
     };
 
     const openDmGallery = () => {
@@ -3668,9 +3732,11 @@ export default function MessagesScreen({ route, navigation }: any) {
         const sharedRef = getMessageSharedRef(item);
         const sharedKey = sharedRef ? sharedPostRefKey(sharedRef) : null;
         const older = listMessages[index + 1];
+        const newer = listMessages[index - 1];
+        const fromMe = sameDmHandle(item.senderHandle, user?.handle);
         const showGroupSenderName = isGroupSenderRunStart({
             isGroup: isGroupThread,
-            isFromMe: sameDmHandle(item.senderHandle, user?.handle),
+            isFromMe: fromMe,
             isSystem: !!item.isSystemMessage,
             senderHandle: item.senderHandle,
             previous: older
@@ -3678,6 +3744,18 @@ export default function MessagesScreen({ route, navigation }: any) {
                       senderHandle: older.senderHandle,
                       isFromMe: sameDmHandle(older.senderHandle, user?.handle),
                       isSystem: !!older.isSystemMessage,
+                  }
+                : null,
+        });
+        const showIncomingAvatar = isIncomingSenderRunEnd({
+            isFromMe: fromMe,
+            isSystem: !!item.isSystemMessage,
+            senderHandle: item.senderHandle,
+            next: newer
+                ? {
+                      senderHandle: newer.senderHandle,
+                      isFromMe: sameDmHandle(newer.senderHandle, user?.handle),
+                      isSystem: !!newer.isSystemMessage,
                   }
                 : null,
         });
@@ -3689,6 +3767,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                 threadHandle={handle}
                 isGroupThread={isGroupThread}
                 showGroupSenderName={showGroupSenderName}
+                showIncomingAvatar={showIncomingAvatar}
                 dmSentStyle={dmSentStyle}
                 reactions={messageReactions[item.id] ?? item.reactions}
                 isPlayingAudio={Boolean(item.audioUrl) && playingAudioId === item.audioUrl}
@@ -3709,6 +3788,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                 swipeMessageIdRef={swipeMessageIdRef}
                 reactionPillRefs={reactionPillRefs}
                 handlers={rowHandlersRef}
+                mediaWidth={dmMediaCardWidth(windowWidth)}
             />
         );
     };
@@ -4610,6 +4690,17 @@ export default function MessagesScreen({ route, navigation }: any) {
                     />
                     <View style={[styles.attachSheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
                         <View style={styles.attachSheetHandle} />
+                        <View style={styles.attachSheetHeader}>
+                            <Text style={styles.attachSheetTitle}>Attach</Text>
+                            <TouchableOpacity
+                                onPress={() => setAttachSheetOpen(false)}
+                                hitSlop={12}
+                                accessibilityLabel="Close attachment"
+                                style={styles.attachSheetClose}
+                            >
+                                <Icon name="close" size={ox(22)} color="#FFFFFF" />
+                            </TouchableOpacity>
+                        </View>
                         <View style={styles.attachActionRow}>
                             <TouchableOpacity
                                 style={styles.attachAction}
@@ -4659,8 +4750,11 @@ export default function MessagesScreen({ route, navigation }: any) {
                                         onPress={() => openRecentDmFile(item)}
                                         accessibilityLabel={item.isVideo ? 'Send video' : 'Send photo'}
                                     >
-                                        {item.thumbUri ? (
-                                            <Image source={{ uri: item.thumbUri }} style={styles.attachRecentImage} />
+                                        {item.thumbUri || !item.isVideo ? (
+                                            <Image
+                                                source={{ uri: item.thumbUri || item.uri }}
+                                                style={styles.attachRecentImage}
+                                            />
                                         ) : (
                                             <View style={styles.attachRecentFallback}>
                                                 <Icon
@@ -4717,40 +4811,56 @@ export default function MessagesScreen({ route, navigation }: any) {
                             <View style={styles.imageComposeHandleWrap}>
                                 <View style={styles.imageComposeHandle} />
                             </View>
-                            <Text style={styles.imageComposeGazetteerLabel}>Gazetteer says</Text>
-                            <Text style={styles.imageComposeTitle}>
-                                {imageCompose?.isVideo ? 'Video preview' : 'Image preview'}
-                            </Text>
-                            <View style={styles.imageComposeRow}>
-                                <View style={styles.imageComposeThumb}>
-                                    {imageCompose?.isVideo && !imageCompose.previewUri ? (
-                                        <View style={styles.imageComposeVideoFace}>
-                                            <Icon name="videocam" size={ox(28)} color="#FFFFFF" />
-                                        </View>
-                                    ) : (
-                                        <Image
-                                            source={{ uri: imageCompose?.previewUri || imageCompose?.imageUrl }}
-                                            style={styles.imageComposePreview}
-                                            resizeMode="cover"
-                                        />
-                                    )}
-                                </View>
-                                <View style={styles.imageComposeBody}>
-                                    <TextInput
-                                        value={imageCompose?.caption ?? ''}
-                                        onChangeText={(caption) =>
-                                            setImageCompose((prev) => (prev ? { ...prev, caption } : prev))
-                                        }
-                                        placeholder="Add a caption (optional)"
-                                        placeholderTextColor={UCL_TEXT_PLACEHOLDER}
-                                        style={styles.imageComposeInput}
-                                        maxLength={280}
-                                        multiline
-                                        textAlignVertical="top"
-                                        editable={!imageComposeSending}
-                                    />
-                                </View>
+                            <View style={styles.imageComposeTitleRow}>
+                                <Text style={styles.imageComposeTitle}>
+                                    {imageCompose?.isVideo ? 'Video preview' : 'Image preview'}
+                                </Text>
+                                <TouchableOpacity
+                                    onPress={handleCancelImageCompose}
+                                    hitSlop={12}
+                                    disabled={imageComposeSending}
+                                    accessibilityLabel="Close preview"
+                                    style={styles.imageComposeClose}
+                                >
+                                    <Icon name="close" size={ox(22)} color="#FFFFFF" />
+                                </TouchableOpacity>
                             </View>
+                            <View style={styles.imageComposeHero}>
+                                {imageCompose?.previewUri ||
+                                (imageCompose && !imageCompose.isVideo && imageCompose.imageUrl) ? (
+                                    <Image
+                                        source={{
+                                            uri:
+                                                imageCompose.previewUri ||
+                                                imageCompose.imageUrl,
+                                        }}
+                                        style={styles.imageComposeHeroImage}
+                                        resizeMode="cover"
+                                    />
+                                ) : (
+                                    <View style={styles.imageComposeVideoFace}>
+                                        <ActivityIndicator color="#FFFFFF" />
+                                    </View>
+                                )}
+                                {imageCompose?.isVideo ? (
+                                    <View style={styles.imageComposePlayBadge} pointerEvents="none">
+                                        <Icon name="play" size={ox(22)} color="#FFFFFF" />
+                                    </View>
+                                ) : null}
+                            </View>
+                            <TextInput
+                                value={imageCompose?.caption ?? ''}
+                                onChangeText={(caption) =>
+                                    setImageCompose((prev) => (prev ? { ...prev, caption } : prev))
+                                }
+                                placeholder="Add a caption (optional)"
+                                placeholderTextColor={UCL_TEXT_PLACEHOLDER}
+                                style={styles.imageComposeInput}
+                                maxLength={280}
+                                multiline
+                                textAlignVertical="top"
+                                editable={!imageComposeSending}
+                            />
                             {imageComposeSending ? (
                                 <Text style={styles.imageComposeUploading}>
                                     {imageCompose?.isVideo
@@ -4785,6 +4895,13 @@ export default function MessagesScreen({ route, navigation }: any) {
                     </View>
                 </KeyboardAvoidingView>
             </Modal>
+            <ProfilePlacesSheet
+                visible={placesSheetOpen}
+                traveled={otherUserPlacesTraveled ?? []}
+                favourites={otherUserFavouritePlaces}
+                onDismiss={() => setPlacesSheetOpen(false)}
+                onSelectPlace={openPlaceNewsfeedFromDm}
+            />
             <GazetteerAlertSheet
                 visible={sheetAlert != null}
                 title={sheetAlert?.title ?? ''}
@@ -4806,6 +4923,13 @@ export default function MessagesScreen({ route, navigation }: any) {
                     messageActionsTarget
                         ? formatMessageClock(messageActionsTarget.timestamp)
                         : undefined
+                }
+                myReactions={
+                    messageActionsTarget && user?.handle
+                        ? (messageReactions[messageActionsTarget.id] ?? messageActionsTarget.reactions ?? [])
+                              .filter((row) => row.users.includes(user.handle))
+                              .map((row) => row.emoji)
+                        : []
                 }
                 onReact={(emoji) => {
                     if (messageActionsTarget) {
@@ -4980,11 +5104,28 @@ const styles = StyleSheet.create({
         color: '#9CA3AF',
         fontSize: ox(12),
     },
+    incomingAvatarSpacer: {
+        width: ox(28),
+        height: ox(28),
+    },
+    igStack: {
+        alignItems: 'stretch',
+        gap: ox(6),
+        maxWidth: '100%',
+    },
+    reactionAnchor: {
+        position: 'relative',
+        maxWidth: '100%',
+        overflow: 'visible',
+    },
+    reactionAnchorText: {
+        marginBottom: ox(12),
+    },
     messageContainer: {
         width: '100%',
         alignSelf: 'stretch',
         flexDirection: 'row',
-        marginBottom: ox(6),
+        marginBottom: ox(2),
         alignItems: 'flex-end',
         gap: ox(8),
         paddingHorizontal: ox(4),
@@ -5069,16 +5210,13 @@ const styles = StyleSheet.create({
         color: '#111111',
     },
     messageTextFromOther: {
-        color: '#F9FAFB',
+        color: '#F5F5F5',
     },
     messageImageCard: {
-        width: DM_MEDIA_MAX_WIDTH,
         maxWidth: '100%',
-        borderRadius: ox(14),
+        borderRadius: DM_MEDIA_RADIUS,
         overflow: 'hidden',
-        marginTop: ox(8),
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.14)',
+        backgroundColor: '#111111',
     },
     messageImage: {
         width: '100%',
@@ -5317,7 +5455,28 @@ const styles = StyleSheet.create({
         height: 4,
         borderRadius: 2,
         backgroundColor: 'rgba(255,255,255,0.35)',
-        marginBottom: 14,
+        marginBottom: 8,
+    },
+    attachSheetHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 12,
+        paddingBottom: 10,
+        minHeight: 40,
+    },
+    attachSheetTitle: {
+        color: '#FFFFFF',
+        fontSize: 16,
+        fontWeight: '700',
+    },
+    attachSheetClose: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: 'rgba(255,255,255,0.12)',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     attachActionRow: {
         flexDirection: 'row',
@@ -5695,11 +5854,25 @@ const styles = StyleSheet.create({
     },
     reactionsRow: {
         position: 'absolute',
-        bottom: 4,
-        right: 4,
+        zIndex: 4,
+        elevation: 4,
         flexDirection: 'row',
         flexWrap: 'wrap',
         gap: ox(4),
+    },
+    reactionsOnMedia: {
+        top: ox(10),
+        left: ox(10),
+        right: ox(44),
+    },
+    reactionsOnText: {
+        bottom: ox(-10),
+    },
+    reactionsOnTextMe: {
+        right: ox(6),
+    },
+    reactionsOnTextOther: {
+        left: ox(6),
     },
     reactionPill: {
         borderRadius: ox(999),
@@ -6113,44 +6286,55 @@ const styles = StyleSheet.create({
         borderRadius: 2,
         backgroundColor: 'rgba(255,255,255,0.3)',
     },
-    imageComposeGazetteerLabel: {
-        fontSize: 12,
-        fontWeight: '600',
-        letterSpacing: 0.6,
-        textTransform: 'uppercase',
-        color: UCL_TEXT_PRIMARY,
-        textAlign: 'center',
-        marginBottom: 12,
-    },
-    imageComposeRow: {
+    imageComposeTitleRow: {
         flexDirection: 'row',
-        alignItems: 'flex-start',
-        marginBottom: 20,
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 12,
+        minHeight: 36,
     },
-    imageComposeThumb: {
-        width: 80,
-        height: 80,
-        borderRadius: 12,
+    imageComposeClose: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: 'rgba(255,255,255,0.12)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    imageComposeHero: {
+        width: '100%',
+        aspectRatio: 4 / 5,
+        maxHeight: 320,
+        borderRadius: 16,
         overflow: 'hidden',
-        borderWidth: 1,
-        borderColor: UCL_SHEET_BORDER,
-        backgroundColor: UCL_SHEET_SURFACE,
-        marginRight: 14,
+        backgroundColor: '#111111',
+        marginBottom: 14,
+        alignSelf: 'center',
     },
-    imageComposePreview: {
-        width: 80,
-        height: 80,
+    imageComposeHeroImage: {
+        width: '100%',
+        height: '100%',
     },
-    imageComposeBody: {
-        flex: 1,
-        minWidth: 0,
+    imageComposePlayBadge: {
+        position: 'absolute',
+        alignSelf: 'center',
+        top: '50%',
+        marginTop: -24,
+        width: 48,
+        height: 48,
+        borderRadius: 24,
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        left: '50%',
+        marginLeft: -24,
     },
     imageComposeTitle: {
         fontSize: 18,
         fontWeight: '600',
         color: UCL_TEXT_PRIMARY,
-        textAlign: 'center',
-        marginBottom: 16,
+        flex: 1,
+        paddingRight: 8,
     },
     imageComposeInput: {
         borderRadius: 12,
@@ -6161,6 +6345,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 12,
         paddingVertical: 10,
         minHeight: 72,
+        marginBottom: 16,
         maxHeight: 120,
         fontSize: 15,
         lineHeight: 20,

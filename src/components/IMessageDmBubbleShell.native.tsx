@@ -15,10 +15,9 @@ type Props = {
 };
 
 const IG_RADIUS = 18;
-const IG_TAIL_RADIUS = 4;
 
 /**
- * DM: Instagram-style bubble (asymmetric bottom corner, no speech tail).
+ * DM: Instagram capsule (full 18pt corners, no tail, no grouped squaring).
  * Feed: legacy iMessage-style card with optional triangle tail.
  */
 export default function IMessageDmBubbleShell({
@@ -34,19 +33,12 @@ export default function IMessageDmBubbleShell({
     const useGradient = Boolean(gradientColors && gradientColors.length >= 2);
     const igCorners = feedBubble
         ? null
-        : isFromMe
-          ? {
-                borderTopLeftRadius: IG_RADIUS,
-                borderTopRightRadius: IG_RADIUS,
-                borderBottomLeftRadius: IG_RADIUS,
-                borderBottomRightRadius: IG_TAIL_RADIUS,
-            }
-          : {
-                borderTopLeftRadius: IG_RADIUS,
-                borderTopRightRadius: IG_RADIUS,
-                borderBottomRightRadius: IG_RADIUS,
-                borderBottomLeftRadius: IG_TAIL_RADIUS,
-            };
+        : {
+              borderTopLeftRadius: IG_RADIUS,
+              borderTopRightRadius: IG_RADIUS,
+              borderBottomLeftRadius: IG_RADIUS,
+              borderBottomRightRadius: IG_RADIUS,
+          };
 
     const bubbleStyles = [
         styles.bubble,

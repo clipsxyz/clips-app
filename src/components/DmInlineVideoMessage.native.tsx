@@ -8,16 +8,12 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
-import LinearGradient from 'react-native-linear-gradient';
 import Video, { type OnLoadData, type OnProgressData, type VideoRef } from 'react-native-video';
 import CachedImage from './CachedImage.native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ox } from '../constants/nativeOpticalScale';
-import { DM_MEDIA_ASPECT_RATIO, DM_MEDIA_MAX_WIDTH } from '../constants/dmMedia.native';
-import {
-    UEFA_PASSPORT_GRADIENT,
-    UEFA_PASSPORT_GRADIENT_LOCATIONS,
-} from '../theme/gazetteerAmbientNative';
+import { DM_MEDIA_ASPECT_RATIO, DM_MEDIA_MAX_WIDTH, DM_MEDIA_RADIUS } from '../constants/dmMedia.native';
 import { isVideoMediaUri, siblingJpegFromVideoUrl } from '../utils/postMedia';
 import { useDmTapSuppressed } from './DmMessagePressable.native';
 import { useGlobalVideoMuted } from '../utils/globalVideoMuteNative';
@@ -58,7 +54,9 @@ export default function DmInlineVideoMessage({
 }: Props) {
     const videoRef = useRef<VideoRef>(null);
     const fullscreenVideoRef = useRef<VideoRef>(null);
+    const insets = useSafeAreaInsets();
     const suppressTap = useDmTapSuppressed();
+    const fsChromeTop = Math.max(insets.top, ox(24)) + ox(28);
     const [started, setStarted] = useState(false);
     const [userPaused, setUserPaused] = useState(false);
     const [loading, setLoading] = useState(false);
@@ -90,8 +88,12 @@ export default function DmInlineVideoMessage({
     const toggleInline = useCallback(() => {
         // A press-and-hold opens the action sheet; swallow the tap that follows it.
         if (suppressTap?.current) return;
-        setUserPaused((prev) => (started ? !prev : false));
-        setStarted(true);
+        if (!started) {
+            setStarted(true);
+            setFullscreen(true);
+            return;
+        }
+        setUserPaused((prev) => !prev);
     }, [started, suppressTap]);
 
     const openFullscreen = useCallback(() => {
@@ -131,13 +133,7 @@ export default function DmInlineVideoMessage({
 
     if (failed) {
         return (
-            <LinearGradient
-                colors={[...UEFA_PASSPORT_GRADIENT]}
-                locations={[...UEFA_PASSPORT_GRADIENT_LOCATIONS]}
-                start={{ x: 0.5, y: 0 }}
-                end={{ x: 0.5, y: 1 }}
-                style={[styles.frame, { width }]}
-            >
+            <View style={[styles.frame, { width }]}>
                 {poster && !posterFailed ? (
                     <CachedImage
                         source={{ uri: poster }}
@@ -149,7 +145,7 @@ export default function DmInlineVideoMessage({
                     <Icon name="videocam-off-outline" size={ox(24)} color="#E5E7EB" />
                     <Text style={styles.failedText}>Video unavailable</Text>
                 </View>
-            </LinearGradient>
+            </View>
         );
     }
 
@@ -159,13 +155,7 @@ export default function DmInlineVideoMessage({
     const mountVideo = started || !poster || posterFailed;
 
     return (
-        <LinearGradient
-            colors={[...UEFA_PASSPORT_GRADIENT]}
-            locations={[...UEFA_PASSPORT_GRADIENT_LOCATIONS]}
-            start={{ x: 0.5, y: 0 }}
-            end={{ x: 0.5, y: 1 }}
-            style={[styles.frame, { width }]}
-        >
+        <View style={[styles.frame, { width }]}>
             {showPosterImage ? (
                 <CachedImage
                     source={{ uri: poster }}
@@ -202,14 +192,22 @@ export default function DmInlineVideoMessage({
             ) : null}
 
             <TouchableOpacity activeOpacity={0.9} onPress={toggleInline} style={styles.touchLayer}>
-                {!started ? (
+                {loading && started ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                ) : effectivePaused ? (
                     <View style={styles.playButton}>
                         <Icon name="play" size={ox(26)} color="#FFFFFF" />
                     </View>
-                ) : loading ? (
-                    <ActivityIndicator color="#FFFFFF" />
                 ) : null}
             </TouchableOpacity>
+
+            {!started && duration > 0 ? (
+                <View style={styles.durationBadge} pointerEvents="none">
+                    <Text style={styles.durationText}>
+                        {Math.floor(duration / 60)}:{`${Math.floor(duration % 60)}`.padStart(2, '0')}
+                    </Text>
+                </View>
+            ) : null}
 
             {started && !loading ? (
                 <View style={styles.controls} pointerEvents="box-none">
@@ -221,13 +219,6 @@ export default function DmInlineVideoMessage({
                     >
                         <Icon
                             name={playbackMuted ? 'volume-mute' : 'volume-high'}
-                            size={ox(14)}
-                            color="#FFFFFF"
-                        />
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={toggleInline} style={styles.miniButton} hitSlop={8}>
-                        <Icon
-                            name={effectivePaused ? 'play' : 'pause'}
                             size={ox(14)}
                             color="#FFFFFF"
                         />
@@ -247,12 +238,6 @@ export default function DmInlineVideoMessage({
             >
                 <Icon name="expand-outline" size={ox(16)} color="#FFFFFF" />
             </TouchableOpacity>
-
-            <LinearGradient
-                colors={['transparent', 'rgba(0,0,0,0.35)']}
-                style={styles.bottomScrim}
-                pointerEvents="none"
-            />
 
             <Modal
                 visible={fullscreen}
@@ -277,7 +262,7 @@ export default function DmInlineVideoMessage({
                         posterResizeMode="contain"
                     />
                     <TouchableOpacity
-                        style={styles.fsMute}
+                        style={[styles.fsMute, { top: fsChromeTop }]}
                         onPress={togglePlaybackMuted}
                         hitSlop={12}
                         accessibilityLabel={playbackMuted ? 'Unmute video' : 'Mute video'}
@@ -290,7 +275,7 @@ export default function DmInlineVideoMessage({
                         />
                     </TouchableOpacity>
                     <TouchableOpacity
-                        style={styles.fsClose}
+                        style={[styles.fsClose, { top: fsChromeTop }]}
                         onPress={() => setFullscreen(false)}
                         hitSlop={12}
                         accessibilityLabel="Close full screen"
@@ -300,7 +285,7 @@ export default function DmInlineVideoMessage({
                     </TouchableOpacity>
                 </View>
             </Modal>
-        </LinearGradient>
+        </View>
     );
 }
 
@@ -308,11 +293,9 @@ const styles = StyleSheet.create({
     frame: {
         maxWidth: '100%',
         aspectRatio: DM_MEDIA_ASPECT_RATIO,
-        marginTop: ox(6),
-        borderRadius: ox(14),
+        borderRadius: DM_MEDIA_RADIUS,
         overflow: 'hidden',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.14)',
+        backgroundColor: '#111111',
     },
     fill: {
         ...StyleSheet.absoluteFill,
@@ -328,14 +311,27 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     playButton: {
-        width: ox(54),
-        height: ox(54),
-        borderRadius: ox(27),
-        backgroundColor: 'rgba(0,0,0,0.5)',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.4)',
+        width: ox(48),
+        height: ox(48),
+        borderRadius: ox(24),
+        backgroundColor: 'rgba(0,0,0,0.55)',
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    durationBadge: {
+        position: 'absolute',
+        right: ox(8),
+        bottom: ox(8),
+        paddingHorizontal: ox(7),
+        paddingVertical: ox(3),
+        borderRadius: ox(8),
+        backgroundColor: 'rgba(0,0,0,0.62)',
+    },
+    durationText: {
+        color: '#FFFFFF',
+        fontSize: ox(11),
+        fontWeight: '700',
+        fontVariant: ['tabular-nums'],
     },
     centerOverlay: {
         ...StyleSheet.absoluteFill,
@@ -392,13 +388,6 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    bottomScrim: {
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        bottom: 0,
-        height: ox(48),
-    },
     fsRoot: {
         flex: 1,
         backgroundColor: '#000000',
@@ -411,7 +400,6 @@ const styles = StyleSheet.create({
     },
     fsMute: {
         position: 'absolute',
-        top: ox(44),
         left: ox(16),
         width: ox(40),
         height: ox(40),
@@ -422,7 +410,6 @@ const styles = StyleSheet.create({
     },
     fsClose: {
         position: 'absolute',
-        top: ox(44),
         right: ox(16),
         width: ox(40),
         height: ox(40),

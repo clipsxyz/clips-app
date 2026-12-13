@@ -14,7 +14,7 @@ import { siblingJpegFromVideoUrl } from '../utils/postMedia';
 import { captionWithoutLinkUrl, extractFirstHttpUrl, fallbackLinkPreview } from '../utils/linkPreview';
 import { storyLinkBrandForUrl } from '../utils/storyLinkBrand';
 import { ox } from '../constants/nativeOpticalScale';
-import { DM_MEDIA_ASPECT_RATIO, DM_MEDIA_MAX_WIDTH } from '../constants/dmMedia.native';
+import { DM_MEDIA_ASPECT_RATIO, DM_MEDIA_MAX_WIDTH, DM_MEDIA_RADIUS } from '../constants/dmMedia.native';
 import type { Story } from '../types';
 
 type Props = {
@@ -115,7 +115,9 @@ export default function DmSharedStoryCard({ handle, storyId, onPress }: Props) {
                     )}
                     {isVideo && (still || mediaUrl) ? (
                         <View style={styles.play} pointerEvents="none">
-                            <Icon name="play" size={ox(22)} color="#FFFFFF" />
+                            <View style={styles.playCircle}>
+                                <Icon name="play" size={ox(22)} color="#FFFFFF" />
+                            </View>
                         </View>
                     ) : null}
                 </View>
@@ -140,7 +142,7 @@ const styles = StyleSheet.create({
         maxWidth: '100%',
     },
     card: {
-        borderRadius: ox(16),
+        borderRadius: DM_MEDIA_RADIUS,
         overflow: 'hidden',
     },
     media: {
@@ -179,9 +181,18 @@ const styles = StyleSheet.create({
     },
     play: {
         position: 'absolute',
-        width: ox(44),
-        height: ox(44),
-        borderRadius: ox(22),
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'transparent',
+    },
+    playCircle: {
+        width: ox(48),
+        height: ox(48),
+        borderRadius: ox(24),
         backgroundColor: 'rgba(0,0,0,0.55)',
         alignItems: 'center',
         justifyContent: 'center',

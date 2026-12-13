@@ -12,7 +12,7 @@ import { useAuth } from '../context/Auth';
 import { accountTypeShownForHandle } from '../utils/verifiedBadge';
 import { timeAgo } from '../utils/timeAgo';
 import { ox } from '../constants/nativeOpticalScale';
-import { DM_MEDIA_ASPECT_RATIO, DM_MEDIA_MAX_WIDTH } from '../constants/dmMedia.native';
+import { DM_MEDIA_ASPECT_RATIO, DM_MEDIA_MAX_WIDTH, DM_MEDIA_RADIUS } from '../constants/dmMedia.native';
 import {
     UEFA_PASSPORT_GRADIENT,
     UEFA_PASSPORT_GRADIENT_LOCATIONS,
