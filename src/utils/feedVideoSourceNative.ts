@@ -4,10 +4,12 @@
  * reuses previously buffered bytes instead of re-downloading.
  */
 export const FEED_VIDEO_BUFFER_CONFIG = {
-    minBufferMs: 4000,
+    /** Keep a healthy forward buffer so short clips do not rebuffer mid-play. */
+    minBufferMs: 2500,
     maxBufferMs: 30000,
-    bufferForPlaybackMs: 1200,
-    bufferForPlaybackAfterRebufferMs: 2000,
+    /** Start sooner on cold mounts (was 1200; Exo default is ~2500). */
+    bufferForPlaybackMs: 450,
+    bufferForPlaybackAfterRebufferMs: 1100,
     /** Disk cache budget for previously loaded remote MP4s (Android SimpleCache). */
     cacheSizeMB: 256,
 } as const;
@@ -35,7 +37,7 @@ export function withFeedVideoCache<T extends VideoSourceLike | number>(source: T
     if (typeof source !== 'object') return source;
     const uri = source.uri;
     if (!isRemoteHttpUri(uri)) return source;
-    const cacheKey = `${uri.trim()}|${String(source.type || 'mp4')}`;
+    const cacheKey = `${uri.trim()}|${String(source.type || 'mp4')}|b${FEED_VIDEO_BUFFER_CONFIG.bufferForPlaybackMs}`;
     const hit = cachedSources.get(cacheKey);
     if (hit) return hit as T;
     const next = {

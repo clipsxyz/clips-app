@@ -2571,6 +2571,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
      * anchor — never to publish neighbors while the list is moving.
      */
     const feedAudioFocusPostIdRef = useRef<string | null>(null);
+    /** Throttle mid-drag / coast preload publishes (max one TextureView warm target). */
+    const FEED_PRELOAD_WARM_THROTTLE_MS = 300;
+    const lastPreloadWarmAtMsRef = useRef(0);
+    const lastPreloadWarmIdRef = useRef<string | null>(null);
+    const deferredNextPreloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     /** Video that was playing (or the video card under the overlay) — restore on overlay close. */
     const overlayResumeVideoPostIdRef = useRef<string | null>(null);
 
@@ -2993,12 +2998,55 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             ? lastViewableVideoPostIdRef.current
             : null;
         scheduleActiveFeedVideoRef.current(landingId, true);
-        // Warm the next video neighbor only once active already owns the landing card.
+        // Keep landing as the preload target for a short beat so a same-turn EndDrag warm
+        // (or finger-down throttle warm) can finish preparing before we swap to N+1.
+        if (deferredNextPreloadTimerRef.current) {
+            clearTimeout(deferredNextPreloadTimerRef.current);
+            deferredNextPreloadTimerRef.current = null;
+        }
         if (feedAutoplayAllowedRef.current && landingId) {
-            const next = nextPreloadNeighborIds(flatForRenderRef.current, landingId);
-            if (next.length > 0) setFeedPreloadPostIds(next);
+            // Ensure landing stays warm this frame (active owns playback; preload may still
+            // match until the deferred neighbor swap).
+            setFeedPreloadPostIds([String(landingId)]);
+            deferredNextPreloadTimerRef.current = setTimeout(() => {
+                deferredNextPreloadTimerRef.current = null;
+                if (feedScrollingRef.current) return;
+                if (!feedAutoplayAllowedRef.current) return;
+                const anchor = lastViewableVideoPostIdRef.current ?? landingId;
+                if (!anchor) return;
+                const next = nextPreloadNeighborIds(flatForRenderRef.current, String(anchor));
+                if (next.length > 0) {
+                    lastPreloadWarmIdRef.current = next[0];
+                    lastPreloadWarmAtMsRef.current = Date.now();
+                    setFeedPreloadPostIds(next);
+                }
+            }, 120);
         }
         setFeedScrollBusy(false);
+    };
+
+    /**
+     * Publish at most one paused preload target. Immediate when `force`, otherwise
+     * rate-limited (~300ms) so finger-down viewability does not thrash TextureViews.
+     */
+    const warmFeedLandingCandidate = (id: string | null, force: boolean = false) => {
+        if (!id || !feedAutoplayAllowedRef.current || feedAutoplayOverlayBlocks()) return;
+        const nextId = String(id);
+        const now = Date.now();
+        if (
+            !force &&
+            now - lastPreloadWarmAtMsRef.current < FEED_PRELOAD_WARM_THROTTLE_MS &&
+            lastPreloadWarmIdRef.current !== nextId
+        ) {
+            return;
+        }
+        if (!force && lastPreloadWarmIdRef.current === nextId) {
+            // Identical target — setFeedPreloadPostIds would bail; skip bookkeeping noise.
+            return;
+        }
+        lastPreloadWarmAtMsRef.current = now;
+        lastPreloadWarmIdRef.current = nextId;
+        setFeedPreloadPostIds([nextId]);
     };
 
     /**
@@ -3132,18 +3180,14 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             // cut the instant it leaves primary focus and the incoming card start promptly,
             // without churning TextureViews (mount stays on the settle-driven active id).
             setFeedAudioFocusPostId(nextId);
-            // Finger up + coasting: silently warm the landing candidate (paused/muted
-            // preload mount) so ExoPlayer can buffer before settle promotes it to active.
-            // Do NOT call setActiveFeedVideoPostId here — that stays settle-gated. Height
-            // freeze stays on feedListIsScrolling / feedScrollingRef as usual.
+            // While scrolling (finger down past slop OR coasting): throttled warm of the
+            // current top video only. Active playback + height stay settle-gated.
             if (
                 feedScrollingRef.current &&
-                !feedFingerDownRef.current &&
                 nextId &&
-                feedAutoplayAllowedRef.current &&
-                !feedAutoplayOverlayBlocks()
+                (feedScrollDragMovedRef.current || !feedFingerDownRef.current)
             ) {
-                setFeedPreloadPostIds([String(nextId)]);
+                warmFeedLandingCandidate(String(nextId), false);
             }
             // While the finger is down or the list is flinging, only remember the
             // candidate for the active decoder. Mounting the ACTIVE player here creates
@@ -6640,13 +6684,7 @@ onVisitProfile={() =>
                     markFeedScrolling();
                     // Coast warm: finger is already up; seed the landing candidate so
                     // ExoPlayer can prepare during momentum (active + height stay frozen).
-                    if (
-                        feedAutoplayAllowedRef.current &&
-                        !feedAutoplayOverlayBlocks() &&
-                        lastViewableVideoPostIdRef.current
-                    ) {
-                        setFeedPreloadPostIds([String(lastViewableVideoPostIdRef.current)]);
-                    }
+                    warmFeedLandingCandidate(lastViewableVideoPostIdRef.current, true);
                 }}
                 onMomentumScrollEnd={(e) => {
                     // Momentum has stopped — release the scroll freeze immediately rather
@@ -6692,16 +6730,9 @@ onVisitProfile={() =>
                         // so stay silent instead of re-running release/autoplay.
                         return;
                     }
-                    // Finger up: warm the current landing candidate as a paused preload so
-                    // momentum coast can buffer before settle promotes it to active. Does
-                    // not touch setActiveFeedVideoPostId or the height freeze.
-                    if (
-                        feedAutoplayAllowedRef.current &&
-                        !feedAutoplayOverlayBlocks() &&
-                        lastViewableVideoPostIdRef.current
-                    ) {
-                        setFeedPreloadPostIds([String(lastViewableVideoPostIdRef.current)]);
-                    }
+                    // Finger up: warm landing immediately so rest-stop / coast can prepare
+                    // before (or while) settle promotes active. Height stays frozen.
+                    warmFeedLandingCandidate(lastViewableVideoPostIdRef.current, true);
                     // Gate on release velocity: if the finger lifted at rest (vy ~ 0),
                     // hand the active slot to the top-most visible card instantly. If it
                     // still had velocity, treat as a fling — keep the freeze so

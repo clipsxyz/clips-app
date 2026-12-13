@@ -165,8 +165,10 @@ const POSTER_FALLBACK_COLOR = '#241F1B';
  * card should read as "media is coming", not as a dead black hole.
  */
 const MEDIA_PLACEHOLDER_NEUTRAL = '#2E3138';
-/** Poster → video handoff: crisp enough to avoid a late jump, soft enough to hide a late frame. */
+/** Poster → video handoff for cold mounts (black-flash guard still applies). */
 const POSTER_REVEAL_MS = 40;
+/** Pre-warmed surface already got onReadyForDisplay while paused — near-instant lift. */
+const POSTER_REVEAL_WARM_MS = 16;
 
 type FeedNativeVideoProps = {
     /** Full remount key: identity + slide + epoch. A change here MUST rebuild the player. */
@@ -536,6 +538,11 @@ const FeedPostMedia = React.memo(
     /** Opaque poster (or the black mask, when there is no thumbnail) is in this frame. */
     const posterCoveringRef = useRef(true);
     /**
+     * True when onReadyForDisplay fired while this card was still a paused preload (or
+     * otherwise not yet allowed to reveal). Used for a shorter poster lift on promote.
+     */
+    const surfacePrewarmedRef = useRef(false);
+    /**
      * Whether THIS card is allowed to reveal its video over the poster — i.e. it owns the
      * decoder or the live audio focus. A silent preload neighbor keeps the poster 100% opaque
      * even once its surface is warm, so pre-warming can never show a frozen first frame.
@@ -585,18 +592,20 @@ const FeedPostMedia = React.memo(
         // Android feed: never fade the TextureView itself (opacity 0→1 stays black on Oppo
         // and similar OEMs while ExoPlayer keeps playing audio). Keep the surface fully
         // opaque under the poster and fade the poster out instead — same idea as viewerSurface.
+        const revealMs = surfacePrewarmedRef.current ? POSTER_REVEAL_WARM_MS : POSTER_REVEAL_MS;
         if (Platform.OS === 'android' && mode === 'feed' && !immediateVideoSurface) {
             mediaRevealRef.current?.stop();
             videoOpacity.setValue(1);
             setVideoSurfaceReady(true);
             mediaRevealRef.current = Animated.timing(posterOpacity, {
                 toValue: 0,
-                duration: POSTER_REVEAL_MS,
+                duration: revealMs,
                 useNativeDriver: true,
             });
             mediaRevealRef.current.start(() => {
                 mediaRevealRef.current = null;
                 posterCoveringRef.current = false;
+                surfacePrewarmedRef.current = false;
                 // Relax progress ticks only after the cover is down — changing the interval
                 // mid-reveal re-rendered FeedNativeVideo during the handoff.
                 setProgressTickMs((ms) => (ms === 100 ? ms : 100));
@@ -612,11 +621,12 @@ const FeedPostMedia = React.memo(
             // reveals nothing but the poster underneath (no void flash).
             mediaRevealRef.current = Animated.timing(videoOpacity, {
                 toValue: 1,
-                duration: POSTER_REVEAL_MS,
+                duration: revealMs,
                 useNativeDriver: true,
             });
             mediaRevealRef.current.start(() => {
                 mediaRevealRef.current = null;
+                surfacePrewarmedRef.current = false;
             });
             return true;
         });
@@ -1327,6 +1337,7 @@ const FeedPostMedia = React.memo(
         } else {
             firstFrameReadyRef.current = false;
             progressReadyRef.current = false;
+            surfacePrewarmedRef.current = false;
             posterCoveringRef.current = coverAlreadyPainted || !activePosterUri;
             posterOpacity.setValue(1);
             // Android feed: TextureView stays opaque under the poster (never opacity 0).
@@ -1821,6 +1832,10 @@ const FeedPostMedia = React.memo(
             if (!slideIsCurrent) return;
             markUrlLoaded(slideRawUrl);
             firstFrameReadyRef.current = true;
+            // Ready while still a paused preload / not yet allowed to reveal → warm path.
+            if (!posterRevealAllowedRef.current) {
+                surfacePrewarmedRef.current = true;
+            }
             fadeOutPosterCover();
         };
         const cachedVideoSource = buildFeedVideoSource(slideUrl, slideRawUrl);
