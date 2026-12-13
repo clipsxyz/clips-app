@@ -327,6 +327,7 @@ import {
 } from '../utils/feedOverlayStoreNative';
 import {
     beginCarouselVisit,
+    finalizeCarouselImpression,
     peekCarouselResume,
     readCarouselResume,
     rememberCarouselSlide,
@@ -1313,10 +1314,12 @@ const FeedCard = React.memo(function FeedCard({
         return peekCarouselResume(String(post.id), carouselSlideCount) != null;
     });
     const [carouselResumeEpoch, setCarouselResumeEpoch] = React.useState(0);
+    const feedRowWasVisibleRef = React.useRef(false);
     const carouselBoundPostIdRef = React.useRef(post.id);
     if (carouselBoundPostIdRef.current !== post.id) {
         carouselBoundPostIdRef.current = post.id;
         carouselUserMovedRef.current = false;
+        feedRowWasVisibleRef.current = false;
         if (carouselSlideCount <= 1) {
             carouselResumeAppliedRef.current = true;
             setCarouselIndex(0);
@@ -1552,16 +1555,47 @@ const FeedCard = React.memo(function FeedCard({
     const showBoostMetrics =
         isCurrentUser && !post.originalUserHandle && (post.isBoosted || boostMetricsActive);
 
+    const carouselIndexRef = React.useRef(carouselIndex);
+    carouselIndexRef.current = carouselIndex;
+    const feedRowVisibleRef = React.useRef(feedRowVisible);
+    feedRowVisibleRef.current = feedRowVisible;
+
     React.useEffect(() => {
         return subscribeFeedPostVisible(String(post.id), setFeedRowVisible);
     }, [post.id]);
 
     React.useEffect(() => {
         const sub = AppState.addEventListener('change', (next) => {
-            if (next === 'background') carouselUserMovedRef.current = false;
+            if (next !== 'background') return;
+            const count = carouselThumbItems.length;
+            if (
+                count > 1 &&
+                feedRowVisibleRef.current &&
+                carouselResumeAppliedRef.current
+            ) {
+                finalizeCarouselImpression(
+                    String(post.id),
+                    carouselIndexRef.current,
+                    count,
+                );
+            }
+            carouselUserMovedRef.current = false;
         });
         return () => sub.remove();
-    }, []);
+    }, [post.id, carouselThumbItems.length]);
+
+    React.useEffect(() => {
+        if (feedRowVisible) {
+            feedRowWasVisibleRef.current = true;
+            return;
+        }
+        if (!feedRowWasVisibleRef.current) return;
+        feedRowWasVisibleRef.current = false;
+        const count = carouselThumbItems.length;
+        if (count <= 1 || !carouselResumeAppliedRef.current) return;
+        finalizeCarouselImpression(String(post.id), carouselIndexRef.current, count);
+        carouselUserMovedRef.current = false;
+    }, [feedRowVisible, post.id, carouselThumbItems.length]);
 
     React.useEffect(() => {
         postViewRecordedRef.current = false;
@@ -4722,6 +4756,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const onRefresh = React.useCallback(async () => {
         if (refreshingLockRef.current) return;
         refreshingLockRef.current = true;
+        beginCarouselVisit();
         setRefreshing(true);
         try {
             reloadStoriesRailRef.current();
@@ -5328,6 +5363,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 feedFocusPrimedRef.current = true;
                 return;
             }
+            beginCarouselVisit();
             if (feedPostCountRef.current === 0) {
                 setReloadTick((t) => t + 1);
             }

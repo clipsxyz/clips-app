@@ -3,11 +3,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 /**
  * Instagram-style carousel resume.
  *
- * The first time a carousel is on screen, it starts at slide 0. If the viewer
- * leaves without swiping, the next app session opens that same post on the
- * next slide. Swiping records the furthest slide, and a later visit continues
- * from the one after it. Within one launch, scrolling away and back returns
- * to the slide they were already on.
+ * Each time a carousel row leaves the feed viewport (scroll away or app
+ * background), we record how far the viewer got and set the next open slide to
+ * the first still-unseen index. The next impression — same session or days
+ * later — opens on that slide, not always the first.
  */
 
 const STORAGE_KEY = 'gazetteer:carousel-resume-v1';
@@ -19,7 +18,7 @@ function newSessionId(): string {
 
 let currentSessionId = newSessionId();
 
-/** A return to the app counts as a new visit, so the next time a carousel appears it can open on an unseen slide. */
+/** Optional visit marker (feed focus / refresh / background). Impression finalize drives slide advance. */
 export function beginCarouselVisit(): void {
     currentSessionId = newSessionId();
 }
@@ -45,7 +44,7 @@ function clampIndex(index: number, slideCount: number): number {
     return Math.min(max, Math.max(0, Math.floor(index)));
 }
 
-/** Where a later visit should open. Whole carousel already seen → slide 0. */
+/** Where a later impression should open. Whole carousel already seen → slide 0. */
 export function nextUnseenCarouselIndex(seenThrough: number, slideCount: number): number {
     if (slideCount <= 1) return 0;
     const next = Math.floor(seenThrough) + 1;
@@ -54,15 +53,11 @@ export function nextUnseenCarouselIndex(seenThrough: number, slideCount: number)
 }
 
 export function carouselStartIndex(
-    entry: Pick<Entry, 'seenThrough' | 'resumeIndex' | 'sessionId'> | null | undefined,
+    entry: Pick<Entry, 'resumeIndex'> | null | undefined,
     slideCount: number,
-    sessionId: string = currentSessionId,
 ): number {
     if (!entry || slideCount <= 1) return 0;
-    if (entry.sessionId === sessionId) {
-        return clampIndex(entry.resumeIndex, slideCount);
-    }
-    return nextUnseenCarouselIndex(entry.seenThrough, slideCount);
+    return clampIndex(entry.resumeIndex, slideCount);
 }
 
 function prune(store: Store): Store {
@@ -90,7 +85,10 @@ export function hydrateCarouselResume(): Promise<void> {
             .then((raw) => {
                 if (raw) {
                     const parsed = JSON.parse(raw) as Store;
-                    if (parsed && typeof parsed === 'object') memory = parsed;
+                    if (parsed && typeof parsed === 'object') {
+                        // In-memory updates that landed before hydration must win over disk.
+                        memory = { ...parsed, ...memory };
+                    }
                 }
             })
             .catch(() => {})
@@ -118,22 +116,41 @@ export async function readCarouselResume(postId: string, slideCount: number): Pr
     return carouselStartIndex(memory[id], slideCount);
 }
 
+/** While the row is on screen, track the active slide and furthest reach. */
 export function rememberCarouselSlide(postId: string, index: number, slideCount: number): void {
     const id = String(postId || '');
     if (!id || slideCount <= 1) return;
     const safe = clampIndex(index, slideCount);
     const prev = memory[id];
     const seenThrough = Math.max(prev?.seenThrough ?? safe, safe);
-    // A card still on screen after the app returns keeps the previous visit.
-    // Adopting the new session here would pin the old slide and skip the resurface.
-    const stillOnPreviousVisit =
-        !!prev && prev.sessionId !== currentSessionId && safe <= prev.seenThrough;
     memory = prune({
         ...memory,
         [id]: {
             seenThrough,
-            resumeIndex: stillOnPreviousVisit && prev ? prev.resumeIndex : safe,
-            sessionId: stillOnPreviousVisit && prev ? prev.sessionId : currentSessionId,
+            resumeIndex: safe,
+            sessionId: currentSessionId,
+            touchedAt: Date.now(),
+        },
+    });
+    scheduleWrite();
+}
+
+/**
+ * End of a feed impression: advance the next open slide (scroll-off or background).
+ */
+export function finalizeCarouselImpression(postId: string, lastIndex: number, slideCount: number): void {
+    const id = String(postId || '');
+    if (!id || slideCount <= 1) return;
+    const safe = clampIndex(lastIndex, slideCount);
+    const prev = memory[id];
+    const seenThrough = Math.max(prev?.seenThrough ?? safe, safe);
+    const nextOpen = nextUnseenCarouselIndex(seenThrough, slideCount);
+    memory = prune({
+        ...memory,
+        [id]: {
+            seenThrough,
+            resumeIndex: nextOpen,
+            sessionId: currentSessionId,
             touchedAt: Date.now(),
         },
     });
