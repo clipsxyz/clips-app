@@ -156,6 +156,7 @@ export default function MyFeedPostCard({
                                     post={post}
                                     activeIndex={carouselIndex}
                                     onSelect={setCarouselIndex}
+                                    onShare={() => setShareModalOpen(true)}
                                 />
                             ) : null}
                         </View>

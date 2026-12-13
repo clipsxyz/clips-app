@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import CachedImage from './CachedImage.native';
+import FeedLiveShareIcon from './FeedLiveShareIcon.native';
 import type { Post, PostMediaItem } from '../types';
 import { resolveCarouselItemStillUri, isVideoMediaUri } from '../utils/postMedia';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
@@ -11,19 +12,17 @@ type Props = {
     post: Post;
     activeIndex: number;
     onSelect: (index: number) => void;
+    onShare: () => void;
 };
 
-const CIRCLE = 30;
-const OVERLAP = -10;
+const CIRCLE = 32;
 
-function StackCircle({
+function SlideCircle({
     item,
     post,
     index,
     items,
     active,
-    overlapped,
-    stackZ,
     onPress,
 }: {
     item: PostMediaItem;
@@ -31,8 +30,6 @@ function StackCircle({
     index: number;
     items: PostMediaItem[];
     active: boolean;
-    overlapped: boolean;
-    stackZ: number;
     onPress: () => void;
 }) {
     const stillUri = resolveCarouselItemStillUri(item, post, index, items);
@@ -58,10 +55,10 @@ function StackCircle({
             accessibilityRole="button"
             accessibilityState={{ selected: active }}
             accessibilityLabel={`Slide ${index + 1} of ${items.length}`}
-            hitSlop={6}
-            style={[styles.circleHit, overlapped && styles.circleOverlap, { zIndex: stackZ }]}
+            hitSlop={4}
+            style={[styles.circleHit, active && styles.circleHitActive]}
         >
-            <View style={[styles.circle, active && styles.circleActive]}>
+            <View style={[styles.circle, active ? styles.circleActive : styles.circleIdle]}>
                 {imageUri ? (
                     <CachedImage
                         source={{ uri: imageUri }}
@@ -73,7 +70,7 @@ function StackCircle({
                     <View style={styles.thumbPlaceholder}>
                         <Icon
                             name={item.type === 'video' ? 'play' : 'image-outline'}
-                            size={12}
+                            size={14}
                             color="rgba(255,255,255,0.75)"
                         />
                     </View>
@@ -83,60 +80,84 @@ function StackCircle({
     );
 }
 
-export default function FeedMediaCarouselThumbs({ items, post, activeIndex, onSelect }: Props) {
+export default function FeedMediaCarouselThumbs({
+    items,
+    post,
+    activeIndex,
+    onSelect,
+    onShare,
+}: Props) {
     if (items.length <= 1) return null;
     const safeActive = Math.min(Math.max(0, activeIndex), items.length - 1);
 
     return (
-        <View style={styles.overlay} pointerEvents="box-none">
-            <View style={styles.row}>
+        <View style={styles.strip}>
+            <View style={styles.pill}>
                 {items.map((item, index) => (
-                    <StackCircle
-                        key={`stack-${index}`}
+                    <SlideCircle
+                        key={`slide-${index}`}
                         item={item}
                         post={post}
                         index={index}
                         items={items}
                         active={index === safeActive}
-                        overlapped={index > 0}
-                        stackZ={items.length - index}
                         onPress={() => onSelect(index)}
                     />
                 ))}
+                <Pressable
+                    onPress={onShare}
+                    accessibilityRole="button"
+                    accessibilityLabel="Share post"
+                    hitSlop={4}
+                    style={styles.shareHit}
+                >
+                    <View style={styles.shareCircle}>
+                        <FeedLiveShareIcon size={16} color="#FFFFFF" />
+                    </View>
+                </Pressable>
             </View>
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    overlay: {
+    /** Bottom of the media, centered between the tagged badge and mute. */
+    strip: {
         position: 'absolute',
-        left: 52,
-        right: 52,
+        left: 48,
+        right: 48,
         bottom: 10,
         alignItems: 'center',
-        zIndex: 24,
-        elevation: 24,
+        zIndex: 50,
+        elevation: 50,
     },
-    row: {
+    pill: {
         flexDirection: 'row',
         alignItems: 'center',
+        backgroundColor: 'rgba(28, 28, 34, 0.92)',
+        borderRadius: 999,
+        padding: 4,
+        gap: 8,
     },
     circleHit: {
         width: CIRCLE,
         height: CIRCLE,
+        opacity: 0.72,
     },
-    circleOverlap: {
-        marginLeft: OVERLAP,
+    circleHitActive: {
+        opacity: 1,
+        transform: [{ scale: 1.06 }],
     },
     circle: {
         width: CIRCLE,
         height: CIRCLE,
         borderRadius: CIRCLE / 2,
         borderWidth: 2,
-        borderColor: '#0B0B0E',
         overflow: 'hidden',
         backgroundColor: '#111116',
+    },
+    circleIdle: {
+        borderColor: 'transparent',
     },
     circleActive: {
         borderColor: '#FFFFFF',
@@ -150,5 +171,17 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: '#111116',
+    },
+    shareHit: {
+        width: CIRCLE,
+        height: CIRCLE,
+    },
+    shareCircle: {
+        width: CIRCLE,
+        height: CIRCLE,
+        borderRadius: CIRCLE / 2,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#3B82F6',
     },
 });

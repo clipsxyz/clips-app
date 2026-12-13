@@ -536,18 +536,21 @@ export default function PostDetailScreen({ route, navigation }: any) {
                                 immediateVideoSurface
                                 muted={isMuted || !isFocused}
                             />
-                            {isVideoPost(post) ? (
-                                <VideoMuteToggle
-                                    muted={isMuted}
-                                    onToggle={toggleVideoMute}
-                                />
-                            ) : null}
                             {carouselThumbItems.length > 1 ? (
                                 <FeedMediaCarouselThumbs
                                     items={carouselThumbItems}
                                     post={post}
                                     activeIndex={carouselIndex}
                                     onSelect={setCarouselIndex}
+                                    onShare={() => {
+                                        void openShare();
+                                    }}
+                                />
+                            ) : null}
+                            {isVideoPost(post) ? (
+                                <VideoMuteToggle
+                                    muted={isMuted}
+                                    onToggle={toggleVideoMute}
                                 />
                             ) : null}
                         </View>

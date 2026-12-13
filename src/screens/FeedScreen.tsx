@@ -1834,14 +1834,6 @@ const FeedCard = React.memo(function FeedCard({
                                 end={{ x: 0.5, y: 1 }}
                                 style={styles.postcardHeaderFade}
                             />
-                            {carouselThumbItems.length > 1 && carouselResumeReady ? (
-                                <FeedMediaCarouselThumbs
-                                    items={carouselThumbItems}
-                                    post={post}
-                                    activeIndex={carouselIndex}
-                                    onSelect={chooseCarouselSlide}
-                                />
-                            ) : null}
                             {isClientUploading ? (
                                 <View style={FEED_CARD_UPLOAD_OVERLAY} pointerEvents="none">
                                     <ActivityIndicator size="large" color="#FFFFFF" />
@@ -1863,6 +1855,17 @@ const FeedCard = React.memo(function FeedCard({
                                 <FeedTaggedMediaBadge
                                     count={post.taggedUsers!.length}
                                     onPress={() => onOpenTaggedSheet?.()}
+                                />
+                            ) : null}
+                            {carouselThumbItems.length > 1 && carouselResumeReady ? (
+                                <FeedMediaCarouselThumbs
+                                    items={carouselThumbItems}
+                                    post={post}
+                                    activeIndex={carouselIndex}
+                                    onSelect={chooseCarouselSlide}
+                                    onShare={() => {
+                                        void onShare();
+                                    }}
                                 />
                             ) : null}
                             {showVideoMuteOnMedia &&
