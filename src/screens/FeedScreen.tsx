@@ -113,7 +113,12 @@ import {
 } from '../components/ImageFullscreenModal.native';
 import { isTextOnlyPost, isVideoPost } from '../utils/effectiveTextPostStyleNative';
 import { postHasVideoMedia, currentFeedSlideIsVideo } from '../utils/postMedia';
-import { feedMediaHeight, intrinsicRatio, resolveIntrinsicSize } from '../utils/mediaAspectRatio';
+import {
+    feedMediaHeight,
+    intrinsicRatio,
+    RATIO_FALLBACK,
+    resolveIntrinsicSize,
+} from '../utils/mediaAspectRatio';
 import {
     mediaItemsEqual,
     stickersEqual,
@@ -1376,11 +1381,27 @@ const FeedCard = React.memo(function FeedCard({
         width: number;
         height: number;
     } | null>(null);
+    const mediaFrameHeightRef = React.useRef(0);
+    const pendingIntrinsicRef = React.useRef<{
+        postId: string;
+        slideIndex: number;
+        width: number;
+        height: number;
+    } | null>(null);
+    const unknownMediaRatio = postHasVideoMedia(post) ? RATIO_FALLBACK : undefined;
+    const feedHeightOpts = React.useMemo(
+        () =>
+            ({
+                fitLandscape: true as const,
+                ...(unknownMediaRatio != null ? { unknownRatio: unknownMediaRatio } : {}),
+            }) as const,
+        [unknownMediaRatio],
+    );
 
-    const handleIntrinsicMedia = React.useCallback(
-        (size: { width: number; height: number }) => {
+    const applyMeasuredMedia = React.useCallback(
+        (size: { width: number; height: number }, slideIndex: number) => {
             if (intrinsicRatio(size.width, size.height) == null) return;
-            const key = `${String(post.id)}:${carouselIndex}`;
+            const key = `${String(post.id)}:${slideIndex}`;
             const prev = measuredMediaSizeByPostId.get(key);
             if (!prev || prev.width !== size.width || prev.height !== size.height) {
                 measuredMediaSizeByPostId.set(key, size);
@@ -1388,20 +1409,54 @@ const FeedCard = React.memo(function FeedCard({
             setMeasuredMedia((prevState) =>
                 prevState &&
                 prevState.postId === String(post.id) &&
-                prevState.slideIndex === carouselIndex &&
+                prevState.slideIndex === slideIndex &&
                 prevState.width === size.width &&
                 prevState.height === size.height
                     ? prevState
                     : {
                           postId: String(post.id),
-                          slideIndex: carouselIndex,
+                          slideIndex,
                           width: size.width,
                           height: size.height,
                       },
             );
         },
-        [post.id, carouselIndex],
+        [post.id],
     );
+
+    const handleIntrinsicMedia = React.useCallback(
+        (size: { width: number; height: number }) => {
+            if (intrinsicRatio(size.width, size.height) == null) return;
+            const nextHeight = Math.round(
+                feedMediaHeight(cardMediaWidth, size.width, size.height, feedHeightOpts),
+            );
+            // Growing the frame mid-fling pushes rows below and fights the scroll offset.
+            if (feedListIsScrolling && nextHeight > mediaFrameHeightRef.current + 1) {
+                pendingIntrinsicRef.current = {
+                    postId: String(post.id),
+                    slideIndex: carouselIndex,
+                    width: size.width,
+                    height: size.height,
+                };
+                return;
+            }
+            pendingIntrinsicRef.current = null;
+            applyMeasuredMedia(size, carouselIndex);
+        },
+        [applyMeasuredMedia, cardMediaWidth, carouselIndex, feedHeightOpts, post.id],
+    );
+
+    React.useEffect(() => {
+        return subscribeFeedListScrollSettle(() => {
+            const pending = pendingIntrinsicRef.current;
+            if (!pending || pending.postId !== String(post.id)) return;
+            pendingIntrinsicRef.current = null;
+            applyMeasuredMedia(
+                { width: pending.width, height: pending.height },
+                pending.slideIndex,
+            );
+        });
+    }, [applyMeasuredMedia, post.id]);
 
     const measuredForActiveSlide =
         measuredMedia &&
@@ -1428,9 +1483,10 @@ const FeedCard = React.memo(function FeedCard({
      * `feedCardAspectRatio`, portrait clamped to 4:5), and only then capped to the viewport
      * so a tall post cannot push the engagement row off screen.
      *
-     * Unknown media starts at the neutral 16:9 box, then adopts the measured
-     * ratio in the same commit as the player so the clip fills the frame
-     * instead of sitting in a box of the wrong shape.
+     * Unknown video starts at the portrait 4:5 box (RATIO_FALLBACK) so vertical
+     * MP4s do not paint short then snap taller when naturalSize arrives. Unknown
+     * non-video still uses the neutral 16:9 feed box. Measured sizes apply as soon
+     * as they land, except upward changes deferred while the list is flinging.
      */
     const mediaFrameHeight = React.useMemo(() => {
         const contentHeight = feedMediaHeight(
@@ -1439,12 +1495,13 @@ const FeedCard = React.memo(function FeedCard({
             intrinsicMedia?.height,
             // Landscapes take their TRUE intrinsic ratio (no 16:9 cap) so an ultra-wide
             // clip renders as a clean widescreen rectangle instead of being side-cropped
-            // to fill a taller 16:9 box. Portrait keeps the 4:5 feed cap. Unknown media
-            // takes the neutral 16:9 box (RATIO_FEED_UNKNOWN).
-            { fitLandscape: true },
+            // to fill a taller 16:9 box. Portrait keeps the 4:5 feed cap. Unknown video
+            // seeds at 4:5 so it does not grow mid-scroll when the decoder reports size.
+            feedHeightOpts,
         );
         return Math.round(contentHeight);
-    }, [cardMediaWidth, intrinsicMedia?.width, intrinsicMedia?.height]);
+    }, [cardMediaWidth, feedHeightOpts, intrinsicMedia?.width, intrinsicMedia?.height]);
+    mediaFrameHeightRef.current = mediaFrameHeight;
     // Auto-detect image dimensions if not provided
     const isClientUploading = post.clientUploadStatus === 'uploading';
     const isClientUploadFailed = post.clientUploadStatus === 'failed';
@@ -2104,6 +2161,28 @@ export { FeedCard };
  * only path to the correct height.
  */
 const measuredMediaSizeByPostId = new Map<string, { width: number; height: number }>();
+
+/**
+ * Mirrors `feedScrollingRef` for FeedCard cells (same file, no pause side-effects).
+ * Upward `naturalSize` height changes are deferred until settle so the list does not jump.
+ */
+let feedListIsScrolling = false;
+const feedListScrollSettleListeners = new Set<() => void>();
+
+function setFeedListIsScrolling(next: boolean): void {
+    if (feedListIsScrolling === next) return;
+    feedListIsScrolling = next;
+    if (!next) {
+        feedListScrollSettleListeners.forEach((fn) => fn());
+    }
+}
+
+function subscribeFeedListScrollSettle(listener: () => void): () => void {
+    feedListScrollSettleListeners.add(listener);
+    return () => {
+        feedListScrollSettleListeners.delete(listener);
+    };
+}
 
 type FeedListRow =
     | { kind: 'post'; post: Post }
@@ -2872,6 +2951,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             feedScrollIdleTimerRef.current = null;
         }
         feedScrollingRef.current = false;
+        setFeedListIsScrolling(false);
         feedScrollRestingRef.current = true;
         feedScrollRestOffsetRef.current = feedScrollYRef.current;
         // Re-baseline the strict displacement guard on every release path (including the
@@ -2928,6 +3008,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         // frozen while `feedScrollingRef` is true and re-picks the active card on
         // release. `feedScrollingRef` is still raised to suppress mid-drag remounts.
         feedScrollingRef.current = true;
+        setFeedListIsScrolling(true);
         armFeedScrollSettle();
     };
 
@@ -3045,6 +3126,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             let cancelled = false;
             // Scroll flags can stick true across navigations on some Android OEMs.
             feedScrollingRef.current = false;
+            setFeedListIsScrolling(false);
             feedScrollRestingRef.current = false;
             feedScrollDragMovedRef.current = false;
             feedScrollDragOriginRef.current = feedScrollYRef.current;
@@ -3270,6 +3352,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         }
         feedScrollYRef.current = 0;
         feedScrollingRef.current = false;
+        setFeedListIsScrolling(false);
         feedScrollRestingRef.current = false;
         if (feedScrollIdleTimerRef.current) {
             clearTimeout(feedScrollIdleTimerRef.current);

@@ -577,11 +577,18 @@ describe('feedCardAspectRatio (landscape side-crop fix)', () => {
     });
 
     it('falls back to a neutral 16:9 box when dimensions are unknown', () => {
-        // Unknown media must NOT default to a tall 4:5 box: a first-view landscape clip was
-        // exactly what snapped from that portrait fallback to widescreen on ExoPlayer load.
+        // Non-video unknown media still uses 16:9 so landscape does not collapse from a tall box.
         expect(feedCardAspectRatio(undefined, undefined)).toBe(RATIO_FEED_UNKNOWN);
         expect(feedCardAspectRatio(0, 0)).toBe(RATIO_FEED_UNKNOWN);
         expect(RATIO_FEED_UNKNOWN).toBeCloseTo(RATIO_LANDSCAPE_16_9, 6);
+    });
+
+    it('accepts a portrait unknownRatio for unmeasured feed videos', () => {
+        // Vertical MP4s without API dims seed at 4:5 so they do not grow mid-scroll.
+        expect(feedCardAspectRatio(undefined, undefined, { unknownRatio: RATIO_FALLBACK })).toBe(
+            RATIO_FALLBACK,
+        );
+        expect(feedCardAspectRatio(0, 0, { unknownRatio: RATIO_FALLBACK })).toBe(RATIO_FALLBACK);
     });
 });
 
@@ -616,5 +623,15 @@ describe('feedMediaHeight with fitLandscape', () => {
         const known16x9 = feedMediaHeight(WIDTH, 1920, 1080, { fitLandscape: true });
         expect(unknown).toBeCloseTo(WIDTH / RATIO_FEED_UNKNOWN, 6);
         expect(unknown).toBeCloseTo(known16x9, 6);
+    });
+
+    it('sizes unknown video to a 4:5 box when unknownRatio is RATIO_FALLBACK', () => {
+        const unknownVideo = feedMediaHeight(WIDTH, undefined, undefined, {
+            fitLandscape: true,
+            unknownRatio: RATIO_FALLBACK,
+        });
+        expect(unknownVideo).toBeCloseTo(WIDTH / RATIO_FALLBACK, 6);
+        // Still matches a settled portrait clamp so vertical MP4s do not grow on naturalSize.
+        expect(unknownVideo).toBeCloseTo(feedMediaHeight(WIDTH, 1080, 1920, { fitLandscape: true }), 6);
     });
 });

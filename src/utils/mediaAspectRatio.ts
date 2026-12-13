@@ -204,16 +204,22 @@ export function feedAspectRatio(
  * Portrait and square follow {@link feedAspectRatio} exactly (4:5 floor / 1:1).
  * Landscape is NOT capped at 16:9: a wider-than-16:9 clip keeps its true ratio so the
  * card box matches the frame and `contain`/`cover` have nothing to side-crop. Unknown
- * dimensions fall back to the neutral 16:9 feed box ({@link RATIO_FEED_UNKNOWN}), never
- * to the tall portrait fallback.
+ * dimensions fall back to {@link RATIO_FEED_UNKNOWN} (16:9) unless `unknownRatio` is
+ * set — feed video cards pass {@link RATIO_FALLBACK} (4:5) so unmeasured MP4s do not
+ * first paint short and then snap taller when `naturalSize` arrives.
  */
 export function feedCardAspectRatio(
     width?: number | null,
     height?: number | null,
+    options?: { unknownRatio?: number },
 ): number {
     const ratio = intrinsicRatio(width, height);
 
     if (ratio == null) {
+        const unknown = options?.unknownRatio;
+        if (unknown != null && Number.isFinite(unknown) && unknown > 0) {
+            return unknown;
+        }
         return RATIO_FEED_UNKNOWN;
     }
 
@@ -237,12 +243,31 @@ export function feedMediaHeight(
     width: number,
     intrinsicWidth?: number | null,
     intrinsicHeight?: number | null,
-    options?: { fullscreenPortrait?: boolean; fitLandscape?: boolean },
+    options?: {
+        fullscreenPortrait?: boolean;
+        fitLandscape?: boolean;
+        /** Override for unknown dims (feed videos use {@link RATIO_FALLBACK}). */
+        unknownRatio?: number;
+    },
 ): number {
     const safeWidth = Number.isFinite(width) && width > 0 ? width : 360;
 
     if (options?.fitLandscape) {
-        return safeWidth / feedCardAspectRatio(intrinsicWidth, intrinsicHeight);
+        return (
+            safeWidth /
+            feedCardAspectRatio(intrinsicWidth, intrinsicHeight, {
+                unknownRatio: options.unknownRatio,
+            })
+        );
+    }
+
+    if (
+        options?.unknownRatio != null &&
+        Number.isFinite(options.unknownRatio) &&
+        options.unknownRatio > 0 &&
+        intrinsicRatio(intrinsicWidth, intrinsicHeight) == null
+    ) {
+        return safeWidth / options.unknownRatio;
     }
 
     return safeWidth / feedAspectRatio(intrinsicWidth, intrinsicHeight, options);
