@@ -141,6 +141,7 @@ Route::middleware('throttle:location-search')->group(function () {
     Route::get('/locations/geocode', [LocationController::class, 'geocode']);
     Route::get('/locations/details', [LocationController::class, 'details']);
     Route::get('/search/places', [SearchController::class, 'places']);
+    Route::get('/search/places/photo', [SearchController::class, 'placePhoto']);
     Route::get('/search/places/summary', [SearchController::class, 'placeSummary']);
     Route::get('/search/places/details', [LocationController::class, 'details']);
 });

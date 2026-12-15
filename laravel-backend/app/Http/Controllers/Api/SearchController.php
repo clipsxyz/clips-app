@@ -7,18 +7,47 @@ use App\Models\User;
 use App\Models\Post;
 use App\Services\LocationCacheService;
 use App\Services\PlaceFeedLevelParser;
+use App\Services\PlacePhotoService;
 use App\Services\PlaceSummaryService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 
 class SearchController extends Controller
 {
     /**
-     * Place search endpoint for header/discover search.
-     * Uses Google Places when configured, falls back to local gazetteer ranking.
+     * Proxy a Google Places thumbnail (New API or legacy Place Photo).
+     * Key stays server-side; photo handles are cached in LocationCacheService for 30 days.
      */
+    public function placePhoto(Request $request): Response|JsonResponse
+    {
+        $request->validate([
+            'place_id' => 'nullable|string|max:255',
+            'q' => 'nullable|string|max:200',
+        ]);
+
+        $placeId = trim((string) $request->query('place_id', ''));
+        $query = trim((string) $request->query('q', ''));
+        if ($placeId === '' && $query === '') {
+            return response()->json(['error' => 'place_id or q is required'], 422);
+        }
+
+        $bytes = (new PlacePhotoService)->resolveAndFetch(
+            $placeId !== '' ? $placeId : null,
+            $query !== '' ? $query : null
+        );
+        if ($bytes === null) {
+            return response()->json(['error' => 'photo_unavailable'], 404);
+        }
+
+        return response($bytes['body'], 200, [
+            'Content-Type' => $bytes['content_type'],
+            'Cache-Control' => 'public, max-age=2592000, immutable',
+        ]);
+    }
+
     /**
      * Short text blurb for a place (Google editorial_summary when available).
      */
@@ -122,9 +151,21 @@ class SearchController extends Controller
                             return $this->matchesSignupLevel($item, $level, $countryName, $regionName);
                         })
                         ->take($limit)
-                        ->values()
-                        ->map(function ($item) {
+                        ->values();
+
+                    $photos = new PlacePhotoService;
+                    $mapped = $mapped
+                        ->map(function ($item) use ($photos) {
                             unset($item['google_types']);
+                            $placeId = is_string($item['place_id'] ?? null) ? trim((string) $item['place_id']) : '';
+                            $label = trim((string) ($item['display_name'] ?? $item['name'] ?? ''));
+                            $photoPath = $photos->publicPhotoPath(
+                                $placeId !== '' ? $placeId : null,
+                                $placeId === '' && $label !== '' ? $label : null
+                            );
+                            if ($photoPath !== null) {
+                                $item['photo_url'] = $photoPath;
+                            }
 
                             return $item;
                         })

@@ -149,16 +149,12 @@ class LocationCacheService
 
     private function tableReady(): bool
     {
-        static $ready = null;
-        if ($ready !== null) {
-            return $ready;
-        }
+        // Do not memoize forever — PHPUnit RefreshDatabase remounts the schema
+        // between tests, and a sticky false from an early boot would disable caching.
         try {
-            $ready = Schema::hasTable('cached_locations');
+            return Schema::hasTable('cached_locations');
         } catch (\Throwable $_) {
-            $ready = false;
+            return false;
         }
-
-        return $ready;
     }
 }

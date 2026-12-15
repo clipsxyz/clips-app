@@ -15,13 +15,10 @@ export function navigateMainTab(
     navigation.navigate('MainTabs', { screen, params });
 }
 
-/** Open own Passport with bottom tab bar visible (web /profile parity). */
+/** Open own Passport as a root stack screen (back button, no tab footer). */
 export function navigatePassport(
     navigation: { navigate: (name: string, params?: object) => void },
-    fromTab: MainTabName = 'Home',
+    _fromTab: MainTabName = 'Home',
 ) {
-    navigation.navigate('MainTabs', {
-        screen: fromTab,
-        params: { screen: 'Profile' },
-    });
+    navigation.navigate('Passport');
 }

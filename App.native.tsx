@@ -40,6 +40,7 @@ import LiveStreamScreen from './src/screens/LiveStreamScreen';
 import DiscoverScreen from './src/screens/DiscoverScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import PostDetailScreen from './src/screens/PostDetailScreen';
+import ProfileScreen from './src/screens/ProfileScreen';
 import StoriesScreen from './src/screens/StoriesScreen';
 import ViewProfileScreen from './src/screens/ViewProfileScreen';
 import CreateScreen from './src/screens/CreateScreen';
@@ -518,6 +519,8 @@ function App(): React.JSX.Element {
             }}
           />
           <Stack.Screen name="Discover" component={DiscoverScreen} />
+          {/* Own passport — root route so back returns to Discover and no tab footer shows. */}
+          <Stack.Screen name="Passport" component={ProfileScreen} />
           <Stack.Screen name="ProfileCover" component={ProfileCoverScreen} />
           <Stack.Screen
             name="Boost"

@@ -75,9 +75,13 @@ export default function MainTabBar({
   const nestedRouteName = focusedTabRoute
     ? getFocusedRouteNameFromRoute(focusedTabRoute)
     : undefined;
-  // Post detail is a nested Inbox screen. The custom bar ignores tabBarStyle unless
-  // we skip rendering it here; Home, Boost, Create, Search, and Inbox stay visible.
-  if (focusedTabStyle?.display === 'none' || nestedRouteName === 'PostDetail') {
+  // Nested profile / post-detail screens: hide the floating footer (back-button pages).
+  if (
+    focusedTabStyle?.display === 'none' ||
+    nestedRouteName === 'PostDetail' ||
+    nestedRouteName === 'Profile' ||
+    nestedRouteName === 'ViewProfile'
+  ) {
     return null;
   }
 

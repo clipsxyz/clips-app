@@ -13,7 +13,7 @@ import {
     KeyboardAvoidingView,
     DeviceEventEmitter,
     Modal,
-    Dimensions,
+    useWindowDimensions,
     Image,
     type LayoutChangeEvent,
 } from 'react-native';
@@ -37,6 +37,7 @@ import { useAuth } from '../context/Auth';
 import {
     PLACE_SEARCH_DEBOUNCE_MS,
     PLACE_SEARCH_MIN_CHARS,
+    placePhotoProxyUrl,
     searchLocations,
     searchLocalGazetteer,
     type LocationSuggestion,
@@ -75,6 +76,64 @@ import {
 const POPULAR = [
     'Dublin', 'Cork', 'London', 'Paris', 'Berlin', 'New York', 'Tokyo', 'Sydney',
 ];
+
+const SHEET_SURFACE = '#14161A';
+const SHEET_SURFACE_RAISED = '#181A1F';
+
+/** Backend proxy URL for a preset/search place thumb (`GET /search/places/photo?q=`). */
+function discoverPlacePhotoUri(locationQuery: string | null | undefined): string | null {
+    const q = String(locationQuery || '').trim();
+    if (!q) return null;
+    return placePhotoProxyUrl({ q });
+}
+
+function DiscoverPlaceThumb({
+    photoUri,
+    icon,
+    tint,
+}: {
+    photoUri?: string | null;
+    icon: string;
+    tint: string;
+}) {
+    const [failed, setFailed] = useState(false);
+    const [loaded, setLoaded] = useState(false);
+    const uri = String(photoUri || '').trim() || null;
+
+    useEffect(() => {
+        setFailed(false);
+        setLoaded(false);
+    }, [uri]);
+
+    const showPhoto = Boolean(uri) && !failed;
+
+    return (
+        <View style={styles.placeThumb}>
+            <LinearGradient
+                colors={['rgba(255,255,255,0.10)', 'rgba(255,255,255,0.02)', `${tint}55`]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+            />
+            {showPhoto ? (
+                <Image
+                    key={uri as string}
+                    source={{ uri: uri as string, cache: 'force-cache' }}
+                    style={styles.placeThumbImage}
+                    resizeMode="cover"
+                    onLoad={() => setLoaded(true)}
+                    onError={() => setFailed(true)}
+                />
+            ) : null}
+            {!showPhoto || !loaded ? (
+                <View style={styles.placeThumbFallback} pointerEvents="none">
+                    <Icon name={icon} size={ox(22)} color="#FFFFFF" />
+                </View>
+            ) : null}
+        </View>
+    );
+}
+
 /** Pitch black through the hero; deep violet glow only in the bottom third. */
 const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
 const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
@@ -120,7 +179,7 @@ export default function DiscoverScreen({ navigation }: any) {
     const [keyboardHeight, setKeyboardHeight] = useState(0);
     const [liveDropCount, setLiveDropCount] = useState(0);
     const inputRef = useRef<TextInput>(null);
-    const windowHeight = Dimensions.get('window').height;
+    const { height: layoutHeight } = useWindowDimensions();
     const destinationScrollRef = useRef<ScrollView>(null);
 
     const popularResults = useMemo(
@@ -452,52 +511,44 @@ export default function DiscoverScreen({ navigation }: any) {
         },
     });
 
-    const expandPanGesture = React.useMemo(
+    // Sheet drag lives only on the handle/header chrome — never on the place list —
+    // so list pans go straight to ScrollView. Activate only on mostly-vertical moves.
+    const whereSheetGesture = React.useMemo(
         () =>
             Gesture.Pan()
-                .activeOffsetY([-12, 12])
-                .onUpdate((event) => {
-                    if (whereExpandedSv.value === 1) return;
-                    if (event.translationY >= 0) {
-                        whereExpandProgress.value = 0;
+                .manualActivation(true)
+                .onTouchesMove((event, stateManager) => {
+                    const touch = event.changedTouches[0];
+                    if (!touch) return;
+                    // RNGH: touch.x / touch.y are deltas from the gesture start.
+                    const dx = touch.x;
+                    const dy = touch.y;
+                    if (Math.abs(dy) <= 8 || Math.abs(dy) <= Math.abs(dx)) {
                         return;
                     }
-                    whereExpandProgress.value = clamp(
-                        -event.translationY / WHERE_EXPAND_DRAG_PX,
-                        0,
-                        1,
-                    );
-                })
-                .onEnd((event) => {
-                    if (whereExpandedSv.value === 1) return;
-                    const shouldExpand =
-                        whereExpandProgress.value >= WHERE_EXPAND_THRESHOLD || event.velocityY < -650;
-                    if (shouldExpand) {
-                        whereExpandProgress.value = withTiming(1, {
-                            duration: 280,
-                            easing: ReEasing.out(ReEasing.cubic),
-                        });
-                        whereExpandedSv.value = 1;
-                        runOnJS(snapExpandFromDrag)();
-                    } else {
-                        whereExpandProgress.value = withTiming(0, {
-                            duration: 220,
-                            easing: ReEasing.out(ReEasing.cubic),
-                        });
+                    if (whereExpandedSv.value === 1 && whereScrollY.value > 0) {
+                        stateManager.fail();
+                        return;
                     }
-                }),
-        [snapExpandFromDrag, whereExpandProgress, whereExpandedSv],
-    );
-
-    const collapsePanGesture = React.useMemo(
-        () =>
-            Gesture.Pan()
-                .activeOffsetY(10)
-                .failOffsetY(-14)
+                    stateManager.activate();
+                })
                 .onUpdate((event) => {
-                    if (whereExpandedSv.value !== 1) return;
-                    // Only pull-to-collapse when the destinations list is at (or above) the top.
-                    if (whereScrollY.value > 1) return;
+                    if (whereExpandedSv.value === 0) {
+                        if (event.translationY >= 0) {
+                            whereExpandProgress.value = 0;
+                            return;
+                        }
+                        whereExpandProgress.value = clamp(
+                            -event.translationY / WHERE_EXPAND_DRAG_PX,
+                            0,
+                            1,
+                        );
+                        return;
+                    }
+                    if (whereScrollY.value > 0) {
+                        whereExpandProgress.value = 1;
+                        return;
+                    }
                     if (event.translationY <= 0) {
                         whereExpandProgress.value = 1;
                         return;
@@ -509,13 +560,32 @@ export default function DiscoverScreen({ navigation }: any) {
                     );
                 })
                 .onEnd((event) => {
-                    if (whereExpandedSv.value !== 1) return;
-                    if (whereScrollY.value > 1) {
+                    if (whereExpandedSv.value === 0) {
+                        const shouldExpand =
+                            whereExpandProgress.value >= WHERE_EXPAND_THRESHOLD ||
+                            event.velocityY < -650;
+                        if (shouldExpand) {
+                            whereExpandProgress.value = withTiming(1, {
+                                duration: 280,
+                                easing: ReEasing.out(ReEasing.cubic),
+                            });
+                            whereExpandedSv.value = 1;
+                            runOnJS(snapExpandFromDrag)();
+                        } else {
+                            whereExpandProgress.value = withTiming(0, {
+                                duration: 220,
+                                easing: ReEasing.out(ReEasing.cubic),
+                            });
+                        }
+                        return;
+                    }
+                    if (whereScrollY.value > 0) {
                         whereExpandProgress.value = withTiming(1, { duration: 180 });
                         return;
                     }
                     const shouldCollapse =
-                        whereExpandProgress.value <= WHERE_COLLAPSE_THRESHOLD || event.velocityY > 700;
+                        whereExpandProgress.value <= WHERE_COLLAPSE_THRESHOLD ||
+                        event.velocityY > 700;
                     if (shouldCollapse) {
                         whereExpandProgress.value = withTiming(0, {
                             duration: 280,
@@ -530,12 +600,13 @@ export default function DiscoverScreen({ navigation }: any) {
                         });
                     }
                 }),
-        [snapCollapseFromDrag, whereExpandProgress, whereExpandedSv, whereScrollY],
-    );
-
-    const whereSheetGesture = React.useMemo(
-        () => Gesture.Simultaneous(expandPanGesture, collapsePanGesture),
-        [collapsePanGesture, expandPanGesture],
+        [
+            snapCollapseFromDrag,
+            snapExpandFromDrag,
+            whereExpandProgress,
+            whereExpandedSv,
+            whereScrollY,
+        ],
     );
 
     const whereCardExpandStyle = useAnimatedStyle(() => ({
@@ -543,25 +614,25 @@ export default function DiscoverScreen({ navigation }: any) {
         flexShrink: 1,
     }));
 
+    // Pin top + bottom (no height/maxHeight) so the #14161A surface always meets the
+    // overlay's bottom edge — height-based layout was leaving a Discover strip underneath.
     const searchSheetAnimStyle = useAnimatedStyle(() => {
-        const minRatio = interpolate(whereExpandProgress.value, [0, 1], [0.72, 0.92], Extrapolation.CLAMP);
-        const maxRatio = interpolate(whereExpandProgress.value, [0, 1], [0.92, 0.96], Extrapolation.CLAMP);
+        const top = interpolate(
+            whereExpandProgress.value,
+            [0, 1],
+            [Math.max(layoutHeight * 0.22, 160), 0],
+            Extrapolation.CLAMP,
+        );
         return {
-            minHeight: windowHeight * minRatio,
-            maxHeight: windowHeight * maxRatio,
-            // Interactive pull: sheet eases down slightly while collapsing.
-            transform: [
-                {
-                    translateY: interpolate(
-                        whereExpandProgress.value,
-                        [0, 1],
-                        [0, 0],
-                        Extrapolation.CLAMP,
-                    ),
-                },
-            ],
+            top,
+            bottom: 0,
+            left: 0,
+            right: 0,
+            marginBottom: 0,
+            paddingBottom: 0,
+            transform: [{ translateY: 0 }],
         };
-    });
+    }, [layoutHeight]);
 
     const onLauncherLayout = (event: LayoutChangeEvent) => {
         const width = Math.round(event.nativeEvent.layout.width);
@@ -618,22 +689,26 @@ export default function DiscoverScreen({ navigation }: any) {
         () =>
             scopePills
                 .filter((pill) => Boolean(pill.place))
-                .map((pill) => ({
-                    key: pill.key,
-                    title: pill.label,
-                    subtitle: discoverPlaceSubtitle({ kind: pill.key }),
-                    tone: discoverPlaceRowTone(pill.key),
-                    onPress: () => {
-                        openScopedFeed(pill.scope, pill.place);
-                        setSearchModalOpen(false);
-                        clearSearch();
-                    },
-                })),
+                .map((pill) => {
+                    const locationName = (pill.place || pill.label || '').trim();
+                    return {
+                        key: pill.key,
+                        title: pill.label,
+                        subtitle: discoverPlaceSubtitle({ kind: pill.key }),
+                        tone: discoverPlaceRowTone(pill.key),
+                        // Nearby stays icon-only; all other presets hit GET /search/places/photo?q=
+                        photoUri:
+                            pill.key === 'nearby' ? null : discoverPlacePhotoUri(locationName),
+                        onPress: () => {
+                            openScopedFeed(pill.scope, pill.place);
+                            setSearchModalOpen(false);
+                            clearSearch();
+                        },
+                    };
+                }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [nearbyPlace, regionalPlace, nationalPlace],
     );
-
-    const restingPlaceRows = useMemo(() => quickPlaceRows.slice(0, 3), [quickPlaceRows]);
 
     const expandedDestinationRows = useMemo(() => {
         const seen = new Set(quickPlaceRows.map((row) => row.title.toLowerCase()));
@@ -642,6 +717,7 @@ export default function DiscoverScreen({ navigation }: any) {
             title: string;
             subtitle: string;
             tone: ReturnType<typeof discoverPlaceRowTone>;
+            photoUri: string | null;
             onPress: () => void;
         }> = [];
         const pushCity = (name: string) => {
@@ -655,6 +731,7 @@ export default function DiscoverScreen({ navigation }: any) {
                 title: trimmed,
                 subtitle: discoverPlaceSubtitle({ kind: 'city' }),
                 tone: discoverPlaceRowTone('city'),
+                photoUri: discoverPlacePhotoUri(trimmed),
                 onPress: () => {
                     selectPopularCity(trimmed);
                     setSearchModalOpen(false);
@@ -668,6 +745,11 @@ export default function DiscoverScreen({ navigation }: any) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [quickPlaceRows, destinations]);
 
+    // Resting sheet: scope pills + popular preset cities, all non-Nearby with photo?q=
+    const restingPlaceRows = useMemo(
+        () => expandedDestinationRows.slice(0, 8),
+        [expandedDestinationRows],
+    );
     const openFollowingFeed = () => {
         void (async () => {
             await clearPendingLocationFeed();
@@ -909,14 +991,16 @@ export default function DiscoverScreen({ navigation }: any) {
 
             <Modal
                 visible={searchModalOpen}
-                animationType="slide"
+                animationType="fade"
                 transparent
+                statusBarTranslucent
+                navigationBarTranslucent={Platform.OS === 'android'}
+                presentationStyle="overFullScreen"
                 onRequestClose={closeSearchModal}
             >
                 {/*
-                  Do not wrap the expanded sheet in KeyboardAvoidingView — that pans the
-                  whole modal and shoves ← + the search field off the top edge. Pin the
-                  expanded header and shrink only the destinations list above the keyboard.
+                  Full-screen Modal (flex:1 — never screenHeight). Sheet pinned with
+                  animated top + bottom:0 so #14161A meets the bottom edge.
                 */}
                 <GestureHandlerRootView
                     style={[
@@ -930,122 +1014,133 @@ export default function DiscoverScreen({ navigation }: any) {
                         onPress={closeSearchModal}
                         accessibilityLabel="Close search"
                     />
-                    <GestureDetector gesture={whereSheetGesture}>
                     <Reanimated.View
                         style={[
                             styles.searchModalSheet,
-                            whereExpanded ? styles.searchModalSheetExpanded : null,
+                            searchSheetAnimStyle,
                             whereExpanded
                                 ? {
                                       paddingTop: Math.max(insets.top, ox(10)),
-                                      // Android adjustResize already shrinks the window; only
-                                      // pad for the keyboard explicitly on iOS.
+                                      // Keyboard padding on the list, not lifting the sheet.
                                       paddingBottom:
-                                          Platform.OS === 'ios'
-                                              ? Math.max(keyboardHeight, insets.bottom, ox(12))
-                                              : Math.max(insets.bottom, ox(12)),
+                                          Platform.OS === 'ios' && keyboardHeight > 0
+                                              ? keyboardHeight
+                                              : 0,
                                   }
-                                : searchSheetAnimStyle,
+                                : null,
                         ]}
                     >
-                        {!whereExpanded ? (
-                            <View style={styles.searchModalHeader}>
-                                <View style={styles.searchModalTitleBlock}>
-                                    <Text style={styles.searchModalTitle}>Discover places</Text>
-                                    <Text style={styles.searchModalSubtitle}>
-                                        Browse live feeds or search a place
-                                    </Text>
+                        {/* Drag chrome only — list ScrollView stays outside so pans aren't stolen. */}
+                        <GestureDetector gesture={whereSheetGesture}>
+                            <View style={styles.sheetDragChrome}>
+                                <View style={styles.dragHandleRow} pointerEvents="none">
+                                    <View style={styles.dragHandle} />
                                 </View>
-                                <TouchableOpacity onPress={closeSearchModal} accessibilityLabel="Close">
-                                    <Icon name="close" size={ox(22)} color="#FFFFFF" />
-                                </TouchableOpacity>
-                            </View>
-                        ) : (
-                            <View style={styles.dragHandleRow} pointerEvents="none">
-                                <View style={styles.dragHandle} />
-                            </View>
-                        )}
 
-                        <Reanimated.View style={[styles.searchCard, whereExpanded ? styles.searchCardExpanded : null, whereCardExpandStyle]}>
-                            {whereExpanded ? (
-                                <View style={[styles.expandedSearchHeader, styles.expandedSearchHeaderSticky]}>
-                                    <TouchableOpacity
-                                        onPress={collapseWhere}
-                                        style={styles.expandedBackBtn}
-                                        accessibilityLabel="Back"
-                                    >
-                                        <Icon name="arrow-back" size={ox(22)} color="#FFFFFF" />
-                                    </TouchableOpacity>
-                                    <View style={[styles.searchModalField, styles.expandedSearchField]}>
-                                        <TextInput
-                                            ref={inputRef}
-                                            value={query}
-                                            onChangeText={(text) => {
-                                                setQuery(text);
-                                                setActiveIndex(-1);
-                                                setHideSuggestions(false);
-                                            }}
-                                            placeholder="Search city, street, or venue…"
-                                            placeholderTextColor={UCL_TEXT_PLACEHOLDER}
-                                            style={styles.searchModalInput}
-                                            selectionColor={UCL_TEXT_ACTIVE}
-                                            onSubmitEditing={() => {
-                                                chooseFromQuery();
-                                                setSearchModalOpen(false);
-                                                clearSearch();
-                                            }}
-                                            returnKeyType="search"
-                                            autoCorrect={false}
-                                            autoCapitalize="none"
-                                            underlineColorAndroid="transparent"
-                                            showSoftInputOnFocus
-                                        />
-                                        {hasSearchQuery ? (
-                                            <TouchableOpacity onPress={clearSearch} style={styles.clearBtn}>
-                                                <Icon name="close" size={ox(16)} color={UCL_TEXT_PLACEHOLDER} />
-                                            </TouchableOpacity>
-                                        ) : null}
-                                        {loading ? <ActivityIndicator size="small" color={UCL_TEXT_ACTIVE} /> : null}
-                                        <View style={styles.searchEndBtn} pointerEvents="none">
-                                            <Icon name="search-outline" size={ox(18)} color="rgba(255,255,255,0.8)" />
-                                        </View>
-                                    </View>
-                                </View>
-                            ) : (
-                                <>
-                                    <Text style={styles.searchCardLabel}>Where / Which place?</Text>
-                                    <Pressable
-                                        onPress={expandWhere}
-                                        style={styles.searchModalField}
-                                        accessibilityRole="button"
-                                        accessibilityLabel="Expand place search"
-                                    >
-                                        <View pointerEvents="none" style={styles.compactSearchFieldInner}>
-                                            <Text
-                                                style={[
-                                                    styles.searchModalInput,
-                                                    !query ? styles.compactSearchPlaceholder : null,
-                                                ]}
-                                                numberOfLines={1}
-                                            >
-                                                {query || 'Search city, street, or venue…'}
+                                {!whereExpanded ? (
+                                    <View style={styles.searchModalHeader}>
+                                        <View style={styles.searchModalTitleBlock}>
+                                            <Text style={styles.searchModalTitle}>Discover places</Text>
+                                            <Text style={styles.searchModalSubtitle}>
+                                                Browse live feeds or search a place
                                             </Text>
-                                            <View style={styles.searchEndBtn}>
+                                        </View>
+                                        <TouchableOpacity onPress={closeSearchModal} accessibilityLabel="Close">
+                                            <Icon name="close" size={ox(22)} color="#FFFFFF" />
+                                        </TouchableOpacity>
+                                    </View>
+                                ) : null}
+
+                                {whereExpanded ? (
+                                    <View style={[styles.expandedSearchHeader, styles.expandedSearchHeaderSticky]}>
+                                        <TouchableOpacity
+                                            onPress={collapseWhere}
+                                            style={styles.expandedBackBtn}
+                                            accessibilityLabel="Back"
+                                        >
+                                            <Icon name="arrow-back" size={ox(22)} color="#FFFFFF" />
+                                        </TouchableOpacity>
+                                        <View style={[styles.searchModalField, styles.expandedSearchField]}>
+                                            <TextInput
+                                                ref={inputRef}
+                                                value={query}
+                                                onChangeText={(text) => {
+                                                    setQuery(text);
+                                                    setActiveIndex(-1);
+                                                    setHideSuggestions(false);
+                                                }}
+                                                placeholder="Search city, street, or venue…"
+                                                placeholderTextColor={UCL_TEXT_PLACEHOLDER}
+                                                style={styles.searchModalInput}
+                                                selectionColor={UCL_TEXT_ACTIVE}
+                                                onSubmitEditing={() => {
+                                                    chooseFromQuery();
+                                                    setSearchModalOpen(false);
+                                                    clearSearch();
+                                                }}
+                                                returnKeyType="search"
+                                                autoCorrect={false}
+                                                autoCapitalize="none"
+                                                underlineColorAndroid="transparent"
+                                                showSoftInputOnFocus
+                                            />
+                                            {hasSearchQuery ? (
+                                                <TouchableOpacity onPress={clearSearch} style={styles.clearBtn}>
+                                                    <Icon name="close" size={ox(16)} color={UCL_TEXT_PLACEHOLDER} />
+                                                </TouchableOpacity>
+                                            ) : null}
+                                            {loading ? <ActivityIndicator size="small" color={UCL_TEXT_ACTIVE} /> : null}
+                                            <View style={styles.searchEndBtn} pointerEvents="none">
                                                 <Icon name="search-outline" size={ox(18)} color="rgba(255,255,255,0.8)" />
                                             </View>
                                         </View>
-                                    </Pressable>
-                                </>
-                            )}
+                                    </View>
+                                ) : (
+                                    <View style={styles.searchCard}>
+                                        <Text style={styles.searchCardLabel}>Where / Which place?</Text>
+                                        <Pressable
+                                            onPress={expandWhere}
+                                            style={styles.searchModalField}
+                                            accessibilityRole="button"
+                                            accessibilityLabel="Expand place search"
+                                        >
+                                            <View pointerEvents="none" style={styles.compactSearchFieldInner}>
+                                                <Text
+                                                    style={[
+                                                        styles.searchModalInput,
+                                                        !query ? styles.compactSearchPlaceholder : null,
+                                                    ]}
+                                                    numberOfLines={1}
+                                                >
+                                                    {query || 'Search city, street, or venue…'}
+                                                </Text>
+                                                <View style={styles.searchEndBtn}>
+                                                    <Icon name="search-outline" size={ox(18)} color="rgba(255,255,255,0.8)" />
+                                                </View>
+                                            </View>
+                                        </Pressable>
+                                    </View>
+                                )}
+                            </View>
+                        </GestureDetector>
 
+                        <Reanimated.View style={[styles.searchCard, whereExpanded ? styles.searchCardExpanded : null, whereCardExpandStyle]}>
                             <Reanimated.ScrollView
                                 keyboardShouldPersistTaps="handled"
                                 keyboardDismissMode="on-drag"
+                                decelerationRate="normal"
                                 style={whereExpanded ? styles.expandedPlaceScroll : styles.restingPlaceScroll}
                                 contentContainerStyle={[
                                     styles.searchModalResultsContent,
+                                    {
+                                        paddingBottom: Math.max(insets.bottom, 24),
+                                    },
                                     whereExpanded && keyboardHeight > 0 && Platform.OS === 'android'
-                                        ? { paddingBottom: ox(16) + Math.min(keyboardHeight, ox(24)) }
+                                        ? {
+                                              paddingBottom:
+                                                  Math.max(insets.bottom, 24) +
+                                                  Math.min(keyboardHeight, ox(24)),
+                                          }
                                         : null,
                                 ]}
                                 onScroll={whereScrollHandler}
@@ -1065,12 +1160,18 @@ export default function DiscoverScreen({ navigation }: any) {
                                               ]}
                                               accessibilityLabel={`${row.title}. ${row.subtitle}`}
                                           >
-                                              <View style={styles.placeBadge}>
-                                                  <Icon name={row.tone.icon} size={ox(18)} color="#FFFFFF" />
-                                              </View>
+                                              <DiscoverPlaceThumb
+                                                  photoUri={row.photoUri}
+                                                  icon={row.tone.icon}
+                                                  tint={row.tone.tint}
+                                              />
                                               <View style={styles.resultCopy}>
-                                                  <Text style={styles.placeTitle}>{row.title}</Text>
-                                                  <Text style={styles.placeSubtitle}>{row.subtitle}</Text>
+                                                  <Text style={styles.placeTitle} numberOfLines={1}>
+                                                      {row.title}
+                                                  </Text>
+                                                  <Text style={styles.placeSubtitle} numberOfLines={1}>
+                                                      {row.subtitle}
+                                                  </Text>
                                               </View>
                                               <Icon
                                                   name="chevron-forward"
@@ -1092,12 +1193,18 @@ export default function DiscoverScreen({ navigation }: any) {
                                               ]}
                                               accessibilityLabel={`${row.title}. ${row.subtitle}`}
                                           >
-                                              <View style={styles.placeBadge}>
-                                                  <Icon name={row.tone.icon} size={ox(18)} color="#FFFFFF" />
-                                              </View>
+                                              <DiscoverPlaceThumb
+                                                  photoUri={row.photoUri}
+                                                  icon={row.tone.icon}
+                                                  tint={row.tone.tint}
+                                              />
                                               <View style={styles.resultCopy}>
-                                                  <Text style={styles.placeTitle}>{row.title}</Text>
-                                                  <Text style={styles.placeSubtitle}>{row.subtitle}</Text>
+                                                  <Text style={styles.placeTitle} numberOfLines={1}>
+                                                      {row.title}
+                                                  </Text>
+                                                  <Text style={styles.placeSubtitle} numberOfLines={1}>
+                                                      {row.subtitle}
+                                                  </Text>
                                               </View>
                                               <Icon
                                                   name="chevron-forward"
@@ -1121,6 +1228,11 @@ export default function DiscoverScreen({ navigation }: any) {
                                           const primary = s.display_name || s.name.split(',')[0];
                                           const kind = discoverSuggestionRowKind(s.type);
                                           const tone = discoverPlaceRowTone(kind);
+                                          const photoUri = placePhotoProxyUrl({
+                                              placeId: s.place_id,
+                                              q: primary,
+                                              photoUrl: s.photo_url,
+                                          });
                                           return (
                                               <TouchableOpacity
                                                   key={`api-${s.type}-${s.place_id || s.name}-${idx}`}
@@ -1131,18 +1243,27 @@ export default function DiscoverScreen({ navigation }: any) {
                                                   }}
                                                   style={styles.placeRow}
                                               >
-                                                  <View style={styles.placeBadge}>
-                                                      <Icon name={tone.icon} size={ox(18)} color="#FFFFFF" />
-                                                  </View>
+                                                  <DiscoverPlaceThumb
+                                                      photoUri={photoUri}
+                                                      icon={tone.icon}
+                                                      tint={tone.tint}
+                                                  />
                                                   <View style={styles.resultCopy}>
-                                                      <Text style={styles.placeTitle}>{primary}</Text>
-                                                      <Text style={styles.placeSubtitle}>
+                                                      <Text style={styles.placeTitle} numberOfLines={1}>
+                                                          {primary}
+                                                      </Text>
+                                                      <Text style={styles.placeSubtitle} numberOfLines={1}>
                                                           {discoverPlaceSubtitle({
                                                               kind,
                                                               secondary: s.name,
                                                           })}
                                                       </Text>
                                                   </View>
+                                                  <Icon
+                                                      name="chevron-forward"
+                                                      size={ox(16)}
+                                                      color="rgba(255,255,255,0.35)"
+                                                  />
                                               </TouchableOpacity>
                                           );
                                       })
@@ -1160,15 +1281,24 @@ export default function DiscoverScreen({ navigation }: any) {
                                                   }}
                                                   style={styles.placeRow}
                                               >
-                                                  <View style={styles.placeBadge}>
-                                                      <Icon name={tone.icon} size={ox(18)} color="#FFFFFF" />
-                                                  </View>
+                                                  <DiscoverPlaceThumb
+                                                      photoUri={discoverPlacePhotoUri(name)}
+                                                      icon={tone.icon}
+                                                      tint={tone.tint}
+                                                  />
                                                   <View style={styles.resultCopy}>
-                                                      <Text style={styles.placeTitle}>{name}</Text>
-                                                      <Text style={styles.placeSubtitle}>
+                                                      <Text style={styles.placeTitle} numberOfLines={1}>
+                                                          {name}
+                                                      </Text>
+                                                      <Text style={styles.placeSubtitle} numberOfLines={1}>
                                                           {discoverPlaceSubtitle({ kind: 'city' })}
                                                       </Text>
                                                   </View>
+                                                  <Icon
+                                                      name="chevron-forward"
+                                                      size={ox(16)}
+                                                      color="rgba(255,255,255,0.35)"
+                                                  />
                                               </TouchableOpacity>
                                           );
                                       })
@@ -1176,7 +1306,6 @@ export default function DiscoverScreen({ navigation }: any) {
                             </Reanimated.ScrollView>
                         </Reanimated.View>
                     </Reanimated.View>
-                    </GestureDetector>
                 </GestureHandlerRootView>
             </Modal>
 
@@ -1324,7 +1453,6 @@ const styles = StyleSheet.create({
         color: UCL_TEXT_PLACEHOLDER,
         fontSize: ox(14),
     },
-    resultCopy: { flex: 1, minWidth: 0 },
     listIcon: { marginRight: ox(6) },
     liveDropBadge: {
         alignSelf: 'center',
@@ -1420,52 +1548,58 @@ const styles = StyleSheet.create({
     },
     searchModalRoot: {
         flex: 1,
+        margin: 0,
+        padding: 0,
         justifyContent: 'flex-end',
     },
     searchModalRootExpanded: {
         justifyContent: 'flex-start',
     },
     searchModalBackdrop: {
-        ...StyleSheet.absoluteFill,
+        ...StyleSheet.absoluteFillObject,
+        margin: 0,
         backgroundColor: 'rgba(0,0,0,0.72)',
     },
     searchModalSheet: {
-        borderTopLeftRadius: ox(22),
-        borderTopRightRadius: ox(22),
-        borderWidth: 1,
-        borderColor: '#FFFFFF',
-        backgroundColor: '#000000',
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        // top comes from searchSheetAnimStyle; bottom stays flush
+        bottom: 0,
+        marginBottom: 0,
+        marginTop: 0,
+        flexDirection: 'column',
+        borderTopLeftRadius: ox(24),
+        borderTopRightRadius: ox(24),
+        borderBottomLeftRadius: 0,
+        borderBottomRightRadius: 0,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderBottomWidth: 0,
+        borderColor: 'rgba(255,255,255,0.10)',
+        backgroundColor: SHEET_SURFACE,
         paddingHorizontal: ox(16),
-        paddingTop: ox(14),
-        paddingBottom: ox(22),
-        maxHeight: '92%',
-        minHeight: '72%',
+        paddingTop: ox(10),
+        paddingBottom: 0,
         overflow: 'hidden',
     },
-    searchModalSheetExpanded: {
-        flex: 1,
-        width: '100%',
-        maxHeight: '100%',
-        minHeight: 0,
-        borderTopLeftRadius: 0,
-        borderTopRightRadius: 0,
-        borderWidth: 0,
+    sheetDragChrome: {
+        flexShrink: 0,
     },
     expandedSearchHeaderSticky: {
         flexShrink: 0,
         zIndex: 2,
-        backgroundColor: '#000000',
+        backgroundColor: SHEET_SURFACE,
     },
     dragHandleRow: {
         alignItems: 'center',
-        paddingBottom: ox(8),
-        marginTop: ox(-4),
+        paddingBottom: ox(10),
+        paddingTop: ox(2),
     },
     dragHandle: {
-        width: ox(42),
+        width: ox(40),
         height: ox(4),
-        borderRadius: ox(2),
-        backgroundColor: 'rgba(255,255,255,0.35)',
+        borderRadius: ox(999),
+        backgroundColor: 'rgba(255,255,255,0.28)',
     },
     compactSearchFieldInner: {
         flex: 1,
@@ -1536,15 +1670,16 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(167,139,250,0.35)',
-        backgroundColor: 'rgba(18, 12, 32, 0.92)',
+        borderColor: 'rgba(255,255,255,0.14)',
+        backgroundColor: SHEET_SURFACE_RAISED,
     },
     expandedSearchField: {
         flex: 1,
         marginBottom: 0,
     },
     restingPlaceScroll: {
-        maxHeight: ox(168),
+        // Enough room for scope pills + a few popular preset cities (photos scroll).
+        maxHeight: ox(320),
     },
     expandedPlaceScroll: {
         flex: 1,
@@ -1556,9 +1691,9 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         borderRadius: ox(28),
-        backgroundColor: 'rgba(18, 12, 32, 0.92)',
+        backgroundColor: SHEET_SURFACE_RAISED,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(167,139,250,0.35)',
+        borderColor: 'rgba(255,255,255,0.12)',
         paddingLeft: ox(16),
         paddingRight: ox(12),
         minHeight: ox(52),
@@ -1571,35 +1706,58 @@ const styles = StyleSheet.create({
     placeRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: ox(12),
-        paddingHorizontal: ox(4),
-        paddingVertical: ox(12),
+        gap: ox(14),
+        paddingHorizontal: ox(2),
+        paddingVertical: ox(10),
         borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: 'rgba(255,255,255,0.12)',
+        borderTopColor: 'rgba(255,255,255,0.08)',
     },
     placeRowFirst: {
         borderTopWidth: 0,
     },
-    placeBadge: {
-        width: ox(40),
-        height: ox(40),
-        borderRadius: ox(14),
+    placeThumb: {
+        width: ox(52),
+        height: ox(52),
+        borderRadius: ox(12),
+        overflow: 'hidden',
+        backgroundColor: SHEET_SURFACE_RAISED,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'rgba(18, 12, 32, 0.92)',
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(167,139,250,0.28)',
+        flexShrink: 0,
+    },
+    placeThumbImage: {
+        ...StyleSheet.absoluteFillObject,
+        width: '100%',
+        height: '100%',
+    },
+    placeThumbFallback: {
+        ...StyleSheet.absoluteFillObject,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    placeBadge: {
+        width: ox(52),
+        height: ox(52),
+        borderRadius: ox(12),
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: SHEET_SURFACE_RAISED,
+    },
+    resultCopy: {
+        flex: 1,
+        minWidth: 0,
+        justifyContent: 'center',
     },
     placeTitle: {
         color: '#FFFFFF',
-        fontSize: ox(15),
+        fontSize: ox(16),
         fontWeight: '700',
         includeFontPadding: false,
     },
     placeSubtitle: {
         marginTop: ox(2),
-        color: 'rgba(255,255,255,0.72)',
-        fontSize: ox(12),
+        color: 'rgba(255,255,255,0.55)',
+        fontSize: ox(13),
         fontWeight: '500',
         includeFontPadding: false,
     },
@@ -1618,6 +1776,7 @@ const styles = StyleSheet.create({
         maxHeight: ox(560),
     },
     searchModalResultsContent: {
-        paddingBottom: ox(16),
+        // Resting/expanded safe-area padding is applied inline via insets.bottom.
+        paddingBottom: 24,
     },
 });

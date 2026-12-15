@@ -1197,6 +1197,20 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 <View style={styles.headerLeftActions}>
                     <TouchableOpacity
                         onPress={() => {
+                            if (navigation.canGoBack()) {
+                                navigation.goBack();
+                                return;
+                            }
+                            navigation.navigate('Discover');
+                        }}
+                        style={styles.headerBackBtn}
+                        accessibilityLabel="Go back"
+                        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                    >
+                        <Icon name="chevron-back" size={ox(28)} color="#FFFFFF" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        onPress={() => {
                             setHasUnseenProfileViews(false);
                             navigation.navigate('ProfileViews');
                         }}
@@ -2783,6 +2797,13 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         flexDirection: 'row',
         alignItems: 'center',
         gap: ox(8),
+    },
+    headerBackBtn: {
+        width: ox(44),
+        height: ox(44),
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginLeft: ox(-6),
     },
     headerGlassBtn: {
         width: ox(38),

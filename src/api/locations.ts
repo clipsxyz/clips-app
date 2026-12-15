@@ -42,7 +42,32 @@ export type LocationSuggestion = {
     latitude?: number | null;
     longitude?: number | null;
     formatted_address?: string | null;
+    /** Relative Laravel path (`/search/places/photo?...`) when Google can supply a thumb. */
+    photo_url?: string | null;
 };
+
+/** Absolute URL for the backend-proxied Places thumbnail (API key never leaves the server). */
+export function placePhotoProxyUrl(options: {
+    placeId?: string | null;
+    q?: string | null;
+    photoUrl?: string | null;
+}): string | null {
+    if (isMockMode()) return null;
+    const relative = String(options.photoUrl || '').trim();
+    if (relative.startsWith('/')) {
+        return `${getApiBaseUrl().replace(/\/$/, '')}${relative}`;
+    }
+    if (relative.startsWith('http://') || relative.startsWith('https://')) {
+        return relative;
+    }
+    const placeId = String(options.placeId || '').trim();
+    const q = String(options.q || '').trim();
+    if (!placeId && !q) return null;
+    const params: Record<string, string> = {};
+    if (placeId) params.place_id = placeId;
+    else if (q) params.q = q;
+    return buildPlacesUrl('/search/places/photo', params);
+}
 
 /** Geo fields to send on POST /api/posts from a Places suggestion. */
 export function geoFieldsFromSuggestion(s: LocationSuggestion): {
