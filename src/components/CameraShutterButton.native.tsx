@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Image, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 
 const BUTTON = 78;
@@ -8,10 +8,6 @@ const STROKE = 3;
 const RADIUS = (RING - STROKE) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const CENTER = RING / 2;
-const DISC = 62;
-
-const DISC_WHITE = require('../assets/shutter/shutter-disc-white.png');
-const DISC_RED = require('../assets/shutter/shutter-disc-red.png');
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
@@ -25,10 +21,7 @@ type Props = {
     onToggleRecording: () => void;
 };
 
-/**
- * White/red PNG disc with a transparent location-pin hole (outline baked in).
- * Kept outside cameraStage overflow clips so Android does not paint the hole black.
- */
+/** Classic shutter: solid white / red disc in a ring. Progress ring only while recording. */
 export default function CameraShutterButton({
     mode,
     busy,
@@ -129,12 +122,10 @@ export default function CameraShutterButton({
             >
                 {recording ? (
                     <View style={styles.recordStop} />
+                ) : isVideo ? (
+                    <View style={styles.recordDot} />
                 ) : (
-                    <Image
-                        source={isVideo ? DISC_RED : DISC_WHITE}
-                        style={styles.discImage}
-                        resizeMode="contain"
-                    />
+                    <View style={styles.shutter} />
                 )}
             </Pressable>
             {spinning ? (
@@ -180,7 +171,6 @@ const styles = StyleSheet.create({
         height: BUTTON,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'transparent',
     },
     ringSlot: {
         position: 'absolute',
@@ -201,10 +191,17 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    discImage: {
-        width: DISC,
-        height: DISC,
-        backgroundColor: 'transparent',
+    shutter: {
+        width: 62,
+        height: 62,
+        borderRadius: 31,
+        backgroundColor: '#FFFFFF',
+    },
+    recordDot: {
+        width: 62,
+        height: 62,
+        borderRadius: 31,
+        backgroundColor: '#FF3B30',
     },
     recordStop: {
         width: 30,
