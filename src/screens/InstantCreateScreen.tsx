@@ -6,10 +6,12 @@ import {
     Pressable,
     ScrollView,
     StyleSheet,
+    Switch,
     Text,
     TouchableOpacity,
     View,
 } from 'react-native';
+import { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import Icon from 'react-native-vector-icons/Ionicons';
 import * as ImagePicker from 'react-native-image-picker';
 import LinearGradient from 'react-native-linear-gradient';
@@ -23,6 +25,7 @@ import {
 import CreateGroupModal from '../components/CreateGroupModal.native';
 import CommunityGroupOnboardingSheet from '../components/CommunityGroupOnboardingSheet.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
+import GazetteerBottomSheetModal from '../components/GazetteerBottomSheetModal.native';
 import CameraShutterButton from '../components/CameraShutterButton.native';
 import NewPostRollPicker, {
     type NewPostSelection,
@@ -31,11 +34,29 @@ import {
     MAX_FEED_VIDEO_DURATION_SEC,
     MAX_STORIES_VIDEO_DURATION_SEC,
 } from '../utils/autoTrimVideoNative';
+import {
+    DEFAULT_CREATE_CAMERA_SETTINGS,
+    getCreateCameraSettings,
+    setCreateCameraSettings,
+    type CameraToolsSide,
+} from '../utils/createCameraSettingsNative';
 import { listDmRecentMedia, type DmRecentFile } from '../utils/dmDeviceFilesNative';
 import { hasGalleryMediaPermission } from '../utils/galleryMediaPermissionsNative';
 import { pickFromFullGallery } from '../utils/pickDeviceMediaNative';
 import { CAROUSEL_MAX_ITEMS as MAX_GALLERY_ITEMS } from '../constants';
 import { ox } from '../constants/nativeOpticalScale';
+
+const CAMERA_SETTINGS_SURFACE = '#14161A';
+const CAMERA_SETTINGS_SNAP = ['78%'] as const;
+const CAMERA_SETTINGS_BG = {
+    backgroundColor: CAMERA_SETTINGS_SURFACE,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+};
+const CAMERA_SETTINGS_HANDLE = {
+    width: 40,
+    backgroundColor: 'rgba(255,255,255,0.28)',
+};
 
 type CreateMode = 'photo' | 'video' | 'post' | 'story' | 'text' | 'community';
 
@@ -181,6 +202,13 @@ export default function InstantCreateScreen({ navigation, route }: any) {
     const [mode, setMode] = useState<CreateMode>('photo');
     const [position, setPosition] = useState<'back' | 'front'>('back');
     const [flashOn, setFlashOn] = useState(false);
+    const [startOnFront, setStartOnFront] = useState(
+        DEFAULT_CREATE_CAMERA_SETTINGS.startOnFront,
+    );
+    const [toolsSide, setToolsSide] = useState<CameraToolsSide>(
+        DEFAULT_CREATE_CAMERA_SETTINGS.toolsSide,
+    );
+    const [settingsOpen, setSettingsOpen] = useState(false);
     const [cameraAllowed, setCameraAllowed] = useState(false);
     const [micAllowed, setMicAllowed] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -197,6 +225,7 @@ export default function InstantCreateScreen({ navigation, route }: any) {
     const recordingStartedAt = useRef<number | null>(null);
     const recordingRef = useRef(false);
     const discardRecordingRef = useRef(false);
+    const appliedInitialFacingRef = useRef(false);
     const modeRef = useRef(mode);
     modeRef.current = mode;
     recordingRef.current = recording;
@@ -225,6 +254,72 @@ export default function InstantCreateScreen({ navigation, route }: any) {
             cancelled = true;
         };
     }, []);
+
+    // Hydrate Create camera prefs once; apply front-lens default on first mount only.
+    useEffect(() => {
+        let cancelled = false;
+        void (async () => {
+            const saved = await getCreateCameraSettings();
+            if (cancelled) return;
+            setStartOnFront(saved.startOnFront);
+            setToolsSide(saved.toolsSide);
+            if (!appliedInitialFacingRef.current) {
+                appliedInitialFacingRef.current = true;
+                if (saved.startOnFront) {
+                    setPosition('front');
+                    setFlashOn(false);
+                }
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    const openCameraSettings = useCallback(() => {
+        if (recording) return;
+        setSettingsOpen(true);
+    }, [recording]);
+
+    const dismissCameraSettings = useCallback(() => {
+        setSettingsOpen(false);
+    }, []);
+
+    const persistCameraSettings = useCallback(
+        (next: { startOnFront: boolean; toolsSide: CameraToolsSide }) => {
+            setStartOnFront(next.startOnFront);
+            setToolsSide(next.toolsSide);
+            void setCreateCameraSettings(next);
+        },
+        [],
+    );
+
+    /** Apply front/back immediately so the live preview matches the toggle. */
+    const applyStartOnFront = useCallback(
+        (value: boolean) => {
+            persistCameraSettings({ startOnFront: value, toolsSide });
+            if (recording) return;
+            setPosition(value ? 'front' : 'back');
+            setFlashOn(false);
+        },
+        [persistCameraSettings, recording, toolsSide],
+    );
+
+    const applyToolsSide = useCallback(
+        (side: CameraToolsSide) => {
+            persistCameraSettings({ startOnFront, toolsSide: side });
+        },
+        [persistCameraSettings, startOnFront],
+    );
+
+    const openSettingsMode = useCallback(
+        (next: 'story' | 'post' | 'video') => {
+            setSettingsOpen(false);
+            setMode(next);
+            setError(null);
+        },
+        [],
+    );
 
     useEffect(() => {
         let cancelled = false;
@@ -616,6 +711,24 @@ export default function InstantCreateScreen({ navigation, route }: any) {
                         </TouchableOpacity>
                         <TouchableOpacity
                             style={styles.topBtn}
+                            onPress={openCameraSettings}
+                            accessibilityLabel="Camera settings"
+                            disabled={recording}
+                        >
+                            <Icon name="settings-outline" size={ox(24)} color="#FFFFFF" />
+                        </TouchableOpacity>
+                    </View>
+
+                    <View
+                        style={[
+                            styles.sideTools,
+                            toolsSide === 'left' ? styles.sideToolsLeft : styles.sideToolsRight,
+                            { top: Math.max(insets.top, 10) + ox(64) },
+                        ]}
+                        pointerEvents="box-none"
+                    >
+                        <TouchableOpacity
+                            style={styles.sideToolBtn}
                             onPress={() => setFlashOn((v) => !v)}
                             accessibilityLabel={flashOn ? 'Flash on' : 'Flash off'}
                             disabled={recording || position === 'front'}
@@ -627,10 +740,20 @@ export default function InstantCreateScreen({ navigation, route }: any) {
                             />
                         </TouchableOpacity>
                         <TouchableOpacity
-                            style={styles.topBtn}
+                            style={styles.sideToolBtn}
                             onPress={() => {
                                 if (recording) return;
-                                setPosition((current) => (current === 'back' ? 'front' : 'back'));
+                                setPosition((current) => {
+                                    const next = current === 'back' ? 'front' : 'back';
+                                    // Match Instagram: flipping to rear clears "always front".
+                                    if (next === 'back' && startOnFront) {
+                                        persistCameraSettings({
+                                            startOnFront: false,
+                                            toolsSide,
+                                        });
+                                    }
+                                    return next;
+                                });
                                 setFlashOn(false);
                             }}
                             accessibilityLabel="Flip camera"
@@ -748,6 +871,124 @@ export default function InstantCreateScreen({ navigation, route }: any) {
                     });
                 }}
             />
+            <GazetteerBottomSheetModal
+                visible={settingsOpen}
+                onDismiss={dismissCameraSettings}
+                snapPoints={[...CAMERA_SETTINGS_SNAP]}
+                horizontalInset={0}
+                bottomInset={0}
+                enablePanDownToClose
+                backgroundStyle={CAMERA_SETTINGS_BG}
+                handleIndicatorStyle={CAMERA_SETTINGS_HANDLE}
+            >
+                <BottomSheetScrollView
+                    contentContainerStyle={[
+                        styles.settingsSheetContent,
+                        { paddingBottom: Math.max(insets.bottom, ox(28)) },
+                    ]}
+                    bounces={false}
+                >
+                    <View style={styles.settingsHeader}>
+                        <Text style={styles.settingsTitle}>Camera settings</Text>
+                        <TouchableOpacity
+                            style={styles.settingsConfirm}
+                            onPress={dismissCameraSettings}
+                            accessibilityLabel="Close camera settings"
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
+                            <Icon name="checkmark" size={ox(20)} color="#FFFFFF" />
+                        </TouchableOpacity>
+                    </View>
+
+                    {/* Gazetteer: Story→SHORTS, plus POST and 90s VIDEO (no Reels / Live). */}
+                    <TouchableOpacity
+                        style={styles.settingsNavRow}
+                        onPress={() => openSettingsMode('story')}
+                        accessibilityRole="button"
+                        accessibilityLabel="SHORTS"
+                    >
+                        <Icon name="add-circle-outline" size={ox(26)} color="#FFFFFF" />
+                        <Text style={styles.settingsNavLabel}>SHORTS</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.settingsNavRow}
+                        onPress={() => openSettingsMode('post')}
+                        accessibilityRole="button"
+                        accessibilityLabel="POST"
+                    >
+                        <Icon name="grid-outline" size={ox(24)} color="#FFFFFF" />
+                        <Text style={styles.settingsNavLabel}>POST</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={[styles.settingsNavRow, styles.settingsNavRowLast]}
+                        onPress={() => openSettingsMode('video')}
+                        accessibilityRole="button"
+                        accessibilityLabel="90s VIDEO"
+                    >
+                        <Icon name="play-circle-outline" size={ox(26)} color="#FFFFFF" />
+                        <Text style={styles.settingsNavLabel}>90s VIDEO</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+
+                    <Text style={styles.settingsSectionLabel}>Controls</Text>
+                    <View style={styles.settingsRow}>
+                        <Text style={styles.settingsRowLabel}>Always start on front camera</Text>
+                        <Switch
+                            value={startOnFront}
+                            onValueChange={applyStartOnFront}
+                            trackColor={{ false: 'rgba(120,120,128,0.36)', true: '#34C759' }}
+                            thumbColor="#FFFFFF"
+                            ios_backgroundColor="rgba(120,120,128,0.36)"
+                        />
+                    </View>
+
+                    <Text style={[styles.settingsSectionLabel, styles.settingsSectionSpacer]}>
+                        Camera tools
+                    </Text>
+                    <Text style={styles.settingsSectionHint}>
+                        Choose which side of the screen you want your camera toolbar to be on.
+                    </Text>
+                    <TouchableOpacity
+                        style={styles.settingsRadioRow}
+                        onPress={() => applyToolsSide('left')}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: toolsSide === 'left' }}
+                        accessibilityLabel="Left side"
+                    >
+                        <Text style={styles.settingsRowLabel}>Left side</Text>
+                        <View
+                            style={[
+                                styles.settingsRadioOuter,
+                                toolsSide === 'left' && styles.settingsRadioOuterOn,
+                            ]}
+                        >
+                            {toolsSide === 'left' ? <View style={styles.settingsRadioInner} /> : null}
+                        </View>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.settingsRadioRow}
+                        onPress={() => applyToolsSide('right')}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: toolsSide === 'right' }}
+                        accessibilityLabel="Right side"
+                    >
+                        <Text style={styles.settingsRowLabel}>Right side</Text>
+                        <View
+                            style={[
+                                styles.settingsRadioOuter,
+                                toolsSide === 'right' && styles.settingsRadioOuterOn,
+                            ]}
+                        >
+                            {toolsSide === 'right' ? (
+                                <View style={styles.settingsRadioInner} />
+                            ) : null}
+                        </View>
+                    </TouchableOpacity>
+                </BottomSheetScrollView>
+            </GazetteerBottomSheetModal>
+
             <GazetteerAlertSheet
                 visible={hubAlert !== null}
                 title={hubAlert?.title ?? ''}
@@ -831,6 +1072,121 @@ const styles = StyleSheet.create({
         height: ox(44),
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    sideTools: {
+        position: 'absolute',
+        zIndex: 4,
+        gap: ox(14),
+        alignItems: 'center',
+    },
+    sideToolsLeft: {
+        left: ox(10),
+    },
+    sideToolsRight: {
+        right: ox(10),
+    },
+    sideToolBtn: {
+        width: ox(44),
+        height: ox(44),
+        borderRadius: ox(22),
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(0,0,0,0.28)',
+    },
+    settingsSheetContent: {
+        paddingHorizontal: ox(18),
+        paddingTop: ox(4),
+    },
+    settingsHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: ox(28),
+    },
+    settingsTitle: {
+        color: '#FFFFFF',
+        fontSize: ox(22),
+        fontWeight: '700',
+        letterSpacing: -0.2,
+    },
+    settingsConfirm: {
+        width: ox(34),
+        height: ox(34),
+        borderRadius: ox(17),
+        backgroundColor: '#0095F6',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    settingsNavRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        minHeight: ox(52),
+        gap: ox(14),
+        marginBottom: ox(4),
+    },
+    settingsNavRowLast: {
+        marginBottom: ox(28),
+    },
+    settingsNavLabel: {
+        flex: 1,
+        color: '#FFFFFF',
+        fontSize: ox(17),
+        fontWeight: '400',
+    },
+    settingsSectionLabel: {
+        color: 'rgba(255,255,255,0.55)',
+        fontSize: ox(14),
+        fontWeight: '600',
+        marginBottom: ox(14),
+    },
+    settingsSectionHint: {
+        color: 'rgba(255,255,255,0.45)',
+        fontSize: ox(13),
+        fontWeight: '400',
+        lineHeight: ox(18),
+        marginBottom: ox(10),
+        marginTop: -ox(4),
+    },
+    settingsSectionSpacer: {
+        marginTop: ox(28),
+    },
+    settingsRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        minHeight: ox(44),
+        gap: ox(16),
+    },
+    settingsRadioRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        minHeight: ox(48),
+        gap: ox(16),
+    },
+    settingsRowLabel: {
+        flex: 1,
+        color: '#FFFFFF',
+        fontSize: ox(16),
+        fontWeight: '400',
+    },
+    settingsRadioOuter: {
+        width: ox(24),
+        height: ox(24),
+        borderRadius: ox(12),
+        borderWidth: 2,
+        borderColor: 'rgba(255,255,255,0.55)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    settingsRadioOuterOn: {
+        borderColor: '#FFFFFF',
+    },
+    settingsRadioInner: {
+        width: ox(12),
+        height: ox(12),
+        borderRadius: ox(6),
+        backgroundColor: '#FFFFFF',
     },
     timerWrap: {
         position: 'absolute',

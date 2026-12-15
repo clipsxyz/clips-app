@@ -2,13 +2,16 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
     Modal,
+    Pressable,
     ScrollView,
     StyleSheet,
     Text,
     TouchableOpacity,
+    useWindowDimensions,
     View,
 } from 'react-native';
 import * as ImagePicker from 'react-native-image-picker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { trackPickerCallback } from '../utils/discoverReentryGuard';
 import Icon from 'react-native-vector-icons/Ionicons';
 import GazetteerAlertSheet from './GazetteerAlertSheet.native';
@@ -28,6 +31,7 @@ import { setActiveFeedVideoPostId } from '../utils/feedActiveVideoNative';
 import { uploadFileFromUri } from '../utils/uploadFileNative';
 import type { User } from '../types';
 import PlushBearPresetLoop from './avatarPresets/PlushBearPresetLoop.native';
+import { ox } from '../constants/nativeOpticalScale';
 
 type Props = {
     visible: boolean;
@@ -36,9 +40,14 @@ type Props = {
     onCreateAvatar?: () => void;
 };
 
-/** Web ProfilePage profile-picture modal parity — preview, change, remove + create. */
+/**
+ * Full-screen profile-photo overlay: large centered circle + Gazetteer action rows.
+ * Avoids Android full-bleed Image+blurRadius (was blanking the Modal on device).
+ */
 export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }: Props) {
     const { user, login } = useAuth();
+    const insets = useSafeAreaInsets();
+    const { width: windowWidth, height: windowHeight } = useWindowDimensions();
     const [busy, setBusy] = useState(false);
     const [showPresets, setShowPresets] = useState(false);
     const [alertConfig, setAlertConfig] = useState<{
@@ -51,11 +60,12 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
 
     const avatarSrc = useMemo(() => String(user?.avatarUrl || '').trim(), [user?.avatarUrl]);
     const activePreset = getAvatarPreset(avatarSrc);
+    const avatarSize = Math.min(ox(250), Math.round(windowWidth * 0.56));
+    const displayName = user?.name || user?.handle || 'U';
 
     useEffect(() => {
         if (!visible) setShowPresets(false);
         if (visible) {
-            // Feed stays mounted under Passport; kill ExoPlayer before avatar edits re-render it.
             setActiveFeedVideoPostId(null);
         }
     }, [visible]);
@@ -63,7 +73,6 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
     const openAvatarCreator = () => {
         setActiveFeedVideoPostId(null);
         onClose();
-        // Defer so the modal dismisses before the creator pushes.
         setTimeout(() => {
             if (onCreateAvatar) {
                 onCreateAvatar();
@@ -77,8 +86,6 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
 
     const saveAvatarUrl = async (nextUrl: string | undefined) => {
         if (!user) return;
-        // Persist to the backend first so /auth/me can't revert the avatar on the
-        // next launch. Removal (undefined) clears the stored URL server-side.
         if (isLaravelApiEnabled() && (nextUrl === undefined || isPersistableAvatarUrl(nextUrl))) {
             try {
                 const apiUser = await updateAuthProfile({
@@ -206,7 +213,6 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
             await saveAvatarUrl(presetId);
             setShowPresets(false);
             onClose();
-            // Auth login() re-renders the mounted feed under Passport — keep ExoPlayer dead.
             setActiveFeedVideoPostId(null);
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : 'Could not update profile picture.';
@@ -221,7 +227,7 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
     };
 
     const handleRemove = () => {
-        if (!user?.avatarUrl) return;
+        if (!avatarSrc) return;
         setAlertConfig({
             title: 'Remove photo?',
             message: 'Your profile will show your initials instead.',
@@ -244,24 +250,57 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
         });
     };
 
-    if (!user) return null;
-
-    const displayName = user.name || user.handle || 'U';
-
     return (
-        <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-            <View style={styles.overlay}>
-                <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
-                <View style={styles.centerWrap}>
-                    <TouchableOpacity style={styles.closeBtn} onPress={onClose} accessibilityLabel="Close">
-                        <Icon name="close" size={24} color="#FFFFFF" />
-                    </TouchableOpacity>
+        <Modal
+            visible={visible}
+            animationType="fade"
+            transparent
+            statusBarTranslucent
+            hardwareAccelerated
+            onRequestClose={onClose}
+        >
+            {/* Solid dim on the root — child Pressable alone was not covering on Android. */}
+            <View
+                style={[
+                    styles.overlay,
+                    {
+                        width: windowWidth,
+                        minHeight: windowHeight,
+                        paddingTop: Math.max(insets.top, 12) + 8,
+                        paddingBottom: Math.max(insets.bottom, 24),
+                    },
+                ]}
+            >
+                <Pressable
+                    style={StyleSheet.absoluteFill}
+                    onPress={onClose}
+                    accessibilityLabel="Dismiss"
+                />
 
-                    <View style={styles.avatarRing}>
+                <TouchableOpacity
+                    style={styles.closeBtn}
+                    onPress={onClose}
+                    accessibilityLabel="Close"
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                    <Icon name="close" size={22} color="#FFFFFF" />
+                </TouchableOpacity>
+
+                <View style={styles.body} pointerEvents="box-none">
+                    <View
+                        style={[
+                            styles.avatarRing,
+                            {
+                                width: avatarSize,
+                                height: avatarSize,
+                                borderRadius: avatarSize / 2,
+                            },
+                        ]}
+                    >
                         <Avatar
                             src={avatarSrc || undefined}
                             name={displayName}
-                            size={AVATAR_SIZE}
+                            size={avatarSize}
                             hideBorder
                             animate
                         />
@@ -272,12 +311,13 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
                             style={[styles.menuBtn, busy && styles.menuBtnDisabled]}
                             onPress={handlePickImage}
                             disabled={busy}
+                            accessibilityLabel="Change photo"
                         >
                             {busy ? (
                                 <ActivityIndicator color="#FFFFFF" />
                             ) : (
                                 <>
-                                    <Icon name="images-outline" size={20} color="#F3F4F6" />
+                                    <Icon name="images-outline" size={20} color="#FFFFFF" />
                                     <Text style={styles.menuBtnText}>Change photo</Text>
                                 </>
                             )}
@@ -287,8 +327,9 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
                             style={[styles.menuBtn, busy && styles.menuBtnDisabled]}
                             onPress={openAvatarCreator}
                             disabled={busy}
+                            accessibilityLabel="Create avatar"
                         >
-                            <Icon name="color-wand-outline" size={20} color="#F5D0FE" />
+                            <Icon name="color-wand-outline" size={20} color="#FFFFFF" />
                             <Text style={styles.menuBtnText}>Create avatar</Text>
                         </TouchableOpacity>
 
@@ -296,14 +337,16 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
                             style={[styles.menuBtn, busy && styles.menuBtnDisabled]}
                             onPress={() => setShowPresets((v) => !v)}
                             disabled={busy}
+                            accessibilityLabel="Animated presets"
                         >
-                            <Icon name="sparkles-outline" size={20} color="#FDE68A" />
+                            <Icon name="sparkles-outline" size={20} color="#FFFFFF" />
                             <Text style={styles.menuBtnText}>Animated presets</Text>
                         </TouchableOpacity>
 
                         {showPresets ? (
                             <ScrollView
                                 horizontal
+                                nestedScrollEnabled
                                 showsHorizontalScrollIndicator={false}
                                 contentContainerStyle={styles.presetRow}
                             >
@@ -325,16 +368,15 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
                             </ScrollView>
                         ) : null}
 
-                        {avatarSrc ? (
-                            <TouchableOpacity
-                                style={styles.removeBtn}
-                                onPress={handleRemove}
-                                disabled={busy}
-                            >
-                                <Icon name="trash-outline" size={18} color="#F87171" />
-                                <Text style={styles.removeBtnText}>Remove photo</Text>
-                            </TouchableOpacity>
-                        ) : null}
+                        <TouchableOpacity
+                            style={[styles.removeBtn, (!avatarSrc || busy) && styles.menuBtnDisabled]}
+                            onPress={handleRemove}
+                            disabled={!avatarSrc || busy}
+                            accessibilityLabel="Remove photo"
+                        >
+                            <Icon name="trash-outline" size={18} color="#FF453A" />
+                            <Text style={styles.removeBtnText}>Remove photo</Text>
+                        </TouchableOpacity>
                     </View>
                 </View>
             </View>
@@ -360,67 +402,62 @@ export default function ProfilePictureModal({ visible, onClose, onCreateAvatar }
     );
 }
 
-const AVATAR_SIZE = 192;
-
 const styles = StyleSheet.create({
     overlay: {
         flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        padding: 24,
-    },
-    backdrop: {
-        ...StyleSheet.absoluteFill,
         backgroundColor: 'rgba(0,0,0,0.94)',
     },
-    centerWrap: {
-        width: '100%',
-        maxWidth: 320,
-        alignItems: 'center',
-        gap: 16,
-    },
     closeBtn: {
-        position: 'absolute',
-        top: -8,
-        right: 0,
-        padding: 8,
-        borderRadius: 999,
-        backgroundColor: 'rgba(255,255,255,0.12)',
+        alignSelf: 'flex-end',
+        marginRight: 16,
+        marginBottom: 12,
+        zIndex: 5,
+        elevation: 5,
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: 'rgba(255,255,255,0.14)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    body: {
+        flex: 1,
         zIndex: 2,
+        elevation: 2,
+        alignItems: 'center',
+        paddingHorizontal: 28,
+        paddingTop: 12,
+        gap: 28,
     },
     avatarRing: {
-        width: AVATAR_SIZE,
-        height: AVATAR_SIZE,
-        borderRadius: AVATAR_SIZE / 2,
         overflow: 'hidden',
-        borderWidth: 4,
-        borderColor: '#374151',
+        borderWidth: 2,
+        borderColor: 'rgba(255,255,255,0.2)',
         backgroundColor: '#1F2937',
         alignItems: 'center',
         justifyContent: 'center',
     },
     menuStack: {
         width: '100%',
-        gap: 10,
+        maxWidth: 360,
+        gap: 12,
     },
     menuBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
+        gap: 12,
         width: '100%',
         paddingHorizontal: 18,
-        paddingVertical: 14,
-        borderRadius: 16,
-        backgroundColor: '#1f1f1f',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.08)',
+        paddingVertical: 16,
+        borderRadius: 18,
+        backgroundColor: '#2A2A2E',
     },
     menuBtnDisabled: {
-        opacity: 0.7,
+        opacity: 0.55,
     },
     menuBtnText: {
-        color: '#F3F4F6',
-        fontSize: 15,
+        color: '#FFFFFF',
+        fontSize: 16,
         fontWeight: '600',
     },
     presetRow: {
@@ -451,19 +488,18 @@ const styles = StyleSheet.create({
     removeBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
+        gap: 12,
         width: '100%',
-        marginTop: 6,
-        paddingVertical: 14,
-        borderRadius: 16,
-        backgroundColor: '#1f1f1f',
-        borderWidth: 1,
-        borderColor: 'rgba(248,113,113,0.4)',
+        paddingHorizontal: 18,
+        paddingVertical: 16,
+        borderRadius: 18,
+        backgroundColor: 'rgba(42,42,46,0.55)',
+        borderWidth: 1.5,
+        borderColor: '#FF453A',
     },
     removeBtnText: {
-        color: '#F87171',
-        fontSize: 15,
+        color: '#FF453A',
+        fontSize: 16,
         fontWeight: '600',
     },
 });

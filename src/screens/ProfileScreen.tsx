@@ -45,6 +45,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PassportSheetCanvas from '../components/PassportSheetCanvas.native';
+import GazetteerBottomSheetModal from '../components/GazetteerBottomSheetModal.native';
+import { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { setActiveFeedVideoPostId } from '../utils/feedActiveVideoNative';
 import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
@@ -180,7 +182,6 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     const [myFeedOpen, setMyFeedOpen] = useState(false);
     const closeMyFeed = useCallback(() => setMyFeedOpen(false), []);
     const [editSheetOpen, setEditSheetOpen] = useState(false);
-    const editSheetAnim = React.useRef(new Animated.Value(0)).current;
     const handleMyFeedPostUpdated = useCallback((updated: Post) => {
         setPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     }, []);
@@ -1142,26 +1143,9 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
 
     const profileGridKeyExtractor = useCallback((item: Post) => String(item.id), []);
 
-    useEffect(() => {
-        if (editSheetOpen) {
-            editSheetAnim.setValue(0);
-            Animated.timing(editSheetAnim, {
-                toValue: 1,
-                duration: 240,
-                easing: Easing.out(Easing.cubic),
-                useNativeDriver: true,
-            }).start();
-        }
-    }, [editSheetOpen, editSheetAnim]);
-
     const closeEditSheet = useCallback(() => {
-        Animated.timing(editSheetAnim, {
-            toValue: 0,
-            duration: 200,
-            easing: Easing.in(Easing.cubic),
-            useNativeDriver: true,
-        }).start(() => setEditSheetOpen(false));
-    }, [editSheetAnim]);
+        setEditSheetOpen(false);
+    }, []);
 
     if (loading) {
         return (
@@ -1282,12 +1266,6 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                     <Icon name="menu" size={ox(26)} color="#FFFFFF" />
                 </TouchableOpacity>
             </View>
-
-            <ProfilePictureModal
-                visible={showProfilePictureModal}
-                onClose={() => setShowProfilePictureModal(false)}
-                onCreateAvatar={() => navigation.navigate('AvatarCreator')}
-            />
 
             {tabsPinned ? (
                 <View style={[styles.pinnedMediaTabs, { top: profileHeaderHeight }]}>
@@ -2220,157 +2198,154 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 showAlert={showProfileAlert}
             />
 
-            <Modal
+            <GazetteerBottomSheetModal
                 visible={editSheetOpen}
-                transparent
-                animationType="none"
-                statusBarTranslucent
-                onRequestClose={closeEditSheet}
+                onDismiss={closeEditSheet}
+                snapPoints={['78%']}
+                horizontalInset={0}
+                bottomInset={0}
+                enablePanDownToClose
+                backgroundStyle={styles.editSheetBg}
+                handleIndicatorStyle={styles.editSheetHandleIndicator}
             >
-                <View style={styles.editSheetOverlay}>
-                    <Pressable style={StyleSheet.absoluteFill} onPress={closeEditSheet} />
-                    <Animated.View
-                        style={[
-                            styles.editSheetCard,
-                            {
-                                maxHeight: windowHeight * 0.88,
-                                opacity: editSheetAnim,
-                                transform: [
-                                    {
-                                        translateY: editSheetAnim.interpolate({
-                                            inputRange: [0, 1],
-                                            outputRange: [56, 0],
-                                        }),
-                                    },
-                                ],
-                            },
-                        ]}
-                    >
-                        <View style={styles.editSheetHandle} />
-                        <View style={styles.editSheetHeader}>
-                            <Text style={styles.editSheetTitle}>Edit Profile</Text>
-                            <TouchableOpacity
-                                onPress={closeEditSheet}
-                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                accessibilityLabel="Close edit profile"
-                            >
-                                <Icon name="close" size={ox(22)} color="#FFFFFF" />
-                            </TouchableOpacity>
-                        </View>
-                        <ScrollView
-                            style={styles.editSheetScroll}
-                            contentContainerStyle={styles.editSheetScrollContent}
-                            keyboardShouldPersistTaps="handled"
-                            showsVerticalScrollIndicator={false}
+                <BottomSheetScrollView
+                    contentContainerStyle={[
+                        styles.editSheetScrollContent,
+                        { paddingBottom: Math.max(insets.bottom, ox(28)) },
+                    ]}
+                    keyboardShouldPersistTaps="handled"
+                    bounces={false}
+                    showsVerticalScrollIndicator={false}
+                >
+                    <View style={styles.editSheetHeader}>
+                        <Text style={styles.editSheetTitle}>Edit Profile</Text>
+                        <TouchableOpacity
+                            style={styles.editSheetConfirm}
+                            onPress={closeEditSheet}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            accessibilityLabel="Close edit profile"
                         >
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => setOpenPassportCardRequest('places')}
-                            >
-                                <Icon name="map-outline" size={ox(18)} color="#FFFFFF" />
-                                <Text style={styles.editSheetOptionText}>Places</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => {
-                                    closeEditSheet();
-                                    setShowProfilePictureModal(true);
-                                }}
-                            >
-                                <Icon name="person-circle-outline" size={ox(18)} color="#FFFFFF" />
-                                <Text style={styles.editSheetOptionText}>Change Profile Picture</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => {
-                                    closeEditSheet();
-                                    navigation.navigate('AvatarCreator');
-                                }}
-                            >
-                                <Icon name="color-wand-outline" size={ox(18)} color="#FFFFFF" />
-                                <Text style={styles.editSheetOptionText}>Create your avatar</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => {
-                                    closeEditSheet();
-                                    void handleTogglePrivacy();
-                                }}
-                                disabled={isTogglingPrivacy}
-                            >
-                                <Icon
-                                    name={isPrivate ? 'lock-closed' : 'lock-open'}
-                                    size={ox(18)}
-                                    color="#FFFFFF"
-                                />
-                                <Text style={styles.editSheetOptionText}>
-                                    {isPrivate ? 'Private account' : 'Public account'}
-                                </Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => setOpenPassportCardRequest('account')}
-                            >
-                                <Icon name="ribbon-outline" size={ox(18)} color="#FFFFFF" />
-                                <Text style={styles.editSheetOptionText}>Account type</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => setOpenPassportCardRequest('name')}
-                            >
-                                <Icon name="person-outline" size={ox(18)} color="#FFFFFF" />
-                                <Text style={styles.editSheetOptionText}>Name</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => setOpenPassportCardRequest('bio')}
-                            >
-                                <Icon name="create-outline" size={ox(18)} color="#FFFFFF" />
-                                <Text style={styles.editSheetOptionText}>Bio</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => setOpenPassportCardRequest('social')}
-                            >
-                                <Icon name="link-outline" size={ox(18)} color="#FFFFFF" />
-                                <Text style={styles.editSheetOptionText}>Social Links</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => setOpenPassportCardRequest('location')}
-                            >
-                                <Icon name="location-outline" size={ox(18)} color="#FFFFFF" />
-                                <Text style={styles.editSheetOptionText}>Location</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => setOpenPassportCardRequest('interests')}
-                            >
-                                <Icon name="heart-outline" size={ox(18)} color="#FFFFFF" />
-                                <Text style={styles.editSheetOptionText}>Interests</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.editSheetOption}
-                                activeOpacity={0.85}
-                                onPress={() => setOpenPassportCardRequest('flag')}
-                            >
-                                <Icon name="flag-outline" size={ox(18)} color="#FFFFFF" />
-                                <Text style={styles.editSheetOptionText}>Country Flag</Text>
-                            </TouchableOpacity>
-                        </ScrollView>
-                    </Animated.View>
-                </View>
-            </Modal>
+                            <Icon name="checkmark" size={ox(20)} color="#FFFFFF" />
+                        </TouchableOpacity>
+                    </View>
+
+                    <TouchableOpacity
+                        style={styles.editSheetOption}
+                        activeOpacity={0.85}
+                        onPress={() => setOpenPassportCardRequest('places')}
+                    >
+                        <Icon name="map-outline" size={ox(24)} color="#FFFFFF" />
+                        <Text style={styles.editSheetOptionText}>Places</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.editSheetOption}
+                        activeOpacity={0.85}
+                        onPress={() => {
+                            closeEditSheet();
+                            setShowProfilePictureModal(true);
+                        }}
+                    >
+                        <Icon name="person-circle-outline" size={ox(24)} color="#FFFFFF" />
+                        <Text style={styles.editSheetOptionText}>Change Profile Picture</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.editSheetOption}
+                        activeOpacity={0.85}
+                        onPress={() => {
+                            closeEditSheet();
+                            navigation.navigate('AvatarCreator');
+                        }}
+                    >
+                        <Icon name="color-wand-outline" size={ox(24)} color="#FFFFFF" />
+                        <Text style={styles.editSheetOptionText}>Create your avatar</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.editSheetOption}
+                        activeOpacity={0.85}
+                        onPress={() => {
+                            closeEditSheet();
+                            void handleTogglePrivacy();
+                        }}
+                        disabled={isTogglingPrivacy}
+                    >
+                        <Icon
+                            name={isPrivate ? 'lock-closed' : 'lock-open'}
+                            size={ox(24)}
+                            color="#FFFFFF"
+                        />
+                        <Text style={styles.editSheetOptionText}>
+                            {isPrivate ? 'Private account' : 'Public account'}
+                        </Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.editSheetOption}
+                        activeOpacity={0.85}
+                        onPress={() => setOpenPassportCardRequest('account')}
+                    >
+                        <Icon name="ribbon-outline" size={ox(24)} color="#FFFFFF" />
+                        <Text style={styles.editSheetOptionText}>Account type</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.editSheetOption}
+                        activeOpacity={0.85}
+                        onPress={() => setOpenPassportCardRequest('name')}
+                    >
+                        <Icon name="person-outline" size={ox(24)} color="#FFFFFF" />
+                        <Text style={styles.editSheetOptionText}>Name</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.editSheetOption}
+                        activeOpacity={0.85}
+                        onPress={() => setOpenPassportCardRequest('bio')}
+                    >
+                        <Icon name="create-outline" size={ox(24)} color="#FFFFFF" />
+                        <Text style={styles.editSheetOptionText}>Bio</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.editSheetOption}
+                        activeOpacity={0.85}
+                        onPress={() => setOpenPassportCardRequest('social')}
+                    >
+                        <Icon name="link-outline" size={ox(24)} color="#FFFFFF" />
+                        <Text style={styles.editSheetOptionText}>Social Links</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.editSheetOption}
+                        activeOpacity={0.85}
+                        onPress={() => setOpenPassportCardRequest('location')}
+                    >
+                        <Icon name="location-outline" size={ox(24)} color="#FFFFFF" />
+                        <Text style={styles.editSheetOptionText}>Location</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.editSheetOption}
+                        activeOpacity={0.85}
+                        onPress={() => setOpenPassportCardRequest('interests')}
+                    >
+                        <Icon name="heart-outline" size={ox(24)} color="#FFFFFF" />
+                        <Text style={styles.editSheetOptionText}>Interests</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.editSheetOption}
+                        activeOpacity={0.85}
+                        onPress={() => setOpenPassportCardRequest('flag')}
+                    >
+                        <Icon name="flag-outline" size={ox(24)} color="#FFFFFF" />
+                        <Text style={styles.editSheetOptionText}>Country Flag</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                </BottomSheetScrollView>
+            </GazetteerBottomSheetModal>
 
             <ProfilePassportCards
                 navigation={navigation}
@@ -2549,6 +2524,12 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 navigation={navigation}
             />
             </LinearGradient>
+
+            <ProfilePictureModal
+                visible={showProfilePictureModal}
+                onClose={() => setShowProfilePictureModal(false)}
+                onCreateAvatar={() => navigation.navigate('AvatarCreator')}
+            />
         </GazetteerScreenShell>
     );
 };
@@ -3151,63 +3132,51 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         aspectRatio: 3 / 4,
         padding: 1,
     },
-    editSheetOverlay: {
-        flex: 1,
-        justifyContent: 'flex-end',
-        backgroundColor: 'rgba(3, 9, 27, 0.55)',
-    },
-    editSheetCard: {
-        borderTopLeftRadius: ox(22),
-        borderTopRightRadius: ox(22),
-        overflow: 'hidden',
+    editSheetBg: {
         backgroundColor: UCL_CANVAS_NAVY,
-        borderWidth: 1,
-        borderColor: UEFA_GLASS_BORDER,
+        borderTopLeftRadius: 16,
+        borderTopRightRadius: 16,
     },
-    editSheetHandle: {
-        alignSelf: 'center',
-        width: ox(40),
-        height: ox(4),
-        borderRadius: ox(2),
+    editSheetHandleIndicator: {
+        width: 40,
         backgroundColor: 'rgba(255,255,255,0.28)',
-        marginTop: ox(10),
     },
     editSheetHeader: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: ox(16),
-        paddingTop: ox(12),
-        paddingBottom: ox(8),
+        marginBottom: ox(28),
     },
     editSheetTitle: {
         color: '#FFFFFF',
-        fontSize: ox(18),
+        fontSize: ox(22),
         fontWeight: '700',
+        letterSpacing: -0.2,
     },
-    editSheetScroll: {
-        flexGrow: 0,
+    editSheetConfirm: {
+        width: ox(34),
+        height: ox(34),
+        borderRadius: ox(17),
+        backgroundColor: '#0095F6',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     editSheetScrollContent: {
-        paddingBottom: ox(28),
+        paddingHorizontal: ox(18),
+        paddingTop: ox(4),
     },
     editSheetOption: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: ox(10),
-        marginHorizontal: ox(16),
+        minHeight: ox(52),
+        gap: ox(14),
         marginBottom: ox(4),
-        paddingHorizontal: ox(14),
-        paddingVertical: ox(12),
-        borderRadius: ox(14),
-        backgroundColor: UEFA_GLASS_BG,
-        borderWidth: 1,
-        borderColor: UEFA_GLASS_BORDER,
     },
     editSheetOptionText: {
+        flex: 1,
         color: '#FFFFFF',
-        fontSize: ox(15),
-        fontWeight: '700',
+        fontSize: ox(17),
+        fontWeight: '400',
     },
     postImage: {
         width: '100%',
