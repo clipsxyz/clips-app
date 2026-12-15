@@ -27,6 +27,7 @@ import {
 } from '../api/locations';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import Avatar from '../components/Avatar';
+import gazetteerAppMark from '../assets/gazetteer-app-mark.png';
 import { getPlaceFeedPickerOptions, resolvePlaceFeedSelection, type PlaceFeedSelection } from '../utils/pickPlaceFeedScope';
 import { parsedPlaceFeedFromSuggestion } from '../utils/placeFeedLevels';
 import { connectSocket, joinLocationFeed, leaveLocationFeed } from '../services/socketio';
@@ -590,6 +591,13 @@ export default function DiscoverPage() {
                         <p className="w-full text-center text-[28px] font-normal leading-[35px] tracking-[-0.4px] text-[#E8EAED]">
                             {greetingLine}
                         </p>
+                        {/* App-tile mark only — white pins + compass star, no icon canvas. */}
+                        <img
+                            src={gazetteerAppMark}
+                            alt="Gazetteer"
+                            className="mx-auto mt-[18px] h-[88px] w-[88px] object-contain"
+                            draggable={false}
+                        />
                     </div>
                 )}
 

@@ -14,6 +14,7 @@ import {
     DeviceEventEmitter,
     Modal,
     Dimensions,
+    Image,
     type LayoutChangeEvent,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -703,6 +704,13 @@ export default function DiscoverScreen({ navigation }: any) {
             {!keyboardLayout ? (
                 <View style={styles.hero}>
                     <Text style={styles.greetingText}>{greetingLine}</Text>
+                    {/* App-tile mark only — white pins + compass star, no icon canvas. */}
+                    <Image
+                        source={require('../assets/gazetteer-app-mark.png')}
+                        style={styles.heroAppMark}
+                        resizeMode="contain"
+                        accessibilityLabel="Gazetteer"
+                    />
                 </View>
             ) : (
                 <View style={styles.heroSpacer} />
@@ -1267,6 +1275,12 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         alignSelf: 'stretch',
         includeFontPadding: false,
+    },
+    heroAppMark: {
+        width: ox(88),
+        height: ox(88),
+        marginTop: ox(18),
+        alignSelf: 'center',
     },
     searchDock: {
         width: '100%',
