@@ -21,7 +21,7 @@ import {
     useMicrophonePermission,
 } from 'react-native-vision-camera';
 
-const MAX_VIDEO_SECONDS = 60;
+const MAX_VIDEO_SECONDS = 90;
 const CARD_RADIUS = 28;
 const CARD_HEIGHT_RATIO = 0.7;
 const BACKDROP = 'rgba(0, 0, 0, 0.55)';

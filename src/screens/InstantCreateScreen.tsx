@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-    Animated,
-    Easing,
-    PanResponder,
+    Image,
+    PermissionsAndroid,
     Platform,
+    Pressable,
+    ScrollView,
     StyleSheet,
     Text,
     TouchableOpacity,
@@ -11,52 +12,53 @@ import {
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import * as ImagePicker from 'react-native-image-picker';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import LinearGradient from 'react-native-linear-gradient';
-import { useAuth } from '../context/Auth';
-import Avatar from '../components/Avatar.native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+    Camera,
+    useCameraDevice,
+    useCameraPermission,
+    useMicrophonePermission,
+} from 'react-native-vision-camera';
 import CreateGroupModal from '../components/CreateGroupModal.native';
 import CommunityGroupOnboardingSheet from '../components/CommunityGroupOnboardingSheet.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
-import GazetteerMenuSheet, { type GazetteerMenuOption } from '../components/GazetteerMenuSheet.native';
-import CreateCameraSheet, { type CameraCaptureMode } from '../components/CreateCameraSheet.native';
-import {
-    MAX_FEED_VIDEO_DURATION_SEC,
-    MAX_STORIES_VIDEO_DURATION_SEC,
-} from '../utils/autoTrimVideoNative';
-import { CreateModeIcon } from '../components/CreateModeIcons.native';
-import CreateSourceAppsCarouselNative from '../components/CreateSourceAppsCarousel.native';
-import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
-import {
-    UCL_CANVAS_NAVY,
-    UCL_SHEET_GRADIENT,
-    UCL_SHEET_GRADIENT_LOCATIONS,
-    UCL_TEXT_PLACEHOLDER,
-    UCL_TEXT_PRIMARY,
-} from '../theme/gazetteerAmbientNative';
+import CameraShutterButton from '../components/CameraShutterButton.native';
+import NewPostRollPicker, {
+    type NewPostSelection,
+} from '../components/NewPostRollPicker.native';
+import { MAX_FEED_VIDEO_DURATION_SEC } from '../utils/autoTrimVideoNative';
+import { listDmRecentMedia, type DmRecentFile } from '../utils/dmDeviceFilesNative';
+import { hasGalleryMediaPermission } from '../utils/galleryMediaPermissionsNative';
 import { pickFromFullGallery } from '../utils/pickDeviceMediaNative';
-import { requestInAppCameraAccess } from '../utils/galleryMediaPermissionsNative';
 import { CAROUSEL_MAX_ITEMS as MAX_GALLERY_ITEMS } from '../constants';
 import { ox } from '../constants/nativeOpticalScale';
 
-type PickerMode = 'feed' | 'story24';
-type CreateModeId = 'community' | 'text' | 'gallery' | 'story';
+type CreateMode = 'photo' | 'video' | 'post' | 'story' | 'text' | 'community';
 
-const CREATE_MODE_ITEMS = [
-    { id: 'community' as const, title: 'Community', icon: 'community' as const },
-    { id: 'text' as const, title: 'Text only', icon: 'type' as const },
-    { id: 'story' as const, title: 'Shorts', icon: 'story' as const },
-    { id: 'gallery' as const, title: 'Gallery', icon: 'gallery' as const },
-] as const;
+/** Footer mode tabs — TikTok black-strip text style (CAMERA / CREATE / LIVE look). */
+const FOOTER_MODES: Array<{ id: CreateMode; label: string }> = [
+    { id: 'photo', label: 'PHOTO' },
+    { id: 'video', label: '90s VIDEO' },
+    { id: 'post', label: 'POST' },
+    { id: 'story', label: 'SHORTS' },
+    { id: 'text', label: 'TEXT' },
+    { id: 'community', label: 'COMMUNITY' },
+];
 
-const ORBIT_RADIUS = 128;
-const STEP_DEG = 360 / CREATE_MODE_ITEMS.length;
-const GALLERY_INDEX = CREATE_MODE_ITEMS.findIndex((item) => item.id === 'gallery');
-/** Mobile optical parity — web CSS px reads larger on phone browsers. */
-const TILE_CENTERED = 96;
-const TILE_IDLE = 68;
-const ICON_CENTERED = 42;
-const ICON_IDLE = 32;
+/** Live record cap for feed 90s VIDEO (matches MAX_FEED_VIDEO_DURATION_SEC). */
+const VIDEO_MAX_SEC = MAX_FEED_VIDEO_DURATION_SEC;
+
+type HubAlertConfig = {
+    title: string;
+    message?: string;
+    icon?: 'success' | 'alert' | 'info';
+    showIcon?: boolean;
+    confirmButtonText?: string;
+    cancelButtonText?: string;
+    showCancelButton?: boolean;
+    onConfirm?: () => void;
+};
 
 function assetIsVideo(asset: { type?: string; uri?: string }) {
     return Boolean(
@@ -73,502 +75,649 @@ function assetIsSupportedGalleryItem(asset: ImagePicker.Asset) {
     return /\.(jpe?g|png|gif|webp|heic|bmp)$/i.test(asset.uri);
 }
 
-type HubAlertConfig = {
-    title: string;
-    message?: string;
-    icon?: 'success' | 'alert' | 'info';
-    showIcon?: boolean;
-    confirmButtonText?: string;
-    cancelButtonText?: string;
-    showCancelButton?: boolean;
-    onConfirm?: () => void;
-};
+function formatTimer(totalSeconds: number) {
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
 
-type OrbitModeItemProps = {
-    item: (typeof CREATE_MODE_ITEMS)[number];
-    idx: number;
-    orbitAnim: Animated.Value;
-    centeredMode: CreateModeId;
-    onPress: (item: (typeof CREATE_MODE_ITEMS)[number], idx: number, isCentered: boolean) => void;
-    lifted?: boolean;
-};
-
-function OrbitModeItem({ item, idx, orbitAnim, centeredMode, onPress, lifted = true }: OrbitModeItemProps) {
-    const orbitRotationDeg = Animated.multiply(orbitAnim, -STEP_DEG);
-    const angleDeg = Animated.add(Animated.multiply(idx, STEP_DEG), orbitRotationDeg);
-    const isCentered = centeredMode === item.id;
-
-    const rotate = angleDeg.interpolate({
-        inputRange: [-360, 360],
-        outputRange: ['-360deg', '360deg'],
-    });
-    const counterRotate = angleDeg.interpolate({
-        inputRange: [-360, 360],
-        outputRange: ['360deg', '-360deg'],
-    });
-    const scale = angleDeg.interpolate({
-        inputRange: [-180, -90, 0, 90, 180],
-        // Bottom (±180°) matches left/right — web floors opposite at 0.8, not 0.66.
-        outputRange: [0.83, 0.83, 1.34, 0.83, 0.83],
-        extrapolate: 'clamp',
-    });
-    const tileOpacity = angleDeg.interpolate({
-        inputRange: [-180, -90, 0, 90, 180],
-        outputRange: [0.72, 0.72, 1, 0.72, 0.72],
-        extrapolate: 'clamp',
-    });
-    const contentLift = angleDeg.interpolate({
-        inputRange: [-90, 0, 90],
-        outputRange: [0, -12, 0],
-        extrapolate: 'clamp',
-    });
+function GalleryFanButton({
+    recent,
+    disabled,
+    onPress,
+}: {
+    recent: DmRecentFile[];
+    disabled?: boolean;
+    onPress: () => void;
+}) {
+    const showFan = recent.length >= 2;
+    const front = recent[0];
+    const mid = recent[1];
+    const back = recent[2];
+    const frontUri = front?.thumbUri || (!front?.isVideo ? front?.uri : undefined);
 
     return (
-        <Animated.View
-            pointerEvents="box-none"
-            style={[
-                styles.orbitArm,
-                {
-                    zIndex: isCentered ? 22 : 21,
-                    transform: [{ rotate }, { translateY: -ORBIT_RADIUS }],
-                },
-            ]}
+        <TouchableOpacity
+            style={styles.galleryFanHit}
+            onPress={onPress}
+            accessibilityLabel="Open gallery"
+            disabled={disabled}
+            activeOpacity={0.88}
         >
-            <TouchableOpacity
-                activeOpacity={0.9}
-                onPress={() => onPress(item, idx, isCentered)}
-                style={styles.orbitTouchable}
-            >
-                <Animated.View
-                    style={[
-                        styles.orbitContent,
-                        { transform: [{ rotate: counterRotate }, { scale }, { translateY: contentLift }] },
-                    ]}
-                >
-                    <Animated.View style={{ opacity: tileOpacity }}>
-                        <View
-                            style={[
-                                styles.modeTile,
-                                isCentered ? styles.modeTileActive : styles.modeTileIdle,
-                                isCentered ? styles.modeTileLarge : styles.modeTileSmall,
-                                !lifted && styles.flat,
-                            ]}
-                        >
-                            {isCentered ? (
-                                <View style={styles.modePlus}>
-                                    <Text style={styles.modePlusText}>+</Text>
+            {showFan ? (
+                <View style={styles.galleryFanStack}>
+                    {back ? (
+                        <View style={[styles.galleryFanCard, styles.galleryFanBack]}>
+                            {(back.thumbUri || !back.isVideo) && (back.thumbUri || back.uri) ? (
+                                <Image
+                                    source={{ uri: back.thumbUri || back.uri }}
+                                    style={styles.galleryFanImage}
+                                />
+                            ) : (
+                                <View style={styles.galleryFanFallback}>
+                                    <Icon name="videocam" size={ox(12)} color="#FFFFFF" />
+                                </View>
+                            )}
+                        </View>
+                    ) : null}
+                    {mid ? (
+                        <View style={[styles.galleryFanCard, styles.galleryFanMid]}>
+                            {(mid.thumbUri || !mid.isVideo) && (mid.thumbUri || mid.uri) ? (
+                                <Image
+                                    source={{ uri: mid.thumbUri || mid.uri }}
+                                    style={styles.galleryFanImage}
+                                />
+                            ) : (
+                                <View style={styles.galleryFanFallback}>
+                                    <Icon name="videocam" size={ox(12)} color="#FFFFFF" />
+                                </View>
+                            )}
+                        </View>
+                    ) : null}
+                    <View style={[styles.galleryFanCard, styles.galleryFanFront]}>
+                        {frontUri ? (
+                            <Image source={{ uri: frontUri }} style={styles.galleryFanImage} />
+                        ) : (
+                            <View style={styles.galleryFanFallback}>
+                                <Icon name="images-outline" size={ox(18)} color="#FFFFFF" />
+                            </View>
+                        )}
+                        {front?.isVideo ? (
+                            <View style={styles.galleryFanPlay} pointerEvents="none">
+                                <Icon name="play" size={ox(11)} color="#FFFFFF" />
+                            </View>
+                        ) : null}
+                    </View>
+                </View>
+            ) : (
+                <View style={styles.galleryBtn}>
+                    {frontUri ? (
+                        <>
+                            <Image source={{ uri: frontUri }} style={styles.gallerySingleImage} />
+                            {front?.isVideo ? (
+                                <View style={styles.galleryFanPlay} pointerEvents="none">
+                                    <Icon name="play" size={ox(11)} color="#FFFFFF" />
                                 </View>
                             ) : null}
-                            <CreateModeIcon
-                                id={item.icon}
-                                size={isCentered ? ICON_CENTERED : ICON_IDLE}
-                                color={UCL_TEXT_PRIMARY}
-                            />
-                        </View>
-                    </Animated.View>
-                    <Text
-                        numberOfLines={1}
-                        style={[
-                            styles.modeLabel,
-                            isCentered ? styles.modeLabelActive : styles.modeLabelIdle,
-                        ]}
-                    >
-                        {item.title}
-                    </Text>
-                </Animated.View>
-            </TouchableOpacity>
-        </Animated.View>
+                        </>
+                    ) : (
+                        <Icon name="images-outline" size={ox(22)} color="#FFFFFF" />
+                    )}
+                </View>
+            )}
+        </TouchableOpacity>
     );
 }
 
 export default function InstantCreateScreen({ navigation, route }: any) {
-    const { user } = useAuth();
     const insets = useSafeAreaInsets();
-    const [centeredMode, setCenteredMode] = useState<CreateModeId>('gallery');
-    const [createGroupOpen, setCreateGroupOpen] = useState(false);
-    const [communityOnboardingOpen, setCommunityOnboardingOpen] = useState(false);
+    const { hasPermission, requestPermission } = useCameraPermission();
+    const { hasPermission: hasMicPermission, requestPermission: requestMicPermission } =
+        useMicrophonePermission();
+
+    const [mode, setMode] = useState<CreateMode>('photo');
+    const [position, setPosition] = useState<'back' | 'front'>('back');
+    const [flashOn, setFlashOn] = useState(false);
+    const [cameraAllowed, setCameraAllowed] = useState(false);
+    const [micAllowed, setMicAllowed] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [recording, setRecording] = useState(false);
+    const [elapsed, setElapsed] = useState(0);
+    const [error, setError] = useState<string | null>(null);
     const [hubAlert, setHubAlert] = useState<HubAlertConfig | null>(null);
-    const [cameraSheet, setCameraSheet] = useState<{ picker: PickerMode; capture: CameraCaptureMode } | null>(null);
-    const [mediaSourceMenu, setMediaSourceMenu] = useState<{
-        title: string;
-        subtitle?: string;
-        options: GazetteerMenuOption[];
-    } | null>(null);
-    const orbitIndexRef = useRef(GALLERY_INDEX >= 0 ? GALLERY_INDEX : 0);
-    const orbitAnim = useRef(new Animated.Value(GALLERY_INDEX >= 0 ? GALLERY_INDEX : 0)).current;
-    const didInit = useRef(false);
-    const clipStudioFormatRef = useRef<'youtube_shorts' | 'tiktok' | 'instagram_reels' | undefined>(
-        undefined,
-    );
+    const [communityOnboardingOpen, setCommunityOnboardingOpen] = useState(false);
+    const [createGroupOpen, setCreateGroupOpen] = useState(false);
+    const [recentGallery, setRecentGallery] = useState<DmRecentFile[]>([]);
 
-    const setOrbitIndex = useCallback(
-        (idx: number) => {
-            const len = CREATE_MODE_ITEMS.length;
-            const next = ((idx % len) + len) % len;
-            orbitIndexRef.current = next;
-            setCenteredMode(CREATE_MODE_ITEMS[next].id);
-            Animated.timing(orbitAnim, {
-                toValue: next,
-                duration: 700,
-                easing: Easing.out(Easing.cubic),
-                useNativeDriver: true,
-            }).start();
-        },
-        [orbitAnim],
-    );
+    const device = useCameraDevice(position);
+    const cameraRef = useRef<Camera>(null);
+    const recordingStartedAt = useRef<number | null>(null);
+    const recordingRef = useRef(false);
+    const discardRecordingRef = useRef(false);
+    const modeRef = useRef(mode);
+    modeRef.current = mode;
+    recordingRef.current = recording;
 
-    const stepOrbitMode = useCallback(
-        (delta: number) => {
-            setOrbitIndex(orbitIndexRef.current + delta);
-        },
-        [setOrbitIndex],
-    );
+    const shutterMode: 'photo' | 'video' = mode === 'video' ? 'video' : 'photo';
+    const showLiveCamera = mode === 'photo' || mode === 'video' || mode === 'story';
+    const showNewPost = mode === 'post';
 
+    // Silent recent-roll preview — never prompts; camera startup stays unblocked.
     useEffect(() => {
-        if (didInit.current) return;
-        didInit.current = true;
-        setOrbitIndex(GALLERY_INDEX >= 0 ? GALLERY_INDEX : 0);
-    }, [setOrbitIndex]);
-
-    const dialPanResponder = useMemo(() => {
-        let startY = 0;
-        return PanResponder.create({
-            onStartShouldSetPanResponder: () => false,
-            onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 12,
-            onPanResponderGrant: (_, g) => {
-                startY = g.y0;
-            },
-            onPanResponderMove: (_, g) => {
-                const deltaY = g.moveY - startY;
-                if (Math.abs(deltaY) < 48) return;
-                stepOrbitMode(deltaY > 0 ? -1 : 1);
-                startY = g.moveY;
-            },
-            onPanResponderTerminationRequest: () => false,
-        });
-    }, [stepOrbitMode]);
-
-    const navigateFromAssets = async (
-        assets: ImagePicker.Asset[],
-        mode: PickerMode,
-        carousel: boolean,
-    ) => {
-        const socialFormat = mode === 'feed' ? clipStudioFormatRef.current : undefined;
-        clipStudioFormatRef.current = undefined;
-        if (!assets.length) return;
-
-        const accepted = assets.filter((asset) => !!asset.uri);
-        if (accepted.length === 0) return;
-
-        // Stories skip the feed GalleryPreview (caption/settings) and open the story composer.
-        if (mode === 'story24') {
-            const asset = accepted[0];
-            if (!asset?.uri) return;
-            const isVideo = assetIsVideo(asset);
-            const duration = Number(asset.duration || 0);
-            navigation.navigate('Story24Composer', {
-                mediaUrl: asset.uri,
-                mediaType: isVideo ? 'video' : 'image',
-                videoCoverTime: isVideo ? 0 : undefined,
-                videoDurationSec:
-                    isVideo && Number.isFinite(duration) && duration > 0
-                        ? Math.max(0.1, Math.floor(duration * 10) / 10)
-                        : undefined,
-            });
-            return;
-        }
-
-        if (carousel && accepted.length >= 2) {
-            const items = accepted
-                .filter((a) => a.uri)
-                .slice(0, 10)
-                .map((a) => {
-                    const isVideo = assetIsVideo(a);
-                    const slide: {
-                        uri: string;
-                        type: 'image' | 'video';
-                        videoCoverTime?: number;
-                        durationSec?: number;
-                    } = {
-                        uri: a.uri!,
-                        type: isVideo ? 'video' : 'image',
-                    };
-                    if (isVideo) {
-                        slide.videoCoverTime = 0;
-                        const d = Number(a.duration || 0);
-                        if (Number.isFinite(d) && d > 0) {
-                            slide.durationSec = Math.max(0.1, Math.floor(d * 10) / 10);
-                        }
-                    }
-                    return slide;
-                });
-            navigation.navigate('GalleryPreview', { carouselItems: items, socialFormat });
-            return;
-        }
-        const asset = accepted[0];
-        if (!asset?.uri) return;
-        const isVideo = assetIsVideo(asset);
-        const duration = Number(asset.duration || 0);
-        navigation.navigate('GalleryPreview', {
-            mediaUrl: asset.uri,
-            mediaType: isVideo ? 'video' : 'image',
-            videoDuration:
-                isVideo && Number.isFinite(duration) && duration > 0
-                    ? Math.max(0.1, Math.floor(duration * 10) / 10)
-                    : undefined,
-            socialFormat,
-        });
-    };
-
-    const pickGalleryMedia = useCallback(
-        async (mode: PickerMode = 'feed') => {
+        let cancelled = false;
+        void (async () => {
             try {
-                const maxItems = mode === 'story24' ? 1 : MAX_GALLERY_ITEMS;
-                const picked = await pickFromFullGallery(maxItems);
-                if (picked === 'denied') {
-                    setHubAlert({
-                        title: 'Gallery access needed',
-                        message:
-                            'Allow access to all photos and videos in Settings (not “selected photos”) so you can see your full camera roll.',
-                        icon: 'alert',
-                        confirmButtonText: 'OK',
-                    });
-                    return;
-                }
-                if (picked === 'cancel') return;
-                const supported = picked.filter(assetIsSupportedGalleryItem);
-                if (supported.length === 0) {
-                    setHubAlert({
-                        title: 'No Supported Files',
-                        message: 'Please select images or videos from your gallery.',
-                        icon: 'alert',
-                        confirmButtonText: 'OK',
-                    });
-                    return;
-                }
-
-                const proceed = () => {
-                    const items = supported.slice(0, maxItems);
-                    void navigateFromAssets(items, mode, mode === 'feed' && items.length >= 2);
-                };
-
-                if (mode === 'feed' && supported.length > MAX_GALLERY_ITEMS) {
-                    setHubAlert({
-                        title: 'Too Many Items',
-                        message: `You can select up to ${MAX_GALLERY_ITEMS} items for a carousel.`,
-                        icon: 'alert',
-                        confirmButtonText: 'OK',
-                        onConfirm: () => {
-                            setHubAlert(null);
-                            proceed();
-                        },
-                    });
-                    return;
-                }
-
-                proceed();
-            } catch (err: any) {
-                setHubAlert({
-                    title: 'Media error',
-                    message: err?.message || 'Could not open your gallery.',
-                    icon: 'alert',
-                    confirmButtonText: 'OK',
-                });
+                const allowed = await hasGalleryMediaPermission();
+                if (!allowed || cancelled) return;
+                const rows = await listDmRecentMedia(3);
+                if (!cancelled) setRecentGallery(rows.slice(0, 3));
+            } catch {
+                if (!cancelled) setRecentGallery([]);
             }
-        },
-        [navigateFromAssets],
-    );
-
-    /** System gallery has no camera tab — offer library, camera, and (for stories) a pasted link. */
-    const openMediaSourceMenu = useCallback(
-        (mode: PickerMode = 'feed') => {
-            const isStory = mode === 'story24';
-            setMediaSourceMenu({
-                title: isStory ? 'Add to your story' : 'Add to your post',
-                subtitle: isStory ? 'Photo, video, or a link' : 'Photo or video',
-                options: [
-                    {
-                        label: 'Photo library',
-                        icon: 'images-outline',
-                        onPress: () => void pickGalleryMedia(mode),
-                    },
-                    {
-                        label: 'Take photo',
-                        icon: 'camera-outline',
-                        onPress: () => {
-                            void (async () => {
-                                const allowed = await requestInAppCameraAccess('photo');
-                                if (!allowed) {
-                                    setHubAlert({
-                                        title: 'Camera access needed',
-                                        message: 'Allow the camera so you can take a photo here.',
-                                        icon: 'alert',
-                                        confirmButtonText: 'OK',
-                                    });
-                                    return;
-                                }
-                                setCameraSheet({ picker: mode, capture: 'photo' });
-                            })();
-                        },
-                    },
-                    {
-                        label: 'Record video',
-                        icon: 'videocam-outline',
-                        onPress: () => {
-                            void (async () => {
-                                const allowed = await requestInAppCameraAccess('video');
-                                if (!allowed) {
-                                    setHubAlert({
-                                        title: 'Camera access needed',
-                                        message: 'Allow the camera so you can record a video here. Video also asks for the microphone.',
-                                        icon: 'alert',
-                                        confirmButtonText: 'OK',
-                                    });
-                                    return;
-                                }
-                                setCameraSheet({ picker: mode, capture: 'video' });
-                            })();
-                        },
-                    },
-                    ...(isStory
-                        ? [
-                              {
-                                  label: 'Paste a link',
-                                  icon: 'link-outline' as const,
-                                  onPress: () => navigation.navigate('StoryLinkCreate'),
-                              },
-                          ]
-                        : []),
-                ],
-            });
-        },
-        [navigation, pickGalleryMedia],
-    );
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     useEffect(() => {
-        if (!route?.params?.openStoryPicker) return;
-        openMediaSourceMenu('story24');
-        navigation.setParams?.({ openStoryPicker: undefined });
-    }, [navigation, openMediaSourceMenu, route?.params?.openStoryPicker]);
+        let cancelled = false;
+        void (async () => {
+            if (Platform.OS === 'android') {
+                const cameraOk = await PermissionsAndroid.check(
+                    PermissionsAndroid.PERMISSIONS.CAMERA,
+                );
+                const micOk = await PermissionsAndroid.check(
+                    PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+                );
+                if (cancelled) return;
+                if (!cameraOk) {
+                    const granted = await PermissionsAndroid.request(
+                        PermissionsAndroid.PERMISSIONS.CAMERA,
+                    );
+                    if (cancelled) return;
+                    setCameraAllowed(granted === PermissionsAndroid.RESULTS.GRANTED);
+                } else {
+                    setCameraAllowed(true);
+                }
+                if (!micOk) {
+                    const micGranted = await PermissionsAndroid.request(
+                        PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+                    );
+                    if (!cancelled) {
+                        setMicAllowed(micGranted === PermissionsAndroid.RESULTS.GRANTED);
+                    }
+                } else {
+                    setMicAllowed(true);
+                }
+                return;
+            }
+            const cameraOk = hasPermission || (await requestPermission());
+            if (cancelled) return;
+            setCameraAllowed(cameraOk);
+            const micOk = hasMicPermission || (await requestMicPermission());
+            if (!cancelled) setMicAllowed(micOk);
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [hasPermission, hasMicPermission, requestPermission, requestMicPermission]);
 
-    const openGallerySourceExplainer = useCallback(
-        (sourceKey?: 'tiktok' | 'instagram' | 'capcut' | 'edits') => {
-            const socialFormat =
-                sourceKey === 'tiktok' ? ('tiktok' as const) : sourceKey ? ('instagram_reels' as const) : undefined;
-            setHubAlert({
-                title: 'Upload from your gallery',
-                message:
-                    'If you have videos from TikTok, Instagram, CapCut, or Instagram Edits saved on your phone, they show up in your gallery like any other clip. Tap Proceed to pick photos or videos — same as choosing Gallery below.',
-                showIcon: false,
-                confirmButtonText: 'Proceed',
-                cancelButtonText: 'Not now',
-                showCancelButton: true,
-                onConfirm: () => {
-                    setHubAlert(null);
-                    clipStudioFormatRef.current = socialFormat;
-                    setTimeout(() => void pickGalleryMedia('feed'), 100);
-                },
-            });
-        },
-        [pickGalleryMedia],
-    );
+    useEffect(() => {
+        if (!recording) return;
+        const timer = setInterval(() => {
+            const started = recordingStartedAt.current ?? Date.now();
+            const seconds = Math.min(VIDEO_MAX_SEC, Math.floor((Date.now() - started) / 1000));
+            setElapsed(seconds);
+            if (seconds >= VIDEO_MAX_SEC) {
+                void cameraRef.current?.stopRecording();
+            }
+        }, 250);
+        return () => clearInterval(timer);
+    }, [recording]);
 
-    const handleModePress = (
-        item: (typeof CREATE_MODE_ITEMS)[number],
-        idx: number,
-        isCentered: boolean,
-    ) => {
-        if (!isCentered) {
-            setOrbitIndex(idx);
-            return;
+    const handleBack = useCallback(() => {
+        if (recordingRef.current) {
+            discardRecordingRef.current = true;
+            void cameraRef.current?.stopRecording();
         }
-        if (item.id === 'gallery') {
-            openMediaSourceMenu('feed');
-            return;
-        }
-        if (item.id === 'text') {
-            navigation.navigate('TextOnlyCreate');
-            return;
-        }
-        if (item.id === 'story') {
-            openMediaSourceMenu('story24');
-            return;
-        }
-        setCommunityOnboardingOpen(true);
-    };
-
-    const handleBack = () => {
         if (navigation.canGoBack()) {
             navigation.goBack();
             return;
         }
         navigation.navigate('MainTabs', { screen: 'Home' });
+    }, [navigation]);
+
+    const routeCapturedMedia = useCallback(
+        (
+            media: { uri: string; type: string; fileName?: string; duration?: number },
+            asStory: boolean,
+        ) => {
+            const isVideo = media.type.startsWith('video') || assetIsVideo(media);
+            const duration = Number(media.duration || 0);
+            if (asStory) {
+                navigation.navigate('Story24Composer', {
+                    mediaUrl: media.uri,
+                    mediaType: isVideo ? 'video' : 'image',
+                    videoCoverTime: isVideo ? 0 : undefined,
+                    videoDurationSec:
+                        isVideo && Number.isFinite(duration) && duration > 0
+                            ? Math.max(0.1, Math.floor(duration * 10) / 10)
+                            : undefined,
+                });
+                return;
+            }
+            navigation.navigate('GalleryPreview', {
+                mediaUrl: media.uri,
+                mediaType: isVideo ? 'video' : 'image',
+                videoDuration:
+                    isVideo && Number.isFinite(duration) && duration > 0
+                        ? Math.max(0.1, Math.floor(duration * 10) / 10)
+                        : undefined,
+            });
+        },
+        [navigation],
+    );
+
+    const navigateFromAssets = useCallback(
+        async (assets: ImagePicker.Asset[], asStory: boolean, carousel: boolean) => {
+            const accepted = assets.filter((asset) => !!asset.uri);
+            if (!accepted.length) return;
+
+            if (asStory) {
+                const asset = accepted[0];
+                if (!asset?.uri) return;
+                const isVideo = assetIsVideo(asset);
+                const duration = Number(asset.duration || 0);
+                navigation.navigate('Story24Composer', {
+                    mediaUrl: asset.uri,
+                    mediaType: isVideo ? 'video' : 'image',
+                    videoCoverTime: isVideo ? 0 : undefined,
+                    videoDurationSec:
+                        isVideo && Number.isFinite(duration) && duration > 0
+                            ? Math.max(0.1, Math.floor(duration * 10) / 10)
+                            : undefined,
+                });
+                return;
+            }
+
+            if (carousel && accepted.length >= 2) {
+                const items = accepted
+                    .filter((a) => a.uri)
+                    .slice(0, 10)
+                    .map((a) => {
+                        const isVideo = assetIsVideo(a);
+                        const slide: {
+                            uri: string;
+                            type: 'image' | 'video';
+                            videoCoverTime?: number;
+                            durationSec?: number;
+                        } = {
+                            uri: a.uri!,
+                            type: isVideo ? 'video' : 'image',
+                        };
+                        if (isVideo) {
+                            slide.videoCoverTime = 0;
+                            const d = Number(a.duration || 0);
+                            if (Number.isFinite(d) && d > 0) {
+                                slide.durationSec = Math.max(0.1, Math.floor(d * 10) / 10);
+                            }
+                        }
+                        return slide;
+                    });
+                navigation.navigate('GalleryPreview', { carouselItems: items });
+                return;
+            }
+
+            const asset = accepted[0];
+            if (!asset?.uri) return;
+            const isVideo = assetIsVideo(asset);
+            const duration = Number(asset.duration || 0);
+            navigation.navigate('GalleryPreview', {
+                mediaUrl: asset.uri,
+                mediaType: isVideo ? 'video' : 'image',
+                videoDuration:
+                    isVideo && Number.isFinite(duration) && duration > 0
+                        ? Math.max(0.1, Math.floor(duration * 10) / 10)
+                        : undefined,
+            });
+        },
+        [navigation],
+    );
+
+    const pickGalleryMedia = useCallback(async () => {
+        const asStory = modeRef.current === 'story';
+        try {
+            const maxItems = asStory ? 1 : MAX_GALLERY_ITEMS;
+            const picked = await pickFromFullGallery(maxItems);
+            if (picked === 'denied') {
+                setHubAlert({
+                    title: 'Gallery access needed',
+                    message:
+                        'Allow access to all photos and videos in Settings so you can see your full camera roll.',
+                    icon: 'alert',
+                    confirmButtonText: 'OK',
+                });
+                return;
+            }
+            if (picked === 'cancel') return;
+            const supported = picked.filter(assetIsSupportedGalleryItem);
+            if (supported.length === 0) {
+                setHubAlert({
+                    title: 'No Supported Files',
+                    message: 'Please select images or videos from your gallery.',
+                    icon: 'alert',
+                    confirmButtonText: 'OK',
+                });
+                return;
+            }
+            const items = supported.slice(0, maxItems);
+            void navigateFromAssets(items, asStory, !asStory && items.length >= 2);
+        } catch (err: any) {
+            setHubAlert({
+                title: 'Media error',
+                message: err?.message || 'Could not open your gallery.',
+                icon: 'alert',
+                confirmButtonText: 'OK',
+            });
+        }
+    }, [navigateFromAssets]);
+
+    const takePhoto = async () => {
+        if (busy || recording || !cameraAllowed || !cameraRef.current) return;
+        setBusy(true);
+        setError(null);
+        try {
+            const file = await cameraRef.current.takePhoto({
+                flash: flashOn ? 'on' : 'off',
+            });
+            const path = file.path.startsWith('file://') ? file.path : `file://${file.path}`;
+            routeCapturedMedia(
+                {
+                    uri: path,
+                    type: 'image/jpeg',
+                    fileName: `photo-${Date.now()}.jpg`,
+                },
+                modeRef.current === 'story',
+            );
+        } catch {
+            setError('Could not take the photo. Try again.');
+        } finally {
+            setBusy(false);
+        }
     };
 
-    return (
-        <GazetteerScreenShell
-            edges={['top']}
-            ambient={false}
-            style={styles.shell}
-        >
-            {/* Page canvas only — UCL navy / purple wash. Create chrome is unchanged. */}
-            <LinearGradient
-                colors={[...UCL_SHEET_GRADIENT]}
-                locations={[...UCL_SHEET_GRADIENT_LOCATIONS]}
-                start={{ x: 0.12, y: 0 }}
-                end={{ x: 0.88, y: 1 }}
-                style={styles.canvas}
-            >
-            <LinearGradient
-                colors={['rgba(0,0,0,0.5)', 'transparent']}
-                style={styles.headerScrim}
-                pointerEvents="none"
-            />
-            <View style={styles.headerBar}>
-                <TouchableOpacity style={styles.backBtn} onPress={handleBack} accessibilityLabel="Back">
-                    <Icon name="arrow-back" size={ox(16)} color="#FFFFFF" />
-                </TouchableOpacity>
-                <Text style={styles.headerTitle} pointerEvents="none" numberOfLines={1}>
-                    Create
-                </Text>
-                <View style={styles.headerSpacer} />
-            </View>
+    const toggleRecording = () => {
+        if (!cameraAllowed || !cameraRef.current || busy) return;
+        if (recording) {
+            void cameraRef.current.stopRecording();
+            return;
+        }
+        if (!micAllowed) {
+            setHubAlert({
+                title: 'Microphone access needed',
+                message: 'Allow the microphone so you can record video with sound.',
+                icon: 'alert',
+                confirmButtonText: 'OK',
+            });
+            return;
+        }
+        setError(null);
+        discardRecordingRef.current = false;
+        recordingStartedAt.current = Date.now();
+        setElapsed(0);
+        setRecording(true);
+        cameraRef.current.startRecording({
+            flash: flashOn ? 'on' : 'off',
+            fileType: 'mp4',
+            onRecordingFinished: (video) => {
+                setRecording(false);
+                recordingStartedAt.current = null;
+                if (discardRecordingRef.current) {
+                    discardRecordingRef.current = false;
+                    return;
+                }
+                const path = video.path.startsWith('file://') ? video.path : `file://${video.path}`;
+                routeCapturedMedia(
+                    {
+                        uri: path,
+                        type: 'video/mp4',
+                        fileName: `video-${Date.now()}.mp4`,
+                        duration: video.duration,
+                    },
+                    false,
+                );
+            },
+            onRecordingError: () => {
+                setRecording(false);
+                recordingStartedAt.current = null;
+                if (!discardRecordingRef.current) {
+                    setError('Could not record the video. Try again.');
+                }
+                discardRecordingRef.current = false;
+            },
+        });
+    };
 
-            <View style={styles.body}>
-                <View style={styles.orbitZone} {...dialPanResponder.panHandlers}>
-                    <View style={styles.orbitStage}>
-                        <View style={[styles.avatarRing, cameraSheet != null && styles.flat]}>
-                            <View style={styles.avatarInner}>
-                                <Avatar
-                                    src={user?.avatarUrl}
-                                    name={user?.name || user?.handle || 'User'}
-                                    size={ox(84)}
-                                />
+    const selectMode = (next: CreateMode) => {
+        if (recording) return;
+        if (next === 'text') {
+            navigation.navigate('TextOnlyCreate');
+            return;
+        }
+        if (next === 'community') {
+            setCommunityOnboardingOpen(true);
+            return;
+        }
+        setMode(next);
+        setError(null);
+        // SHORTS: open camera roll so users can pick a clip/photo, not only live capture.
+        if (next === 'story') {
+            setTimeout(() => void pickGalleryMedia(), 80);
+        }
+    };
+
+    const exitNewPostToCamera = useCallback(() => {
+        setMode('photo');
+        setError(null);
+    }, []);
+
+    const handleNewPostNext = useCallback(
+        (items: NewPostSelection[]) => {
+            if (!items.length) return;
+            const assets: ImagePicker.Asset[] = items.map((item) => ({
+                uri: item.uri,
+                type: item.type,
+                fileName: item.fileName,
+                duration: item.duration,
+            }));
+            void navigateFromAssets(assets, false, items.length >= 2);
+        },
+        [navigateFromAssets],
+    );
+
+    // Deep-link from Profile “Upload to Shorts” opens story gallery once.
+    useEffect(() => {
+        if (!route?.params?.openStoryPicker) return;
+        setMode('story');
+        navigation.setParams?.({ openStoryPicker: undefined });
+        const t = setTimeout(() => void pickGalleryMedia(), 120);
+        return () => clearTimeout(t);
+    }, [navigation, pickGalleryMedia, route?.params?.openStoryPicker]);
+
+    const cameraActive = showLiveCamera && cameraAllowed && device != null;
+    const footerPad = Math.max(insets.bottom, 12);
+
+    return (
+        <View style={styles.root}>
+            {showNewPost ? (
+                <NewPostRollPicker
+                    visible
+                    onClose={exitNewPostToCamera}
+                    onOpenCamera={exitNewPostToCamera}
+                    onNext={handleNewPostNext}
+                    onPermissionDenied={() =>
+                        setHubAlert({
+                            title: 'Gallery access needed',
+                            message:
+                                'Allow access to all photos and videos in Settings so you can see your full camera roll.',
+                            icon: 'alert',
+                            confirmButtonText: 'OK',
+                        })
+                    }
+                />
+            ) : (
+                <View style={styles.cameraStage}>
+                    {cameraActive ? (
+                        <Camera
+                            ref={cameraRef}
+                            style={StyleSheet.absoluteFill}
+                            device={device}
+                            isActive={showLiveCamera}
+                            photo={mode === 'photo' || mode === 'story'}
+                            video={mode === 'video'}
+                            audio={mode === 'video' && micAllowed}
+                            torch={flashOn && position === 'back' ? 'on' : 'off'}
+                            outputOrientation="preview"
+                            androidPreviewViewType="surface-view"
+                            resizeMode="cover"
+                            onError={(cameraError) => setError(cameraError.message)}
+                        />
+                    ) : (
+                        <View style={styles.cameraFallback}>
+                            {showLiveCamera && !cameraAllowed ? (
+                                <Text style={styles.fallbackText}>Camera access needed</Text>
+                            ) : null}
+                        </View>
+                    )}
+
+                    <LinearGradient
+                        pointerEvents="none"
+                        colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.35)', 'rgba(0,0,0,0.78)']}
+                        locations={[0, 0.45, 1]}
+                        style={styles.cameraBottomFade}
+                    />
+
+                    <View
+                        style={[styles.topBar, { paddingTop: Math.max(insets.top, 10) }]}
+                        pointerEvents="box-none"
+                    >
+                        <TouchableOpacity
+                            style={styles.topBtn}
+                            onPress={handleBack}
+                            accessibilityLabel="Close"
+                            disabled={recording}
+                        >
+                            <Icon name="close" size={ox(28)} color="#FFFFFF" />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={styles.topBtn}
+                            onPress={() => setFlashOn((v) => !v)}
+                            accessibilityLabel={flashOn ? 'Flash on' : 'Flash off'}
+                            disabled={recording || position === 'front'}
+                        >
+                            <Icon
+                                name={flashOn ? 'flash' : 'flash-off'}
+                                size={ox(24)}
+                                color={position === 'front' ? 'rgba(255,255,255,0.35)' : '#FFFFFF'}
+                            />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={styles.topBtn}
+                            onPress={() => {
+                                if (recording) return;
+                                setPosition((current) => (current === 'back' ? 'front' : 'back'));
+                                setFlashOn(false);
+                            }}
+                            accessibilityLabel="Flip camera"
+                            disabled={recording}
+                        >
+                            <Icon name="camera-reverse-outline" size={ox(26)} color="#FFFFFF" />
+                        </TouchableOpacity>
+                    </View>
+
+                    {mode === 'video' ? (
+                        <View
+                            style={[styles.timerWrap, { top: Math.max(insets.top, 10) + ox(52) }]}
+                            pointerEvents="none"
+                        >
+                            <View style={[styles.timerPill, recording && styles.timerPillLive]}>
+                                {recording ? <View style={styles.timerDot} /> : null}
+                                <Text style={styles.timerText}>
+                                    {recording ? formatTimer(elapsed) : `0:00 / ${VIDEO_MAX_SEC}s`}
+                                </Text>
                             </View>
                         </View>
+                    ) : null}
 
-                        {CREATE_MODE_ITEMS.map((item, idx) => (
-                            <OrbitModeItem
-                                key={item.id}
-                                item={item}
-                                idx={idx}
-                                orbitAnim={orbitAnim}
-                                centeredMode={centeredMode}
-                                onPress={handleModePress}
-                                lifted={cameraSheet == null}
+                    {error ? (
+                        <View style={styles.errorWrap} pointerEvents="none">
+                            <Text style={styles.errorText}>{error}</Text>
+                        </View>
+                    ) : null}
+
+                    {/* Shutter stays on the rounded camera stage. */}
+                    <View style={styles.cameraControls} pointerEvents="box-none">
+                        <View style={styles.shutterRow}>
+                            <CameraShutterButton
+                                mode={shutterMode}
+                                busy={busy}
+                                recording={recording}
+                                maxVideoSeconds={VIDEO_MAX_SEC}
+                                disabled={!cameraAllowed || !showLiveCamera}
+                                onTakePhoto={() => void takePhoto()}
+                                onToggleRecording={toggleRecording}
                             />
-                        ))}
+                        </View>
                     </View>
                 </View>
+            )}
 
-                <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-                    <CreateSourceAppsCarouselNative
-                        onExplainTap={openGallerySourceExplainer}
-                        lifted={cameraSheet == null}
-                    />
-                    <Text style={styles.helperText}>
-                        Rotate to choose · top icon is active · tap to open
-                    </Text>
+            {/* Black footer: fixed gallery fan; mode tabs scroll underneath it. */}
+            <View style={[styles.blackFooter, { paddingBottom: footerPad }]}>
+                <View style={[styles.footerRow, recording ? styles.modeRowDim : null]}>
+                    <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        bounces
+                        decelerationRate="fast"
+                        contentContainerStyle={styles.footerTabsContent}
+                        style={styles.footerTabsScroll}
+                        pointerEvents={recording ? 'none' : 'auto'}
+                    >
+                        {FOOTER_MODES.map((tab) => {
+                            const active = mode === tab.id;
+                            return (
+                                <Pressable
+                                    key={tab.id}
+                                    onPress={() => selectMode(tab.id)}
+                                    style={styles.footerTabHit}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected: active }}
+                                    accessibilityLabel={tab.label}
+                                >
+                                    <Text style={[styles.footerTabText, active && styles.footerTabTextOn]}>
+                                        {tab.label}
+                                    </Text>
+                                </Pressable>
+                            );
+                        })}
+                    </ScrollView>
+
+                    <View style={styles.footerFanPin} pointerEvents="box-none">
+                        <View style={styles.footerFanScrim} pointerEvents="none" />
+                        <GalleryFanButton
+                            recent={recentGallery}
+                            disabled={recording}
+                            onPress={() => {
+                                if (mode === 'story') {
+                                    void pickGalleryMedia();
+                                    return;
+                                }
+                                selectMode('post');
+                            }}
+                        />
+                    </View>
                 </View>
             </View>
 
@@ -612,212 +761,241 @@ export default function InstantCreateScreen({ navigation, route }: any) {
                 }}
                 onDismiss={() => setHubAlert(null)}
             />
-            <GazetteerMenuSheet
-                visible={mediaSourceMenu != null}
-                title={mediaSourceMenu?.title ?? ''}
-                subtitle={mediaSourceMenu?.subtitle}
-                options={mediaSourceMenu?.options ?? []}
-                onDismiss={() => setMediaSourceMenu(null)}
-            />
-            <CreateCameraSheet
-                visible={cameraSheet != null}
-                mode={cameraSheet?.capture ?? 'photo'}
-                maxVideoSeconds={
-                    cameraSheet?.picker === 'story24' ? MAX_STORIES_VIDEO_DURATION_SEC : MAX_FEED_VIDEO_DURATION_SEC
-                }
-                countdown={cameraSheet?.capture === 'video'}
-                onClose={() => setCameraSheet(null)}
-                onCapture={(media) => {
-                    const picker = cameraSheet?.picker ?? 'feed';
-                    setCameraSheet(null);
-                    void navigateFromAssets([media], picker, false);
-                }}
-            />
-            </LinearGradient>
-        </GazetteerScreenShell>
+        </View>
     );
 }
 
 const styles = StyleSheet.create({
-    shell: {
+    root: {
         flex: 1,
-        backgroundColor: UCL_CANVAS_NAVY,
+        backgroundColor: '#000000',
     },
-    canvas: {
+    cameraStage: {
         flex: 1,
-        backgroundColor: UCL_CANVAS_NAVY,
+        overflow: 'hidden',
+        backgroundColor: '#000000',
+        borderBottomLeftRadius: 24,
+        borderBottomRightRadius: 24,
     },
-    headerScrim: {
+    cameraFallback: {
+        ...StyleSheet.absoluteFillObject,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#111111',
+    },
+    fallbackText: {
+        color: 'rgba(255,255,255,0.75)',
+        fontSize: ox(15),
+        fontWeight: '600',
+    },
+    cameraBottomFade: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: ox(220),
+        zIndex: 2,
+    },
+    topBar: {
         position: 'absolute',
         top: 0,
         left: 0,
         right: 0,
-        height: ox(88),
-        zIndex: 1,
-    },
-    headerBar: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: ox(16),
-        paddingVertical: ox(10),
-        minHeight: ox(56),
-        overflow: 'visible',
-        zIndex: 2,
+        paddingHorizontal: ox(12),
+        paddingBottom: ox(8),
+        zIndex: 4,
     },
-    backBtn: {
-        width: ox(32),
-        height: ox(32),
-        borderRadius: ox(999),
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(0,0,0,0.6)',
-        zIndex: 2,
-    },
-    headerTitle: {
-        position: 'absolute',
-        left: ox(52),
-        right: ox(52),
-        textAlign: 'center',
-        color: '#FFFFFF',
-        fontSize: ox(32),
-        lineHeight: ox(40),
-        fontWeight: '400',
-        fontFamily: Platform.OS === 'ios' ? 'Snell Roundhand' : 'cursive',
-        includeFontPadding: false,
-    },
-    headerSpacer: { width: ox(32) },
-    body: {
-        flex: 1,
-        minHeight: 0,
-    },
-    orbitZone: {
-        flex: 1,
-        minHeight: ox(320),
-        paddingTop: ox(24),
-        overflow: 'visible',
-    },
-    orbitStage: {
-        flex: 1,
-        minHeight: ox(300),
-        alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'visible',
-    },
-    flat: {
-        elevation: 0,
-    },
-    avatarRing: {
-        position: 'absolute',
-        width: ox(88),
-        height: ox(88),
-        borderRadius: ox(44),
-        padding: 1,
-        backgroundColor: '#FFFFFF',
-        shadowColor: '#FFFFFF',
-        shadowOpacity: 0.35,
-        shadowRadius: 15,
-        shadowOffset: { width: 0, height: 0 },
-        elevation: 8,
-        zIndex: 50,
-    },
-    avatarInner: {
-        flex: 1,
-        borderRadius: ox(44),
-        overflow: 'hidden',
-        backgroundColor: '#000000',
+    topBtn: {
+        width: ox(44),
+        height: ox(44),
         alignItems: 'center',
         justifyContent: 'center',
     },
-    orbitArm: {
+    timerWrap: {
         position: 'absolute',
-        left: '50%',
-        top: '50%',
-        width: 0,
-        height: 0,
-        overflow: 'visible',
-    },
-    orbitTouchable: {
-        position: 'absolute',
-        left: -96,
-        top: -58,
-        width: 192,
+        left: 0,
+        right: 0,
         alignItems: 'center',
-        justifyContent: 'flex-start',
-        overflow: 'visible',
+        zIndex: 4,
     },
-    orbitContent: {
-        alignItems: 'center',
-        overflow: 'visible',
-    },
-    modeTile: {
-        borderRadius: ox(12),
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: 1,
-        shadowColor: '#000',
-        shadowOpacity: 0.35,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 6,
-    },
-    modeTileLarge: {
-        width: TILE_CENTERED,
-        height: TILE_CENTERED,
-    },
-    modeTileSmall: {
-        width: TILE_IDLE,
-        height: TILE_IDLE,
-    },
-    modeTileActive: {
-        backgroundColor: 'rgba(15, 23, 42, 0.8)',
-        borderColor: 'rgba(255, 255, 255, 0.4)',
-    },
-    modeTileIdle: {
-        backgroundColor: 'rgba(255, 255, 255, 0.07)',
-        borderColor: 'rgba(255, 255, 255, 0.12)',
-    },
-    modePlus: {
-        position: 'absolute',
-        right: -8,
-        top: '50%',
-        marginTop: ox(-14),
-        width: ox(28),
-        height: ox(28),
-        borderRadius: ox(14),
-        backgroundColor: 'rgba(15, 23, 42, 0.95)',
-        borderWidth: 1,
-        borderColor: UCL_TEXT_PRIMARY,
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 2,
-    },
-    modePlusText: {
-        color: UCL_TEXT_PRIMARY,
-        fontSize: ox(14),
-        fontWeight: '700',
-    },
-    modeLabel: {
-        marginTop: ox(8),
-        minWidth: 120,
-        maxWidth: 220,
-        textAlign: 'center',
-        fontSize: ox(13),
-        fontWeight: '600',
-        color: '#E2E8F0',
-        includeFontPadding: false,
-    },
-    modeLabelActive: { opacity: 1 },
-    modeLabelIdle: { opacity: 0.7 },
-    footer: {
+    timerPill: {
+        flexDirection: 'row',
         alignItems: 'center',
         gap: ox(8),
-        paddingHorizontal: ox(16),
+        paddingHorizontal: ox(12),
+        paddingVertical: ox(6),
+        borderRadius: ox(999),
+        backgroundColor: 'rgba(0,0,0,0.55)',
     },
-    helperText: {
-        color: UCL_TEXT_PLACEHOLDER,
-        fontSize: ox(11),
-        lineHeight: ox(15),
+    timerPillLive: {
+        backgroundColor: 'rgba(180,20,30,0.85)',
+    },
+    timerDot: {
+        width: ox(8),
+        height: ox(8),
+        borderRadius: ox(4),
+        backgroundColor: '#FF3B30',
+    },
+    timerText: {
+        color: '#FFFFFF',
+        fontSize: ox(13),
+        fontWeight: '700',
+        fontVariant: ['tabular-nums'],
+    },
+    errorWrap: {
+        position: 'absolute',
+        left: ox(20),
+        right: ox(20),
+        top: '38%',
+        alignItems: 'center',
+        zIndex: 5,
+    },
+    errorText: {
+        color: '#FFB4B0',
+        fontSize: ox(14),
+        fontWeight: '600',
         textAlign: 'center',
+    },
+    cameraControls: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        paddingBottom: ox(16),
+        zIndex: 4,
+    },
+    modeRowDim: {
+        opacity: 0.35,
+    },
+    shutterRow: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: ox(78),
+    },
+    blackFooter: {
+        backgroundColor: '#000000',
+        paddingTop: ox(10),
+        minHeight: ox(64),
+        justifyContent: 'center',
+    },
+    footerRow: {
+        position: 'relative',
+        height: ox(52),
+        justifyContent: 'center',
+    },
+    footerTabsScroll: {
+        ...StyleSheet.absoluteFillObject,
+    },
+    footerTabsContent: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(18),
+        // Start clear of the pinned fan; dragging slides pills under it.
+        paddingLeft: ox(16) + ox(48) + ox(10),
+        paddingRight: ox(20),
+        minHeight: ox(52),
+    },
+    footerFanPin: {
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        bottom: 0,
+        width: ox(16) + ox(48) + ox(6),
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingLeft: ox(16),
+        zIndex: 3,
+    },
+    footerFanScrim: {
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        bottom: 0,
+        width: '100%',
+        backgroundColor: '#000000',
+    },
+    footerTabHit: {
+        paddingVertical: ox(10),
+        paddingHorizontal: ox(2),
+    },
+    footerTabText: {
+        color: 'rgba(255,255,255,0.45)',
+        fontSize: ox(13),
+        fontWeight: '700',
+        letterSpacing: 0.5,
+    },
+    footerTabTextOn: {
+        color: '#FFFFFF',
+        fontWeight: '800',
+    },
+    galleryFanHit: {
+        width: ox(48),
+        height: ox(48),
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    galleryFanStack: {
+        width: ox(48),
+        height: ox(48),
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    galleryFanCard: {
+        position: 'absolute',
+        width: ox(42),
+        height: ox(42),
+        borderRadius: ox(10),
+        overflow: 'hidden',
+        borderWidth: 1.5,
+        borderColor: 'rgba(255,255,255,0.88)',
+        backgroundColor: 'rgba(20,20,24,0.9)',
+    },
+    galleryFanBack: {
+        transform: [{ rotate: '-9deg' }, { translateX: -ox(5) }, { translateY: ox(1) }],
+        opacity: 0.72,
+        zIndex: 1,
+    },
+    galleryFanMid: {
+        transform: [{ rotate: '8deg' }, { translateX: ox(5) }, { translateY: ox(1) }],
+        opacity: 0.85,
+        zIndex: 2,
+    },
+    galleryFanFront: {
+        zIndex: 3,
+    },
+    galleryFanImage: {
+        width: '100%',
+        height: '100%',
+    },
+    galleryFanFallback: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(255,255,255,0.12)',
+    },
+    galleryFanPlay: {
+        ...StyleSheet.absoluteFillObject,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(0,0,0,0.28)',
+    },
+    galleryBtn: {
+        width: ox(44),
+        height: ox(44),
+        borderRadius: ox(10),
+        backgroundColor: 'rgba(255,255,255,0.16)',
+        borderWidth: 1.5,
+        borderColor: 'rgba(255,255,255,0.55)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
+    },
+    gallerySingleImage: {
+        ...StyleSheet.absoluteFillObject,
+        width: '100%',
+        height: '100%',
     },
 });

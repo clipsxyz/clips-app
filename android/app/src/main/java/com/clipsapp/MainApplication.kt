@@ -36,6 +36,9 @@ class MainApplication : Application(), ReactApplication {
           if (none { it is DmDeviceFilesPackage }) {
             add(DmDeviceFilesPackage())
           }
+          if (none { it is GalleryRollPickerPackage }) {
+            add(GalleryRollPickerPackage())
+          }
           if (none { it is UserLeaveHintPackage }) {
             add(UserLeaveHintPackage())
           }

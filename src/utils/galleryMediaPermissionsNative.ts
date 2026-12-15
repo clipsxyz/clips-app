@@ -1,10 +1,37 @@
 import { PermissionsAndroid, Platform } from 'react-native';
 
+/** Silent check — never prompts. Used for Create gallery fan preview. */
+export async function hasGalleryMediaPermission(): Promise<boolean> {
+    if (Platform.OS !== 'android') return true;
+
+    try {
+        const apiLevel =
+            typeof Platform.Version === 'number' ? Platform.Version : parseInt(String(Platform.Version), 10);
+
+        if (apiLevel >= 33) {
+            const images = await PermissionsAndroid.check(
+                PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES,
+            );
+            const videos = await PermissionsAndroid.check(
+                PermissionsAndroid.PERMISSIONS.READ_MEDIA_VIDEO,
+            );
+            return images || videos;
+        }
+        return PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE);
+    } catch (error) {
+        console.warn('hasGalleryMediaPermission failed:', error);
+        return false;
+    }
+}
+
 /** Request read access for gallery pickers (Android 13+ split permissions). */
 export async function ensureGalleryMediaPermission(): Promise<boolean> {
     if (Platform.OS !== 'android') return true;
 
     try {
+        const already = await hasGalleryMediaPermission();
+        if (already) return true;
+
         const apiLevel =
             typeof Platform.Version === 'number' ? Platform.Version : parseInt(String(Platform.Version), 10);
 
