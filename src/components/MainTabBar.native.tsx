@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { FEED_UI } from '../constants/feedUiTokens';
+import CreatePencilCircleIcon from './CreatePencilCircleIcon.native';
 
 type Props = BottomTabBarProps & {
   inboxBadgeCount: number;
@@ -22,6 +23,16 @@ function TabSquareIcon({ name, focused }: { name: string; focused: boolean }) {
   return (
     <View style={[styles.iconSquare, focused ? styles.iconSquareActive : styles.iconSquareInactive]}>
       <Icon name={name} size={FEED_UI.icon.tab} color={focused ? '#111827' : '#FFFFFF'} />
+    </View>
+  );
+}
+
+function CreateTabIcon() {
+  // Create floats without the rounded-square tile — the dotted ring is the boundary.
+  // Match neighbor icon-slot height so the Create label stays aligned.
+  return (
+    <View style={styles.createIconSlot}>
+      <CreatePencilCircleIcon size={30} color="#FFFFFF" />
     </View>
   );
 }
@@ -179,7 +190,11 @@ export default function MainTabBar({
                   <View style={styles.addYoursTail} />
                 </View>
               ) : null}
-              <TabSquareIcon name={iconName} focused={focused} />
+              {route.name === 'Create' ? (
+                <CreateTabIcon />
+              ) : (
+                <TabSquareIcon name={iconName} focused={focused} />
+              )}
               {showInboxBadge ? <View style={styles.activityDot} accessibilityLabel="New inbox activity" /> : null}
             </View>
             <Text style={[styles.label, focused ? styles.labelActive : styles.labelInactive]}>{label}</Text>
@@ -248,6 +263,12 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     borderWidth: 1,
     borderColor: '#FFFFFF',
+  },
+  createIconSlot: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   label: {
     marginTop: 2,

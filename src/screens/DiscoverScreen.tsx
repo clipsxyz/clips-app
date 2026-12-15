@@ -12,8 +12,6 @@ import {
     Platform,
     KeyboardAvoidingView,
     DeviceEventEmitter,
-    Animated,
-    Easing,
     Modal,
     Dimensions,
     type LayoutChangeEvent,
@@ -45,7 +43,6 @@ import {
 import { getPlaceFeedPickerOptions, resolvePlaceFeedSelection, type PlaceFeedSelection } from '../utils/pickPlaceFeedScope';
 import PlaceFeedScopePickerModal from '../components/PlaceFeedScopePickerModal.native';
 import Avatar from '../components/Avatar.native';
-import DiscoverLocationFeedsOrbit from '../components/DiscoverLocationFeedsOrbit.native';
 import {
     UCL_TEXT_ACTIVE,
     UCL_TEXT_PLACEHOLDER,
@@ -61,12 +58,9 @@ import {
     buildDiscoverPrompts,
     discoverDisplayName,
     discoverGreeting,
-    discoverPromptCountId,
     discoverRegionalPillLabel,
     DISCOVER_GREETINGS,
     formatDiscoverDestinationCue,
-    formatDiscoverFeedBadge,
-    buildDiscoverCoverCandidates,
     loadDiscoverActivePlaces,
     loadDiscoverPromptCounts,
     type DiscoverActivePlaces,
@@ -84,38 +78,13 @@ const POPULAR = [
 const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
 const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 
-const AVATAR = ox(68);
+const AVATAR = 96;
 const AVATAR_RING_COLOR = 'rgba(255, 255, 255, 0.22)';
 /** Airbnb-style sheet: distance (px) that maps a full expand / collapse drag. */
 const WHERE_EXPAND_DRAG_PX = 200;
 const WHERE_COLLAPSE_DRAG_PX = 160;
 const WHERE_EXPAND_THRESHOLD = 0.32;
 const WHERE_COLLAPSE_THRESHOLD = 0.68;
-
-function DiscoverPulseDot() {
-    const opacity = useRef(new Animated.Value(0.45)).current;
-    useEffect(() => {
-        const loop = Animated.loop(
-            Animated.sequence([
-                Animated.timing(opacity, {
-                    toValue: 1,
-                    duration: 900,
-                    easing: Easing.inOut(Easing.quad),
-                    useNativeDriver: true,
-                }),
-                Animated.timing(opacity, {
-                    toValue: 0.35,
-                    duration: 900,
-                    easing: Easing.inOut(Easing.quad),
-                    useNativeDriver: true,
-                }),
-            ]),
-        );
-        loop.start();
-        return () => loop.stop();
-    }, [opacity]);
-    return <Animated.View style={[styles.promptPulseDot, { opacity }]} />;
-}
 
 export default function DiscoverScreen({ navigation }: any) {
     const { user } = useAuth();
@@ -135,8 +104,6 @@ export default function DiscoverScreen({ navigation }: any) {
         localSpots: [],
         sampleCounts: {},
     });
-    const [promptCounts, setPromptCounts] = useState<Record<string, FeedCountRow>>({});
-    const [promptCountsLoading, setPromptCountsLoading] = useState(false);
     const [destinationCounts, setDestinationCounts] = useState<Record<string, FeedCountRow>>({});
     const [destinationIndex, setDestinationIndex] = useState(0);
     const [launcherTrackWidth, setLauncherTrackWidth] = useState(0);
@@ -185,33 +152,6 @@ export default function DiscoverScreen({ navigation }: any) {
             }),
         [activePlaces, user?.local, user?.regional, user?.national],
     );
-    const orbitLocations = useMemo(
-        () =>
-            destinations.slice(0, 6).map((destination) => ({
-                city: destination.city,
-                country: destination.country,
-                coverCandidates: buildDiscoverCoverCandidates(
-                    destination.city,
-                    activePlaces.covers,
-                    destination.country,
-                ),
-            })),
-        [activePlaces.covers, destinations],
-    );
-
-    useEffect(() => {
-        let cancelled = false;
-        setPromptCountsLoading(true);
-        void loadDiscoverPromptCounts(promptSuggestions, activePlaces.sampleCounts).then((counts) => {
-            if (cancelled) return;
-            setPromptCounts(counts);
-            setPromptCountsLoading(false);
-        });
-        return () => {
-            cancelled = true;
-        };
-    }, [promptSuggestions, activePlaces.sampleCounts]);
-
     useEffect(() => {
         let cancelled = false;
         const uniquePlaces = new Map<string, string>();
@@ -597,21 +537,6 @@ export default function DiscoverScreen({ navigation }: any) {
         [collapsePanGesture, expandPanGesture],
     );
 
-    const orbitCollapseStyle = useAnimatedStyle(() => ({
-        opacity: interpolate(whereExpandProgress.value, [0, 0.55, 1], [1, 0.15, 0], Extrapolation.CLAMP),
-        maxHeight: interpolate(whereExpandProgress.value, [0, 1], [420, 0], Extrapolation.CLAMP),
-        marginBottom: 0,
-        overflow: 'hidden' as const,
-        transform: [
-            {
-                translateY: interpolate(whereExpandProgress.value, [0, 1], [0, -24], Extrapolation.CLAMP),
-            },
-            {
-                scale: interpolate(whereExpandProgress.value, [0, 1], [1, 0.94], Extrapolation.CLAMP),
-            },
-        ],
-    }));
-
     const whereCardExpandStyle = useAnimatedStyle(() => ({
         flexGrow: interpolate(whereExpandProgress.value, [0, 1], [0, 1], Extrapolation.CLAMP),
         flexShrink: 1,
@@ -623,7 +548,7 @@ export default function DiscoverScreen({ navigation }: any) {
         return {
             minHeight: windowHeight * minRatio,
             maxHeight: windowHeight * maxRatio,
-            // Interactive pull reveals orbit: sheet eases down slightly while collapsing.
+            // Interactive pull: sheet eases down slightly while collapsing.
             transform: [
                 {
                     translateY: interpolate(
@@ -656,7 +581,6 @@ export default function DiscoverScreen({ navigation }: any) {
     const nearbyPlace = (user?.local || '').trim();
     const regionalPlace = (user?.regional || '').trim();
     const nationalPlace = (user?.national || '').trim();
-    const viewerHomeLabel = nearbyPlace || regionalPlace || nationalPlace || '';
     const scopePills = [
         { key: 'nearby', label: 'Nearby', place: nearbyPlace, scope: 'local' as const, icon: 'locate-outline' },
         {
@@ -761,12 +685,6 @@ export default function DiscoverScreen({ navigation }: any) {
         })();
     };
 
-    const openOrbitLocation = (city: string) => {
-        selectPopularCity(city);
-        setSearchModalOpen(false);
-        clearSearch();
-    };
-
     const showApiRows = suggestions.length > 0;
     const showPopularFallback = !loading && suggestions.length === 0 && popularResults.length > 0;
     const showEmpty = !loading && suggestions.length === 0 && popularResults.length === 0;
@@ -784,22 +702,6 @@ export default function DiscoverScreen({ navigation }: any) {
         >
             {!keyboardLayout ? (
                 <View style={styles.hero}>
-                    <View style={styles.heroAvatarWrap}>
-                        <TouchableOpacity
-                            onPress={() => navigatePassport(navigation, 'Home')}
-                            accessibilityLabel="Open Passport"
-                            style={styles.heroAvatar}
-                        >
-                            <Avatar
-                                src={user?.avatarUrl}
-                                name={avatarName}
-                                handle={user?.handle}
-                                size={AVATAR}
-                                borderWidth={1.5}
-                                ringColor={AVATAR_RING_COLOR}
-                            />
-                        </TouchableOpacity>
-                    </View>
                     <Text style={styles.greetingText}>{greetingLine}</Text>
                 </View>
             ) : (
@@ -808,20 +710,10 @@ export default function DiscoverScreen({ navigation }: any) {
 
             <View style={styles.searchDock}>
                 <View style={styles.promptList}>
-                    {promptSuggestions.map((item) => {
-                        const countId = discoverPromptCountId(item);
-                        const badge =
-                            promptCountsLoading
-                                ? null
-                                : formatDiscoverFeedBadge(promptCounts[countId]);
-                        return (
+                    {promptSuggestions.map((item) => (
                             <TouchableOpacity
                                 key={item.city}
                                 onPress={() => {
-                                    if (item.action === 'following') {
-                                        openFollowingFeed();
-                                        return;
-                                    }
                                     if (item.action === 'search') {
                                         openSearchModal();
                                         return;
@@ -829,24 +721,15 @@ export default function DiscoverScreen({ navigation }: any) {
                                     selectPopularCity(item.city);
                                 }}
                                 style={styles.promptRow}
-                                accessibilityLabel={
-                                    badge ? `${item.label}. ${badge}` : item.label
-                                }
+                                accessibilityLabel={item.label}
                             >
                                 <Icon name="return-down-forward-outline" size={ox(18)} color="#C4C7C5" />
                                 <Icon name={item.icon} size={ox(18)} color="#C4C7C5" style={styles.listIcon} />
                                 <Text style={styles.promptText} numberOfLines={1}>
                                     {item.label}
                                 </Text>
-                                {badge ? (
-                                    <View style={styles.promptBadge} pointerEvents="none">
-                                        <DiscoverPulseDot />
-                                        <Text style={styles.promptBadgeText}>{badge}</Text>
-                                    </View>
-                                ) : null}
                             </TouchableOpacity>
-                        );
-                    })}
+                    ))}
                 </View>
 
                 {liveDropCount > 0 ? (
@@ -944,21 +827,69 @@ export default function DiscoverScreen({ navigation }: any) {
                 end={{ x: 0.5, y: 1 }}
                 style={styles.root}
             >
-                <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 8) + 32 }]}>
-                    {scopePills.map((pill) => (
+                <View style={[styles.header, { paddingTop: Math.max(insets.top, 8) + 12 }]}>
+                    <View style={styles.identityRow}>
+                        <View style={styles.pillGrid}>
+                            <View style={styles.pillGridRow}>
+                                {scopePills.slice(0, 2).map((pill) => (
+                                    <TouchableOpacity
+                                        key={pill.key}
+                                        onPress={() => openScopedFeed(pill.scope, pill.place)}
+                                        style={styles.scopePill}
+                                        accessibilityLabel={`Open ${pill.label} feed`}
+                                    >
+                                        <Icon name="return-down-forward-outline" size={ox(18)} color="#C4C7C5" />
+                                        <Icon name={pill.icon} size={ox(18)} color="#C4C7C5" />
+                                        <Text style={styles.scopePillText} numberOfLines={1}>
+                                            {pill.label}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+                            <View style={styles.pillGridRow}>
+                                {scopePills.slice(2, 3).map((pill) => (
+                                    <TouchableOpacity
+                                        key={pill.key}
+                                        onPress={() => openScopedFeed(pill.scope, pill.place)}
+                                        style={styles.scopePill}
+                                        accessibilityLabel={`Open ${pill.label} feed`}
+                                    >
+                                        <Icon name="return-down-forward-outline" size={ox(18)} color="#C4C7C5" />
+                                        <Icon name={pill.icon} size={ox(18)} color="#C4C7C5" />
+                                        <Text style={styles.scopePillText} numberOfLines={1}>
+                                            {pill.label}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))}
+                                <TouchableOpacity
+                                    onPress={openFollowingFeed}
+                                    style={styles.scopePill}
+                                    accessibilityLabel="Open Following feed"
+                                >
+                                    <Icon name="return-down-forward-outline" size={ox(18)} color="#C4C7C5" />
+                                    <Icon name="people-outline" size={ox(18)} color="#C4C7C5" />
+                                    <Text style={styles.scopePillText} numberOfLines={1}>
+                                        Following
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+                        </View>
                         <TouchableOpacity
-                            key={pill.key}
-                            onPress={() => openScopedFeed(pill.scope, pill.place)}
-                            style={styles.scopePill}
-                            accessibilityLabel={`Open ${pill.label} feed`}
+                            onPress={() => navigatePassport(navigation, 'Home')}
+                            accessibilityLabel="Open Passport"
+                            style={styles.headerAvatar}
+                            activeOpacity={0.85}
                         >
-                            <Icon name="return-down-forward-outline" size={ox(18)} color="#C4C7C5" />
-                            <Icon name={pill.icon} size={ox(18)} color="#C4C7C5" />
-                            <Text style={styles.scopePillText} numberOfLines={1}>
-                                {pill.label}
-                            </Text>
+                            <Avatar
+                                src={user?.avatarUrl}
+                                name={avatarName}
+                                handle={user?.handle}
+                                size={AVATAR}
+                                borderWidth={1.5}
+                                ringColor={AVATAR_RING_COLOR}
+                            />
                         </TouchableOpacity>
-                    ))}
+                    </View>
                 </View>
                 <KeyboardAvoidingView
                     style={styles.flex}
@@ -1026,24 +957,6 @@ export default function DiscoverScreen({ navigation }: any) {
                                 <View style={styles.dragHandle} />
                             </View>
                         )}
-
-                        <Reanimated.View
-                            style={orbitCollapseStyle}
-                            pointerEvents={whereExpanded ? 'none' : 'auto'}
-                        >
-                            <DiscoverLocationFeedsOrbit
-                                locations={orbitLocations}
-                                onSelectLocation={openOrbitLocation}
-                                onExplore={() => {
-                                    const home = viewerHomeLabel || orbitLocations[0]?.city;
-                                    if (home) openOrbitLocation(home);
-                                }}
-                                viewerAvatarUrl={user?.avatarUrl}
-                                viewerName={avatarName}
-                                viewerHandle={user?.handle}
-                                viewerHomeLabel={viewerHomeLabel || avatarName}
-                            />
-                        </Reanimated.View>
 
                         <Reanimated.View style={[styles.searchCard, whereExpanded ? styles.searchCardExpanded : null, whereCardExpandStyle]}>
                             {whereExpanded ? (
@@ -1290,13 +1203,28 @@ const styles = StyleSheet.create({
     uiKeyboard: {
         justifyContent: 'flex-start',
     },
-    topBar: {
+    header: {
+        flexShrink: 0,
+        paddingHorizontal: ox(20),
+        paddingBottom: ox(8),
+    },
+    identityRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: ox(12),
+        alignSelf: 'stretch',
+    },
+    pillGrid: {
+        flex: 1,
+        minWidth: 0,
+        gap: ox(10),
+    },
+    pillGridRow: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: ox(8),
-        minHeight: ox(44),
-        paddingHorizontal: ox(20),
-        flexShrink: 0,
+        flexWrap: 'nowrap',
     },
     scopePill: {
         flex: 1,
@@ -1306,34 +1234,29 @@ const styles = StyleSheet.create({
         gap: ox(4),
     },
     scopePillText: {
-        flex: 1,
+        flexShrink: 1,
         minWidth: 0,
         color: '#D2D5DA',
         fontSize: ox(15),
         lineHeight: ox(20),
         fontWeight: '400',
+        includeFontPadding: false,
+    },
+    headerAvatar: {
+        width: AVATAR,
+        height: AVATAR,
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
     },
     hero: {
         flex: 1,
         justifyContent: 'center',
-        alignItems: 'center',
-        paddingBottom: ox(36),
+        alignItems: 'stretch',
+        paddingBottom: ox(28),
     },
     heroSpacer: {
         height: ox(8),
-    },
-    heroAvatarWrap: {
-        width: AVATAR,
-        height: AVATAR,
-        marginBottom: ox(22),
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    heroAvatar: {
-        width: AVATAR,
-        height: AVATAR,
-        alignItems: 'center',
-        justifyContent: 'center',
     },
     greetingText: {
         color: '#E8EAED',
@@ -1369,31 +1292,6 @@ const styles = StyleSheet.create({
         fontSize: ox(15),
         lineHeight: ox(21),
         fontWeight: '400',
-        includeFontPadding: false,
-    },
-    promptBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: ox(5),
-        marginLeft: ox(4),
-        paddingHorizontal: ox(7),
-        paddingVertical: ox(3),
-        borderRadius: ox(999),
-        backgroundColor: 'rgba(255, 255, 255, 0.08)',
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(255, 255, 255, 0.55)',
-    },
-    promptPulseDot: {
-        width: ox(7),
-        height: ox(7),
-        borderRadius: ox(4),
-        backgroundColor: '#FFFFFF',
-    },
-    promptBadgeText: {
-        color: '#FFFFFF',
-        fontSize: ox(12),
-        fontWeight: '700',
-        letterSpacing: 0.2,
         includeFontPadding: false,
     },
     resultsPanel: {

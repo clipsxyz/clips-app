@@ -12,7 +12,6 @@ import {
     IoLocateOutline,
     IoLocationOutline,
     IoMapOutline,
-    IoPeopleOutline,
     IoPulseOutline,
     IoReturnDownForwardOutline,
     IoSparklesOutline,
@@ -28,7 +27,6 @@ import {
 } from '../api/locations';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import Avatar from '../components/Avatar';
-import DiscoverLocationFeedsOrbit from '../components/DiscoverLocationFeedsOrbit';
 import { getPlaceFeedPickerOptions, resolvePlaceFeedSelection, type PlaceFeedSelection } from '../utils/pickPlaceFeedScope';
 import { parsedPlaceFeedFromSuggestion } from '../utils/placeFeedLevels';
 import { connectSocket, joinLocationFeed, leaveLocationFeed } from '../services/socketio';
@@ -39,12 +37,9 @@ import {
     buildDiscoverPrompts,
     discoverDisplayName,
     discoverGreeting,
-    discoverPromptCountId,
     discoverRegionalPillLabel,
     DISCOVER_GREETINGS,
     formatDiscoverDestinationCue,
-    formatDiscoverFeedBadge,
-    buildDiscoverCoverCandidates,
     loadDiscoverActivePlaces,
     loadDiscoverPromptCounts,
     type DiscoverActivePlaces,
@@ -76,7 +71,6 @@ const PROMPT_ICONS: Record<DiscoverPromptIcon, typeof IoCompassOutline> = {
     'compass-outline': IoCompassOutline,
     'pulse-outline': IoPulseOutline,
     'location-outline': IoLocationOutline,
-    'people-outline': IoPeopleOutline,
 };
 
 const CANVAS_STYLE: React.CSSProperties = {
@@ -105,8 +99,6 @@ export default function DiscoverPage() {
         localSpots: [],
         sampleCounts: {},
     });
-    const [promptCounts, setPromptCounts] = React.useState<Record<string, FeedCountRow>>({});
-    const [promptCountsLoading, setPromptCountsLoading] = React.useState(false);
     const [destinationCounts, setDestinationCounts] = React.useState<Record<string, FeedCountRow>>({});
     const [destinationIndex, setDestinationIndex] = React.useState(0);
     const [searchModalOpen, setSearchModalOpen] = React.useState(false);
@@ -163,33 +155,6 @@ export default function DiscoverPage() {
             }),
         [activePlaces, user?.local, user?.regional, user?.national],
     );
-    const orbitLocations = React.useMemo(
-        () =>
-            destinations.slice(0, 6).map((destination) => ({
-                city: destination.city,
-                country: destination.country,
-                coverCandidates: buildDiscoverCoverCandidates(
-                    destination.city,
-                    activePlaces.covers,
-                    destination.country,
-                ),
-            })),
-        [activePlaces.covers, destinations],
-    );
-
-    React.useEffect(() => {
-        let cancelled = false;
-        setPromptCountsLoading(true);
-        void loadDiscoverPromptCounts(promptSuggestions, activePlaces.sampleCounts).then((counts) => {
-            if (cancelled) return;
-            setPromptCounts(counts);
-            setPromptCountsLoading(false);
-        });
-        return () => {
-            cancelled = true;
-        };
-    }, [promptSuggestions, activePlaces.sampleCounts]);
-
     React.useEffect(() => {
         let cancelled = false;
         const uniquePlaces = new Map<string, string>();
@@ -422,7 +387,6 @@ export default function DiscoverPage() {
     const nearbyPlace = (user?.local || '').trim();
     const regionalPlace = (user?.regional || '').trim();
     const nationalPlace = (user?.national || '').trim();
-    const viewerHomeLabel = nearbyPlace || regionalPlace || nationalPlace || '';
     const scopePills = [
         { key: 'nearby', label: 'Nearby', place: nearbyPlace, scope: 'local' as const, Icon: IoLocateOutline },
         {
@@ -452,12 +416,6 @@ export default function DiscoverPage() {
         for (const city of POPULAR) push(city);
         return out;
     }, [destinations, nearbyPlace, regionalPlace, nationalPlace]);
-
-    function openOrbitLocation(city: string) {
-        selectPopularCity(city);
-        setSearchModalOpen(false);
-        clearSearch();
-    }
 
     function dismissSuggestionList() {
         setHideSuggestions(true);
@@ -596,15 +554,6 @@ export default function DiscoverPage() {
 
     return (
         <div className="relative flex h-full min-h-0 flex-col overflow-hidden" style={shellStyle}>
-            <style>{`
-                @keyframes discover-pulse-dot {
-                    0%, 100% { opacity: 0.35; }
-                    50% { opacity: 1; }
-                }
-                .discover-pulse-dot {
-                    animation: discover-pulse-dot 1.8s ease-in-out infinite;
-                }
-            `}</style>
             <div
                 className={`flex min-h-0 flex-1 flex-col px-5 ${keyboardOpen ? 'justify-start' : 'justify-between'}`}
                 style={{ paddingBottom: 'max(22px, calc(env(safe-area-inset-bottom) + 10px))' }}
@@ -646,21 +595,11 @@ export default function DiscoverPage() {
 
                 <div className="mx-auto w-full max-w-[480px] shrink-0 pb-2">
                     <div className="mb-[22px] flex flex-col gap-5 px-0.5">
-                        {promptSuggestions.map((item) => {
-                            const countId = discoverPromptCountId(item);
-                            const badge =
-                                promptCountsLoading
-                                    ? null
-                                    : formatDiscoverFeedBadge(promptCounts[countId]);
-                            return (
+                        {promptSuggestions.map((item) => (
                                 <button
                                     key={item.city}
                                     type="button"
                                     onClick={() => {
-                                        if (item.action === 'following') {
-                                            openFollowingFeed();
-                                            return;
-                                        }
                                         if (item.action === 'search') {
                                             openSearchModal();
                                             return;
@@ -668,27 +607,15 @@ export default function DiscoverPage() {
                                         selectPopularCity(item.city);
                                     }}
                                     className="flex items-center gap-2.5 py-0.5 text-left"
-                                    aria-label={badge ? `${item.label}. ${badge}` : item.label}
+                                    aria-label={item.label}
                                 >
                                     <IoReturnDownForwardOutline size={18} className="shrink-0 text-[#C4C7C5]" />
                                     {React.createElement(PROMPT_ICONS[item.icon], { size: 18, className: 'shrink-0 text-[#C4C7C5]' })}
                                     <span className="min-w-0 flex-1 truncate text-[15px] font-normal leading-[21px] text-[#C4C7C5]">
                                         {item.label}
                                     </span>
-                                    {badge ? (
-                                        <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-full border border-white/55 bg-white/[0.08] px-2 py-0.5">
-                                            <span
-                                                className="discover-pulse-dot h-1.5 w-1.5 rounded-full bg-white"
-                                                aria-hidden
-                                            />
-                                            <span className="text-xs font-bold tracking-wide text-white">
-                                                {badge}
-                                            </span>
-                                        </span>
-                                    ) : null}
                                 </button>
-                            );
-                        })}
+                        ))}
                     </div>
 
                     {liveDropCount > 0 ? (
@@ -810,20 +737,6 @@ export default function DiscoverPage() {
                         onPointerCancel={onWherePointerUp}
                     >
                         <style>{`
-                            .discover-where-orbit {
-                                transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
-                                    max-height 320ms cubic-bezier(0.22, 1, 0.36, 1),
-                                    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
-                                    margin 320ms cubic-bezier(0.22, 1, 0.36, 1);
-                                overflow: hidden;
-                            }
-                            .discover-where-orbit-collapsed {
-                                opacity: 0;
-                                max-height: 0 !important;
-                                margin: 0 !important;
-                                transform: translateY(-16px) scale(0.96);
-                                pointer-events: none;
-                            }
                             .discover-where-card {
                                 transition: flex-grow 320ms cubic-bezier(0.22, 1, 0.36, 1);
                             }
@@ -848,30 +761,6 @@ export default function DiscoverPage() {
                                 <span className="h-1 w-[42px] rounded-full bg-white/35" />
                             </div>
                         )}
-
-                        <div
-                            className="discover-where-orbit overflow-visible"
-                            style={{
-                                opacity: 1 - Math.min(1, whereProgress / 0.55) * 0.85,
-                                maxHeight: whereProgress >= 0.98 ? 0 : `${Math.max(0, 420 * (1 - whereProgress))}px`,
-                                transform: `translateY(${-16 * whereProgress}px) scale(${1 - 0.06 * whereProgress})`,
-                                pointerEvents: whereProgress > 0.6 ? 'none' : 'auto',
-                                margin: whereProgress >= 0.98 ? 0 : undefined,
-                            }}
-                        >
-                            <DiscoverLocationFeedsOrbit
-                                locations={orbitLocations}
-                                onSelectLocation={openOrbitLocation}
-                                onExplore={() => {
-                                    const home = viewerHomeLabel || orbitLocations[0]?.city;
-                                    if (home) openOrbitLocation(home);
-                                }}
-                                viewerAvatarUrl={avatarSrc}
-                                viewerName={avatarName}
-                                viewerHandle={user?.handle}
-                                viewerHomeLabel={viewerHomeLabel || avatarName}
-                            />
-                        </div>
 
                         <div
                             className={`discover-where-card mb-1 flex min-h-0 flex-col bg-transparent px-0.5 pb-1 pt-1 ${

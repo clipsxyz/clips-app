@@ -176,7 +176,7 @@ export type DiscoverShelfRow = {
     items: DiscoverDestination[];
 };
 
-export type DiscoverPromptIcon = 'compass-outline' | 'pulse-outline' | 'location-outline' | 'people-outline';
+export type DiscoverPromptIcon = 'compass-outline' | 'pulse-outline' | 'location-outline';
 
 export type DiscoverPrompt = {
     city: string;
@@ -879,7 +879,7 @@ export async function loadDiscoverActivePlaces(): Promise<DiscoverActivePlaces> 
     }
 }
 
-/** Compass city, pulse hub, home-aware spot (or trending), then the Following feed. */
+/** Compass city, pulse hub, then a home-aware spot (or trending search). */
 export function buildDiscoverPrompts(
     places: DiscoverActivePlaces,
     tick: number,
@@ -908,7 +908,6 @@ export function buildDiscoverPrompts(
           };
 
     return [
-        { city: 'following', label: 'Check out people you follow', icon: 'people-outline', action: 'following' },
         { city, label: `Let's go to the ${city} feed`, icon: 'compass-outline' },
         { city: hub, label: `What's happening in ${hub}`, icon: 'pulse-outline' },
         spotPrompt,
