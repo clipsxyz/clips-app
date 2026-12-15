@@ -27,7 +27,10 @@ import CameraShutterButton from '../components/CameraShutterButton.native';
 import NewPostRollPicker, {
     type NewPostSelection,
 } from '../components/NewPostRollPicker.native';
-import { MAX_FEED_VIDEO_DURATION_SEC } from '../utils/autoTrimVideoNative';
+import {
+    MAX_FEED_VIDEO_DURATION_SEC,
+    MAX_STORIES_VIDEO_DURATION_SEC,
+} from '../utils/autoTrimVideoNative';
 import { listDmRecentMedia, type DmRecentFile } from '../utils/dmDeviceFilesNative';
 import { hasGalleryMediaPermission } from '../utils/galleryMediaPermissionsNative';
 import { pickFromFullGallery } from '../utils/pickDeviceMediaNative';
@@ -36,18 +39,18 @@ import { ox } from '../constants/nativeOpticalScale';
 
 type CreateMode = 'photo' | 'video' | 'post' | 'story' | 'text' | 'community';
 
-/** Footer mode tabs — TikTok black-strip text style (CAMERA / CREATE / LIVE look). */
+/** Footer mode tabs — left → right: POST, SHORTS, TEXT, 90s VIDEO, COMMUNITY. */
 const FOOTER_MODES: Array<{ id: CreateMode; label: string }> = [
-    { id: 'photo', label: 'PHOTO' },
-    { id: 'video', label: '90s VIDEO' },
     { id: 'post', label: 'POST' },
     { id: 'story', label: 'SHORTS' },
     { id: 'text', label: 'TEXT' },
+    { id: 'video', label: '90s VIDEO' },
     { id: 'community', label: 'COMMUNITY' },
 ];
 
-/** Live record cap for feed 90s VIDEO (matches MAX_FEED_VIDEO_DURATION_SEC). */
+/** Live record caps. */
 const VIDEO_MAX_SEC = MAX_FEED_VIDEO_DURATION_SEC;
+const SHORTS_MAX_SEC = MAX_STORIES_VIDEO_DURATION_SEC;
 
 type HubAlertConfig = {
     title: string;
@@ -198,8 +201,11 @@ export default function InstantCreateScreen({ navigation, route }: any) {
     modeRef.current = mode;
     recordingRef.current = recording;
 
-    const shutterMode: 'photo' | 'video' = mode === 'video' ? 'video' : 'photo';
-    const showLiveCamera = mode === 'photo' || mode === 'video' || mode === 'story';
+    const isShorts = mode === 'story';
+    const isRecordMode = mode === 'video' || isShorts;
+    const recordMaxSec = isShorts ? SHORTS_MAX_SEC : VIDEO_MAX_SEC;
+    const shutterMode: 'photo' | 'video' = isRecordMode ? 'video' : 'photo';
+    const showLiveCamera = mode === 'photo' || mode === 'video' || isShorts;
     const showNewPost = mode === 'post';
 
     // Silent recent-roll preview — never prompts; camera startup stays unblocked.
@@ -265,11 +271,12 @@ export default function InstantCreateScreen({ navigation, route }: any) {
 
     useEffect(() => {
         if (!recording) return;
+        const maxSec = modeRef.current === 'story' ? SHORTS_MAX_SEC : VIDEO_MAX_SEC;
         const timer = setInterval(() => {
             const started = recordingStartedAt.current ?? Date.now();
-            const seconds = Math.min(VIDEO_MAX_SEC, Math.floor((Date.now() - started) / 1000));
+            const seconds = Math.min(maxSec, Math.floor((Date.now() - started) / 1000));
             setElapsed(seconds);
-            if (seconds >= VIDEO_MAX_SEC) {
+            if (seconds >= maxSec) {
                 void cameraRef.current?.stopRecording();
             }
         }, 250);
@@ -485,7 +492,7 @@ export default function InstantCreateScreen({ navigation, route }: any) {
                         fileName: `video-${Date.now()}.mp4`,
                         duration: video.duration,
                     },
-                    false,
+                    modeRef.current === 'story',
                 );
             },
             onRecordingError: () => {
@@ -511,10 +518,6 @@ export default function InstantCreateScreen({ navigation, route }: any) {
         }
         setMode(next);
         setError(null);
-        // SHORTS: open camera roll so users can pick a clip/photo, not only live capture.
-        if (next === 'story') {
-            setTimeout(() => void pickGalleryMedia(), 80);
-        }
     };
 
     const exitNewPostToCamera = useCallback(() => {
@@ -567,108 +570,114 @@ export default function InstantCreateScreen({ navigation, route }: any) {
                     }
                 />
             ) : (
-                <View style={styles.cameraStage}>
-                    {cameraActive ? (
-                        <Camera
-                            ref={cameraRef}
-                            style={StyleSheet.absoluteFill}
-                            device={device}
-                            isActive={showLiveCamera}
-                            photo={mode === 'photo' || mode === 'story'}
-                            video={mode === 'video'}
-                            audio={mode === 'video' && micAllowed}
-                            torch={flashOn && position === 'back' ? 'on' : 'off'}
-                            outputOrientation="preview"
-                            androidPreviewViewType="surface-view"
-                            resizeMode="cover"
-                            onError={(cameraError) => setError(cameraError.message)}
-                        />
-                    ) : (
-                        <View style={styles.cameraFallback}>
-                            {showLiveCamera && !cameraAllowed ? (
-                                <Text style={styles.fallbackText}>Camera access needed</Text>
-                            ) : null}
-                        </View>
-                    )}
-
-                    <LinearGradient
-                        pointerEvents="none"
-                        colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.35)', 'rgba(0,0,0,0.78)']}
-                        locations={[0, 0.45, 1]}
-                        style={styles.cameraBottomFade}
-                    />
-
-                    <View
-                        style={[styles.topBar, { paddingTop: Math.max(insets.top, 10) }]}
-                        pointerEvents="box-none"
-                    >
-                        <TouchableOpacity
-                            style={styles.topBtn}
-                            onPress={handleBack}
-                            accessibilityLabel="Close"
-                            disabled={recording}
-                        >
-                            <Icon name="close" size={ox(28)} color="#FFFFFF" />
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            style={styles.topBtn}
-                            onPress={() => setFlashOn((v) => !v)}
-                            accessibilityLabel={flashOn ? 'Flash on' : 'Flash off'}
-                            disabled={recording || position === 'front'}
-                        >
-                            <Icon
-                                name={flashOn ? 'flash' : 'flash-off'}
-                                size={ox(24)}
-                                color={position === 'front' ? 'rgba(255,255,255,0.35)' : '#FFFFFF'}
+                <View style={styles.cameraColumn}>
+                    <View style={styles.cameraStage}>
+                        {cameraActive ? (
+                            <Camera
+                                ref={cameraRef}
+                                style={StyleSheet.absoluteFill}
+                                device={device}
+                                isActive={showLiveCamera}
+                                photo={mode === 'photo'}
+                                video={isRecordMode}
+                                audio={isRecordMode && micAllowed}
+                                torch={flashOn && position === 'back' ? 'on' : 'off'}
+                                outputOrientation="preview"
+                                androidPreviewViewType="texture-view"
+                                resizeMode="cover"
+                                onError={(cameraError) => setError(cameraError.message)}
                             />
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            style={styles.topBtn}
-                            onPress={() => {
-                                if (recording) return;
-                                setPosition((current) => (current === 'back' ? 'front' : 'back'));
-                                setFlashOn(false);
-                            }}
-                            accessibilityLabel="Flip camera"
-                            disabled={recording}
+                        ) : (
+                            <View style={styles.cameraFallback}>
+                                {showLiveCamera && !cameraAllowed ? (
+                                    <Text style={styles.fallbackText}>Camera access needed</Text>
+                                ) : null}
+                            </View>
+                        )}
+
+                        {/* Fade stops above the shutter so the pin hole isn't looking at black. */}
+                        <LinearGradient
+                            pointerEvents="none"
+                            colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.28)', 'rgba(0,0,0,0.55)']}
+                            locations={[0, 0.55, 1]}
+                            style={styles.cameraBottomFade}
+                        />
+
+                        <View
+                            style={[styles.topBar, { paddingTop: Math.max(insets.top, 10) }]}
+                            pointerEvents="box-none"
                         >
-                            <Icon name="camera-reverse-outline" size={ox(26)} color="#FFFFFF" />
-                        </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.topBtn}
+                                onPress={handleBack}
+                                accessibilityLabel="Close"
+                                disabled={recording}
+                            >
+                                <Icon name="close" size={ox(28)} color="#FFFFFF" />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.topBtn}
+                                onPress={() => setFlashOn((v) => !v)}
+                                accessibilityLabel={flashOn ? 'Flash on' : 'Flash off'}
+                                disabled={recording || position === 'front'}
+                            >
+                                <Icon
+                                    name={flashOn ? 'flash' : 'flash-off'}
+                                    size={ox(24)}
+                                    color={position === 'front' ? 'rgba(255,255,255,0.35)' : '#FFFFFF'}
+                                />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.topBtn}
+                                onPress={() => {
+                                    if (recording) return;
+                                    setPosition((current) => (current === 'back' ? 'front' : 'back'));
+                                    setFlashOn(false);
+                                }}
+                                accessibilityLabel="Flip camera"
+                                disabled={recording}
+                            >
+                                <Icon name="camera-reverse-outline" size={ox(26)} color="#FFFFFF" />
+                            </TouchableOpacity>
+                        </View>
+
+                        {isRecordMode ? (
+                            <View
+                                style={[styles.timerWrap, { top: Math.max(insets.top, 10) + ox(52) }]}
+                                pointerEvents="none"
+                            >
+                                <View style={[styles.timerPill, recording && styles.timerPillLive]}>
+                                    {recording ? <View style={styles.timerDot} /> : null}
+                                    <Text style={styles.timerText}>
+                                        {recording
+                                            ? formatTimer(elapsed)
+                                            : `0:00 / ${recordMaxSec}s`}
+                                    </Text>
+                                </View>
+                            </View>
+                        ) : null}
+
+                        {error ? (
+                            <View style={styles.errorWrap} pointerEvents="none">
+                                <Text style={styles.errorText}>{error}</Text>
+                            </View>
+                        ) : null}
                     </View>
 
-                    {mode === 'video' ? (
-                        <View
-                            style={[styles.timerWrap, { top: Math.max(insets.top, 10) + ox(52) }]}
-                            pointerEvents="none"
-                        >
-                            <View style={[styles.timerPill, recording && styles.timerPillLive]}>
-                                {recording ? <View style={styles.timerDot} /> : null}
-                                <Text style={styles.timerText}>
-                                    {recording ? formatTimer(elapsed) : `0:00 / ${VIDEO_MAX_SEC}s`}
-                                </Text>
-                            </View>
-                        </View>
-                    ) : null}
-
-                    {error ? (
-                        <View style={styles.errorWrap} pointerEvents="none">
-                            <Text style={styles.errorText}>{error}</Text>
-                        </View>
-                    ) : null}
-
-                    {/* Shutter stays on the rounded camera stage. */}
-                    <View style={styles.cameraControls} pointerEvents="box-none">
-                        <View style={styles.shutterRow}>
-                            <CameraShutterButton
-                                mode={shutterMode}
-                                busy={busy}
-                                recording={recording}
-                                maxVideoSeconds={VIDEO_MAX_SEC}
-                                disabled={!cameraAllowed || !showLiveCamera}
-                                onTakePhoto={() => void takePhoto()}
-                                onToggleRecording={toggleRecording}
-                            />
-                        </View>
+                    {/*
+                      Shutter lives OUTSIDE cameraStage overflow:hidden.
+                      Inside that clip, Android paints transparent pin holes black.
+                    */}
+                    <View style={styles.shutterDock} pointerEvents="box-none">
+                        <CameraShutterButton
+                            mode={shutterMode}
+                            busy={busy}
+                            recording={recording}
+                            maxVideoSeconds={recordMaxSec}
+                            disabled={!cameraAllowed || !showLiveCamera}
+                            onTakePhoto={() => void takePhoto()}
+                            onToggleRecording={toggleRecording}
+                        />
                     </View>
                 </View>
             )}
@@ -770,6 +779,10 @@ const styles = StyleSheet.create({
         flex: 1,
         backgroundColor: '#000000',
     },
+    cameraColumn: {
+        flex: 1,
+        backgroundColor: '#000000',
+    },
     cameraStage: {
         flex: 1,
         overflow: 'hidden',
@@ -792,9 +805,19 @@ const styles = StyleSheet.create({
         position: 'absolute',
         left: 0,
         right: 0,
-        bottom: 0,
-        height: ox(220),
+        // Leave the shutter band clear so the pin hole shows the live preview.
+        bottom: ox(96),
+        height: ox(140),
         zIndex: 2,
+    },
+    shutterDock: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: ox(10),
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 6,
     },
     topBar: {
         position: 'absolute',
@@ -859,21 +882,8 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         textAlign: 'center',
     },
-    cameraControls: {
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        bottom: 0,
-        paddingBottom: ox(16),
-        zIndex: 4,
-    },
     modeRowDim: {
         opacity: 0.35,
-    },
-    shutterRow: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: ox(78),
     },
     blackFooter: {
         backgroundColor: '#000000',

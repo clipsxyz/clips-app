@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Easing, Image, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 
 const BUTTON = 78;
@@ -8,6 +8,10 @@ const STROKE = 3;
 const RADIUS = (RING - STROKE) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const CENTER = RING / 2;
+const DISC = 62;
+
+const DISC_WHITE = require('../assets/shutter/shutter-disc-white.png');
+const DISC_RED = require('../assets/shutter/shutter-disc-red.png');
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
@@ -21,7 +25,10 @@ type Props = {
     onToggleRecording: () => void;
 };
 
-/** Outer stroke on the existing shutter. The center disc never swaps out or resizes. */
+/**
+ * White/red PNG disc with a transparent location-pin hole (outline baked in).
+ * Kept outside cameraStage overflow clips so Android does not paint the hole black.
+ */
 export default function CameraShutterButton({
     mode,
     busy,
@@ -37,6 +44,7 @@ export default function CameraShutterButton({
     const fill = useRef(new Animated.Value(0)).current;
     const spinning = mode === 'photo' && (holding || busy);
     const filling = mode === 'video' && recording;
+    const isVideo = mode === 'video';
 
     useEffect(() => {
         if (busy && releaseTimer.current) {
@@ -46,9 +54,12 @@ export default function CameraShutterButton({
         if (!busy) setHolding(false);
     }, [busy]);
 
-    useEffect(() => () => {
-        if (releaseTimer.current) clearTimeout(releaseTimer.current);
-    }, []);
+    useEffect(
+        () => () => {
+            if (releaseTimer.current) clearTimeout(releaseTimer.current);
+        },
+        [],
+    );
 
     useEffect(() => {
         if (!spinning) {
@@ -95,10 +106,12 @@ export default function CameraShutterButton({
         outputRange: [CIRCUMFERENCE, 0],
     });
 
+    const ringBorder = isVideo ? '#FF3B30' : '#FFFFFF';
+
     return (
         <View style={styles.slot}>
             <Pressable
-                style={styles.shutterRing}
+                style={[styles.shutterRing, { borderColor: ringBorder }]}
                 onPressIn={() => {
                     if (mode !== 'photo' || disabled || busy) return;
                     if (releaseTimer.current) clearTimeout(releaseTimer.current);
@@ -114,10 +127,14 @@ export default function CameraShutterButton({
                     mode === 'video' ? (recording ? 'Stop recording' : 'Start recording') : 'Take photo'
                 }
             >
-                {mode === 'video' ? (
-                    recording ? <View style={styles.recordStop} /> : <View style={styles.recordDot} />
+                {recording ? (
+                    <View style={styles.recordStop} />
                 ) : (
-                    <View style={styles.shutter} />
+                    <Image
+                        source={isVideo ? DISC_RED : DISC_WHITE}
+                        style={styles.discImage}
+                        resizeMode="contain"
+                    />
                 )}
             </Pressable>
             {spinning ? (
@@ -163,6 +180,7 @@ const styles = StyleSheet.create({
         height: BUTTON,
         alignItems: 'center',
         justifyContent: 'center',
+        backgroundColor: 'transparent',
     },
     ringSlot: {
         position: 'absolute',
@@ -179,21 +197,14 @@ const styles = StyleSheet.create({
         height: BUTTON,
         borderRadius: BUTTON / 2,
         borderWidth: 4,
-        borderColor: '#FFFFFF',
+        backgroundColor: 'transparent',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    shutter: {
-        width: 62,
-        height: 62,
-        borderRadius: 31,
-        backgroundColor: '#FFFFFF',
-    },
-    recordDot: {
-        width: 62,
-        height: 62,
-        borderRadius: 31,
-        backgroundColor: '#FF3B30',
+    discImage: {
+        width: DISC,
+        height: DISC,
+        backgroundColor: 'transparent',
     },
     recordStop: {
         width: 30,
