@@ -165,27 +165,21 @@ export default function ShareToStoriesModal({
             }
 
             if (payload.isTextOnlyShare) {
+                // Live text canvas in the viewer — do NOT attach a PNG bake as media_url.
+                // PNG + caption double-drew the body (and some captures already ghosted).
+                // Stories 24 rail falls back to textStyle.background colors without a still.
+                payload = {
+                    ...payload,
+                    mediaUrl: undefined,
+                    mediaType: undefined,
+                    videoPosterUrl: undefined,
+                    textStyle: post.textStyle || payload.textStyle,
+                };
+            } else if (!payload.mediaUrl) {
                 const generated = await textCaptureRef.current?.capture(
                     payload.shareText || '',
                     postcardLook(post),
                 );
-                if (!generated) {
-                    gazetteerAlert(
-                        'Stories',
-                        'Could not prepare an image for this post. Please try again.',
-                    );
-                    return;
-                }
-                // Persist the postcard as media_url (not only poster) so Stories
-                // validation and the rail always have a real image for text cards.
-                payload = {
-                    ...payload,
-                    mediaUrl: generated,
-                    mediaType: 'image',
-                    videoPosterUrl: generated,
-                };
-            } else if (!payload.mediaUrl) {
-                const generated = await textCaptureRef.current?.capture(payload.shareText || '');
                 if (!generated) {
                     gazetteerAlert(
                         'Stories',

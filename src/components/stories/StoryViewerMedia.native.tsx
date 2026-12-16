@@ -1,8 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, Image, StyleSheet, ActivityIndicator } from 'react-native';
+import {
+    View,
+    Text,
+    Image,
+    StyleSheet,
+    ActivityIndicator,
+    TouchableOpacity,
+    Pressable,
+} from 'react-native';
+import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import type { Story } from '../../types';
-import { getStoryTextContent, getTextStoryStyle } from '../../utils/storyTextStyleNative';
+import {
+    getStoryTextContent,
+    getTextStoryStyle,
+    storyPrefersTextCanvas,
+    storyTextStyleOf,
+} from '../../utils/storyTextStyleNative';
 import {
     getStoryVideoPosterFallback,
     getStoryVideoPosterSource,
@@ -15,6 +29,7 @@ import {
 import StorySafeVideo from './StorySafeVideo.native';
 import StoryLinkCard from './StoryLinkCard.native';
 import StoryProfileShareCard from './StoryProfileShareCard.native';
+import StoryTaggedUserPill from './StoryTaggedUserPill.native';
 import { profileShareHandleFromText } from '../../utils/profileShareStory';
 import { useLinkPreview } from '../../hooks/useLinkPreview';
 import {
@@ -34,6 +49,8 @@ type Props = {
     onViewProfile?: (handle: string) => void;
     /** Opens a pasted-link Short through the host confirm sheet. */
     onOpenLink?: (url: string) => void;
+    /** Lets the host shrink/disable edge tap zones while a tag pop-out is open. */
+    onTagTooltipOpenChange?: (open: boolean) => void;
 };
 
 /** Regular (non–shared-post) story media: video, image, or text-only template. */
@@ -45,15 +62,26 @@ export default function StoryViewerMedia({
     authorName,
     onViewProfile,
     onOpenLink,
+    onTagTooltipOpenChange,
 }: Props) {
     const text = getStoryTextContent(story);
     const linkUrl = storyPastedLinkUrl(story);
-    const mediaUri = pickStoryMediaUri(story) || story.mediaUrl;
+    const realMediaUri = pickStoryMediaUri(story);
+    const realPosterUri = pickStoryPosterUri(story);
+    const mediaUri = realMediaUri || story.mediaUrl;
     const [videoFailed, setVideoFailed] = useState(false);
+    /** Instagram-style “View profile” pop-out for a text-only @tag pill. */
+    const [tagTooltipHandle, setTagTooltipHandle] = useState<string | null>(null);
 
     useEffect(() => {
         setVideoFailed(false);
+        setTagTooltipHandle(null);
     }, [story.id, mediaUri]);
+
+    useEffect(() => {
+        onTagTooltipOpenChange?.(Boolean(tagTooltipHandle));
+        return () => onTagTooltipOpenChange?.(false);
+    }, [tagTooltipHandle, onTagTooltipOpenChange]);
 
     // Link Shorts before media: a share-page URL must not paint as a broken Image.
     if (isPastedLinkStory(story) && linkUrl) {
@@ -69,12 +97,117 @@ export default function StoryViewerMedia({
         );
     }
 
-    const videoSource = storyVideoSource(mediaUri);
-    const stillUri = pickStoryPosterUri(story) || resolveStoryMediaUrl(story.videoPosterUrl);
-    const posterSource =
-        (stillUri ? { uri: stillUri } : undefined) || getStoryVideoPosterSource(mediaUri);
-    const posterUri = stillUri || getStoryVideoPosterFallback(mediaUri);
     const isVideo = isStoryVideo(story);
+    const hasRealVisualMedia = Boolean(realMediaUri || realPosterUri);
+    const textStyle = storyTextStyleOf(story);
+    // Live text canvas FIRST — never Image+caption for text-card Shorts (PNG bakes
+    // already contain the body; a second layer is the overlapping-text bug).
+    const useTextCanvas =
+        Boolean(text) &&
+        !isVideo &&
+        (storyPrefersTextCanvas(story) || Boolean(textStyle?.background));
+
+    if (useTextCanvas) {
+        const { gradientColors, color, fontSize } = getTextStoryStyle(story);
+        const taggedHandles = (story.taggedUsers || [])
+            .map((h) => String(h || '').replace(/^@+/, '').trim())
+            .filter(Boolean);
+        const placeLabel =
+            [story.venue, story.location].map((s) => String(s || '').trim()).find(Boolean) || null;
+        const canvasColors =
+            gradientColors.length >= 2
+                ? gradientColors
+                : [gradientColors[0] || '#111111', gradientColors[0] || '#111111'];
+        const baseColor = canvasColors[0] || '#111111';
+        const paragraphs = text
+            .split(/\n\s*\n/)
+            .map((part) => part.trim())
+            .filter(Boolean);
+        const blocks = paragraphs.length > 0 ? paragraphs : [text];
+        const lineHeight = Math.round(fontSize * 1.4);
+        return (
+            <View
+                key={story.id}
+                style={[styles.textOnlyRoot, { backgroundColor: baseColor }]}
+                collapsable={false}
+            >
+                {/* Absolute fill behind — must stay under the flex text layer (Android
+                    was painting LinearGradient over absolute-positioned Text). */}
+                <LinearGradient
+                    colors={canvasColors}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    pointerEvents="none"
+                    style={styles.textOnlyFill}
+                />
+                <View style={styles.textOnlyWrap} pointerEvents="box-none">
+                    <View style={styles.textOnlyBodyStack}>
+                        {blocks.map((para, index) => (
+                            <Text
+                                key={`body-${story.id}-${index}`}
+                                style={[
+                                    styles.textOnlyBody,
+                                    {
+                                        color,
+                                        fontSize,
+                                        lineHeight,
+                                        marginTop: index === 0 ? 0 : Math.round(fontSize * 0.75),
+                                    },
+                                ]}
+                            >
+                                {para}
+                            </Text>
+                        ))}
+                    </View>
+                    {placeLabel || taggedHandles.length > 0 ? (
+                        <View style={styles.textOnlyMetaRow} pointerEvents="box-none">
+                            {placeLabel ? (
+                                <View style={styles.textOnlyMetaPill}>
+                                    <Icon name="location-sharp" size={13} color="#FFFFFF" />
+                                    <Text style={styles.textOnlyMetaPillText} numberOfLines={1}>
+                                        {placeLabel}
+                                    </Text>
+                                </View>
+                            ) : null}
+                            {taggedHandles.map((handle) => (
+                                <StoryTaggedUserPill
+                                    key={`tag-${story.id}-${handle}`}
+                                    handle={handle}
+                                    open={tagTooltipHandle === handle}
+                                    elevated={tagTooltipHandle === handle}
+                                    onToggle={() =>
+                                        setTagTooltipHandle((prev) =>
+                                            prev === handle ? null : handle,
+                                        )
+                                    }
+                                    onViewProfile={() => {
+                                        setTagTooltipHandle(null);
+                                        onViewProfile?.(handle);
+                                    }}
+                                />
+                            ))}
+                        </View>
+                    ) : null}
+                </View>
+                {tagTooltipHandle ? (
+                    <Pressable
+                        style={styles.tagTooltipDismiss}
+                        onPress={() => setTagTooltipHandle(null)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Dismiss profile tip"
+                    />
+                ) : null}
+            </View>
+        );
+    }
+
+    const videoSource = storyVideoSource(mediaUri);
+    const stillUri = realPosterUri || resolveStoryMediaUrl(story.videoPosterUrl);
+    const posterSource =
+        (stillUri ? { uri: stillUri } : undefined) ||
+        (hasRealVisualMedia ? getStoryVideoPosterSource(mediaUri) : undefined);
+    const posterUri =
+        stillUri || (hasRealVisualMedia ? getStoryVideoPosterFallback(mediaUri) : undefined);
     const imageUri =
         stillUri ||
         (!isVideo ? resolveStoryMediaUrl(mediaUri) : undefined) ||
@@ -122,17 +255,6 @@ export default function StoryViewerMedia({
                 style={StyleSheet.absoluteFill}
                 resizeMode="cover"
             />
-        );
-    }
-
-    if (text) {
-        const { gradientColors, color, fontSize } = getTextStoryStyle(story);
-        return (
-            <LinearGradient colors={gradientColors} style={StyleSheet.absoluteFill}>
-                <View style={styles.textOnlyWrap}>
-                    <Text style={[styles.textOnlyBody, { color, fontSize }]}>{text}</Text>
-                </View>
-            </LinearGradient>
         );
     }
 
@@ -224,16 +346,88 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         backgroundColor: '#000',
     },
+    textOnlyRoot: {
+        ...StyleSheet.absoluteFillObject,
+        flex: 1,
+        alignSelf: 'stretch',
+        width: '100%',
+        height: '100%',
+        overflow: 'hidden',
+        backgroundColor: '#111111',
+    },
+    textOnlyFill: {
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 0,
+        elevation: 0,
+    },
+    // Flex layer (not absolute) so body paints above the gradient on Android.
     textOnlyWrap: {
         flex: 1,
+        width: '100%',
+        height: '100%',
+        zIndex: 1,
+        elevation: 1,
         alignItems: 'center',
         justifyContent: 'center',
+        // Clear absolute StoryViewerHeader (progress + avatar row) and bottom edge.
+        paddingTop: 84,
+        paddingBottom: 32,
         paddingHorizontal: 28,
+    },
+    textOnlyBodyStack: {
+        width: '100%',
+        maxWidth: '100%',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     textOnlyBody: {
         fontWeight: '700',
         textAlign: 'center',
-        lineHeight: 28,
+        width: '100%',
+        maxWidth: '100%',
+        // Android: avoid double-strike / ghost glyphs from font padding.
+        includeFontPadding: false,
+    },
+    textOnlyMetaRow: {
+        marginTop: 16,
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        justifyContent: 'center',
+        alignItems: 'center',
+        alignContent: 'center',
+        gap: 8,
+        width: '100%',
+        maxWidth: '100%',
+        paddingHorizontal: 4,
+        // Above body text inside the canvas; StoriesScreen still must shrink edge
+        // tap zones so these pills aren't covered by next/prev hit targets.
+        zIndex: 50,
+        elevation: 50,
+    },
+    textOnlyMetaPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        maxWidth: '100%',
+        flexShrink: 1,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 999,
+        backgroundColor: 'rgba(255,255,255,0.22)',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255,255,255,0.4)',
+    },
+    textOnlyMetaPillText: {
+        color: '#FFFFFF',
+        fontSize: 14,
+        fontWeight: '700',
+        flexShrink: 1,
+    },
+    /** Sits under the open tag pop-out so outside taps dismiss without eating swipe. */
+    tagTooltipDismiss: {
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 20,
+        elevation: 20,
     },
     linkWrap: {
         flex: 1,

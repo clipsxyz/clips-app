@@ -45,11 +45,12 @@ import { hasGalleryMediaPermission } from '../utils/galleryMediaPermissionsNativ
 import { pickFromFullGallery } from '../utils/pickDeviceMediaNative';
 import { CAROUSEL_MAX_ITEMS as MAX_GALLERY_ITEMS } from '../constants';
 import { ox } from '../constants/nativeOpticalScale';
+import { UCL_CANVAS_NAVY } from '../theme/gazetteerAmbientNative';
 
-const CAMERA_SETTINGS_SURFACE = '#14161A';
+/** Match Edit Profile sheet canvas (UCL navy), not Instagram charcoal. */
 const CAMERA_SETTINGS_SNAP = ['78%'] as const;
 const CAMERA_SETTINGS_BG = {
-    backgroundColor: CAMERA_SETTINGS_SURFACE,
+    backgroundColor: UCL_CANVAS_NAVY,
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
 };
@@ -60,9 +61,8 @@ const CAMERA_SETTINGS_HANDLE = {
 
 type CreateMode = 'photo' | 'video' | 'post' | 'story' | 'text' | 'community';
 
-/** Footer mode tabs — left → right: POST, SHORTS, TEXT, 90s VIDEO, COMMUNITY. */
+/** Footer mode tabs — Post is the shutter-side roll fan; tabs are camera modes only. */
 const FOOTER_MODES: Array<{ id: CreateMode; label: string }> = [
-    { id: 'post', label: 'POST' },
     { id: 'story', label: 'SHORTS' },
     { id: 'text', label: 'TEXT' },
     { id: 'video', label: '90s VIDEO' },
@@ -109,56 +109,77 @@ function GalleryFanButton({
     recent,
     disabled,
     onPress,
+    label,
+    shape = 'fan',
+    accessibilityLabel,
 }: {
     recent: DmRecentFile[];
     disabled?: boolean;
     onPress: () => void;
+    label?: string;
+    /** `fan` = stacked rounded cards (Post); `round` = circular stack (Shorts). */
+    shape?: 'fan' | 'round';
+    accessibilityLabel?: string;
 }) {
     const showFan = recent.length >= 2;
     const front = recent[0];
     const mid = recent[1];
     const back = recent[2];
     const frontUri = front?.thumbUri || (!front?.isVideo ? front?.uri : undefined);
+    const round = shape === 'round';
+
+    const thumb = (file: DmRecentFile | undefined, fallbackIcon: string) => {
+        if (!file) return null;
+        const uri = file.thumbUri || (!file.isVideo ? file.uri : undefined);
+        if (uri) {
+            return <Image source={{ uri }} style={styles.galleryFanImage} />;
+        }
+        return (
+            <View style={styles.galleryFanFallback}>
+                <Icon name={fallbackIcon as 'videocam'} size={ox(12)} color="#FFFFFF" />
+            </View>
+        );
+    };
 
     return (
         <TouchableOpacity
             style={styles.galleryFanHit}
             onPress={onPress}
-            accessibilityLabel="Open gallery"
+            accessibilityLabel={accessibilityLabel || label || 'Open gallery'}
             disabled={disabled}
             activeOpacity={0.88}
         >
             {showFan ? (
                 <View style={styles.galleryFanStack}>
                     {back ? (
-                        <View style={[styles.galleryFanCard, styles.galleryFanBack]}>
-                            {(back.thumbUri || !back.isVideo) && (back.thumbUri || back.uri) ? (
-                                <Image
-                                    source={{ uri: back.thumbUri || back.uri }}
-                                    style={styles.galleryFanImage}
-                                />
-                            ) : (
-                                <View style={styles.galleryFanFallback}>
-                                    <Icon name="videocam" size={ox(12)} color="#FFFFFF" />
-                                </View>
-                            )}
+                        <View
+                            style={[
+                                styles.galleryFanCard,
+                                round ? styles.galleryFanCardRound : null,
+                                round ? styles.galleryFanBackRound : styles.galleryFanBack,
+                            ]}
+                        >
+                            {thumb(back, 'videocam')}
                         </View>
                     ) : null}
                     {mid ? (
-                        <View style={[styles.galleryFanCard, styles.galleryFanMid]}>
-                            {(mid.thumbUri || !mid.isVideo) && (mid.thumbUri || mid.uri) ? (
-                                <Image
-                                    source={{ uri: mid.thumbUri || mid.uri }}
-                                    style={styles.galleryFanImage}
-                                />
-                            ) : (
-                                <View style={styles.galleryFanFallback}>
-                                    <Icon name="videocam" size={ox(12)} color="#FFFFFF" />
-                                </View>
-                            )}
+                        <View
+                            style={[
+                                styles.galleryFanCard,
+                                round ? styles.galleryFanCardRound : null,
+                                round ? styles.galleryFanMidRound : styles.galleryFanMid,
+                            ]}
+                        >
+                            {thumb(mid, 'videocam')}
                         </View>
                     ) : null}
-                    <View style={[styles.galleryFanCard, styles.galleryFanFront]}>
+                    <View
+                        style={[
+                            styles.galleryFanCard,
+                            round ? styles.galleryFanCardRound : null,
+                            styles.galleryFanFront,
+                        ]}
+                    >
                         {frontUri ? (
                             <Image source={{ uri: frontUri }} style={styles.galleryFanImage} />
                         ) : (
@@ -174,7 +195,7 @@ function GalleryFanButton({
                     </View>
                 </View>
             ) : (
-                <View style={styles.galleryBtn}>
+                <View style={[styles.galleryBtn, round ? styles.galleryBtnRound : null]}>
                     {frontUri ? (
                         <>
                             <Image source={{ uri: frontUri }} style={styles.gallerySingleImage} />
@@ -189,6 +210,17 @@ function GalleryFanButton({
                     )}
                 </View>
             )}
+            {label ? (
+                <View style={styles.galleryFanLabelRow}>
+                    <Text style={styles.galleryFanLabel}>{label}</Text>
+                    <Icon
+                        name="location-outline"
+                        size={ox(11)}
+                        color="#FFFFFF"
+                        style={styles.galleryFanLabelIcon}
+                    />
+                </View>
+            ) : null}
         </TouchableOpacity>
     );
 }
@@ -487,43 +519,59 @@ export default function InstantCreateScreen({ navigation, route }: any) {
         [navigation],
     );
 
-    const pickGalleryMedia = useCallback(async () => {
-        const asStory = modeRef.current === 'story';
-        try {
-            const maxItems = asStory ? 1 : MAX_GALLERY_ITEMS;
-            const picked = await pickFromFullGallery(maxItems);
-            if (picked === 'denied') {
+    const pickGalleryMedia = useCallback(
+        async (opts?: { asStory?: boolean }) => {
+            const asStory = opts?.asStory ?? modeRef.current === 'story';
+            try {
+                const maxItems = asStory ? 1 : MAX_GALLERY_ITEMS;
+                const picked = await pickFromFullGallery(maxItems);
+                if (picked === 'denied') {
+                    setHubAlert({
+                        title: 'Gallery access needed',
+                        message:
+                            'Allow access to all photos and videos in Settings so you can see your full camera roll.',
+                        icon: 'alert',
+                        confirmButtonText: 'OK',
+                    });
+                    return;
+                }
+                if (picked === 'cancel') return;
+                const supported = picked.filter(assetIsSupportedGalleryItem);
+                if (supported.length === 0) {
+                    setHubAlert({
+                        title: 'No Supported Files',
+                        message: 'Please select images or videos from your gallery.',
+                        icon: 'alert',
+                        confirmButtonText: 'OK',
+                    });
+                    return;
+                }
+                const items = supported.slice(0, maxItems);
+                void navigateFromAssets(items, asStory, !asStory && items.length >= 2);
+            } catch (err: any) {
                 setHubAlert({
-                    title: 'Gallery access needed',
-                    message:
-                        'Allow access to all photos and videos in Settings so you can see your full camera roll.',
+                    title: 'Media error',
+                    message: err?.message || 'Could not open your gallery.',
                     icon: 'alert',
                     confirmButtonText: 'OK',
                 });
-                return;
             }
-            if (picked === 'cancel') return;
-            const supported = picked.filter(assetIsSupportedGalleryItem);
-            if (supported.length === 0) {
-                setHubAlert({
-                    title: 'No Supported Files',
-                    message: 'Please select images or videos from your gallery.',
-                    icon: 'alert',
-                    confirmButtonText: 'OK',
-                });
-                return;
-            }
-            const items = supported.slice(0, maxItems);
-            void navigateFromAssets(items, asStory, !asStory && items.length >= 2);
-        } catch (err: any) {
-            setHubAlert({
-                title: 'Media error',
-                message: err?.message || 'Could not open your gallery.',
-                icon: 'alert',
-                confirmButtonText: 'OK',
-            });
-        }
-    }, [navigateFromAssets]);
+        },
+        [navigateFromAssets],
+    );
+
+    const openPostFromRoll = useCallback(() => {
+        if (recording) return;
+        setError(null);
+        setMode('post');
+    }, [recording]);
+
+    const openShortsFromRoll = useCallback(() => {
+        if (recording) return;
+        setError(null);
+        setMode('story');
+        void pickGalleryMedia({ asStory: true });
+    }, [pickGalleryMedia, recording]);
 
     const takePhoto = async () => {
         if (busy || recording || !cameraAllowed || !cameraRef.current) return;
@@ -787,6 +835,14 @@ export default function InstantCreateScreen({ navigation, route }: any) {
 
                     <View style={styles.cameraControls} pointerEvents="box-none">
                         <View style={styles.shutterRow}>
+                            <GalleryFanButton
+                                recent={recentGallery}
+                                shape="fan"
+                                label="Post"
+                                disabled={recording}
+                                onPress={openPostFromRoll}
+                                accessibilityLabel="Post from camera roll"
+                            />
                             <CameraShutterButton
                                 mode={shutterMode}
                                 busy={busy}
@@ -796,12 +852,20 @@ export default function InstantCreateScreen({ navigation, route }: any) {
                                 onTakePhoto={() => void takePhoto()}
                                 onToggleRecording={toggleRecording}
                             />
+                            <GalleryFanButton
+                                recent={recentGallery}
+                                shape="round"
+                                label="Shorts"
+                                disabled={recording}
+                                onPress={openShortsFromRoll}
+                                accessibilityLabel="Shorts from camera roll"
+                            />
                         </View>
                     </View>
                 </View>
             )}
 
-            {/* Black footer: fixed gallery fan; mode tabs scroll underneath it. */}
+            {/* Black footer: mode tabs only (roll fans sit beside the shutter). */}
             <View style={[styles.blackFooter, { paddingBottom: footerPad }]}>
                 <View style={[styles.footerRow, recording ? styles.modeRowDim : null]}>
                     <ScrollView
@@ -831,21 +895,6 @@ export default function InstantCreateScreen({ navigation, route }: any) {
                             );
                         })}
                     </ScrollView>
-
-                    <View style={styles.footerFanPin} pointerEvents="box-none">
-                        <View style={styles.footerFanScrim} pointerEvents="none" />
-                        <GalleryFanButton
-                            recent={recentGallery}
-                            disabled={recording}
-                            onPress={() => {
-                                if (mode === 'story') {
-                                    void pickGalleryMedia();
-                                    return;
-                                }
-                                selectMode('post');
-                            }}
-                        />
-                    </View>
                 </View>
             </View>
 
@@ -1051,9 +1100,11 @@ const styles = StyleSheet.create({
         zIndex: 4,
     },
     shutterRow: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: ox(78),
+        flexDirection: 'row',
+        alignItems: 'flex-end',
+        justifyContent: 'space-between',
+        paddingHorizontal: ox(28),
+        minHeight: ox(96),
     },
     topBar: {
         position: 'absolute',
@@ -1254,29 +1305,9 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: ox(18),
-        // Start clear of the pinned fan; dragging slides pills under it.
-        paddingLeft: ox(16) + ox(48) + ox(10),
+        paddingLeft: ox(20),
         paddingRight: ox(20),
         minHeight: ox(52),
-    },
-    footerFanPin: {
-        position: 'absolute',
-        left: 0,
-        top: 0,
-        bottom: 0,
-        width: ox(16) + ox(48) + ox(6),
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingLeft: ox(16),
-        zIndex: 3,
-    },
-    footerFanScrim: {
-        position: 'absolute',
-        left: 0,
-        top: 0,
-        bottom: 0,
-        width: '100%',
-        backgroundColor: '#000000',
     },
     footerTabHit: {
         paddingVertical: ox(10),
@@ -1293,10 +1324,11 @@ const styles = StyleSheet.create({
         fontWeight: '800',
     },
     galleryFanHit: {
-        width: ox(48),
-        height: ox(48),
+        width: ox(64),
         alignItems: 'center',
-        justifyContent: 'center',
+        justifyContent: 'flex-end',
+        gap: ox(6),
+        paddingBottom: ox(4),
     },
     galleryFanStack: {
         width: ox(48),
@@ -1314,6 +1346,9 @@ const styles = StyleSheet.create({
         borderColor: 'rgba(255,255,255,0.88)',
         backgroundColor: 'rgba(20,20,24,0.9)',
     },
+    galleryFanCardRound: {
+        borderRadius: ox(21),
+    },
     galleryFanBack: {
         transform: [{ rotate: '-9deg' }, { translateX: -ox(5) }, { translateY: ox(1) }],
         opacity: 0.72,
@@ -1321,6 +1356,16 @@ const styles = StyleSheet.create({
     },
     galleryFanMid: {
         transform: [{ rotate: '8deg' }, { translateX: ox(5) }, { translateY: ox(1) }],
+        opacity: 0.85,
+        zIndex: 2,
+    },
+    galleryFanBackRound: {
+        transform: [{ translateX: -ox(4) }, { translateY: ox(1) }],
+        opacity: 0.72,
+        zIndex: 1,
+    },
+    galleryFanMidRound: {
+        transform: [{ translateX: ox(4) }, { translateY: ox(1) }],
         opacity: 0.85,
         zIndex: 2,
     },
@@ -1343,6 +1388,26 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         backgroundColor: 'rgba(0,0,0,0.28)',
     },
+    galleryFanLabelRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(2),
+    },
+    galleryFanLabel: {
+        color: '#FFFFFF',
+        fontSize: ox(11),
+        fontWeight: '700',
+        letterSpacing: 0.2,
+        textShadowColor: 'rgba(0,0,0,0.55)',
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 2,
+    },
+    galleryFanLabelIcon: {
+        textShadowColor: 'rgba(0,0,0,0.55)',
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 2,
+        marginTop: 1,
+    },
     galleryBtn: {
         width: ox(44),
         height: ox(44),
@@ -1353,6 +1418,9 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         overflow: 'hidden',
+    },
+    galleryBtnRound: {
+        borderRadius: ox(22),
     },
     gallerySingleImage: {
         ...StyleSheet.absoluteFillObject,

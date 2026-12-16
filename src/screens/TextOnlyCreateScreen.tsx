@@ -3,6 +3,7 @@ import { gazetteerAlert } from '../utils/gazetteerAlertNative';
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -12,6 +13,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  type KeyboardEvent,
 } from 'react-native';
 import Animated, {
   Easing,
@@ -26,11 +28,15 @@ import Avatar from '../components/Avatar.native';
 import VerifiedBadge from '../components/VerifiedBadge.native';
 import PlaceAutocompleteField from '../components/PlaceAutocompleteField.native';
 import type { LocationSuggestion } from '../api/locations';
-import { composerPlaceFieldsFromSuggestion } from '../utils/composerPlaceFields';
+import {
+  composerFieldLabelFromSuggestion,
+  composerPlaceFieldsFromSuggestion,
+} from '../utils/composerPlaceFields';
 import { warmPlaceGeocode } from '../utils/pickPlaceFeedScope';
 import { TEXT_POST_BODY_MAX_LENGTH } from '../constants';
 import { consumeDraftAfterPublish, saveOrUpdateDraft } from '../api/drafts.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
+import GazetteerMenuSheet from '../components/GazetteerMenuSheet.native';
 import {
   failedToSaveSheet,
   nothingToSaveSheet,
@@ -56,27 +62,86 @@ import { normalizeHttpUrl } from '../utils/linkPreview';
 import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
 
 type TagUser = { handle: string; displayName?: string; avatarUrl?: string };
+type TextAlignMode = 'center' | 'left';
+type TextFontStyleId = 'clean' | 'serif' | 'bold';
+type PublishDestination = 'feed' | 'shorts';
+type ComposeStep = 'write' | 'review';
+
+const TEXT_FONT_STYLES: Array<{
+  id: TextFontStyleId;
+  label: string;
+  fontFamily: string;
+  fontWeight: '500' | '600' | '800';
+}> = [
+  {
+    id: 'clean',
+    label: 'Clean Sans',
+    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif',
+    fontWeight: '600',
+  },
+  {
+    id: 'serif',
+    label: 'Serif',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    fontWeight: '500',
+  },
+  {
+    id: 'bold',
+    label: 'Bold',
+    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif-medium',
+    fontWeight: '800',
+  },
+];
+
+/** TikTok-like: large display type for short posts, scales down toward 500 chars.
+ *  Coarse buckets reduce paste / focus thrashing. */
+function textDisplayFontSize(charCount: number): number {
+  const n = Math.max(0, charCount);
+  if (n <= 48) return ox(34);
+  if (n <= 140) return ox(24);
+  if (n <= 280) return ox(18);
+  return ox(15);
+}
 
 function TemplateComposerBackground({
   template,
   children,
+  fill,
 }: {
   template?: TextStoryTemplate;
   children: React.ReactNode;
+  fill?: boolean;
 }) {
   const background = template?.background || TEXT_ONLY_CANVAS_BG;
   const colors = gradientColorsFromCss(background);
   const isGradient = background.includes('gradient');
-  if (isGradient && colors.length >= 2) {
-    return (
-      <LinearGradient colors={colors} style={styles.composerSurface}>
-        {children}
-      </LinearGradient>
-    );
-  }
+  const fillBg = isGradient && colors.length >= 2 ? (
+    <LinearGradient
+      colors={colors}
+      style={StyleSheet.absoluteFillObject}
+      pointerEvents="none"
+    />
+  ) : (
+    <View
+      pointerEvents="none"
+      style={[
+        StyleSheet.absoluteFillObject,
+        { backgroundColor: colors[0] || TEXT_ONLY_CANVAS_BG },
+      ]}
+    />
+  );
   return (
-        <View style={[styles.composerSurface, { backgroundColor: colors[0] || TEXT_ONLY_CANVAS_BG }]}>
-      {children}
+    <View
+      style={[
+        styles.composerSurface,
+        styles.composerSurfaceInCard,
+        fill && styles.composerSurfaceFill,
+      ]}
+    >
+      {fillBg}
+      <View style={fill ? styles.composerContentFill : styles.composerContent}>
+        {children}
+      </View>
     </View>
   );
 }
@@ -84,27 +149,38 @@ function TemplateComposerBackground({
 function TextCardComposerBackground({
   styleId,
   children,
+  fill,
 }: {
   styleId: TextCardStyleId;
   children: React.ReactNode;
+  fill?: boolean;
 }) {
   const spec = TEXT_CARD_STYLES[styleId];
-  if (spec.colors.length >= 2) {
-    return (
-      <LinearGradient colors={spec.colors} style={styles.composerSurface}>
-        {children}
-      </LinearGradient>
+  const fillBg =
+    spec.colors.length >= 2 ? (
+      <LinearGradient
+        colors={spec.colors}
+        style={StyleSheet.absoluteFillObject}
+        pointerEvents="none"
+      />
+    ) : (
+      <View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFillObject, { backgroundColor: spec.colors[0] }]}
+      />
     );
-  }
   return (
     <View
       style={[
         styles.composerSurface,
-        styles.charcoalSurface,
-        { backgroundColor: spec.colors[0] },
+        styles.composerSurfaceInCard,
+        fill && styles.composerSurfaceFill,
       ]}
     >
-      {children}
+      {fillBg}
+      <View style={fill ? styles.composerContentFill : styles.composerContent}>
+        {children}
+      </View>
     </View>
   );
 }
@@ -113,7 +189,12 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
   const isLinkPost = !!route.params?.linkPost;
-  const isStory24 = !!route.params?.story24 || isLinkPost;
+  /** Forced Shorts path from deep links / link posts — destination toggle is hidden. */
+  const forcedStory24 = !!route.params?.story24 || isLinkPost;
+  const [publishDestination, setPublishDestination] = useState<PublishDestination>(
+    forcedStory24 ? 'shorts' : 'feed',
+  );
+  const isStory24 = forcedStory24 || publishDestination === 'shorts';
 
   const [text, setText] = useState(String(route.params?.text || route.params?.textBody || ''));
   const [locationText, setLocationText] = useState(String(route.params?.location || ''));
@@ -128,7 +209,13 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
     route.params?.textTemplateId || route.params?.templateId || null,
   );
   const [textCardStyle, setTextCardStyle] = useState<TextCardStyleId>('solid-black');
+  const [textAlign, setTextAlign] = useState<TextAlignMode>('center');
+  const [fontStyleId, setFontStyleId] = useState<TextFontStyleId>('clean');
+  const [leaveSheetOpen, setLeaveSheetOpen] = useState(false);
+  const [composeStep, setComposeStep] = useState<ComposeStep>('write');
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [showLocationSheet, setShowLocationSheet] = useState(false);
+  const [showTagPeopleSheet, setShowTagPeopleSheet] = useState(false);
   const [showTemplatePicker, setShowTemplatePicker] = useState(false);
   const [showTemplateCue, setShowTemplateCue] = useState(false);
   const cueScale = useSharedValue(0.6);
@@ -181,6 +268,23 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
   }, []);
 
   useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const onShow = (e: KeyboardEvent) => {
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+    };
+    const onHide = () => {
+      setKeyboardHeight(0);
+    };
+    const subShow = Keyboard.addListener(showEvent, onShow);
+    const subHide = Keyboard.addListener(hideEvent, onHide);
+    return () => {
+      subShow.remove();
+      subHide.remove();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!showTemplateCue) return;
     cueScale.value = 0.6;
     cueOpacity.value = 0;
@@ -207,7 +311,7 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
   }));
 
   useEffect(() => {
-    if (!showLocationSheet) return;
+    if (!showTagPeopleSheet) return;
     const q = tagSearchQuery.trim().replace(/^@/, '');
     if (!q) {
       setTagSearchUsers([]);
@@ -245,17 +349,27 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [showLocationSheet, tagSearchQuery]);
+  }, [showTagPeopleSheet, tagSearchQuery]);
 
   const canPost = text.trim().length > 0;
 
   const finishToFeed = useCallback(() => {
-    if (isStory24) {
-      navigation.navigate('Stories', { forceRefreshAt: Date.now() });
-      return;
-    }
+    // Always land on the newsfeed after post/draft — never the legacy Shorts list.
     navigateMainTab(navigation, 'Home', { forceRefreshAt: Date.now() });
-  }, [isStory24, navigation]);
+  }, [navigation]);
+
+  const activeFont = TEXT_FONT_STYLES.find((f) => f.id === fontStyleId) || TEXT_FONT_STYLES[0];
+  // Debounce auto-size so paste doesn't instantly change fontSize/lineHeight
+  // (Android TextInput often blanks / clips the whole card on that remasure).
+  const [displayFontSize, setDisplayFontSize] = useState(() =>
+    textDisplayFontSize(String(route.params?.text || route.params?.textBody || '').trim().length),
+  );
+  useEffect(() => {
+    const next = textDisplayFontSize(text.trim().length);
+    if (next === displayFontSize) return;
+    const t = setTimeout(() => setDisplayFontSize(next), 180);
+    return () => clearTimeout(t);
+  }, [text, displayFontSize]);
 
   const buildTextStyle = useCallback(() => {
     if (activeTemplate) {
@@ -263,11 +377,22 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
         color: activeTemplate.textColor,
         size: activeTemplate.textSize,
         background: activeTemplate.background,
-        fontFamily: activeTemplate.fontFamily,
+        fontFamily: activeTemplate.fontFamily || activeFont.fontFamily,
+        align: textAlign,
       };
     }
-    return { color: '#ffffff', size: 'medium' as const, background: TEXT_ONLY_CANVAS_BG };
-  }, [activeTemplate]);
+    const card = TEXT_CARD_STYLES[textCardStyle];
+    return {
+      color: card.textColor,
+      size: 'medium' as const,
+      background:
+        card.colors.length >= 2
+          ? `linear-gradient(135deg, ${card.colors[0]} 0%, ${card.colors[1]} 100%)`
+          : card.colors[0],
+      fontFamily: activeFont.fontFamily,
+      align: textAlign,
+    };
+  }, [activeFont.fontFamily, activeTemplate, textAlign, textCardStyle]);
 
   const handleSaveToDrafts = async () => {
     if (!text.trim()) {
@@ -400,15 +525,7 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
       navigation.goBack();
       return;
     }
-    gazetteerAlert('Leave composer?', 'Save your text as a draft or discard changes.', [
-      { text: 'Keep editing', style: 'cancel' },
-      {
-        text: 'Discard',
-        style: 'destructive',
-        onPress: () => navigation.goBack(),
-      },
-      { text: 'Save draft', onPress: () => void handleSaveToDrafts() },
-    ]);
+    setLeaveSheetOpen(true);
   };
 
   const addTaggedUser = (handle: string) => {
@@ -426,113 +543,359 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
   const inputColor = !isStory24
     ? TEXT_CARD_STYLES[textCardStyle].textColor
     : activeTemplate?.textColor || '#FFFFFF';
-  const inputFontSize = 16;
   const composerHandle = (user?.handle || user?.name || 'You').replace(/^@+/, '');
+  const placeBadge =
+    [locationText, venueText, landmarkText].map((s) => s.trim()).filter(Boolean)[0] || null;
+  const peopleBadge =
+    taggedUsers.length === 0
+      ? null
+      : taggedUsers.length === 1
+        ? `@${taggedUsers[0]}`
+        : `${taggedUsers.length} people`;
+  // AndroidManifest uses adjustResize — window already shrinks above the keyboard.
+  // Do NOT add keyboardHeight as padding/margin on Android (that creates a dead grey gap).
+  const keyboardOpen = keyboardHeight > 0;
+  const themeOptions = isStory24 ? TEXT_STORY_TEMPLATES.slice(0, 12) : TEXT_CARD_STYLE_OPTIONS;
+
+  const cycleFontStyle = () => {
+    const idx = TEXT_FONT_STYLES.findIndex((f) => f.id === fontStyleId);
+    setFontStyleId(TEXT_FONT_STYLES[(idx + 1) % TEXT_FONT_STYLES.length].id);
+    hapticLight();
+  };
+
+  const cycleAlign = () => {
+    setTextAlign((prev) => (prev === 'center' ? 'left' : 'center'));
+    hapticLight();
+  };
+
+  const goToReview = () => {
+    if (!canPost) return;
+    Keyboard.dismiss();
+    setComposeStep('review');
+    hapticLight();
+  };
+
+  const clearPlaceFields = () => {
+    setLocationText('');
+    setVenueText('');
+    setLandmarkText('');
+  };
+
+  const closeTagPeopleSheet = () => {
+    setShowTagPeopleSheet(false);
+    setTagSearchQuery('');
+    setTagSearchUsers([]);
+  };
+
+  const renderThemeStrip = (compact?: boolean) => (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={[styles.themeStrip, compact && styles.themeStripCompact]}
+      keyboardShouldPersistTaps="always"
+    >
+      {themeOptions.map((option: any) => {
+        const id = option.id as string;
+        const selected = isStory24 ? selectedTemplateId === id : textCardStyle === id;
+        const colors = isStory24 ? gradientColorsFromCss(option.background) : option.colors;
+        const swatchText = option.textColor || '#FFFFFF';
+        return (
+          <TouchableOpacity
+            key={id}
+            onPress={() => {
+              hapticLight();
+              if (isStory24) setSelectedTemplateId(id);
+              else setTextCardStyle(id as TextCardStyleId);
+            }}
+            accessibilityRole="button"
+            accessibilityState={{ selected }}
+            style={[
+              compact ? styles.themeThumbCompact : styles.themeThumb,
+              selected && styles.themeThumbSelected,
+            ]}
+          >
+            {colors.length >= 2 ? (
+              <LinearGradient colors={colors} style={styles.themeThumbFill}>
+                <Text style={[styles.themeThumbAa, { color: swatchText }]}>Aa</Text>
+              </LinearGradient>
+            ) : (
+              <View style={[styles.themeThumbFill, { backgroundColor: colors[0] }]}>
+                <Text style={[styles.themeThumbAa, { color: swatchText }]}>Aa</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        );
+      })}
+    </ScrollView>
+  );
+
+  const cardShellFallback =
+    (isStory24
+      ? gradientColorsFromCss(activeTemplate?.background || TEXT_ONLY_CANVAS_BG)[0]
+      : TEXT_CARD_STYLES[textCardStyle].colors[0]) || '#1f1f1f';
+
+  const renderStyledCard = (editable: boolean, opts?: { fill?: boolean }) => {
+    const fill = !!opts?.fill;
+    const header = (
+      <View style={styles.cardHeaderBlock} collapsable={false}>
+        <View style={styles.previewAvatarRing}>
+          <Avatar
+            src={user?.avatarUrl}
+            name={user?.name || user?.handle || 'User'}
+            handle={user?.handle}
+            size={editable ? ox(56) : ox(64)}
+          />
+        </View>
+        <View style={styles.previewHandleRow}>
+          <Text style={[styles.previewHandle, { color: inputColor }]} numberOfLines={1}>
+            {composerHandle}
+          </Text>
+          <VerifiedBadge accountType={resolveVerifiedAccountType(user?.accountType)} size={14} />
+        </View>
+      </View>
+    );
+    // Android: avoid setting lineHeight on TextInput — it often blanks text after paste.
+    const editorTextStyle = {
+      color: inputColor,
+      fontSize: displayFontSize,
+      ...(Platform.OS === 'ios'
+        ? { lineHeight: Math.round(displayFontSize * 1.28) }
+        : null),
+      fontFamily: activeFont.fontFamily,
+      fontWeight: activeFont.fontWeight,
+      textAlign,
+    } as const;
+    const editor = editable ? (
+      <TextInput
+        value={text}
+        onChangeText={setText}
+        placeholder={
+          isLinkPost ? 'Paste a YouTube, TikTok, Instagram, or web link' : 'Start writing…'
+        }
+        placeholderTextColor={
+          inputColor === '#FFFFFF' || !activeTemplate
+            ? 'rgba(255,255,255,0.45)'
+            : `${inputColor}99`
+        }
+        style={[styles.textInput, fill && styles.textInputFill, editorTextStyle]}
+        multiline
+        // Fill mode: scroll inside the input so paste can't push avatar/handle off-card.
+        scrollEnabled={fill}
+        maxLength={TEXT_POST_BODY_MAX_LENGTH}
+        autoFocus={composeStep === 'write'}
+        textAlign={textAlign}
+        textAlignVertical="top"
+        underlineColorAndroid="transparent"
+        importantForAutofill="no"
+      />
+    ) : (
+      <Text
+        style={[
+          styles.reviewBodyText,
+          {
+            color: inputColor,
+            fontSize: displayFontSize,
+            lineHeight: Math.round(displayFontSize * 1.28),
+            fontFamily: activeFont.fontFamily,
+            fontWeight: activeFont.fontWeight,
+            textAlign,
+          },
+        ]}
+      >
+        {text.trim()}
+      </Text>
+    );
+    const learnMore =
+      !isStory24 && attachedLinkUrl ? (
+        <TouchableOpacity
+          style={styles.composerLearnMore}
+          onPress={() => {
+            setLinkDraft(attachedLinkUrl);
+            setLinkDraftError(null);
+            setShowLinkSheet(true);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Edit attached link"
+          activeOpacity={0.88}
+        >
+          <LinearGradient
+            colors={['#22C55E', '#FFD400', '#FF4D9A']}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={styles.composerLearnMoreEdge}
+          >
+            <View style={styles.composerLearnMoreFill}>
+              <Icon name="open-outline" size={ox(15)} color="#FFFFFF" />
+              <Text style={styles.composerLearnMoreText}>Learn more</Text>
+              <Icon name="chevron-forward" size={ox(15)} color="#FFFFFF" />
+            </View>
+          </LinearGradient>
+        </TouchableOpacity>
+      ) : null;
+
+    // Fill/write: pin avatar+handle above the editor so paste auto-scroll can't
+    // bury them under a solid theme-colored (often black) empty region.
+    const body = fill ? (
+      <View style={styles.cardInnerFill}>
+        {header}
+        {editor}
+        {learnMore}
+        <View style={styles.previewMeta}>
+          <ComposerLinkPreview text={text} />
+          {isLinkPost ? (
+            <Text style={styles.linkHint}>
+              We’ll fetch a cover, title, and source badge for your story.
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    ) : (
+      <View style={[styles.cardInner, !editable && styles.cardInnerReview]}>
+        {header}
+        {editor}
+        {learnMore}
+      </View>
+    );
+
+    return (
+      <View
+        style={[
+          styles.cardShell,
+          fill && styles.cardShellFill,
+          { backgroundColor: cardShellFallback },
+        ]}
+        collapsable={false}
+      >
+        {isStory24 ? (
+          <TemplateComposerBackground template={activeTemplate} fill={fill}>
+            {body}
+          </TemplateComposerBackground>
+        ) : (
+          <TextCardComposerBackground styleId={textCardStyle} fill={fill}>
+            {body}
+          </TextCardComposerBackground>
+        )}
+      </View>
+    );
+  };
 
   return (
     <View style={styles.root}>
       <KeyboardAvoidingView
         style={styles.flex}
+        // iOS only — Android adjustResize already shrinks the window above the keyboard.
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
+        keyboardVerticalOffset={0}
       >
         <View style={[styles.header, { paddingTop: Math.max(insets.top, 12) }]}>
-          <View style={styles.headerLeft}>
-            <TouchableOpacity onPress={handleCancel} hitSlop={8}>
+          {composeStep === 'review' ? (
+            <TouchableOpacity
+              onPress={() => {
+                setComposeStep('write');
+                hapticLight();
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+            >
+              <Text style={styles.cancelText}>Back</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity onPress={handleCancel} hitSlop={8} accessibilityRole="button">
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
-            {isStory24 ? (
-            <View style={styles.templateBtnWrap}>
-              {showTemplateCue ? (
-                <Animated.View style={[styles.templateCueBubble, templateCueStyle]} pointerEvents="none">
-                  <LinearGradient
-                    colors={['#f6e27a', '#d4af37', '#d8dde3']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 0 }}
-                    style={styles.templateCueGradient}
-                  >
-                    <Text style={styles.templateCueText} numberOfLines={1}>
-                      Try template
-                    </Text>
-                  </LinearGradient>
-                  <View style={styles.templateCueTail} />
-                </Animated.View>
-              ) : null}
-              <TouchableOpacity
-                style={[styles.templateBtn, selectedTemplateId && styles.templateBtnActive]}
-                onPress={() => setShowTemplatePicker(true)}
-                accessibilityLabel="Choose template"
-              >
-                <Icon name="layers-outline" size={ox(20)} color="#FFFFFF" />
-              </TouchableOpacity>
-            </View>
-            ) : null}
-          </View>
+          )}
           <View style={styles.headerRight}>
-            {!isStory24 ? (
-              <TouchableOpacity
-                style={[styles.headerIconBtn, attachedLinkUrl ? styles.headerIconBtnActive : null]}
-                onPress={() => {
-                  setLinkDraft(attachedLinkUrl || '');
-                  setLinkDraftError(null);
-                  setShowLinkSheet(true);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={attachedLinkUrl ? 'Edit attached link' : 'Add link'}
-              >
-                <Icon
-                  name={attachedLinkUrl ? 'link' : 'link-outline'}
-                  size={ox(22)}
-                  color={attachedLinkUrl ? '#FDE68A' : '#FFFFFF'}
-                />
-              </TouchableOpacity>
+            {composeStep === 'write' && isStory24 ? (
+              <View style={styles.templateBtnWrap}>
+                {showTemplateCue ? (
+                  <Animated.View style={[styles.templateCueBubble, templateCueStyle]} pointerEvents="none">
+                    <LinearGradient
+                      colors={['#f6e27a', '#d4af37', '#d8dde3']}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 0 }}
+                      style={styles.templateCueGradient}
+                    >
+                      <Text style={styles.templateCueText} numberOfLines={1}>
+                        Try template
+                      </Text>
+                    </LinearGradient>
+                    <View style={styles.templateCueTail} />
+                  </Animated.View>
+                ) : null}
+                <TouchableOpacity
+                  style={[styles.templateBtn, selectedTemplateId && styles.templateBtnActive]}
+                  onPress={() => setShowTemplatePicker(true)}
+                  accessibilityLabel="Choose template"
+                >
+                  <Icon name="layers-outline" size={ox(18)} color="#FFFFFF" />
+                </TouchableOpacity>
+              </View>
             ) : null}
-            <TouchableOpacity
-              style={styles.headerIconBtn}
-              onPress={() => setShowLocationSheet(true)}
-              accessibilityLabel="Add location, venue, and landmark"
-            >
-              <Icon name="location-outline" size={ox(24)} color="#FFFFFF" />
-            </TouchableOpacity>
-            {isStory24 ? null : (
+            {composeStep === 'review' && !isStory24 ? (
               <TouchableOpacity
                 onPress={() => setScheduleSheetOpen(true)}
                 hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel="Schedule post"
               >
-                <Icon name="time-outline" size={ox(22)} color="#FFFFFF" />
+                <Icon name="time-outline" size={ox(20)} color="#FFFFFF" />
               </TouchableOpacity>
-            )}
+            ) : null}
             <TouchableOpacity
               onPress={() => void handleSaveToDrafts()}
               disabled={!canPost || isSavingDraft}
             >
               <Text style={[styles.draftsText, (!canPost || isSavingDraft) && styles.headerDisabled]}>
-                {isSavingDraft ? 'Saving...' : 'Drafts'}
+                {isSavingDraft ? 'Saving…' : 'Drafts'}
               </Text>
             </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.postBtn, canPost && !isSubmitting && styles.postBtnActive]}
-              onPress={() => void handlePost()}
-              onLongPress={() => {
-                if (isStory24 || isSubmitting) return;
-                setScheduleSheetOpen(true);
-              }}
-              delayLongPress={350}
-              disabled={!canPost || isSubmitting}
-            >
-              {isSubmitting ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Text style={[styles.postBtnText, !canPost && styles.headerDisabled]}>
-                  {isStory24 ? 'Post story' : scheduledAt ? 'Schedule' : 'Post'}
+            {composeStep === 'write' ? (
+              <TouchableOpacity
+                style={[styles.postBtn, canPost && styles.postBtnActive]}
+                onPress={goToReview}
+                disabled={!canPost}
+              >
+                <Text
+                  style={[
+                    styles.postBtnText,
+                    canPost && styles.postBtnTextActive,
+                    !canPost && styles.headerDisabled,
+                  ]}
+                >
+                  Next
                 </Text>
-              )}
-            </TouchableOpacity>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={[styles.postBtn, canPost && !isSubmitting && styles.postBtnActive]}
+                onPress={() => void handlePost()}
+                onLongPress={() => {
+                  if (isStory24 || isSubmitting) return;
+                  setScheduleSheetOpen(true);
+                }}
+                delayLongPress={350}
+                disabled={!canPost || isSubmitting}
+              >
+                {isSubmitting ? (
+                  <ActivityIndicator size="small" color="#111111" />
+                ) : (
+                  <Text
+                    style={[
+                      styles.postBtnText,
+                      canPost && styles.postBtnTextActive,
+                      !canPost && styles.headerDisabled,
+                    ]}
+                  >
+                    {isStory24 ? 'Post Short' : scheduledAt ? 'Schedule' : 'Post'}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            )}
           </View>
         </View>
 
-        {!isStory24 && scheduledAt ? (
+        {composeStep === 'review' && !isStory24 && scheduledAt ? (
           <View style={styles.scheduleBadge}>
             <Icon name="time-outline" size={14} color="#111111" />
             <Text style={styles.scheduleBadgeText}>
@@ -564,182 +927,217 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
           }}
         />
 
-        <ScrollView
-          style={styles.flex}
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="always"
-        >
-          {isStory24 ? (
-          <TemplateComposerBackground template={activeTemplate}>
-            <View style={styles.previewAvatarRing}>
-              <Avatar
-                src={user?.avatarUrl}
-                name={user?.name || user?.handle || 'User'}
-                handle={user?.handle}
-                size={ox(88)}
-              />
-            </View>
-            <View style={styles.previewHandleRow}>
-              <Text style={[styles.previewHandle, { color: inputColor }]} numberOfLines={1}>
-                {composerHandle}
-              </Text>
-              <VerifiedBadge accountType={resolveVerifiedAccountType(user?.accountType)} size={16} />
-            </View>
-            <View style={styles.bodyFrame}>
-            <TextInput
-              value={text}
-              onChangeText={setText}
-              placeholder={
-                isLinkPost
-                  ? 'Paste a YouTube, TikTok, Instagram, or web link'
-                  : "What's up?"
-              }
-              placeholderTextColor={inputColor === '#FFFFFF' || !activeTemplate ? '#9CA3AF' : `${inputColor}99`}
+        {composeStep === 'write' ? (
+          <View style={styles.writeStage}>
+            <View style={styles.writeCardFrame}>{renderStyledCard(true, { fill: true })}</View>
+
+            <View
               style={[
-                styles.textInput,
+                styles.keyboardAccessory,
                 {
-                  color: inputColor,
-                  fontSize: inputFontSize,
-                  lineHeight: Math.round(inputFontSize * 1.38),
+                  // Flush to keyboard when open; safe-area only when closed.
+                  paddingBottom: keyboardOpen ? 0 : Math.max(insets.bottom, 8),
                 },
               ]}
-              multiline
-              maxLength={TEXT_POST_BODY_MAX_LENGTH}
-              autoFocus
-              textAlign="center"
-              textAlignVertical="top"
-            />
-            </View>
-          </TemplateComposerBackground>
-          ) : (
-          <TextCardComposerBackground styleId={textCardStyle}>
-            <View style={styles.styleRow}>
-              {TEXT_CARD_STYLE_OPTIONS.map((option) => {
-                const selected = textCardStyle === option.id;
-                return (
-                  <TouchableOpacity
-                    key={option.id}
-                    onPress={() => {
-                      hapticLight();
-                      setTextCardStyle(option.id);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${option.label} card style`}
-                    accessibilityState={{ selected }}
-                    style={[
-                      styles.styleChip,
-                      selected && {
-                        borderColor: option.textColor === '#FFFFFF' ? '#FFFFFF' : '#1A1206',
-                      },
-                    ]}
-                  >
-                    {option.colors.length >= 2 ? (
-                      <LinearGradient
-                        colors={option.colors}
-                        style={[
-                          styles.styleSwatch,
-                          option.textColor !== '#FFFFFF' && styles.styleSwatchDarkEdge,
-                        ]}
-                      />
-                    ) : (
-                      <View
-                        style={[
-                          styles.styleSwatch,
-                          styles.styleSwatchBordered,
-                          { backgroundColor: option.colors[0] },
-                        ]}
-                      />
-                    )}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-            <View style={styles.previewAvatarRing}>
-              <Avatar
-                src={user?.avatarUrl}
-                name={user?.name || user?.handle || 'User'}
-                handle={user?.handle}
-                size={ox(88)}
-              />
-            </View>
-            <View style={styles.previewHandleRow}>
-              <Text style={[styles.previewHandle, { color: inputColor }]} numberOfLines={1}>
-                {composerHandle}
-              </Text>
-              <VerifiedBadge accountType={resolveVerifiedAccountType(user?.accountType)} size={16} />
-            </View>
-            <View style={styles.bodyFrame}>
-            <TextInput
-              value={text}
-              onChangeText={setText}
-              placeholder="What's up?"
-              placeholderTextColor="#9CA3AF"
-              style={[
-                styles.textInput,
-                {
-                  color: inputColor,
-                  fontSize: inputFontSize,
-                  lineHeight: Math.round(inputFontSize * 1.38),
-                },
-              ]}
-              multiline
-              maxLength={TEXT_POST_BODY_MAX_LENGTH}
-              autoFocus
-              textAlign="center"
-              textAlignVertical="top"
-            />
-            </View>
-            {attachedLinkUrl ? (
-              <TouchableOpacity
-                style={styles.composerLearnMore}
-                onPress={() => {
-                  setLinkDraft(attachedLinkUrl);
-                  setLinkDraftError(null);
-                  setShowLinkSheet(true);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Edit attached link"
-                activeOpacity={0.88}
-              >
-                <LinearGradient
-                  colors={['#22C55E', '#FFD400', '#FF4D9A']}
-                  start={{ x: 0, y: 0.5 }}
-                  end={{ x: 1, y: 0.5 }}
-                  style={styles.composerLearnMoreEdge}
+            >
+              {/* Write step: text tools only — Theme / Location / Tag live on Review. */}
+              <View style={styles.accessoryRow}>
+                <TouchableOpacity
+                  style={styles.accessoryPill}
+                  onPress={cycleFontStyle}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Font ${activeFont.label}`}
                 >
-                  <View style={styles.composerLearnMoreFill}>
-                    <Icon name="open-outline" size={ox(15)} color="#FFFFFF" />
-                    <Text style={styles.composerLearnMoreText}>Learn more</Text>
-                    <Icon name="chevron-forward" size={ox(15)} color="#FFFFFF" />
-                  </View>
-                </LinearGradient>
-              </TouchableOpacity>
-            ) : null}
-          </TextCardComposerBackground>
-          )}
-          <View style={styles.previewMeta}>
-            <ComposerLinkPreview text={text} />
-            {isLinkPost ? (
-              <Text style={styles.linkHint}>
-                We’ll fetch a cover, title, and source badge for your story.
-              </Text>
-            ) : null}
-            <View style={styles.counterRow}>
-              <Text
-                style={[
-                  styles.counterText,
-                  text.length > TEXT_POST_BODY_MAX_LENGTH - 50
-                    ? text.length >= TEXT_POST_BODY_MAX_LENGTH
-                      ? styles.counterDanger
-                      : styles.counterWarn
-                    : null,
-                ]}
-              >
-                {text.length}/{TEXT_POST_BODY_MAX_LENGTH}
-              </Text>
+                  <Text style={styles.accessoryAa}>Aa</Text>
+                  <Text style={styles.accessoryPillText}>{activeFont.label}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.accessoryPill}
+                  onPress={cycleAlign}
+                  accessibilityRole="button"
+                  accessibilityLabel="Align"
+                >
+                  <Icon
+                    name={textAlign === 'center' ? 'menu-outline' : 'text-outline'}
+                    size={ox(14)}
+                    color="#FFFFFF"
+                  />
+                  <Text style={styles.accessoryPillText}>
+                    {textAlign === 'center' ? 'Center' : 'Left'}
+                  </Text>
+                </TouchableOpacity>
+                <Text
+                  style={[
+                    styles.accessoryCounter,
+                    text.length > TEXT_POST_BODY_MAX_LENGTH - 50
+                      ? text.length >= TEXT_POST_BODY_MAX_LENGTH
+                        ? styles.counterDanger
+                        : styles.counterWarn
+                      : null,
+                  ]}
+                >
+                  {text.length}/{TEXT_POST_BODY_MAX_LENGTH}
+                </Text>
+                <View style={styles.accessorySpacer} />
+                <TouchableOpacity
+                  style={styles.accessoryDonePill}
+                  onPress={() => Keyboard.dismiss()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Hide keyboard"
+                >
+                  <Text style={styles.accessoryDonePillText}>⌄</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
-        </ScrollView>
+        ) : (
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={[
+              styles.reviewScrollContent,
+              { paddingBottom: Math.max(insets.bottom, 20) + ox(24) },
+            ]}
+            keyboardShouldPersistTaps="always"
+          >
+            {renderStyledCard(false)}
+
+            {!forcedStory24 ? (
+              <View style={styles.destSegment} accessibilityRole="tablist">
+                <TouchableOpacity
+                  style={[
+                    styles.destSegmentTab,
+                    publishDestination === 'feed' && styles.destSegmentTabOn,
+                  ]}
+                  onPress={() => {
+                    setPublishDestination('feed');
+                    hapticLight();
+                  }}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: publishDestination === 'feed' }}
+                >
+                  <Icon
+                    name="newspaper-outline"
+                    size={ox(15)}
+                    color={publishDestination === 'feed' ? '#111111' : '#9CA3AF'}
+                  />
+                  <Text
+                    style={[
+                      styles.destSegmentText,
+                      publishDestination === 'feed' && styles.destSegmentTextOn,
+                    ]}
+                  >
+                    Newsfeed
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.destSegmentTab,
+                    publishDestination === 'shorts' && styles.destSegmentTabOn,
+                  ]}
+                  onPress={() => {
+                    setPublishDestination('shorts');
+                    hapticLight();
+                  }}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: publishDestination === 'shorts' }}
+                >
+                  <Icon
+                    name="sparkles-outline"
+                    size={ox(15)}
+                    color={publishDestination === 'shorts' ? '#111111' : '#9CA3AF'}
+                  />
+                  <Text
+                    style={[
+                      styles.destSegmentText,
+                      publishDestination === 'shorts' && styles.destSegmentTextOn,
+                    ]}
+                  >
+                    Shorts
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+
+            <View style={styles.metaGroup}>
+              <TouchableOpacity
+                style={styles.metaRow}
+                onPress={() => setShowLocationSheet(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Location"
+              >
+                <Icon name="location-outline" size={ox(18)} color="#FFFFFF" />
+                <Text style={styles.metaRowLabel}>Location</Text>
+                <Text
+                  style={[styles.metaRowValue, placeBadge ? styles.metaRowValueSet : null]}
+                  numberOfLines={1}
+                >
+                  {placeBadge || 'Add'}
+                </Text>
+                <Text style={styles.metaRowChevron}>›</Text>
+              </TouchableOpacity>
+              <View style={styles.metaRowDivider} />
+              <TouchableOpacity
+                style={styles.metaRow}
+                onPress={() => setShowTagPeopleSheet(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Tag people"
+              >
+                <Icon name="people-outline" size={ox(18)} color="#FFFFFF" />
+                <Text style={styles.metaRowLabel}>Tag people</Text>
+                <Text
+                  style={[styles.metaRowValue, peopleBadge ? styles.metaRowValueSet : null]}
+                  numberOfLines={1}
+                >
+                  {peopleBadge || 'Add'}
+                </Text>
+                <Text style={styles.metaRowChevron}>›</Text>
+              </TouchableOpacity>
+              {!isStory24 ? (
+                <>
+                  <View style={styles.metaRowDivider} />
+                  <TouchableOpacity
+                    style={styles.metaRow}
+                    onPress={() => {
+                      setLinkDraft(attachedLinkUrl || '');
+                      setLinkDraftError(null);
+                      setShowLinkSheet(true);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add link"
+                  >
+                    <Icon
+                      name={attachedLinkUrl ? 'link' : 'link-outline'}
+                      size={ox(18)}
+                      color={attachedLinkUrl ? '#FDE68A' : '#FFFFFF'}
+                    />
+                    <Text style={styles.metaRowLabel}>Add link</Text>
+                    <Text
+                      style={[
+                        styles.metaRowValue,
+                        attachedLinkUrl ? styles.metaRowValueSet : null,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {attachedLinkUrl
+                        ? attachedLinkUrl.replace(/^https?:\/\//i, '').slice(0, 28)
+                        : 'Add'}
+                    </Text>
+                    <Text style={styles.metaRowChevron}>›</Text>
+                  </TouchableOpacity>
+                </>
+              ) : null}
+            </View>
+
+            <View style={styles.reviewThemeBlock}>
+              <Text style={styles.reviewSectionLabel}>Theme</Text>
+              {renderThemeStrip(true)}
+            </View>
+
+            <View style={styles.previewMeta}>
+              <ComposerLinkPreview text={text} />
+            </View>
+          </ScrollView>
+        )}
       </KeyboardAvoidingView>
 
       <Modal
@@ -863,7 +1261,7 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
           <TouchableOpacity style={styles.sheetDismiss} onPress={() => setShowLocationSheet(false)} />
           <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
             <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Add details</Text>
+              <Text style={styles.sheetTitle}>Location</Text>
               <TouchableOpacity onPress={() => setShowLocationSheet(false)} hitSlop={8}>
                 <Icon name="close" size={ox(22)} color="#FFFFFF" />
               </TouchableOpacity>
@@ -876,14 +1274,12 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
                 onChange={setLocationText}
                 onSelectSuggestion={(s: LocationSuggestion) => {
                   warmPlaceGeocode(s);
-                  const fields = composerPlaceFieldsFromSuggestion(s);
-                  setLocationText(fields.location);
-                  if (fields.venue) setVenueText(fields.venue);
-                  if (fields.landmark) setLandmarkText(fields.landmark);
+                  // Location pick updates LOCATION only — never spills into venue/landmark.
+                  setLocationText(composerFieldLabelFromSuggestion(s, 'location'));
                 }}
                 placeholder="Add location (city, region, country)"
                 showIcon={false}
-                bare
+                inputStyle={styles.detailInput}
               />
 
               <Text style={styles.fieldLabel}>Venue</Text>
@@ -894,13 +1290,16 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
                 onSelectSuggestion={(s: LocationSuggestion) => {
                   warmPlaceGeocode(s);
                   const fields = composerPlaceFieldsFromSuggestion(s);
-                  if (fields.location) setLocationText(fields.location);
-                  setVenueText(fields.venue || fields.location);
-                  if (fields.landmark) setLandmarkText(fields.landmark);
+                  // Venue pick updates VENUE only. Backfill empty LOCATION; never
+                  // clobber a set city or dump stadiums into LANDMARK.
+                  setVenueText(composerFieldLabelFromSuggestion(s, 'venue'));
+                  if (!locationText.trim() && fields.location) {
+                    setLocationText(fields.location);
+                  }
                 }}
                 placeholder="Add venue (e.g. café, stadium)"
                 showIcon={false}
-                bare
+                inputStyle={styles.detailInput}
               />
 
               <Text style={styles.fieldLabel}>Landmark</Text>
@@ -911,22 +1310,58 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
                 onSelectSuggestion={(s: LocationSuggestion) => {
                   warmPlaceGeocode(s);
                   const fields = composerPlaceFieldsFromSuggestion(s);
-                  if (fields.location) setLocationText(fields.location);
-                  if (fields.venue) setVenueText(fields.venue);
-                  setLandmarkText(fields.landmark || fields.location);
+                  // Landmark pick updates LANDMARK only. Backfill empty LOCATION;
+                  // never overwrite venue or an already-set city.
+                  setLandmarkText(composerFieldLabelFromSuggestion(s, 'landmark'));
+                  if (!locationText.trim() && fields.location) {
+                    setLocationText(fields.location);
+                  }
                 }}
                 placeholder="Add landmark (e.g. Phoenix Park, river)"
                 showIcon={false}
-                bare
+                inputStyle={styles.detailInput}
               />
 
-              <Text style={styles.fieldLabel}>Tag people</Text>
+              {placeBadge ? (
+                <TouchableOpacity
+                  style={styles.sheetClearBtn}
+                  onPress={clearPlaceFields}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear location"
+                >
+                  <Text style={styles.sheetClearText}>Clear place</Text>
+                </TouchableOpacity>
+              ) : null}
+            </ScrollView>
+            <TouchableOpacity style={styles.sheetDoneBtn} onPress={() => setShowLocationSheet(false)}>
+              <Text style={styles.sheetDoneText}>Done</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={showTagPeopleSheet}
+        animationType="slide"
+        transparent
+        onRequestClose={closeTagPeopleSheet}
+      >
+        <View style={styles.sheetOverlay}>
+          <TouchableOpacity style={styles.sheetDismiss} onPress={closeTagPeopleSheet} />
+          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Tag people</Text>
+              <TouchableOpacity onPress={closeTagPeopleSheet} hitSlop={8}>
+                <Icon name="close" size={ox(22)} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={styles.sheetBody}>
               <View style={styles.tagSearchRow}>
                 <Icon name="search" size={ox(16)} color="#6B7280" />
                 <TextInput
                   value={tagSearchQuery}
                   onChangeText={setTagSearchQuery}
-                  placeholder="Search by name or handle (e.g. sarah)"
+                  placeholder="Search by name or handle"
                   placeholderTextColor="#6B7280"
                   style={styles.tagSearchInput}
                   autoCapitalize="none"
@@ -980,7 +1415,7 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
                 </View>
               ) : null}
             </ScrollView>
-            <TouchableOpacity style={styles.sheetDoneBtn} onPress={() => setShowLocationSheet(false)}>
+            <TouchableOpacity style={styles.sheetDoneBtn} onPress={closeTagPeopleSheet}>
               <Text style={styles.sheetDoneText}>Done</Text>
             </TouchableOpacity>
           </View>
@@ -1041,6 +1476,26 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
           </View>
         </View>
       </Modal>
+      <GazetteerMenuSheet
+        visible={leaveSheetOpen}
+        title="Leave composer?"
+        subtitle="Save your text as a draft or discard changes."
+        cancelLabel="Keep editing"
+        onDismiss={() => setLeaveSheetOpen(false)}
+        options={[
+          {
+            label: 'Discard',
+            destructive: true,
+            icon: 'trash-outline',
+            onPress: () => navigation.goBack(),
+          },
+          {
+            label: 'Save draft',
+            icon: 'folder-outline',
+            onPress: () => void handleSaveToDrafts(),
+          },
+        ]}
+      />
       <GazetteerAlertSheet
         visible={draftAlert != null}
         title={draftAlert?.title ?? ''}
@@ -1061,7 +1516,7 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: TEXT_ONLY_CANVAS_BG,
+    backgroundColor: '#1f1f1f',
   },
   flex: { flex: 1 },
   header: {
@@ -1070,24 +1525,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: ox(16),
     paddingBottom: ox(12),
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.1)',
-    backgroundColor: TEXT_ONLY_CANVAS_BG,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: '#1f1f1f',
     overflow: 'visible',
     zIndex: 10,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: ox(12),
-    flexShrink: 1,
-    overflow: 'visible',
-    zIndex: 20,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: ox(10),
+    gap: ox(12),
     flexShrink: 0,
   },
   scheduleBadge: {
@@ -1188,116 +1635,345 @@ const styles = StyleSheet.create({
     paddingHorizontal: ox(18),
     paddingVertical: ox(8),
     borderRadius: ox(999),
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.35)',
     minWidth: ox(64),
     alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.12)',
   },
   postBtnActive: {
-    borderColor: '#FFFFFF',
+    backgroundColor: '#FFFFFF',
   },
   postBtnText: {
-    color: '#FFFFFF',
+    color: 'rgba(255,255,255,0.72)',
     fontSize: ox(14),
+    fontWeight: '700',
+  },
+  postBtnTextActive: {
+    color: '#111111',
+  },
+  writeStage: {
+    flex: 1,
+  },
+  writeCardFrame: {
+    flex: 1,
+    marginHorizontal: ox(16),
+    marginVertical: ox(10),
+    minHeight: 0,
+  },
+  reviewScrollContent: {
+    paddingTop: ox(12),
+  },
+  themeStrip: {
+    paddingHorizontal: ox(12),
+    gap: ox(8),
+    alignItems: 'center',
+  },
+  themeStripCompact: {
+    paddingVertical: ox(8),
+  },
+  themeThumb: {
+    width: ox(40),
+    height: ox(52),
+    borderRadius: ox(10),
+    overflow: 'hidden',
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  themeThumbCompact: {
+    width: ox(36),
+    height: ox(44),
+    borderRadius: ox(8),
+    overflow: 'hidden',
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  themeThumbSelected: {
+    borderColor: '#FFFFFF',
+  },
+  themeThumbFill: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  themeThumbAa: {
+    fontSize: ox(12),
+    fontWeight: '700',
+  },
+  cardShell: {
+    marginHorizontal: ox(16),
+    borderRadius: 24,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOpacity: 0.35,
+        shadowRadius: 18,
+        shadowOffset: { width: 0, height: 10 },
+      },
+      android: { elevation: 8 },
+    }),
+  },
+  cardShellFill: {
+    flex: 1,
+    marginHorizontal: 0,
+    marginVertical: 0,
+    minHeight: 0,
+  },
+  cardInner: {
+    width: '100%',
+    alignItems: 'center',
+    minHeight: ox(220),
+    paddingBottom: ox(20),
+  },
+  cardInnerFill: {
+    flex: 1,
+    width: '100%',
+    minHeight: 0,
+    alignItems: 'center',
+  },
+  cardInnerReview: {
+    minHeight: ox(280),
+    paddingBottom: ox(28),
+  },
+  cardHeaderBlock: {
+    alignItems: 'center',
+    width: '100%',
+    flexShrink: 0,
+    zIndex: 2,
+  },
+  reviewBodyText: {
+    width: '100%',
+  },
+  keyboardAccessory: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: '#171717',
+  },
+  accessoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: ox(10),
+    paddingHorizontal: ox(12),
+    paddingVertical: ox(10),
+    width: '100%',
+  },
+  accessorySpacer: {
+    flex: 1,
+    minWidth: ox(8),
+  },
+  accessoryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: ox(6),
+    paddingHorizontal: ox(12),
+    paddingVertical: ox(8),
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    flexShrink: 0,
+  },
+  accessoryPillText: {
+    color: '#FFFFFF',
+    fontSize: ox(12),
     fontWeight: '600',
   },
-  scrollContent: {
-    paddingBottom: ox(24),
+  accessoryAa: {
+    color: '#FFFFFF',
+    fontSize: ox(13),
+    fontWeight: '800',
+  },
+  accessoryCounter: {
+    color: '#9CA3AF',
+    fontSize: ox(12),
+    fontWeight: '600',
+    marginLeft: ox(2),
+    flexShrink: 0,
+  },
+  accessoryDonePill: {
+    minWidth: ox(40),
+    height: ox(34),
+    paddingHorizontal: ox(12),
+    borderRadius: ox(17),
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    flexShrink: 0,
+  },
+  accessoryDonePillText: {
+    color: '#FFFFFF',
+    fontSize: ox(16),
+    fontWeight: '700',
+    marginTop: -2,
+  },
+  reviewThemeBlock: {
+    marginTop: ox(12),
+  },
+  reviewSectionLabel: {
+    color: 'rgba(255,255,255,0.55)',
+    fontSize: ox(11),
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    paddingHorizontal: ox(16),
+    marginBottom: ox(6),
   },
   previewAvatarRing: {
-    padding: 2,
+    padding: 0,
     borderRadius: 999,
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.85)',
+    backgroundColor: 'transparent',
   },
   previewHandleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: ox(6),
-    marginTop: ox(16),
-    marginBottom: ox(12),
+    marginTop: ox(12),
+    marginBottom: ox(16),
     maxWidth: '100%',
     paddingHorizontal: ox(8),
   },
   previewHandle: {
-    fontSize: ox(17),
+    fontSize: ox(15),
     fontWeight: '700',
     maxWidth: '80%',
-  },
-  bodyFrame: {
-    width: '100%',
-    borderWidth: 1,
-    borderColor: '#FFFFFF',
-    borderRadius: 12,
-    paddingHorizontal: ox(12),
-    paddingVertical: ox(10),
   },
   composerSurface: {
     position: 'relative',
     width: '100%',
-    alignItems: 'center',
-    paddingHorizontal: ox(28),
-    paddingTop: ox(28),
-    paddingBottom: ox(72),
-    minHeight: ox(300),
+    minHeight: ox(220),
+  },
+  composerSurfaceFill: {
+    flex: 1,
+    minHeight: 0,
+    alignSelf: 'stretch',
+  },
+  composerSurfaceInCard: {
+    borderRadius: 24,
     overflow: 'hidden',
   },
-  charcoalSurface: {
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-  },
-  styleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: ox(14),
-    marginBottom: ox(18),
-  },
-  styleChip: {
-    width: ox(36),
-    height: ox(36),
-    borderRadius: ox(18),
-    padding: ox(3),
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  styleChipSelected: {
-    borderColor: '#FFFFFF',
-  },
-  styleSwatch: {
+  composerContent: {
     width: '100%',
-    height: '100%',
-    borderRadius: ox(14),
+    alignItems: 'center',
+    paddingHorizontal: ox(22),
+    paddingTop: ox(22),
+    paddingBottom: ox(22),
+    zIndex: 1,
   },
-  styleSwatchBordered: {
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.28)',
-  },
-  styleSwatchDarkEdge: {
-    borderWidth: 1,
-    borderColor: 'rgba(26,18,6,0.35)',
+  composerContentFill: {
+    flex: 1,
+    width: '100%',
+    minHeight: 0,
+    alignItems: 'center',
+    paddingHorizontal: ox(22),
+    paddingTop: ox(22),
+    paddingBottom: ox(16),
+    zIndex: 1,
   },
   textInput: {
     width: '100%',
-    minHeight: ox(88),
+    minHeight: ox(96),
     padding: 0,
     margin: 0,
+    // Avoid Android focus flash remounting the surface.
+    backgroundColor: 'transparent',
+  },
+  textInputFill: {
+    flex: 1,
+    alignSelf: 'stretch',
+    width: '100%',
+    minHeight: ox(120),
+  },
+  destSegment: {
+    marginHorizontal: ox(16),
+    marginTop: ox(14),
+    flexDirection: 'row',
+    backgroundColor: '#16181D',
+    borderRadius: 14,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  destSegmentTab: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: ox(6),
+    paddingVertical: ox(10),
+    borderRadius: 10,
+  },
+  destSegmentTabOn: {
+    backgroundColor: '#FFFFFF',
+  },
+  destSegmentText: {
+    color: '#9CA3AF',
+    fontSize: ox(13),
+    fontWeight: '600',
+  },
+  destSegmentTextOn: {
+    color: '#111111',
+    fontWeight: '700',
+  },
+  metaGroup: {
+    marginHorizontal: ox(16),
+    marginTop: ox(12),
+    backgroundColor: '#16181D',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    overflow: 'hidden',
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: ox(10),
+    paddingHorizontal: ox(14),
+    paddingVertical: ox(14),
+    minHeight: ox(48),
+  },
+  metaRowDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    marginLeft: ox(42),
+  },
+  metaRowLabel: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: ox(15),
+    fontWeight: '600',
+  },
+  metaRowValue: {
+    color: '#9CA3AF',
+    fontSize: ox(13),
+    fontWeight: '500',
+    maxWidth: '40%',
+    textAlign: 'right',
+  },
+  metaRowValueSet: {
+    color: '#E5E7EB',
+  },
+  metaRowChevron: {
+    color: 'rgba(255,255,255,0.35)',
+    fontSize: ox(20),
     fontWeight: '400',
+    marginTop: -1,
+    marginLeft: 2,
   },
   previewMeta: {
     paddingHorizontal: ox(16),
-    paddingTop: ox(8),
+    paddingTop: ox(12),
   },
   composerLearnMore: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: ox(18),
+    marginTop: ox(18),
     alignSelf: 'center',
     maxWidth: ox(168),
-    marginHorizontal: 'auto',
   },
   composerLearnMoreEdge: {
     borderRadius: ox(999),
@@ -1451,16 +2127,27 @@ const styles = StyleSheet.create({
     marginTop: ox(8),
     marginBottom: ox(4),
   },
+  detailInput: {
+    height: 46,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+    paddingHorizontal: 14,
+    paddingVertical: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    color: '#FFFFFF',
+    fontSize: ox(14),
+  },
   tagSearchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: ox(8),
+    height: 46,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
-    borderRadius: ox(10),
-    paddingHorizontal: ox(12),
-    paddingVertical: ox(10),
-    backgroundColor: TEXT_ONLY_CANVAS_BG,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+    paddingHorizontal: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
   },
   tagSearchInput: {
     flex: 1,
@@ -1514,6 +2201,17 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.1)',
   },
   tagChipText: { color: '#FFFFFF', fontSize: ox(13) },
+  sheetClearBtn: {
+    alignSelf: 'flex-start',
+    marginTop: ox(8),
+    paddingVertical: ox(8),
+    paddingHorizontal: ox(4),
+  },
+  sheetClearText: {
+    color: 'rgba(255,255,255,0.65)',
+    fontSize: ox(13),
+    fontWeight: '600',
+  },
   sheetDoneBtn: {
     marginHorizontal: ox(16),
     marginTop: ox(8),

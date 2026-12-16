@@ -97,13 +97,31 @@ export function composerPlaceFieldsFromSuggestion(s: LocationSuggestion): Compos
     };
 }
 
-/** Label written into the focused Create field after a Discover-parity pick. */
+/** Primary place name (e.g. "Aviva Stadium") — never the parent city line. */
+function suggestionPrimaryName(s: LocationSuggestion): string {
+    const fromDisplay = clean(s.display_name);
+    if (fromDisplay) return fromDisplay;
+    const fromName = clean(s.name).split(',')[0];
+    if (fromName) return fromName;
+    return '';
+}
+
+/**
+ * Label written into the focused Create field after a Discover-parity pick.
+ * Venue/landmark modes must keep the place name even when Google classifies the
+ * hit as landmark/establishment (otherwise VENUE falls back to "Dublin 4").
+ */
 export function composerFieldLabelFromSuggestion(
     s: LocationSuggestion,
     mode: 'location' | 'venue' | 'landmark' | 'all',
 ): string {
     const fields = composerPlaceFieldsFromSuggestion(s);
-    if (mode === 'venue') return fields.venue || fields.location;
-    if (mode === 'landmark') return fields.landmark || fields.location;
+    const primary = suggestionPrimaryName(s);
+    if (mode === 'venue') {
+        return fields.venue || primary || fields.landmark || fields.location;
+    }
+    if (mode === 'landmark') {
+        return fields.landmark || primary || fields.venue || fields.location;
+    }
     return fields.location;
 }

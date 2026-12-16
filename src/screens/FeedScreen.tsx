@@ -5484,13 +5484,12 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     }, [flatForRender.length, stories24CollapsePayload]);
 
     const scrollStories24RailIntoView = React.useCallback(async () => {
-        const idx = flatForRender.findIndex((row) => row.kind === 'stories24');
-        if (idx < 0) return;
+        setShortsRailOpen(true);
         await new Promise<void>((resolve) => {
-            flatListRef.current?.scrollToIndex({ index: idx, animated: false, viewPosition: 0.5 });
+            flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
             setTimeout(resolve, 80);
         });
-    }, [flatForRender]);
+    }, []);
 
     const videoPostsForScenes = React.useMemo(() => flat.filter(postHasVideoMedia), [flat]);
     // id → position in videoPostsForScenes. Lets onOpenScenes patch the tapped post in a
@@ -7079,7 +7078,10 @@ onVisitProfile={() =>
                     pointerEvents="none"
                     style={[
                         styles.feedSkeletonOverlay,
-                        { paddingTop: insets.top + FEED_PINNED_CHROME_CONTENT_HEIGHT },
+                        {
+                            paddingTop:
+                                insets.top + FEED_PINNED_CHROME_CONTENT_HEIGHT,
+                        },
                     ]}
                 >
                     <FeedPostSkeleton count={3} />

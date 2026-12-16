@@ -878,7 +878,18 @@ export function mapLaravelStoryToStory(story: any): StoryWithAvatar {
         reactions: [],
         replies: [],
         userReaction: story.user_reaction || undefined,
-        textStyle: story.text_style || undefined,
+        textStyle: (() => {
+            const raw = story.text_style ?? story.textStyle;
+            if (raw == null || raw === '') return undefined;
+            if (typeof raw === 'string') {
+                try {
+                    return JSON.parse(raw);
+                } catch {
+                    return undefined;
+                }
+            }
+            return raw;
+        })(),
         stickers: normalizeStoryStickers(story.stickers),
         taggedUsers: normalizeTaggedHandles(story.tagged_users ?? story.taggedUsers),
         taggedUsersPositions: normalizeTaggedPositions(

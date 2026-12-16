@@ -32,6 +32,65 @@ export function getStoryTextContent(story: Story | undefined): string {
     return (story.linkPreview?.url || '').trim();
 }
 
+/** Normalize API/DB text_style (object or JSON string, snake or camel). */
+export function coerceStoryTextStyle(raw: unknown): Story['textStyle'] | undefined {
+    if (raw == null || raw === '') return undefined;
+    if (typeof raw === 'string') {
+        try {
+            return coerceStoryTextStyle(JSON.parse(raw));
+        } catch {
+            return undefined;
+        }
+    }
+    if (typeof raw !== 'object') return undefined;
+    const o = raw as Record<string, unknown>;
+    const background = typeof o.background === 'string' ? o.background : undefined;
+    const color = typeof o.color === 'string' ? o.color : undefined;
+    const size =
+        o.size === 'small' || o.size === 'medium' || o.size === 'large' ? o.size : undefined;
+    const fontFamily = typeof o.fontFamily === 'string' ? o.fontFamily : undefined;
+    if (!background && !color && !size && !fontFamily) return undefined;
+    return { background, color, size, fontFamily };
+}
+
+export function storyTextStyleOf(story: Story | undefined): Story['textStyle'] | undefined {
+    if (!story) return undefined;
+    return coerceStoryTextStyle(
+        story.textStyle ?? (story as { text_style?: unknown }).text_style,
+    );
+}
+
+/**
+ * True when the Short should paint a live text canvas (gradient + body) instead of
+ * media_url image + caption overlay. Share-to-Shorts / older TextOnly paths often
+ * store both a PNG bake and textStyle — showing both double-draws the body.
+ */
+export function storyPrefersTextCanvas(story: Story | undefined): boolean {
+    if (!story) return false;
+    const text = getStoryTextContent(story);
+    if (!text) return false;
+    // Real video Shorts keep the player; captions stay a separate overlay.
+    if (story.mediaType === 'video') return false;
+    const style = storyTextStyleOf(story);
+    // Any text-card styling with an image (or no media) → live canvas, never PNG+caption.
+    if (style?.background) return true;
+    if (style && (story.mediaType === 'image' || !(story.mediaUrl || '').trim())) return true;
+    if (style?.color && !story.mediaType) return true;
+    // No media at all → text canvas.
+    if (!story.mediaType && !(story.mediaUrl || '').trim()) return true;
+    // Shared text cards sometimes keep sharedFromUser + PNG but drop textStyle /
+    // sharedFromPost on a partial payload — treat long-body image shares as canvas.
+    if (
+        story.mediaType === 'image' &&
+        text.length >= 80 &&
+        Boolean(story.sharedFromUser) &&
+        !story.sharedFromPost
+    ) {
+        return true;
+    }
+    return false;
+}
+
 export function getTextStoryStyle(story: Story, originalPost?: Post | null) {
     const template = originalPost?.templateId
         ? TEXT_STORY_TEMPLATES.find((t) => t.id === originalPost.templateId)
@@ -47,19 +106,20 @@ export function getTextStoryStyle(story: Story, originalPost?: Post | null) {
             bordered: Boolean(spec.bordered),
         };
     }
+    const storyStyle = storyTextStyleOf(story);
     const background =
-        story.textStyle?.background ||
+        storyStyle?.background ||
         originalPost?.textStyle?.background ||
         template?.background ||
         '#1a1a1a';
     const color =
-        story.textStyle?.color ||
+        storyStyle?.color ||
         story.textColor ||
         originalPost?.textStyle?.color ||
         template?.textColor ||
         '#ffffff';
     const size =
-        story.textStyle?.size ||
+        storyStyle?.size ||
         story.textSize ||
         originalPost?.textStyle?.size ||
         template?.textSize ||

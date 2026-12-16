@@ -22,6 +22,7 @@ import Animated, {
     cancelAnimation,
     interpolate,
     runOnJS,
+    useAnimatedReaction,
     useAnimatedStyle,
     useSharedValue,
     withSpring,
@@ -85,7 +86,11 @@ import {
     normalizeStories24Handle,
     readStories24RailOpenHandle,
 } from '../utils/stories24Rail';
-import { storyHasRenderableMedia } from '../utils/storyMediaNative';
+import {
+    pickStoryMediaUri,
+    pickStoryPosterUri,
+    storyHasRenderableMedia,
+} from '../utils/storyMediaNative';
 import { isGazetteerWorldGroup, withGazetteerWorldGroup } from '../utils/gazetteerWorldStories';
 import {
     deliverStoryReactionToInbox,
@@ -96,6 +101,7 @@ import {
     shouldShowSharedStoryCredit,
     storyPostedAgo,
 } from '../utils/storyViewerMeta';
+import { getTextStoryStyle, storyPrefersTextCanvas } from '../utils/storyTextStyleNative';
 import {
     getGlobalVideoMutedNative,
     setGlobalVideoMutedNative,
@@ -178,19 +184,52 @@ function storyTagPins(story: {
         .filter((pin) => pin.handle);
 }
 
-/** Still frame shown while a Short glides in. A second video player blanks Android. */
+/** True when the Short should use the live text canvas (not image + caption overlay). */
+function isTextOnlyStorySlide(story?: Story | null): boolean {
+    return storyPrefersTextCanvas(story ?? undefined);
+}
+
+/** Still frame shown while a Short glides in. A second video player blanks Android.
+ *  Keep this lightweight — full StoryViewerMedia mounts here used to stay opaque under
+ *  parent opacity:0 on Android and covered the idle current slide in solid black. */
 function ShortGlideFace({ story }: { story?: Story }) {
+    if (!story) {
+        return <View style={styles.cubeAdjacentFace} pointerEvents="none" />;
+    }
+    if (isTextOnlyStorySlide(story)) {
+        // Gradient only — never paint a second copy of the body text during glide
+        // (that was the text-only overlap). The live Short swaps in on threshold.
+        const { gradientColors } = getTextStoryStyle(story);
+        const colors =
+            gradientColors.length >= 2
+                ? gradientColors
+                : [gradientColors[0] || '#111111', gradientColors[0] || '#111111'];
+        const base = colors[0] || '#111111';
+        return (
+            <View
+                style={[styles.cubeAdjacentFace, { backgroundColor: base }]}
+                pointerEvents="none"
+            >
+                <LinearGradient
+                    colors={colors}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.cubeMediaFill}
+                />
+            </View>
+        );
+    }
     const uri =
-        story?.videoPosterUrl ||
-        (story?.mediaType === 'image' ? story.mediaUrl : undefined);
+        pickStoryPosterUri(story) ||
+        story.videoPosterUrl ||
+        (story.mediaType === 'image' ? story.mediaUrl : undefined) ||
+        pickStoryMediaUri(story);
     return (
         <View style={styles.cubeAdjacentFace} pointerEvents="none">
             {uri ? (
                 <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
             ) : (
-                <Text style={styles.cubeAdjacentHandle} numberOfLines={6}>
-                    {story?.text || ''}
-                </Text>
+                <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} />
             )}
         </View>
     );
@@ -282,6 +321,8 @@ export default function StoriesScreen({ route, navigation }: any) {
     const [showSharedPostModal, setShowSharedPostModal] = useState(false);
     /** Tear down story ExoPlayer before Scenes mounts the same URL (avoids lagged audio). */
     const [suspendStoryMedia, setSuspendStoryMedia] = useState(false);
+    /** Text-only @tag pop-out — hide edge next/prev taps so the second pill stays tappable. */
+    const [textTagTooltipOpen, setTextTagTooltipOpen] = useState(false);
     const [imageFullscreenPost, setImageFullscreenPost] = useState<Post | null>(null);
     const [fullscreenCommentsPost, setFullscreenCommentsPost] = useState<Post | null>(null);
     const [fullscreenSharePost, setFullscreenSharePost] = useState<Post | null>(null);
@@ -308,11 +349,15 @@ export default function StoriesScreen({ route, navigation }: any) {
     const cubeX = useSharedValue(0);
     /** Hold the glide offset until the destination Short has committed, so the one you left cannot snap back. */
     const glideResetRef = useRef(false);
+    /** Only mount adjacent Short faces while the finger is gliding — opacity:0 overlays
+     *  with LinearGradient stay painted on Android and black out the idle current slide. */
+    const [shortGlideSide, setShortGlideSide] = useState<'none' | 'next' | 'prev'>('none');
     useLayoutEffect(() => {
-        if (!glideResetRef.current) return;
+        // Always snap the current face to rest when the active Short changes.
         glideResetRef.current = false;
         cubeX.value = 0;
-    }, [currentStoryIndex, cubeX]);
+        setShortGlideSide('none');
+    }, [currentStoryIndex, currentGroupIndex, cubeX]);
     const userSkippingRef = useRef(false);
 
     const dismissShellStyle = useAnimatedStyle(() => {
@@ -328,18 +373,51 @@ export default function StoriesScreen({ route, navigation }: any) {
     /** Current face. Same-user Shorts slide flat with the finger; another person still cubes. */
     const sameUserNext = currentStoryIndex < (storyGroups[currentGroupIndex]?.stories.length || 0) - 1;
     const sameUserPrev = currentStoryIndex > 0;
+    useAnimatedReaction(
+        () => {
+            const x = cubeX.value;
+            if (x < -2 && sameUserNext) return 1;
+            if (x > 2 && sameUserPrev) return -1;
+            return 0;
+        },
+        (side, prev) => {
+            if (side === prev) return;
+            runOnJS(setShortGlideSide)(side === 1 ? 'next' : side === -1 ? 'prev' : 'none');
+        },
+        [sameUserNext, sameUserPrev],
+    );
     const cubeCurrentStyle = useAnimatedStyle(() => {
         const x = cubeX.value;
         const slidingShort = (x < 0 && sameUserNext) || (x > 0 && sameUserPrev);
+        // Same-user Shorts: flat finger-follow only.
         if (slidingShort) {
             return {
                 flex: 1,
+                alignSelf: 'stretch' as const,
+                width: '100%' as const,
+                height: '100%' as const,
+                overflow: 'hidden' as const,
                 transform: [{ translateX: x }],
             };
         }
+        // Idle: plain flex face — no 3D, no backfaceVisibility, no transform.
+        if (Math.abs(x) < 0.5) {
+            return {
+                flex: 1,
+                alignSelf: 'stretch' as const,
+                width: '100%' as const,
+                height: '100%' as const,
+                overflow: 'hidden' as const,
+            };
+        }
+        // Cross-user cube only (swiping toward another person).
         const p = x / Math.max(1, width);
         return {
             flex: 1,
+            alignSelf: 'stretch' as const,
+            width: '100%' as const,
+            height: '100%' as const,
+            overflow: 'hidden' as const,
             backfaceVisibility: 'hidden' as const,
             transform: [
                 { perspective: width * 2.4 },
@@ -351,12 +429,12 @@ export default function StoriesScreen({ route, navigation }: any) {
     });
     const nextShortSlideStyle = useAnimatedStyle(() => ({
         ...StyleSheet.absoluteFillObject,
-        opacity: sameUserNext && cubeX.value < 0 ? 1 : 0,
+        overflow: 'hidden' as const,
         transform: [{ translateX: width + cubeX.value }],
     }));
     const prevShortSlideStyle = useAnimatedStyle(() => ({
         ...StyleSheet.absoluteFillObject,
-        opacity: sameUserPrev && cubeX.value > 0 ? 1 : 0,
+        overflow: 'hidden' as const,
         transform: [{ translateX: -width + cubeX.value }],
     }));
     /** Next user face (enters from the right on swipe-left). */
@@ -545,7 +623,10 @@ export default function StoriesScreen({ route, navigation }: any) {
             deliveryFx ||
             showInlineReplyComposer ||
             isSendingReply ||
-            isHoldingToPause,
+            isHoldingToPause ||
+            // Delete confirm / in-flight delete — must unlock after so remaining Shorts resume.
+            deleteConfirmStoryId != null ||
+            deletingStory,
     );
 
     useEffect(() => {
@@ -984,6 +1065,8 @@ export default function StoriesScreen({ route, navigation }: any) {
                     setCurrentStoryIndex(0);
                     setProgress(0);
                     progressRef.current = 0;
+                    // Resume before startProgress — delete UI had forced pause.
+                    setPaused(false);
                     startProgress();
                 }
                 return;
@@ -1001,12 +1084,16 @@ export default function StoriesScreen({ route, navigation }: any) {
             setDeleteConfirmStoryId(null);
             setShowInsightsSheet(false);
             emitStoriesRefresh();
+            // Opening delete set paused=true; without this, remaining Shorts stay frozen
+            // until the viewer is closed and reopened.
+            setPaused(false);
             startProgress();
         } catch (err) {
             gazetteerAlert(
                 'Could not delete',
                 err instanceof Error ? err.message : 'Failed to remove this Short.',
             );
+            setPaused(false);
         } finally {
             setDeletingStory(false);
         }
@@ -1035,6 +1122,7 @@ export default function StoriesScreen({ route, navigation }: any) {
             setCurrentStoryIndex(0);
             setProgress(0);
             progressRef.current = 0;
+            setPaused(false);
             startProgress();
             return;
         }
@@ -1049,6 +1137,7 @@ export default function StoriesScreen({ route, navigation }: any) {
         setProgress(0);
         progressRef.current = 0;
         emitStoriesRefresh();
+        setPaused(false);
         startProgress();
     }, []);
 
@@ -1776,10 +1865,7 @@ export default function StoriesScreen({ route, navigation }: any) {
     }
 
     const currentStoryText = getStoryOverlayText(currentStory);
-    // Pasted-link Shorts: the centered card must stay tappable. Full-width edge
-    // zones (35% each) were eating those presses and only advancing the playlist.
     const pastedLinkStory = isPastedLinkStory(currentStory);
-    const storyEdgeTapWidth = pastedLinkStory ? width * 0.12 : width * 0.35;
     const storyPostedLabel = storyPostedAgo(currentStory?.createdAt);
     const sharedCredit = shouldShowSharedStoryCredit(
         currentStory,
@@ -1791,12 +1877,23 @@ export default function StoriesScreen({ route, navigation }: any) {
     const profileShareHandle = currentStory?.mediaType === 'video'
         ? null
         : profileShareHandleFromText(currentStoryText);
+    const textOnlyCurrentSlide = isTextOnlyStorySlide(currentStory);
+    // Pasted-link + text-only Shorts: keep a wide center band tappable (link card /
+    // @tag pills). Full 35% edge zones were stealing the second tag and advancing.
+    const storyEdgeTapWidth =
+        pastedLinkStory || textOnlyCurrentSlide ? width * 0.12 : width * 0.35;
+    // Caption card is for media Shorts only — never on text-canvas Shorts
+    // (PNG export + caption was stacking two copies of the same body).
+    // Never caption over a text-card Short — PNG bake + caption is the overlap bug.
     const showMediaTextOverlay =
         !!currentStoryText &&
         !profileShareHandle &&
         !currentStory?.sharedFromPost &&
-        !!currentStory?.mediaUrl &&
-        !currentStory.mediaUrl.startsWith('data:image');
+        !textOnlyCurrentSlide &&
+        !storyPrefersTextCanvas(currentStory) &&
+        Boolean(pickStoryMediaUri(currentStory) || pickStoryPosterUri(currentStory)) &&
+        !(currentStory?.mediaUrl || '').startsWith('data:image') &&
+        !(currentStory?.textStyle?.background || (currentStory as { text_style?: { background?: string } })?.text_style?.background);
     const heartReaction =
         (currentStory && localReactionByStoryId[currentStory.id]) || currentStory?.userReaction;
     const hasHeartReaction = heartReaction === '❤️' || heartReaction === '♥️' || heartReaction === '❤';
@@ -1891,6 +1988,12 @@ export default function StoriesScreen({ route, navigation }: any) {
     const storyBorder = 4;
     const storyCardTop = insets.top + 14;
     const storyCardBottom = Math.max(insets.bottom, 0) + 78;
+    // Text-only: paint the frame/stage with the theme base so a short media layer
+    // can never flash the default black strip under the gradient.
+    const textOnlyFrameColor =
+        textOnlyCurrentSlide && currentStory
+            ? getTextStoryStyle(currentStory).gradientColors[0] || '#111111'
+            : '#000000';
     return (
         <View style={styles.storyViewerRoot}>
             <Animated.View
@@ -1922,7 +2025,10 @@ export default function StoriesScreen({ route, navigation }: any) {
                 pointerEvents="box-none"
                 style={[
                     styles.storyFrameInner,
-                    { borderRadius: storyCardRadius - storyBorder },
+                    {
+                        borderRadius: storyCardRadius - storyBorder,
+                        backgroundColor: textOnlyFrameColor,
+                    },
                 ]}
             >
             <View
@@ -1972,19 +2078,33 @@ export default function StoriesScreen({ route, navigation }: any) {
                         canSwipePrev={currentGroupIndex > 0}
                         canAdvanceStory={currentStoryIndex < currentGroup.stories.length - 1}
                         canRetreatStory={currentStoryIndex > 0}
+                        instantShortTransition={
+                            textOnlyCurrentSlide ||
+                            isTextOnlyStorySlide(currentGroup.stories[currentStoryIndex + 1]) ||
+                            isTextOnlyStorySlide(currentGroup.stories[currentStoryIndex - 1])
+                        }
                         onSwipeLeft={() => skipToAdjacentUser('next')}
                         onSwipeRight={() => skipToAdjacentUser('prev')}
                         onAdvanceStory={() => {
-                            glideResetRef.current = true;
+                            cubeX.value = 0;
+                            setShortGlideSide('none');
+                            glideResetRef.current = false;
                             nextStory();
                         }}
                         onRetreatStory={() => {
-                            glideResetRef.current = true;
+                            cubeX.value = 0;
+                            setShortGlideSide('none');
+                            glideResetRef.current = false;
                             previousStory();
                         }}
                         onSwipeClaimed={suppressEdgeTapFromSwipe}
                     >
-                        <View style={styles.cubeStage}>
+                        <View
+                            style={[
+                                styles.cubeStage,
+                                textOnlyCurrentSlide ? { backgroundColor: textOnlyFrameColor } : null,
+                            ]}
+                        >
                             {storyGroups[currentGroupIndex + 1] ? (
                                 <Animated.View style={cubeNextStyle} pointerEvents="none">
                                     <View style={styles.cubeAdjacentFace}>
@@ -2021,11 +2141,16 @@ export default function StoriesScreen({ route, navigation }: any) {
                                     pointerEvents={
                                         currentStory.sharedFromPost ||
                                         !!profileShareHandle ||
-                                        pastedLinkStory
+                                        pastedLinkStory ||
+                                        textOnlyCurrentSlide
                                             ? 'box-none'
                                             : 'none'
                                     }
-                                    style={StyleSheet.absoluteFill}
+                                    style={
+                                        textOnlyCurrentSlide
+                                            ? styles.cubeMediaFill
+                                            : StyleSheet.absoluteFill
+                                    }
                                 >
                                     {currentStory.sharedFromPost ? (
                                         suspendStoryMedia ? (
@@ -2053,12 +2178,14 @@ export default function StoriesScreen({ route, navigation }: any) {
                                         <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} />
                                     ) : (
                                         <StoryViewerMedia
+                                            key={`media-${currentStory.id}`}
                                             story={currentStory}
                                             isMuted={isMuted}
                                             paused={paused || isHoldingToPause || !!deliveryFx}
                                             authorAvatar={currentGroup.avatarUrl}
                                             authorName={currentGroup.userHandle}
                                             onOpenLink={openStoryLink}
+                                            onTagTooltipOpenChange={setTextTagTooltipOpen}
                                             onViewProfile={(handle) => {
                                                 closeStories();
                                                 setTimeout(() => {
@@ -2069,37 +2196,53 @@ export default function StoriesScreen({ route, navigation }: any) {
                                     )}
                                 </View>
                             </Animated.View>
-                            <Animated.View style={nextShortSlideStyle} pointerEvents="none">
-                                <ShortGlideFace story={currentGroup.stories[currentStoryIndex + 1]} />
-                            </Animated.View>
-                            <Animated.View style={prevShortSlideStyle} pointerEvents="none">
-                                <ShortGlideFace story={currentGroup.stories[currentStoryIndex - 1]} />
-                            </Animated.View>
+                            {/* Mount adjacent faces only while gliding. Idle opacity:0 LinearGradients
+                                stay painted on Android and black out / overlap text-only Shorts. */}
+                            {shortGlideSide === 'next' ? (
+                                <Animated.View style={nextShortSlideStyle} pointerEvents="none">
+                                    <ShortGlideFace
+                                        story={currentGroup.stories[currentStoryIndex + 1]}
+                                    />
+                                </Animated.View>
+                            ) : null}
+                            {shortGlideSide === 'prev' ? (
+                                <Animated.View style={prevShortSlideStyle} pointerEvents="none">
+                                    <ShortGlideFace
+                                        story={currentGroup.stories[currentStoryIndex - 1]}
+                                    />
+                                </Animated.View>
+                            ) : null}
                         </View>
-                        <Pressable
-                            style={[
-                                styles.tapZoneLeft,
-                                { top: 64, bottom: 24, width: storyEdgeTapWidth },
-                            ]}
-                            onPress={handleTapPrevious}
-                            onLongPress={pauseForHold}
-                            onPressOut={releaseHold}
-                            delayLongPress={220}
-                            accessibilityRole="button"
-                            accessibilityLabel="Previous Short"
-                        />
-                        <Pressable
-                            style={[
-                                styles.tapZoneRight,
-                                { top: 64, bottom: 24, width: storyEdgeTapWidth },
-                            ]}
-                            onPress={handleTapNext}
-                            onLongPress={pauseForHold}
-                            onPressOut={releaseHold}
-                            delayLongPress={220}
-                            accessibilityRole="button"
-                            accessibilityLabel="Next Short"
-                        />
+                        {/* Hide edge taps while a text-only tag pop-out is open, and keep
+                            them narrow on text Shorts so @pills in the center stay hittable. */}
+                        {!textTagTooltipOpen ? (
+                            <>
+                                <Pressable
+                                    style={[
+                                        styles.tapZoneLeft,
+                                        { top: 64, bottom: 24, width: storyEdgeTapWidth },
+                                    ]}
+                                    onPress={handleTapPrevious}
+                                    onLongPress={pauseForHold}
+                                    onPressOut={releaseHold}
+                                    delayLongPress={220}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Previous Short"
+                                />
+                                <Pressable
+                                    style={[
+                                        styles.tapZoneRight,
+                                        { top: 64, bottom: 24, width: storyEdgeTapWidth },
+                                    ]}
+                                    onPress={handleTapNext}
+                                    onLongPress={pauseForHold}
+                                    onPressOut={releaseHold}
+                                    delayLongPress={220}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Next Short"
+                                />
+                            </>
+                        ) : null}
                     </StorySwipeLayer>
 
                     <View
@@ -2173,9 +2316,14 @@ export default function StoriesScreen({ route, navigation }: any) {
                         </View>
                     ) : null}
 
-                    {showMediaTextOverlay ? (
+                    {/* Keep captions inside media slides only — never over text-only canvases
+                        (those already paint body + location/@tags inside StoryViewerMedia). */}
+                    {/* Never stack a caption card on text-only canvases — StoryViewerMedia
+                        already paints the body (a second layer was the overlapping text). */}
+                    {showMediaTextOverlay && !textOnlyCurrentSlide ? (
                         <View style={styles.mediaTextCard}>
                             <StoryTextOverlay
+                                key={`caption-${currentStory.id}`}
                                 embedded
                                 text={currentStoryText}
                                 taggedUsers={currentStory.taggedUsers}
@@ -2205,6 +2353,12 @@ export default function StoriesScreen({ route, navigation }: any) {
                     ) : null}
 
                     {(() => {
+                        // Text-only Shorts keep location/@tags inside the sliding canvas.
+                        // Absolute stickers here would detach and double-render during swipe.
+                        // Also skip free-text stickers when the body is already on the canvas —
+                        // reused sticker keys across Shorts left the previous quote painted on top.
+                        if (textOnlyCurrentSlide) return null;
+                        const bodyOnCanvas = Boolean(getStoryOverlayText(currentStory));
                         const seenLocations = new Set<string>();
                         return Array.isArray(currentStory.stickers)
                             ? currentStory.stickers.map((overlay) => {
@@ -2213,7 +2367,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                                 const labelColor = '#111111';
                                 return (
                                     <TouchableOpacity
-                                        key={overlay.id}
+                                        key={`${currentStory.id}-link-${overlay.id}`}
                                         activeOpacity={0.9}
                                         onPress={() => openStoryLink(overlay.linkUrl)}
                                         style={[
@@ -2250,7 +2404,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                                 seenLocations.add(key);
                                 return (
                                     <View
-                                        key={overlay.id}
+                                        key={`${currentStory.id}-loc-${overlay.id}`}
                                         pointerEvents="none"
                                         style={[
                                             styles.storyTextSticker,
@@ -2276,6 +2430,8 @@ export default function StoriesScreen({ route, navigation }: any) {
                                     </View>
                                 );
                             }
+                            // Body already drawn by StoryViewerMedia — skip duplicate text stickers.
+                            if (bodyOnCanvas) return null;
                             const fontSize =
                                 overlay.fontSize === 'small'
                                     ? ox(16)
@@ -2284,7 +2440,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                                       : ox(22);
                             return (
                                 <View
-                                    key={overlay.id}
+                                    key={`${currentStory.id}-txt-${overlay.id}`}
                                     pointerEvents="none"
                                     style={[
                                         styles.storyTextSticker,
@@ -2320,31 +2476,37 @@ export default function StoriesScreen({ route, navigation }: any) {
                             : null;
                     })()}
 
-                    {profileShareHandle ? null : storyTagPins(currentStory).map((pin) => (
-                        <TouchableOpacity
-                            key={`tag-${pin.handle}`}
-                            activeOpacity={0.85}
-                            onPress={() => {
-                                closeStories();
-                                setTimeout(() => {
-                                    navigation.navigate('ViewProfile', { handle: pin.handle });
-                                }, 100);
-                            }}
-                            style={[
-                                styles.storyTagPill,
-                                {
-                                    left: `${pin.x}%`,
-                                    top: `${pin.y}%`,
-                                },
-                            ]}
-                            accessibilityRole="button"
-                            accessibilityLabel={`View @${pin.handle}`}
-                        >
-                            <Text style={styles.storyTagPillText} numberOfLines={1}>
-                                @{pin.handle}
-                            </Text>
-                        </TouchableOpacity>
-                    ))}
+                    {/* Text-only Shorts render @tags under the body in StoryViewerMedia —
+                        absolute center pins would sit on top of the post text / detach on swipe. */}
+                    {profileShareHandle || textOnlyCurrentSlide
+                        ? null
+                        : storyTagPins(currentStory).map((pin) => (
+                              <TouchableOpacity
+                                  key={`tag-${pin.handle}`}
+                                  activeOpacity={0.85}
+                                  onPress={() => {
+                                      closeStories();
+                                      setTimeout(() => {
+                                          navigation.navigate('ViewProfile', {
+                                              handle: pin.handle,
+                                          });
+                                      }, 100);
+                                  }}
+                                  style={[
+                                      styles.storyTagPill,
+                                      {
+                                          left: `${pin.x}%`,
+                                          top: `${pin.y}%`,
+                                      },
+                                  ]}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`View @${pin.handle}`}
+                              >
+                                  <Text style={styles.storyTagPillText} numberOfLines={1}>
+                                      @{pin.handle}
+                                  </Text>
+                              </TouchableOpacity>
+                          ))}
 
                     {deliveryFx ? (
                         <StoryDeliveryFx fx={deliveryFx} onComplete={handleDeliveryFxComplete} />
@@ -2691,11 +2853,16 @@ const styles = StyleSheet.create({
     },
     storyFrameInner: {
         flex: 1,
+        alignSelf: 'stretch',
+        width: '100%',
+        height: '100%',
         overflow: 'hidden',
         backgroundColor: '#000000',
     },
     mediaLayer: {
         ...StyleSheet.absoluteFill,
+        width: '100%',
+        height: '100%',
     },
     storyCard: {
         left: 0,
@@ -2705,15 +2872,28 @@ const styles = StyleSheet.create({
     },
     cubeStage: {
         flex: 1,
+        alignSelf: 'stretch',
+        width: '100%',
+        height: '100%',
         backgroundColor: '#000000',
         overflow: 'hidden',
     },
+    /** Text-only media host: flex-fill the cube face (absoluteFill alone can
+     *  collapse to content height on Android and leave a black bottom strip). */
+    cubeMediaFill: {
+        flex: 1,
+        alignSelf: 'stretch',
+        width: '100%',
+        height: '100%',
+        minHeight: '100%',
+    },
     cubeAdjacentFace: {
-        ...StyleSheet.absoluteFill,
-        backgroundColor: '#0B0711',
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: '#000000',
+        overflow: 'hidden',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 12,
+        paddingHorizontal: 28,
     },
     cubeAdjacentHandle: {
         color: '#FFFFFF',

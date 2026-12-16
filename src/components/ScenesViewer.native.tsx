@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useIsFocused } from '@react-navigation/native';
 import { useAuth } from '../context/Auth';
 import { accountTypeShownForHandle } from '../utils/verifiedBadge';
@@ -91,6 +92,25 @@ import {
     hasPendingFollowRequest,
     isProfilePrivate,
 } from '../api/privacy';
+import InboxStyleShortsRail from './InboxStyleShortsRail.native';
+import ShortsRailCollapseChrome, {
+    SHORTS_RAIL_SLOT_HEIGHT,
+} from './ShortsRailCollapseChrome.native';
+import AddToStorySheet from './AddToStorySheet.native';
+import {
+    buildStories24RailItems,
+    buildStories24StoryNavParams,
+    consumeStories24RailReturn,
+    isStories24AddYoursHandle,
+    normalizeStories24Handle,
+    orderStories24RailItems,
+    persistStories24RailOpenHandle,
+    reviveStoryRingsForRailItems,
+    takeStories24RailReturnSync,
+    STORIES24_RAIL_RETURN_KEY,
+    type Stories24RailItem,
+} from '../utils/stories24Rail';
+import { fetchPaidDelivery, placeSponsoredStory, recordPaidReach } from '../utils/paidFeedSlots';
 
 /** Match web ScenesModal: post shrinks to the top 40%, comments fill the rest. */
 const COMMENTS_MEDIA_MS = 640;
@@ -162,6 +182,8 @@ export default function ScenesViewer({
     /** Full viewer height captured while comments are closed, so the keyboard
      * resize does not recompute the split. */
     const stageHeightSv = useSharedValue(windowHeight);
+    /** When Shorts rail is open, MP4 stage is pushed down under the Inbox-style tray. */
+    const shortsPushSv = useSharedValue(0);
     /** Fitted media height for the active slide, kept in a ref so effects declared
      * before the slide memo can restore to it (see the comments-close effect). */
     const activeFittedHeightRef = useRef(windowHeight);
@@ -215,6 +237,10 @@ export default function ScenesViewer({
     const [editPost, setEditPost] = useState<Post | null>(null);
     const [createGroupOpen, setCreateGroupOpen] = useState(false);
     const [inviteGroupHandle, setInviteGroupHandle] = useState<string | null>(null);
+    const [stories24Items, setStories24Items] = useState<Stories24RailItem[]>([]);
+    const [shortsRailOpen, setShortsRailOpen] = useState(false);
+    const [addToStoryOpen, setAddToStoryOpen] = useState(false);
+    const sponsoredStoryHoldRef = useRef<Stories24RailItem | null>(null);
     const postsRef = useRef(posts);
     const activeIndexRef = useRef(activeIndex);
     activeIndexRef.current = activeIndex;
@@ -254,6 +280,97 @@ export default function ScenesViewer({
             setScenesViewerActive(false);
         };
     }, []);
+
+    const reloadScenesShortsRail = useCallback(() => {
+        if (!user?.id) {
+            setStories24Items([]);
+            return;
+        }
+        const requestUserId = user.id;
+        void (async () => {
+            const items = await buildStories24RailItems(
+                requestUserId,
+                user.handle,
+                user.avatarUrl,
+                'following',
+            );
+            let sponsored = sponsoredStoryHoldRef.current;
+            try {
+                const rows = await fetchPaidDelivery('stories');
+                const winner = rows.find(
+                    (row) => row.story?.id && row.story.handle && Number(row.boostId) > 0,
+                );
+                if (winner?.story) {
+                    sponsored = {
+                        handle: winner.story.handle,
+                        title: winner.story.title || winner.story.handle,
+                        thumb: winner.story.thumb || undefined,
+                        avatarUrl: winner.story.avatarUrl || undefined,
+                        storyId: winner.story.id,
+                        boostId: Number(winner.boostId),
+                        sponsored: true,
+                    };
+                    sponsoredStoryHoldRef.current = sponsored;
+                }
+            } catch {
+                /* Organic rail still shows when delivery is unavailable. */
+            }
+            const next = sponsored ? placeSponsoredStory(items, sponsored) : items;
+            reviveStoryRingsForRailItems(next);
+            setStories24Items(next);
+        })();
+    }, [user?.id, user?.handle, user?.avatarUrl]);
+
+    useEffect(() => {
+        reloadScenesShortsRail();
+    }, [reloadScenesShortsRail]);
+
+    useEffect(() => {
+        if (!isViewerFocused) return;
+        const sync = takeStories24RailReturnSync();
+        if (sync) {
+            setShortsRailOpen(true);
+            void AsyncStorage.removeItem(STORIES24_RAIL_RETURN_KEY).catch(() => {});
+            return;
+        }
+        let active = true;
+        void consumeStories24RailReturn().then((payload) => {
+            if (!active || !payload) return;
+            setShortsRailOpen(true);
+        });
+        return () => {
+            active = false;
+        };
+    }, [isViewerFocused]);
+
+    const shortsRailCount = useMemo(
+        () =>
+            stories24Items.filter(
+                (item) => item.handle && !isStories24AddYoursHandle(item.handle),
+            ).length,
+        [stories24Items],
+    );
+
+    const openStoryFromScenesRail = useCallback(
+        (item: Stories24RailItem, railHandles: string[]) => {
+            if (isStories24AddYoursHandle(item.handle)) return;
+            if (item.boostId) recordPaidReach(item.boostId);
+            setStories24Items((prev) => {
+                const ordered = orderStories24RailItems(
+                    prev.map((row) =>
+                        normalizeStories24Handle(row.handle) === normalizeStories24Handle(item.handle)
+                            ? { ...row, hasViewed: true }
+                            : row,
+                    ),
+                    user?.handle,
+                );
+                return item.sponsored ? placeSponsoredStory(ordered, item) : ordered;
+            });
+            void persistStories24RailOpenHandle(item.handle);
+            navigation?.navigate('Stories', buildStories24StoryNavParams(item, railHandles));
+        },
+        [navigation, user?.handle],
+    );
 
     useEffect(() => {
         let mounted = true;
@@ -340,13 +457,29 @@ export default function ScenesViewer({
     );
 
     const mediaLayerAnimStyle = useAnimatedStyle(() => {
+        const comments = commentsProgressSv.value;
+        const push = shortsPushSv.value;
+        if (comments > 0.01) {
+            const centeredTop = Math.max(0, (stageHeightSv.value - mediaHeightSv.value) / 2);
+            return {
+                height: mediaHeightSv.value,
+                top: centeredTop * (1 - comments),
+                borderRadius: comments * COMMENTS_MEDIA_RADIUS,
+            };
+        }
+        if (push > 0.5) {
+            // Rail open: pin the MP4 under the Inbox-style Shorts tray (no overlay).
+            return {
+                height: mediaHeightSv.value,
+                top: push,
+                borderRadius: 0,
+            };
+        }
         const centeredTop = Math.max(0, (stageHeightSv.value - mediaHeightSv.value) / 2);
         return {
             height: mediaHeightSv.value,
-            // Fullscreen landscape stays centred. With comments open the post pins
-            // to the top so the sheet can sit underneath it.
-            top: centeredTop * (1 - commentsProgressSv.value),
-            borderRadius: commentsProgressSv.value * COMMENTS_MEDIA_RADIUS,
+            top: centeredTop,
+            borderRadius: 0,
         };
     });
 
@@ -374,11 +507,52 @@ export default function ScenesViewer({
 
     useEffect(() => {
         if (commentsOpen) return;
-        mediaHeightSv.value = withTiming(activeFittedHeight, {
-            duration: COMMENTS_MEDIA_MS,
+        // Only the Inbox-style Shorts tray occupies the top band; back/mute/meta
+        // ride on the MP4 and move down with it.
+        const push = shortsRailOpen ? insets.top + 8 + SHORTS_RAIL_SLOT_HEIGHT : 0;
+        const nextH =
+            push > 0
+                ? Math.max(1, Math.min(activeFittedHeight, windowHeight - push))
+                : activeFittedHeight;
+        shortsPushSv.value = withTiming(push, {
+            duration: 260,
             easing: COMMENTS_MEDIA_EASE,
         });
-    }, [activeFittedHeight, commentsOpen, mediaHeightSv]);
+        mediaHeightSv.value = withTiming(nextH, {
+            duration: 260,
+            easing: COMMENTS_MEDIA_EASE,
+        });
+    }, [
+        activeFittedHeight,
+        commentsOpen,
+        insets.top,
+        mediaHeightSv,
+        shortsPushSv,
+        shortsRailOpen,
+        windowHeight,
+    ]);
+
+    const mediaChromeAnimStyle = useAnimatedStyle(() => {
+        const push = shortsPushSv.value;
+        const comments = commentsProgressSv.value;
+        if (comments > 0.01) {
+            return {
+                top: insets.top + 14,
+                opacity: 1 - comments,
+            };
+        }
+        return {
+            // Sit on the MP4 top edge — moves down when the Shorts tray opens.
+            top: push > 0.5 ? push + 10 : insets.top + 14,
+            opacity: 1,
+        };
+    });
+
+    useEffect(() => {
+        if (!commentsMounted) return;
+        setShortsRailOpen(false);
+        shortsPushSv.value = withTiming(0, { duration: 200, easing: COMMENTS_MEDIA_EASE });
+    }, [commentsMounted, shortsPushSv]);
 
     useEffect(() => {
         if (metadataItems.length <= 1) return;
@@ -485,6 +659,7 @@ export default function ScenesViewer({
     }, []);
 
     const openComments = useCallback(() => {
+        setShortsRailOpen(false);
         setCommentsPreviewHeight(
             Math.max(1, Math.round(stageHeightSv.value * COMMENTS_PREVIEW_RATIO)),
         );
@@ -867,35 +1042,6 @@ export default function ScenesViewer({
                         </GestureDetector>
                     </Animated.View>
 
-            <Pressable style={[styles.backBtn, { top: insets.top + 14 }]} onPress={handleBack}>
-                <View style={styles.chromeCircle}>
-                    <Icon name="chevron-back" size={18} color="#FFFFFF" />
-                </View>
-            </Pressable>
-
-            <View style={[styles.topRight, { top: insets.top + 14 }]}>
-                {!commentsMounted && metadataItems.length > 0 ? (
-                    <View style={styles.metaPill}>
-                        <Icon
-                            name={metadataIcon(metadataItems[metadataIndex]?.type ?? 'feed')}
-                            size={11}
-                            color="#FFFFFF"
-                        />
-                        <Text style={styles.metaPillText} numberOfLines={1}>
-                            {metadataItems[metadataIndex]?.label}
-                        </Text>
-                    </View>
-                ) : null}
-            </View>
-
-            {!commentsMounted ? (
-                <Pressable style={[styles.muteBtn, { top: insets.top + 14 }]} onPress={toggleMute}>
-                    <View style={styles.chromeCircle}>
-                        <Icon name={muted ? 'volume-mute' : 'volume-high'} size={16} color="#FFFFFF" />
-                    </View>
-                </Pressable>
-            ) : null}
-
             {!commentsMounted ? (
             <View style={styles.actionRail} pointerEvents="box-none">
                 <SquircleActionItem
@@ -1082,6 +1228,112 @@ export default function ScenesViewer({
                     />
                 ) : null}
             </View>
+
+            {shortsRailOpen && !commentsMounted ? (
+                <Pressable
+                    style={styles.shortsRailDismissScrim}
+                    onPress={() => setShortsRailOpen(false)}
+                    accessibilityLabel="Collapse Shorts"
+                />
+            ) : null}
+
+            {/* Fixed top band: Inbox-style Shorts tray only (MP4 + chrome push under it). */}
+            {shortsRailOpen && !commentsMounted ? (
+                <View
+                    style={[
+                        styles.scenesShortsTopBand,
+                        { paddingTop: insets.top + 8, backgroundColor: '#000000' },
+                    ]}
+                    collapsable={false}
+                >
+                    <ShortsRailCollapseChrome
+                        open
+                        shortsCount={shortsRailCount}
+                        onToggle={() => setShortsRailOpen(false)}
+                    >
+                        {stories24Items.length > 0 ? (
+                            <InboxStyleShortsRail
+                                items={stories24Items}
+                                viewerHandle={viewerHandle}
+                                onOpenStory={openStoryFromScenesRail}
+                                onAddYours={() => setAddToStoryOpen(true)}
+                            />
+                        ) : (
+                            <View style={styles.shortsRailEmpty}>
+                                <Text style={styles.shortsRailEmptyText}>No Shorts yet</Text>
+                                <Pressable
+                                    onPress={() => setAddToStoryOpen(true)}
+                                    style={styles.shortsRailEmptyBtn}
+                                >
+                                    <Text style={styles.shortsRailEmptyBtnText}>Add yours</Text>
+                                </Pressable>
+                            </View>
+                        )}
+                    </ShortsRailCollapseChrome>
+                </View>
+            ) : null}
+
+            {/* Back / meta / mute / Shorts pill ride on the MP4 and move down with it. */}
+            <Animated.View
+                style={[styles.scenesMediaChrome, mediaChromeAnimStyle]}
+                pointerEvents="box-none"
+                collapsable={false}
+            >
+                <View style={styles.scenesHeaderRow} pointerEvents="box-none">
+                    <Pressable style={styles.backBtnInHeader} onPress={handleBack}>
+                        <View style={styles.chromeCircle}>
+                            <Icon name="chevron-back" size={18} color="#FFFFFF" />
+                        </View>
+                    </Pressable>
+
+                    {!commentsMounted ? (
+                        <View style={styles.metaInHeader} pointerEvents="none">
+                            {metadataItems.length > 0 ? (
+                                <View style={styles.metaPill}>
+                                    <Icon
+                                        name={metadataIcon(
+                                            metadataItems[metadataIndex]?.type ?? 'feed',
+                                        )}
+                                        size={11}
+                                        color="#FFFFFF"
+                                    />
+                                    <Text style={styles.metaPillText} numberOfLines={1}>
+                                        {metadataItems[metadataIndex]?.label}
+                                    </Text>
+                                </View>
+                            ) : null}
+                        </View>
+                    ) : (
+                        <View style={styles.metaInHeader} />
+                    )}
+
+                    {!commentsMounted ? (
+                        <Pressable style={styles.muteBtnInHeader} onPress={toggleMute}>
+                            <View style={styles.chromeCircle}>
+                                <Icon
+                                    name={muted ? 'volume-mute' : 'volume-high'}
+                                    size={16}
+                                    color="#FFFFFF"
+                                />
+                            </View>
+                        </Pressable>
+                    ) : (
+                        <View style={styles.headerSideSpacer} />
+                    )}
+                </View>
+
+                {!commentsMounted && !shortsRailOpen ? (
+                    <View style={styles.shortsChromeHost} collapsable={false}>
+                        <ShortsRailCollapseChrome
+                            open={false}
+                            shortsCount={shortsRailCount}
+                            onToggle={() => setShortsRailOpen(true)}
+                        >
+                            {null}
+                        </ShortsRailCollapseChrome>
+                    </View>
+                ) : null}
+            </Animated.View>
 
             {commentsMounted ? (
                 <Modal
@@ -1346,6 +1598,12 @@ export default function ScenesViewer({
                 onClose={() => setInviteGroupHandle(null)}
             />
 
+            <AddToStorySheet
+                visible={addToStoryOpen}
+                onDismiss={() => setAddToStoryOpen(false)}
+                navigation={navigation}
+            />
+
             </View>
         </GestureHandlerRootView>
     );
@@ -1423,10 +1681,80 @@ const styles = StyleSheet.create({
         fontSize: 14,
         paddingHorizontal: 24,
     },
-    muteBtn: {
+    scenesShortsTopBand: {
         position: 'absolute',
-        right: 10,
-        zIndex: 25,
+        top: 0,
+        left: 0,
+        right: 0,
+        zIndex: 100,
+        elevation: 100,
+    },
+    scenesMediaChrome: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        zIndex: 100,
+        elevation: 100,
+    },
+    scenesHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 10,
+        minHeight: 34,
+    },
+    backBtnInHeader: {
+        width: 34,
+        alignItems: 'flex-start',
+        zIndex: 2,
+    },
+    muteBtnInHeader: {
+        width: 34,
+        alignItems: 'flex-end',
+        zIndex: 2,
+    },
+    headerSideSpacer: {
+        width: 34,
+    },
+    metaInHeader: {
+        flex: 1,
+        alignItems: 'flex-end',
+        paddingRight: 8,
+        maxWidth: 168,
+    },
+    shortsChromeHost: {
+        width: '100%',
+        marginTop: 8,
+        alignItems: 'center',
+        zIndex: 2,
+    },
+    shortsRailEmpty: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 18,
+        gap: 8,
+    },
+    shortsRailEmptyText: {
+        color: 'rgba(255,255,255,0.7)',
+        fontSize: 13,
+        fontWeight: '500',
+    },
+    shortsRailEmptyBtn: {
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 999,
+        backgroundColor: 'rgba(255,255,255,0.14)',
+    },
+    shortsRailEmptyBtnText: {
+        color: '#FFFFFF',
+        fontSize: 12,
+        fontWeight: '600',
+    },
+    shortsRailDismissScrim: {
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 90,
+        elevation: 90,
+        backgroundColor: 'transparent',
     },
     chromeCircle: {
         width: 34,
@@ -1437,14 +1765,6 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0,0,0,0.38)',
         borderWidth: StyleSheet.hairlineWidth,
         borderColor: 'rgba(255,255,255,0.22)',
-    },
-    topRight: {
-        position: 'absolute',
-        right: 52,
-        zIndex: 25,
-        alignItems: 'flex-end',
-        gap: 6,
-        maxWidth: 160,
     },
     metaPill: {
         flexDirection: 'row',

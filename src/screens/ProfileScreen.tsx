@@ -1490,104 +1490,124 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 }
             />
 
-            <Modal
+            <GazetteerBottomSheetModal
                 visible={profileMenuOpen}
-                animationType="slide"
-                transparent
-                statusBarTranslucent
-                onRequestClose={() => setProfileMenuOpen(false)}
+                onDismiss={() => setProfileMenuOpen(false)}
+                snapPoints={['78%']}
+                horizontalInset={0}
+                bottomInset={0}
+                enablePanDownToClose
+                backgroundStyle={styles.editSheetBg}
+                handleIndicatorStyle={styles.editSheetHandleIndicator}
             >
-                <View style={styles.menuOverlay}>
-                    <Pressable style={styles.menuBackdrop} onPress={() => setProfileMenuOpen(false)} />
-                    <View style={[styles.menuSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-                        <View style={styles.menuHandle} />
-                        <Text style={styles.menuTitle}>Menu</Text>
-                        {(
-                            [
-                                {
-                                    key: 'group',
-                                    label: 'New group',
-                                    icon: 'people-outline',
-                                    onPress: () => runMenuAction(() => setCreateGroupOpen(true)),
-                                },
-                                {
-                                    key: 'messages',
-                                    label: 'Messages',
-                                    icon: 'mail-outline',
-                                    badge: unreadCount,
-                                    onPress: () => runMenuAction(() => navigateMainTab(navigation, 'Inbox')),
-                                },
-                                {
-                                    key: 'drafts',
-                                    label: 'Drafts',
-                                    icon: 'document-text-outline',
-                                    badge: drafts.length,
-                                    onPress: () =>
-                                        runMenuAction(() => {
-                                            void getDrafts()
-                                                .then(setDrafts)
-                                                .catch(() => {})
-                                                .finally(() => setDraftsOpen(true));
-                                        }),
-                                },
-                                {
-                                    key: 'scheduled',
-                                    label: 'Scheduled',
-                                    icon: 'time-outline',
-                                    onPress: () => runMenuAction(() => navigation.navigate('ScheduledPosts')),
-                                },
-                                {
-                                    key: 'safety',
-                                    label: 'Comment Safety',
-                                    icon: 'shield-checkmark-outline',
-                                    onPress: () =>
-                                        runMenuAction(() => {
-                                            setSettingsOpen(false);
-                                            setCommentSafetyOpen(true);
-                                        }),
-                                },
-                                {
-                                    key: 'security',
-                                    label: 'Security',
-                                    icon: 'lock-closed-outline',
-                                    onPress: () =>
-                                        runMenuAction(() => {
-                                            setSettingsOpen(false);
-                                            setCommentSafetyOpen(false);
-                                            setSecurityStep('phone');
-                                            setSecurityModalOpen(true);
-                                        }),
-                                },
-                                {
-                                    key: 'settings',
-                                    label: 'Settings',
-                                    icon: 'settings-outline',
-                                    onPress: () =>
-                                        runMenuAction(() => {
-                                            setCommentSafetyOpen(false);
-                                            setSettingsOpen(true);
-                                        }),
-                                },
-                            ] as const
-                        ).map((row, index, rows) => (
-                            <TouchableOpacity
-                                key={row.key}
-                                style={[styles.menuRow, index === rows.length - 1 && styles.menuRowLast]}
-                                activeOpacity={0.7}
-                                onPress={row.onPress}
-                            >
-                                <Icon name={row.icon} size={24} color="#FFFFFF" />
-                                <Text style={styles.menuLabel}>{row.label}</Text>
-                                {'badge' in row && row.badge > 0 ? (
-                                    <View style={styles.menuBadge}>
-                                        <Text style={styles.menuBadgeText}>{row.badge > 9 ? '9+' : row.badge}</Text>
-                                    </View>
-                                ) : null}
-                            </TouchableOpacity>
-                        ))}
+                <BottomSheetScrollView
+                    contentContainerStyle={[
+                        styles.editSheetScrollContent,
+                        { paddingBottom: Math.max(insets.bottom, ox(28)) },
+                    ]}
+                    bounces={false}
+                    showsVerticalScrollIndicator={false}
+                >
+                    <View style={styles.editSheetHeader}>
+                        <Text style={styles.editSheetTitle}>Menu</Text>
+                        <TouchableOpacity
+                            style={styles.editSheetConfirm}
+                            onPress={() => setProfileMenuOpen(false)}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            accessibilityLabel="Close menu"
+                        >
+                            <Icon name="checkmark" size={ox(20)} color="#FFFFFF" />
+                        </TouchableOpacity>
                     </View>
-                </View>
-            </Modal>
+
+                    {(
+                        [
+                            {
+                                key: 'group',
+                                label: 'New group',
+                                icon: 'people-outline',
+                                onPress: () => runMenuAction(() => setCreateGroupOpen(true)),
+                            },
+                            {
+                                key: 'messages',
+                                label: 'Messages',
+                                icon: 'mail-outline',
+                                badge: unreadCount,
+                                onPress: () => runMenuAction(() => navigateMainTab(navigation, 'Inbox')),
+                            },
+                            {
+                                key: 'drafts',
+                                label: 'Drafts',
+                                icon: 'document-text-outline',
+                                badge: drafts.length,
+                                onPress: () =>
+                                    runMenuAction(() => {
+                                        void getDrafts()
+                                            .then(setDrafts)
+                                            .catch(() => {})
+                                            .finally(() => setDraftsOpen(true));
+                                    }),
+                            },
+                            {
+                                key: 'scheduled',
+                                label: 'Scheduled',
+                                icon: 'time-outline',
+                                onPress: () => runMenuAction(() => navigation.navigate('ScheduledPosts')),
+                            },
+                            {
+                                key: 'safety',
+                                label: 'Comment Safety',
+                                icon: 'shield-checkmark-outline',
+                                onPress: () =>
+                                    runMenuAction(() => {
+                                        setSettingsOpen(false);
+                                        setCommentSafetyOpen(true);
+                                    }),
+                            },
+                            {
+                                key: 'security',
+                                label: 'Security',
+                                icon: 'lock-closed-outline',
+                                onPress: () =>
+                                    runMenuAction(() => {
+                                        setSettingsOpen(false);
+                                        setCommentSafetyOpen(false);
+                                        setSecurityStep('phone');
+                                        setSecurityModalOpen(true);
+                                    }),
+                            },
+                            {
+                                key: 'settings',
+                                label: 'Settings',
+                                icon: 'settings-outline',
+                                onPress: () =>
+                                    runMenuAction(() => {
+                                        setCommentSafetyOpen(false);
+                                        setSettingsOpen(true);
+                                    }),
+                            },
+                        ] as const
+                    ).map((row) => (
+                        <TouchableOpacity
+                            key={row.key}
+                            style={styles.editSheetOption}
+                            activeOpacity={0.85}
+                            onPress={row.onPress}
+                        >
+                            <Icon name={row.icon} size={ox(24)} color="#FFFFFF" />
+                            <Text style={styles.editSheetOptionText}>{row.label}</Text>
+                            {'badge' in row && row.badge > 0 ? (
+                                <View style={styles.menuBadge}>
+                                    <Text style={styles.menuBadgeText}>
+                                        {row.badge > 9 ? '9+' : row.badge}
+                                    </Text>
+                                </View>
+                            ) : null}
+                            <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                        </TouchableOpacity>
+                    ))}
+                </BottomSheetScrollView>
+            </GazetteerBottomSheetModal>
 
             <Modal
                 visible={placesSheetOpen}
@@ -1598,7 +1618,12 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
             >
                 <View style={styles.menuOverlay}>
                     <Pressable style={styles.menuBackdrop} onPress={() => setPlacesSheetOpen(false)} />
-                    <View style={[styles.menuSheet, { paddingBottom: Math.max(insets.bottom, 16), maxHeight: '70%' }]}>
+                    <View
+                        style={[
+                            styles.placesSheet,
+                            { paddingBottom: Math.max(insets.bottom, 16), maxHeight: '70%' },
+                        ]}
+                    >
                         <View style={styles.menuHandle} />
                         <View style={styles.placesSheetTitleRow}>
                             <View style={styles.placesSheetEditSlot} />
@@ -2702,6 +2727,12 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         backgroundColor: '#16161A',
         borderTopLeftRadius: 20,
         borderTopRightRadius: 20,
+    },
+    /** Same UCL navy canvas as Edit Profile / Camera settings. */
+    placesSheet: {
+        backgroundColor: UCL_CANVAS_NAVY,
+        borderTopLeftRadius: 16,
+        borderTopRightRadius: 16,
     },
     menuHandle: {
         alignSelf: 'center',

@@ -17,6 +17,11 @@ type Props = {
     canAdvanceStory?: boolean;
     /** This author has an earlier Short. A right glide slides back to it. */
     canRetreatStory?: boolean;
+    /**
+     * Text-only Shorts: skip the spring-off-screen handoff (it leaves the next
+     * canvas translated away → blank) and cut instantly at the threshold.
+     */
+    instantShortTransition?: boolean;
     onSwipeLeft: () => void;
     onSwipeRight: () => void;
     onAdvanceStory?: () => void;
@@ -39,6 +44,7 @@ export default function StorySwipeLayer({
     canSwipePrev,
     canAdvanceStory = false,
     canRetreatStory = false,
+    instantShortTransition = false,
     onSwipeLeft,
     onSwipeRight,
     onAdvanceStory,
@@ -93,9 +99,15 @@ export default function StorySwipeLayer({
                     const goPrev = dx > SWIPE_THRESHOLD && !canRetreatStory && canSwipePrev;
                     const glide = { damping: 26, stiffness: 220, overshootClamping: true };
                     if (goNextStory) {
-                        cubeX.value = withSpring(-screenWidth, glide, (finished) => {
-                            if (finished) runOnJS(fireAdvanceStory)();
-                        });
+                        if (instantShortTransition) {
+                            // Snap to rest first so the newly mounted Short isn't off-screen.
+                            cubeX.value = 0;
+                            runOnJS(fireAdvanceStory)();
+                        } else {
+                            cubeX.value = withSpring(-screenWidth, glide, (finished) => {
+                                if (finished) runOnJS(fireAdvanceStory)();
+                            });
+                        }
                     } else if (goNext) {
                         cubeX.value = withSpring(
                             -screenWidth,
@@ -105,9 +117,14 @@ export default function StorySwipeLayer({
                             },
                         );
                     } else if (goPrevStory) {
-                        cubeX.value = withSpring(screenWidth, glide, (finished) => {
-                            if (finished) runOnJS(fireRetreatStory)();
-                        });
+                        if (instantShortTransition) {
+                            cubeX.value = 0;
+                            runOnJS(fireRetreatStory)();
+                        } else {
+                            cubeX.value = withSpring(screenWidth, glide, (finished) => {
+                                if (finished) runOnJS(fireRetreatStory)();
+                            });
+                        }
                     } else if (goPrev) {
                         cubeX.value = withSpring(
                             screenWidth,
@@ -121,7 +138,16 @@ export default function StorySwipeLayer({
                     }
                 }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [enabled, canSwipeNext, canSwipePrev, canAdvanceStory, canRetreatStory, screenWidth, cubeX],
+        [
+            enabled,
+            canSwipeNext,
+            canSwipePrev,
+            canAdvanceStory,
+            canRetreatStory,
+            instantShortTransition,
+            screenWidth,
+            cubeX,
+        ],
     );
 
     return (
