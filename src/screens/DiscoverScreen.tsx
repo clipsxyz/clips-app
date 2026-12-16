@@ -45,6 +45,7 @@ import {
 import { getPlaceFeedPickerOptions, resolvePlaceFeedSelection, type PlaceFeedSelection } from '../utils/pickPlaceFeedScope';
 import PlaceFeedScopePickerModal from '../components/PlaceFeedScopePickerModal.native';
 import Avatar from '../components/Avatar.native';
+import CreatePencilCircleIcon from '../components/CreatePencilCircleIcon.native';
 import {
     UCL_TEXT_ACTIVE,
     UCL_TEXT_PLACEHOLDER,
@@ -964,21 +965,32 @@ export default function DiscoverScreen({ navigation }: any) {
                                 </TouchableOpacity>
                             </View>
                         </View>
-                        <TouchableOpacity
-                            onPress={() => navigatePassport(navigation, 'Home')}
-                            accessibilityLabel="Open Passport"
-                            style={styles.headerAvatar}
-                            activeOpacity={0.85}
-                        >
-                            <Avatar
-                                src={user?.avatarUrl}
-                                name={avatarName}
-                                handle={user?.handle}
-                                size={AVATAR}
-                                borderWidth={1.5}
-                                ringColor={AVATAR_RING_COLOR}
-                            />
-                        </TouchableOpacity>
+                        <View style={styles.headerAvatar}>
+                            <TouchableOpacity
+                                onPress={() => navigatePassport(navigation, 'Home')}
+                                accessibilityLabel="Open Passport"
+                                activeOpacity={0.85}
+                            >
+                                <Avatar
+                                    src={user?.avatarUrl}
+                                    name={avatarName}
+                                    handle={user?.handle}
+                                    size={AVATAR}
+                                    borderWidth={1.5}
+                                    ringColor={AVATAR_RING_COLOR}
+                                />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                onPress={() => navigation.navigate('InstantCreate')}
+                                style={styles.headerAvatarCreate}
+                                activeOpacity={0.88}
+                                accessibilityRole="button"
+                                accessibilityLabel="Create"
+                                hitSlop={8}
+                            >
+                                <CreatePencilCircleIcon size={ox(18)} color="#111111" />
+                            </TouchableOpacity>
+                        </View>
                     </View>
                 </View>
                 <KeyboardAvoidingView
@@ -1343,7 +1355,9 @@ const styles = StyleSheet.create({
     header: {
         flexShrink: 0,
         paddingHorizontal: ox(20),
-        paddingBottom: ox(8),
+        // Extra bottom room so the create badge on the avatar ring isn't clipped.
+        paddingBottom: ox(16),
+        overflow: 'visible',
     },
     identityRow: {
         flexDirection: 'row',
@@ -1351,6 +1365,7 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         gap: ox(12),
         alignSelf: 'stretch',
+        overflow: 'visible',
     },
     pillGrid: {
         flex: 1,
@@ -1385,6 +1400,23 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         flexShrink: 0,
+        // Allow the create badge to sit on the bottom ring without clipping.
+        overflow: 'visible',
+    },
+    headerAvatarCreate: {
+        position: 'absolute',
+        right: -ox(2),
+        bottom: -ox(10),
+        width: ox(30),
+        height: ox(30),
+        borderRadius: ox(15),
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#FFFFFF',
+        borderWidth: 2,
+        borderColor: '#0B0E14',
+        zIndex: 2,
+        elevation: 4,
     },
     hero: {
         flex: 1,
