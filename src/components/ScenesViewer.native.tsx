@@ -36,7 +36,7 @@ import { postHasVideoMedia } from '../utils/postMedia';
 import { getScenesMediaSlides } from '../utils/scenesMediaNative';
 import { applyEditedPostFields, getPostDisplayCaption, getReclipDisplay } from '../utils/feedPostMeta';
 import { resolveCommentComposerAccess } from '../utils/commentModeration';
-import { buildPostMetadataItems } from '../utils/feedPostMeta';
+import FeedPostNewsTicker from './FeedPostNewsTicker.native';
 import { getAvatarForHandle, setAvatarForHandle } from '../api/users';
 import Avatar from './Avatar.native';
 import VerifiedBadge from './VerifiedBadge.native';
@@ -117,26 +117,8 @@ const COMMENTS_MEDIA_MS = 640;
 const COMMENTS_MEDIA_EASE = Easing.bezier(0.16, 1, 0.3, 1);
 const COMMENTS_PREVIEW_RATIO = 0.35;
 const COMMENTS_MEDIA_RADIUS = 20;
-
-type MetadataItem = { label: string; type: 'feed' | 'location' | 'venue' | 'timestamp' };
-
-function buildScenesMetadata(post: Post, feedLabel?: string): MetadataItem[] {
-    const out: MetadataItem[] = [];
-    if (feedLabel) out.push({ label: feedLabel.toUpperCase(), type: 'feed' });
-    for (const item of buildPostMetadataItems(post)) {
-        out.push({
-            label: item.label,
-            type: item.type === 'venue' ? 'venue' : item.type === 'landmark' ? 'location' : item.type,
-        });
-    }
-    return out;
-}
-
-function metadataIcon(type: MetadataItem['type']): string {
-    if (type === 'timestamp') return 'time-outline';
-    if (type === 'venue') return 'home-outline';
-    return 'location-outline';
-}
+/** Extra below safe-area + rail slot used as slide-out distance. */
+const SHORTS_RAIL_SHEET_SLIDE_EXTRA = SHORTS_RAIL_SLOT_HEIGHT + 32;
 
 export type ScenesViewerProps = {
     posts: Post[];
@@ -160,7 +142,7 @@ export default function ScenesViewer({
     initialPostId,
     initialVideoTime,
     initialMuted,
-    feedLabel,
+    feedLabel: _feedLabel,
     viewerUserId,
     viewerHandle,
     viewerAvatarUrl,
@@ -182,8 +164,9 @@ export default function ScenesViewer({
     /** Full viewer height captured while comments are closed, so the keyboard
      * resize does not recompute the split. */
     const stageHeightSv = useSharedValue(windowHeight);
-    /** When Shorts rail is open, MP4 stage is pushed down under the Inbox-style tray. */
-    const shortsPushSv = useSharedValue(0);
+    /** 0 = Shorts overlay sheet off-screen above; 1 = fully down. Media never resizes. */
+    const shortsRailSheetSv = useSharedValue(0);
+    const [shortsRailMounted, setShortsRailMounted] = useState(false);
     /** Fitted media height for the active slide, kept in a ref so effects declared
      * before the slide memo can restore to it (see the comments-close effect). */
     const activeFittedHeightRef = useRef(windowHeight);
@@ -223,7 +206,6 @@ export default function ScenesViewer({
     const [burstAt, setBurstAt] = useState<{ x: number; y: number } | null>(null);
     const [burstKey, setBurstKey] = useState(0);
     const burstClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const [metadataIndex, setMetadataIndex] = useState(0);
     const [saveModalOpen, setSaveModalOpen] = useState(false);
     const [isSaved, setIsSaved] = useState(false);
     const [dismissPull, setDismissPull] = useState(0);
@@ -256,10 +238,6 @@ export default function ScenesViewer({
 
     const activePost = posts[activeIndex];
     const caption = activePost ? getPostDisplayCaption(activePost) : '';
-    const metadataItems = useMemo(
-        () => (activePost ? buildScenesMetadata(activePost, feedLabel) : []),
-        [activePost, feedLabel],
-    );
 
     const patchPost = useCallback(
         (postId: string, patch: Partial<Post> | ((p: Post) => Post)) => {
@@ -394,7 +372,6 @@ export default function ScenesViewer({
         setMediaSlideProgress(0);
         setMediaSlideIndex(0);
         setPaused(false);
-        setMetadataIndex(0);
         lastMediaTapRef.current = 0;
         if (singleMediaTapTimerRef.current) {
             clearTimeout(singleMediaTapTimerRef.current);
@@ -458,21 +435,12 @@ export default function ScenesViewer({
 
     const mediaLayerAnimStyle = useAnimatedStyle(() => {
         const comments = commentsProgressSv.value;
-        const push = shortsPushSv.value;
         if (comments > 0.01) {
             const centeredTop = Math.max(0, (stageHeightSv.value - mediaHeightSv.value) / 2);
             return {
                 height: mediaHeightSv.value,
                 top: centeredTop * (1 - comments),
                 borderRadius: comments * COMMENTS_MEDIA_RADIUS,
-            };
-        }
-        if (push > 0.5) {
-            // Rail open: pin the MP4 under the Inbox-style Shorts tray (no overlay).
-            return {
-                height: mediaHeightSv.value,
-                top: push,
-                borderRadius: 0,
             };
         }
         const centeredTop = Math.max(0, (stageHeightSv.value - mediaHeightSv.value) / 2);
@@ -507,60 +475,55 @@ export default function ScenesViewer({
 
     useEffect(() => {
         if (commentsOpen) return;
-        // Only the Inbox-style Shorts tray occupies the top band; back/mute/meta
-        // ride on the MP4 and move down with it.
-        const push = shortsRailOpen ? insets.top + 8 + SHORTS_RAIL_SLOT_HEIGHT : 0;
-        const nextH =
-            push > 0
-                ? Math.max(1, Math.min(activeFittedHeight, windowHeight - push))
-                : activeFittedHeight;
-        shortsPushSv.value = withTiming(push, {
+        // Fullscreen media keeps its fitted height; Shorts opens as an overlay sheet.
+        mediaHeightSv.value = withTiming(activeFittedHeight, {
             duration: 260,
             easing: COMMENTS_MEDIA_EASE,
         });
-        mediaHeightSv.value = withTiming(nextH, {
-            duration: 260,
-            easing: COMMENTS_MEDIA_EASE,
-        });
-    }, [
-        activeFittedHeight,
-        commentsOpen,
-        insets.top,
-        mediaHeightSv,
-        shortsPushSv,
-        shortsRailOpen,
-        windowHeight,
-    ]);
+    }, [activeFittedHeight, commentsOpen, mediaHeightSv]);
 
     const mediaChromeAnimStyle = useAnimatedStyle(() => {
-        const push = shortsPushSv.value;
         const comments = commentsProgressSv.value;
-        if (comments > 0.01) {
-            return {
-                top: insets.top + 14,
-                opacity: 1 - comments,
-            };
-        }
         return {
-            // Sit on the MP4 top edge — moves down when the Shorts tray opens.
-            top: push > 0.5 ? push + 10 : insets.top + 14,
-            opacity: 1,
+            top: 0,
+            paddingTop: insets.top,
+            opacity: comments > 0.01 ? 1 - comments : 1,
         };
     });
 
     useEffect(() => {
-        if (!commentsMounted) return;
-        setShortsRailOpen(false);
-        shortsPushSv.value = withTiming(0, { duration: 200, easing: COMMENTS_MEDIA_EASE });
-    }, [commentsMounted, shortsPushSv]);
+        if (commentsMounted) {
+            setShortsRailOpen(false);
+        }
+    }, [commentsMounted]);
 
     useEffect(() => {
-        if (metadataItems.length <= 1) return;
-        const t = setInterval(() => {
-            setMetadataIndex((i) => (i + 1) % metadataItems.length);
-        }, 3000);
-        return () => clearInterval(t);
-    }, [metadataItems.length, activePost?.id]);
+        const shouldShow = shortsRailOpen && !commentsMounted;
+        if (shouldShow) {
+            setShortsRailMounted(true);
+            shortsRailSheetSv.value = 0;
+            shortsRailSheetSv.value = withTiming(1, {
+                duration: 280,
+                easing: COMMENTS_MEDIA_EASE,
+            });
+            return;
+        }
+        shortsRailSheetSv.value = withTiming(
+            0,
+            { duration: 220, easing: COMMENTS_MEDIA_EASE },
+            (finished) => {
+                if (finished) runOnJS(setShortsRailMounted)(false);
+            },
+        );
+    }, [shortsRailOpen, commentsMounted, shortsRailSheetSv]);
+
+    const shortsRailSheetStyle = useAnimatedStyle(() => {
+        const t = shortsRailSheetSv.value;
+        const slide = SHORTS_RAIL_SHEET_SLIDE_EXTRA + insets.top;
+        return {
+            transform: [{ translateY: (1 - t) * -slide }],
+        };
+    });
 
     useEffect(() => {
         if (!activePost?.id) {
@@ -1045,6 +1008,20 @@ export default function ScenesViewer({
             {!commentsMounted ? (
             <View style={styles.actionRail} pointerEvents="box-none">
                 <SquircleActionItem
+                    accessibilityLabel={
+                        shortsRailCount > 0
+                            ? `Open Shorts, ${shortsRailCount}`
+                            : 'Open Shorts'
+                    }
+                    label={shortsRailCount > 0 ? formatRailCount(shortsRailCount) : 'Shorts'}
+                    onPress={() => setShortsRailOpen((open) => !open)}
+                >
+                    <View style={styles.shortsRailGlyph} pointerEvents="none">
+                        <View style={styles.shortsRailGlyphRing} />
+                        <View style={styles.shortsRailGlyphCore} />
+                    </View>
+                </SquircleActionItem>
+                <SquircleActionItem
                     highlight
                     accessibilityLabel={activePost.userLiked ? 'Unlike' : 'Like'}
                     label={formatRailCount(activePost.stats.likes)}
@@ -1229,7 +1206,7 @@ export default function ScenesViewer({
                 ) : null}
             </View>
 
-            {shortsRailOpen && !commentsMounted ? (
+            {shortsRailMounted ? (
                 <Pressable
                     style={styles.shortsRailDismissScrim}
                     onPress={() => setShortsRailOpen(false)}
@@ -1237,14 +1214,16 @@ export default function ScenesViewer({
                 />
             ) : null}
 
-            {/* Fixed top band: Inbox-style Shorts tray only (MP4 + chrome push under it). */}
-            {shortsRailOpen && !commentsMounted ? (
-                <View
+            {/* Overlay Shorts sheet from the top — fullscreen media keeps its size. */}
+            {shortsRailMounted ? (
+                <Animated.View
                     style={[
                         styles.scenesShortsTopBand,
                         { paddingTop: insets.top + 8, backgroundColor: '#000000' },
+                        shortsRailSheetStyle,
                     ]}
                     collapsable={false}
+                    pointerEvents={shortsRailOpen ? 'auto' : 'none'}
                 >
                     <ShortsRailCollapseChrome
                         open
@@ -1270,15 +1249,24 @@ export default function ScenesViewer({
                             </View>
                         )}
                     </ShortsRailCollapseChrome>
-                </View>
+                </Animated.View>
             ) : null}
 
-            {/* Back / meta / mute / Shorts pill ride on the MP4 and move down with it. */}
+            {/* News ticker (same as feed cards) + back/mute below — under the Shorts overlay. */}
             <Animated.View
                 style={[styles.scenesMediaChrome, mediaChromeAnimStyle]}
                 pointerEvents="box-none"
                 collapsable={false}
             >
+                {!commentsMounted ? (
+                    <View style={styles.scenesNewsTickerHost} pointerEvents="none">
+                        <FeedPostNewsTicker
+                            post={activePost}
+                            carouselIndex={mediaSlideIndex}
+                        />
+                    </View>
+                ) : null}
+
                 <View style={styles.scenesHeaderRow} pointerEvents="box-none">
                     <Pressable style={styles.backBtnInHeader} onPress={handleBack}>
                         <View style={styles.chromeCircle}>
@@ -1286,26 +1274,7 @@ export default function ScenesViewer({
                         </View>
                     </Pressable>
 
-                    {!commentsMounted ? (
-                        <View style={styles.metaInHeader} pointerEvents="none">
-                            {metadataItems.length > 0 ? (
-                                <View style={styles.metaPill}>
-                                    <Icon
-                                        name={metadataIcon(
-                                            metadataItems[metadataIndex]?.type ?? 'feed',
-                                        )}
-                                        size={11}
-                                        color="#FFFFFF"
-                                    />
-                                    <Text style={styles.metaPillText} numberOfLines={1}>
-                                        {metadataItems[metadataIndex]?.label}
-                                    </Text>
-                                </View>
-                            ) : null}
-                        </View>
-                    ) : (
-                        <View style={styles.metaInHeader} />
-                    )}
+                    <View style={styles.headerCenterSpacer} />
 
                     {!commentsMounted ? (
                         <Pressable style={styles.muteBtnInHeader} onPress={toggleMute}>
@@ -1321,18 +1290,6 @@ export default function ScenesViewer({
                         <View style={styles.headerSideSpacer} />
                     )}
                 </View>
-
-                {!commentsMounted && !shortsRailOpen ? (
-                    <View style={styles.shortsChromeHost} collapsable={false}>
-                        <ShortsRailCollapseChrome
-                            open={false}
-                            shortsCount={shortsRailCount}
-                            onToggle={() => setShortsRailOpen(true)}
-                        >
-                            {null}
-                        </ShortsRailCollapseChrome>
-                    </View>
-                ) : null}
             </Animated.View>
 
             {commentsMounted ? (
@@ -1686,8 +1643,9 @@ const styles = StyleSheet.create({
         top: 0,
         left: 0,
         right: 0,
-        zIndex: 100,
-        elevation: 100,
+        // Above media chrome so the overlay sheet covers the Shorts pill.
+        zIndex: 120,
+        elevation: 120,
     },
     scenesMediaChrome: {
         position: 'absolute',
@@ -1696,11 +1654,16 @@ const styles = StyleSheet.create({
         zIndex: 100,
         elevation: 100,
     },
+    scenesNewsTickerHost: {
+        width: '100%',
+        alignSelf: 'stretch',
+    },
     scenesHeaderRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
         paddingHorizontal: 10,
+        paddingTop: 10,
         minHeight: 34,
     },
     backBtnInHeader: {
@@ -1713,20 +1676,31 @@ const styles = StyleSheet.create({
         alignItems: 'flex-end',
         zIndex: 2,
     },
+    headerCenterSpacer: {
+        flex: 1,
+    },
     headerSideSpacer: {
         width: 34,
     },
-    metaInHeader: {
-        flex: 1,
-        alignItems: 'flex-end',
-        paddingRight: 8,
-        maxWidth: 168,
-    },
-    shortsChromeHost: {
-        width: '100%',
-        marginTop: 8,
+    shortsRailGlyph: {
+        width: 22,
+        height: 22,
         alignItems: 'center',
-        zIndex: 2,
+        justifyContent: 'center',
+    },
+    shortsRailGlyphRing: {
+        position: 'absolute',
+        width: 20,
+        height: 20,
+        borderRadius: 10,
+        borderWidth: 2,
+        borderColor: '#0B0C0E',
+    },
+    shortsRailGlyphCore: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: '#0B0C0E',
     },
     shortsRailEmpty: {
         alignItems: 'center',
@@ -1765,24 +1739,6 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0,0,0,0.38)',
         borderWidth: StyleSheet.hairlineWidth,
         borderColor: 'rgba(255,255,255,0.22)',
-    },
-    metaPill: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 999,
-        backgroundColor: 'rgba(0,0,0,0.38)',
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(255,255,255,0.18)',
-        maxWidth: 160,
-    },
-    metaPillText: {
-        color: '#FFFFFF',
-        fontSize: 10,
-        fontWeight: '500',
-        flexShrink: 1,
     },
     actionRail: {
         position: 'absolute',
