@@ -152,10 +152,10 @@ function DiscoverPlaceThumb({
 }
 
 const KEN_BURNS_MS = 7200;
-const KEN_BURNS_SCALE_TO = 1.08;
-const KEN_BURNS_PAN_PX = 6;
+const KEN_BURNS_SCALE_TO = 1.2;
+const KEN_BURNS_PAN_PX = 18;
 /** Extra bleed so scale/pan never flash empty edges inside overflow:hidden. */
-const KEN_BURNS_BLEED = ox(10);
+const KEN_BURNS_BLEED = ox(24);
 
 /** WhatsApp-style location filter card for the Discover bottom rail. */
 function DiscoverLocationRailCard({
