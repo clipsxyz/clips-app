@@ -231,8 +231,8 @@ function destinationCountryFor(city: string): string {
 }
 
 /**
- * Destination Launcher / shelf cities: signed-in home first, then active feed places,
- * then curated globals. Never lead with a foreign default (e.g. Dublin) for a CA user.
+ * Destination rail: home regional → national, then suggested feed/curated places.
+ * Never includes the user’s local place on the rail.
  */
 export function buildDiscoverDestinations(
     places: DiscoverActivePlaces,
@@ -259,12 +259,23 @@ export function buildDiscoverDestinations(
     };
 
     const homeLocal = String(userPlace?.local || '').trim();
+    const homeLocalKey = homeLocal.toLowerCase();
     const homeRegional = String(userPlace?.regional || '').trim();
-    if (homeLocal) push(homeLocal, places.sampleCounts?.[homeLocal.toLowerCase()] || 0);
+    const homeNational = String(userPlace?.national || '').trim();
+    // Rail slots: [0] regional, [1] national (MP4 preview), then suggested — never local.
     if (homeRegional) push(homeRegional, places.sampleCounts?.[homeRegional.toLowerCase()] || 0);
+    if (homeNational) push(homeNational, places.sampleCounts?.[homeNational.toLowerCase()] || 0);
+
+    const isHomeLocal = (rawName: string) => {
+        if (!homeLocalKey) return false;
+        const labeled = discoverRegionalPillLabel(rawName, '').trim().toLowerCase();
+        const raw = rawName.trim().toLowerCase();
+        return raw === homeLocalKey || labeled === homeLocalKey;
+    };
 
     for (const place of tally(places.cities || [])) {
         if (out.length >= cap) break;
+        if (isHomeLocal(place.name)) continue;
         const sample =
             places.sampleCounts?.[place.name.toLowerCase()]
             ?? places.sampleCounts?.[discoverRegionalPillLabel(place.name).toLowerCase()]
@@ -274,16 +285,19 @@ export function buildDiscoverDestinations(
 
     for (const city of DISCOVER_FEATURED_DESTINATIONS) {
         if (out.length >= cap) break;
+        if (isHomeLocal(city)) continue;
         push(city, places.sampleCounts?.[city.toLowerCase()] || 0);
     }
 
     for (const city of DISCOVER_WORLD_DESTINATIONS) {
         if (out.length >= cap) break;
+        if (isHomeLocal(city)) continue;
         push(city, places.sampleCounts?.[city.toLowerCase()] || 0);
     }
 
     for (const city of FALLBACK_CITIES) {
         if (out.length >= cap) break;
+        if (isHomeLocal(city)) continue;
         push(city, places.sampleCounts?.[city.toLowerCase()] || 0);
     }
 

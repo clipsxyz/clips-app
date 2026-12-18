@@ -170,7 +170,7 @@ function DiscoverLocationRailCard({
     coverUri: string;
     onPress: () => void;
     index?: number;
-    /** Optional muted looping MP4 (Dublin / 2nd card only). */
+    /** Optional muted looping MP4 (national / 2nd card only). */
     previewVideoUri?: string | null;
     screenFocused?: boolean;
 }) {
@@ -262,28 +262,31 @@ function DiscoverLocationRailCard({
                 </Reanimated.View>
             ) : null}
             {playVideo ? (
-                <Video
-                    source={withFeedVideoCache({ uri: videoUri })}
-                    style={styles.waLocationVideo}
-                    resizeMode="cover"
-                    muted
-                    volume={0}
-                    repeat
-                    paused={!screenFocused}
-                    controls={false}
-                    playInBackground={false}
-                    playWhenInactive={false}
-                    ignoreSilentSwitch="ignore"
-                    useTextureView
-                    shutterColor="transparent"
-                    pointerEvents="none"
-                    onReadyForDisplay={() => setVideoReady(true)}
-                    onError={() => {
-                        setVideoFailed(true);
-                        setVideoReady(false);
-                    }}
-                    {...androidListSafeVideoProps()}
-                />
+                <View style={styles.waLocationVideo} pointerEvents="none" collapsable={false}>
+                    <Video
+                        source={withFeedVideoCache({ uri: videoUri })}
+                        style={StyleSheet.absoluteFill}
+                        resizeMode="cover"
+                        muted
+                        volume={0}
+                        repeat
+                        paused={!screenFocused}
+                        controls={false}
+                        playInBackground={false}
+                        playWhenInactive={false}
+                        ignoreSilentSwitch="ignore"
+                        useTextureView
+                        shutterColor="transparent"
+                        pointerEvents="none"
+                        disableFocus
+                        onReadyForDisplay={() => setVideoReady(true)}
+                        onError={() => {
+                            setVideoFailed(true);
+                            setVideoReady(false);
+                        }}
+                        {...androidListSafeVideoProps()}
+                    />
+                </View>
             ) : null}
             <LinearGradient
                 colors={['transparent', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.78)']}
@@ -294,6 +297,8 @@ function DiscoverLocationRailCard({
             <Text style={styles.waLocationLabel} numberOfLines={1}>
                 {destination.city}
             </Text>
+            {/* TextureView ignores pointerEvents — catch taps above the surface. */}
+            <View style={styles.waLocationTapCatcher} pointerEvents="box-only" />
         </TouchableOpacity>
     );
 }
@@ -358,8 +363,8 @@ export default function DiscoverScreen({ navigation }: any) {
         localSpots: [],
         sampleCounts: {},
     });
-    /** Latest regional-feed MP4 for the 2nd (Dublin) rail card preview. */
-    const [dublinPreviewVideoUri, setDublinPreviewVideoUri] = useState<string | null>(null);
+    /** Latest national-feed MP4 for the 2nd rail card preview. */
+    const [nationalPreviewVideoUri, setNationalPreviewVideoUri] = useState<string | null>(null);
     const [searchModalOpen, setSearchModalOpen] = useState(false);
     const [whereExpanded, setWhereExpanded] = useState(false);
     const whereExpandProgress = useSharedValue(0);
@@ -414,10 +419,14 @@ export default function DiscoverScreen({ navigation }: any) {
         }, []),
     );
 
-    /** Pull latest playable MP4 from the regional (Dublin) newsfeed for card #2. */
+    /** Pull latest playable MP4 from the national newsfeed for card #2. */
     useEffect(() => {
         if (!isDiscoverFocused) return;
-        const filter = String(user?.regional || 'Dublin').trim() || 'Dublin';
+        const filter = String(user?.national || '').trim();
+        if (!filter) {
+            setNationalPreviewVideoUri(null);
+            return;
+        }
         let cancelled = false;
         void (async () => {
             try {
@@ -437,15 +446,15 @@ export default function DiscoverScreen({ navigation }: any) {
                         break;
                     }
                 }
-                if (!cancelled) setDublinPreviewVideoUri(found);
+                if (!cancelled) setNationalPreviewVideoUri(found);
             } catch {
-                if (!cancelled) setDublinPreviewVideoUri(null);
+                if (!cancelled) setNationalPreviewVideoUri(null);
             }
         })();
         return () => {
             cancelled = true;
         };
-    }, [isDiscoverFocused, user?.id, user?.regional]);
+    }, [isDiscoverFocused, user?.id, user?.national]);
 
     useEffect(() => {
         const showSub = Keyboard.addListener(
@@ -1001,9 +1010,9 @@ export default function DiscoverScreen({ navigation }: any) {
                                 destination.country,
                             );
                             const proxy = discoverPlacePhotoUri(destination.city);
-                            // Second rail card only (Dublin) — muted looping regional MP4.
+                            // Second rail card only (national) — muted looping national MP4.
                             const previewVideoUri =
-                                index === 1 ? dublinPreviewVideoUri : null;
+                                index === 1 ? nationalPreviewVideoUri : null;
                             return (
                                 <DiscoverLocationRailCard
                                     key={destination.city}
@@ -1012,7 +1021,17 @@ export default function DiscoverScreen({ navigation }: any) {
                                     index={index}
                                     previewVideoUri={previewVideoUri}
                                     screenFocused={isDiscoverFocused}
-                                    onPress={() => selectPopularCity(destination.city)}
+                                    onPress={() => {
+                                        if (index === 0 && regionalPlace) {
+                                            openScopedFeed('regional', regionalPlace);
+                                            return;
+                                        }
+                                        if (index === 1 && nationalPlace) {
+                                            openScopedFeed('national', nationalPlace);
+                                            return;
+                                        }
+                                        selectPopularCity(destination.city);
+                                    }}
                                 />
                             );
                         })}
@@ -1678,12 +1697,19 @@ const styles = StyleSheet.create({
     },
     waLocationScrim: {
         ...StyleSheet.absoluteFillObject,
+        zIndex: 2,
+    },
+    waLocationTapCatcher: {
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 6,
+        backgroundColor: 'transparent',
     },
     waLocationLabel: {
         position: 'absolute',
         left: ox(8),
         right: ox(8),
         bottom: ox(8),
+        zIndex: 3,
         color: '#FFFFFF',
         fontSize: ox(12),
         lineHeight: ox(15),

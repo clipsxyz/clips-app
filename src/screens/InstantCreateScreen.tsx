@@ -563,8 +563,9 @@ export default function InstantCreateScreen({ navigation, route }: any) {
     const openPostFromRoll = useCallback(() => {
         if (recording) return;
         setError(null);
-        setMode('post');
-    }, [recording]);
+        // Same full camera-roll path as Shorts (system gallery / GalleryRollPicker).
+        void pickGalleryMedia({ asStory: false });
+    }, [pickGalleryMedia, recording]);
 
     const openShortsFromRoll = useCallback(() => {
         if (recording) return;
