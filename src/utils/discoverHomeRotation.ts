@@ -15,6 +15,8 @@ export const DISCOVER_GREETINGS = [
 const FALLBACK_CITIES = [
     'Paris', 'London', 'Rome', 'Madrid', 'Berlin', 'Tokyo',
     'New York', 'Sydney', 'Toronto', 'Singapore', 'Amsterdam', 'Dublin',
+    'Lisbon', 'Barcelona', 'Vienna', 'Prague', 'Seoul', 'Melbourne',
+    'Chicago', 'Dubai', 'Mumbai', 'Cape Town',
 ];
 
 const FALLBACK_HUBS = [
@@ -237,7 +239,7 @@ export function buildDiscoverDestinations(
     limit = 6,
     userPlace?: DiscoverUserPlaceHint | null,
 ): DiscoverDestination[] {
-    const cap = Math.max(5, Math.min(10, limit));
+    const cap = Math.max(5, Math.min(24, limit));
     const out: DiscoverDestination[] = [];
     const seen = new Set<string>();
 
@@ -271,6 +273,11 @@ export function buildDiscoverDestinations(
     }
 
     for (const city of DISCOVER_FEATURED_DESTINATIONS) {
+        if (out.length >= cap) break;
+        push(city, places.sampleCounts?.[city.toLowerCase()] || 0);
+    }
+
+    for (const city of DISCOVER_WORLD_DESTINATIONS) {
         if (out.length >= cap) break;
         push(city, places.sampleCounts?.[city.toLowerCase()] || 0);
     }

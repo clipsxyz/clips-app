@@ -15,25 +15,38 @@ import {
     Modal,
     useWindowDimensions,
     Image,
-    type LayoutChangeEvent,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import LinearGradient from 'react-native-linear-gradient';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Video from 'react-native-video';
 import Reanimated, {
     Easing as ReEasing,
     Extrapolation,
+    cancelAnimation,
     clamp,
     interpolate,
     runOnJS,
     useAnimatedScrollHandler,
     useAnimatedStyle,
+    useReducedMotion,
     useSharedValue,
+    withDelay,
+    withRepeat,
     withTiming,
 } from 'react-native-reanimated';
 import { useAuth } from '../context/Auth';
+import { fetchPostsPage } from '../api/client';
+import {
+    isVideoMediaUri,
+    postHasVideoMedia,
+    resolvePostPlaybackUri,
+} from '../utils/postMedia';
+import { withFeedVideoCache } from '../utils/feedVideoSourceNative';
+import { androidListSafeVideoProps } from '../utils/androidSafeVideoNative';
+import type { Post } from '../types';
 import {
     PLACE_SEARCH_DEBOUNCE_MS,
     PLACE_SEARCH_MIN_CHARS,
@@ -55,18 +68,17 @@ import { clearPendingLocationFeed, writePendingLocationFeed } from '../utils/pen
 import { recordVisitedFeedPlaceNative } from '../utils/visitedFeedPlacesNative';
 import { ox } from '../constants/nativeOpticalScale';
 import { connectSocket, joinLocationFeed, leaveLocationFeed } from '../services/socketio';
-import type { FeedCountRow } from '../api/client';
 import {
     buildDiscoverDestinations,
-    buildDiscoverPrompts,
+    discoverDestinationFallbackColors,
     discoverDisplayName,
     discoverGreeting,
     discoverRegionalPillLabel,
     DISCOVER_GREETINGS,
-    formatDiscoverDestinationCue,
     loadDiscoverActivePlaces,
-    loadDiscoverPromptCounts,
+    resolveDiscoverDestinationCover,
     type DiscoverActivePlaces,
+    type DiscoverDestination,
 } from '../utils/discoverHomeRotation';
 import {
     discoverPlaceRowTone,
@@ -80,6 +92,10 @@ const POPULAR = [
 
 const SHEET_SURFACE = '#14161A';
 const SHEET_SURFACE_RAISED = '#181A1F';
+/** WhatsApp Meta AI–style circular tool pills. */
+const WA_PILL_CIRCLE = '#2C2C2E';
+const WA_LOCATION_CARD = ox(108);
+const WA_LOCATION_RADIUS = ox(16);
 
 /** Backend proxy URL for a preset/search place thumb (`GET /search/places/photo?q=`). */
 function discoverPlacePhotoUri(locationQuery: string | null | undefined): string | null {
@@ -135,6 +151,183 @@ function DiscoverPlaceThumb({
     );
 }
 
+const KEN_BURNS_MS = 7200;
+const KEN_BURNS_SCALE_TO = 1.08;
+const KEN_BURNS_PAN_PX = 6;
+/** Extra bleed so scale/pan never flash empty edges inside overflow:hidden. */
+const KEN_BURNS_BLEED = ox(10);
+
+/** WhatsApp-style location filter card for the Discover bottom rail. */
+function DiscoverLocationRailCard({
+    destination,
+    coverUri,
+    onPress,
+    index = 0,
+    previewVideoUri = null,
+    screenFocused = true,
+}: {
+    destination: DiscoverDestination;
+    coverUri: string;
+    onPress: () => void;
+    index?: number;
+    /** Optional muted looping MP4 (Dublin / 2nd card only). */
+    previewVideoUri?: string | null;
+    screenFocused?: boolean;
+}) {
+    const [failed, setFailed] = useState(false);
+    const [videoFailed, setVideoFailed] = useState(false);
+    const [videoReady, setVideoReady] = useState(false);
+    const fallback = discoverDestinationFallbackColors(destination.city);
+    const uri = String(coverUri || '').trim();
+    const videoUri = String(previewVideoUri || '').trim();
+    const playVideo = Boolean(videoUri) && !videoFailed && screenFocused;
+    const reducedMotion = useReducedMotion();
+    const kenBurns = useSharedValue(0);
+    const panDir = index % 2 === 0 ? -1 : 1;
+
+    useEffect(() => {
+        setFailed(false);
+    }, [uri]);
+
+    useEffect(() => {
+        setVideoFailed(false);
+        setVideoReady(false);
+    }, [videoUri]);
+
+    useEffect(() => {
+        cancelAnimation(kenBurns);
+        kenBurns.value = 0;
+        // Still Ken Burns only when we are not showing a live video preview.
+        if (reducedMotion || !uri || playVideo) return;
+        const delayMs = (index % 5) * 320;
+        const duration = KEN_BURNS_MS + (index % 3) * 450;
+        kenBurns.value = withDelay(
+            delayMs,
+            withRepeat(
+                withTiming(1, {
+                    duration,
+                    easing: ReEasing.inOut(ReEasing.ease),
+                }),
+                -1,
+                true,
+            ),
+        );
+        return () => {
+            cancelAnimation(kenBurns);
+        };
+    }, [index, kenBurns, playVideo, reducedMotion, uri]);
+
+    const kenBurnsStyle = useAnimatedStyle(() => {
+        if (reducedMotion || playVideo) {
+            return { transform: [{ scale: 1 }, { translateX: 0 }] };
+        }
+        const t = kenBurns.value;
+        return {
+            transform: [
+                { scale: interpolate(t, [0, 1], [1, KEN_BURNS_SCALE_TO]) },
+                { translateX: interpolate(t, [0, 1], [0, panDir * KEN_BURNS_PAN_PX]) },
+            ],
+        };
+    }, [panDir, playVideo, reducedMotion]);
+
+    return (
+        <TouchableOpacity
+            onPress={onPress}
+            activeOpacity={0.88}
+            style={styles.waLocationCard}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${destination.city} newsfeed`}
+        >
+            <LinearGradient
+                colors={[fallback[0], fallback[1]]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+            />
+            {uri && !failed ? (
+                <Reanimated.View
+                    style={[
+                        styles.waLocationKenBurns,
+                        kenBurnsStyle,
+                        playVideo && videoReady ? styles.waLocationStillHidden : null,
+                    ]}
+                    pointerEvents="none"
+                >
+                    <Image
+                        source={{ uri, cache: 'force-cache' }}
+                        style={styles.waLocationImage}
+                        resizeMode="cover"
+                        onError={() => setFailed(true)}
+                    />
+                </Reanimated.View>
+            ) : null}
+            {playVideo ? (
+                <Video
+                    source={withFeedVideoCache({ uri: videoUri })}
+                    style={styles.waLocationVideo}
+                    resizeMode="cover"
+                    muted
+                    volume={0}
+                    repeat
+                    paused={!screenFocused}
+                    controls={false}
+                    playInBackground={false}
+                    playWhenInactive={false}
+                    ignoreSilentSwitch="ignore"
+                    useTextureView
+                    shutterColor="transparent"
+                    pointerEvents="none"
+                    onReadyForDisplay={() => setVideoReady(true)}
+                    onError={() => {
+                        setVideoFailed(true);
+                        setVideoReady(false);
+                    }}
+                    {...androidListSafeVideoProps()}
+                />
+            ) : null}
+            <LinearGradient
+                colors={['transparent', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.78)']}
+                locations={[0.35, 0.72, 1]}
+                style={styles.waLocationScrim}
+                pointerEvents="none"
+            />
+            <Text style={styles.waLocationLabel} numberOfLines={1}>
+                {destination.city}
+            </Text>
+        </TouchableOpacity>
+    );
+}
+
+function DiscoverWaActionPill({
+    label,
+    icon,
+    onPress,
+    selected = false,
+}: {
+    label: string;
+    icon: string;
+    onPress: () => void;
+    selected?: boolean;
+}) {
+    return (
+        <TouchableOpacity
+            onPress={onPress}
+            activeOpacity={0.85}
+            style={styles.waPill}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityState={{ selected }}
+        >
+            <View style={[styles.waPillCircle, selected ? styles.waPillCircleSelected : null]}>
+                <Icon name={icon} size={ox(22)} color="#FFFFFF" />
+            </View>
+            <Text style={styles.waPillLabel} numberOfLines={1}>
+                {label}
+            </Text>
+        </TouchableOpacity>
+    );
+}
+
 /** Pitch black through the hero; deep violet glow only in the bottom third. */
 const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
 const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
@@ -150,6 +343,7 @@ const WHERE_COLLAPSE_THRESHOLD = 0.68;
 export default function DiscoverScreen({ navigation }: any) {
     const { user } = useAuth();
     const insets = useSafeAreaInsets();
+    const isDiscoverFocused = useIsFocused();
     const [query, setQuery] = useState('');
     const [suggestions, setSuggestions] = useState<LocationSuggestion[]>([]);
     const [loading, setLoading] = useState(false);
@@ -157,7 +351,6 @@ export default function DiscoverScreen({ navigation }: any) {
     const [scopePicker, setScopePicker] = useState<LocationSuggestion | null>(null);
     const [hideSuggestions, setHideSuggestions] = useState(false);
     const [greetingIndex, setGreetingIndex] = useState(() => Math.floor(Math.random() * DISCOVER_GREETINGS.length));
-    const [promptTick, setPromptTick] = useState(() => Math.floor(Math.random() * DISCOVER_GREETINGS.length));
     const [activePlaces, setActivePlaces] = useState<DiscoverActivePlaces>({
         cities: [],
         streets: [],
@@ -165,23 +358,20 @@ export default function DiscoverScreen({ navigation }: any) {
         localSpots: [],
         sampleCounts: {},
     });
-    const [destinationCounts, setDestinationCounts] = useState<Record<string, FeedCountRow>>({});
-    const [destinationIndex, setDestinationIndex] = useState(0);
-    const [launcherTrackWidth, setLauncherTrackWidth] = useState(0);
+    /** Latest regional-feed MP4 for the 2nd (Dublin) rail card preview. */
+    const [dublinPreviewVideoUri, setDublinPreviewVideoUri] = useState<string | null>(null);
     const [searchModalOpen, setSearchModalOpen] = useState(false);
     const [whereExpanded, setWhereExpanded] = useState(false);
     const whereExpandProgress = useSharedValue(0);
     const whereExpandedSv = useSharedValue(0);
     const whereScrollY = useSharedValue(0);
     const greetingIndexRef = useRef(greetingIndex);
-    const promptTickRef = useRef(promptTick);
     const hasFocusedDiscover = useRef(false);
     const [keyboardOpen, setKeyboardOpen] = useState(false);
     const [keyboardHeight, setKeyboardHeight] = useState(0);
     const [liveDropCount, setLiveDropCount] = useState(0);
     const inputRef = useRef<TextInput>(null);
     const { height: layoutHeight } = useWindowDimensions();
-    const destinationScrollRef = useRef<ScrollView>(null);
 
     const popularResults = useMemo(
         () => POPULAR.filter((name) => name.toLowerCase().includes(query.toLowerCase())),
@@ -195,66 +385,15 @@ export default function DiscoverScreen({ navigation }: any) {
 
     const displayName = discoverDisplayName(user?.handle, user?.name);
     const greetingLine = discoverGreeting(greetingIndex, displayName);
-    const promptSuggestions = useMemo(
-        () =>
-            buildDiscoverPrompts(activePlaces, promptTick, {
-                local: user?.local,
-                regional: user?.regional,
-                national: user?.national,
-            }),
-        [activePlaces, promptTick, user?.local, user?.regional, user?.national],
-    );
     const destinations = useMemo(
         () =>
-            buildDiscoverDestinations(activePlaces, 6, {
+            buildDiscoverDestinations(activePlaces, 20, {
                 local: user?.local,
                 regional: user?.regional,
                 national: user?.national,
             }),
         [activePlaces, user?.local, user?.regional, user?.national],
     );
-    useEffect(() => {
-        let cancelled = false;
-        const uniquePlaces = new Map<string, string>();
-        for (const item of destinations) {
-            uniquePlaces.set(item.city.toLowerCase(), item.city);
-        }
-        void loadDiscoverPromptCounts(
-            [...uniquePlaces.values()].map((city) => ({
-                city,
-                label: city,
-                icon: 'compass-outline' as const,
-            })),
-            activePlaces.sampleCounts,
-        ).then((counts) => {
-            if (!cancelled) setDestinationCounts(counts);
-        });
-        return () => {
-            cancelled = true;
-        };
-    }, [destinations, activePlaces.sampleCounts]);
-
-    useEffect(() => {
-        setDestinationIndex(0);
-        if (launcherTrackWidth > 0) {
-            destinationScrollRef.current?.scrollTo({ x: 0, animated: false });
-        }
-    }, [destinations, launcherTrackWidth]);
-
-    useEffect(() => {
-        if (destinations.length <= 1 || launcherTrackWidth <= 0) return;
-        const id = setInterval(() => {
-            setDestinationIndex((prev) => {
-                const next = (prev + 1) % destinations.length;
-                destinationScrollRef.current?.scrollTo({
-                    x: next * launcherTrackWidth,
-                    animated: true,
-                });
-                return next;
-            });
-        }, 3200);
-        return () => clearInterval(id);
-    }, [destinations.length, launcherTrackWidth]);
 
     useFocusEffect(
         React.useCallback(() => {
@@ -263,11 +402,8 @@ export default function DiscoverScreen({ navigation }: any) {
             hasFocusedDiscover.current = true;
             if (returning) {
                 const nextGreeting = (greetingIndexRef.current + 1) % DISCOVER_GREETINGS.length;
-                const nextTick = promptTickRef.current + 1;
                 greetingIndexRef.current = nextGreeting;
-                promptTickRef.current = nextTick;
                 setGreetingIndex(nextGreeting);
-                setPromptTick(nextTick);
             }
             void loadDiscoverActivePlaces().then((places) => {
                 if (!cancelled) setActivePlaces(places);
@@ -277,6 +413,39 @@ export default function DiscoverScreen({ navigation }: any) {
             };
         }, []),
     );
+
+    /** Pull latest playable MP4 from the regional (Dublin) newsfeed for card #2. */
+    useEffect(() => {
+        if (!isDiscoverFocused) return;
+        const filter = String(user?.regional || 'Dublin').trim() || 'Dublin';
+        let cancelled = false;
+        void (async () => {
+            try {
+                const response = (await fetchPostsPage(
+                    0,
+                    24,
+                    filter,
+                    user?.id ? String(user.id) : undefined,
+                )) as { items?: Post[] };
+                const items = Array.isArray(response?.items) ? response.items : [];
+                let found: string | null = null;
+                for (const post of items) {
+                    if (!post || !postHasVideoMedia(post)) continue;
+                    const playback = resolvePostPlaybackUri(post);
+                    if (playback && isVideoMediaUri(playback)) {
+                        found = playback;
+                        break;
+                    }
+                }
+                if (!cancelled) setDublinPreviewVideoUri(found);
+            } catch {
+                if (!cancelled) setDublinPreviewVideoUri(null);
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [isDiscoverFocused, user?.id, user?.regional]);
 
     useEffect(() => {
         const showSub = Keyboard.addListener(
@@ -635,10 +804,6 @@ export default function DiscoverScreen({ navigation }: any) {
         };
     }, [layoutHeight]);
 
-    const onLauncherLayout = (event: LayoutChangeEvent) => {
-        const width = Math.round(event.nativeEvent.layout.width);
-        if (width > 0 && width !== launcherTrackWidth) setLauncherTrackWidth(width);
-    };
 
     const chooseFromQuery = () => {
         const trimmed = query.trim();
@@ -800,29 +965,6 @@ export default function DiscoverScreen({ navigation }: any) {
             )}
 
             <View style={styles.searchDock}>
-                <View style={styles.promptList}>
-                    {promptSuggestions.map((item) => (
-                            <TouchableOpacity
-                                key={item.city}
-                                onPress={() => {
-                                    if (item.action === 'search') {
-                                        openSearchModal();
-                                        return;
-                                    }
-                                    selectPopularCity(item.city);
-                                }}
-                                style={styles.promptRow}
-                                accessibilityLabel={item.label}
-                            >
-                                <Icon name="return-down-forward-outline" size={ox(18)} color="#C4C7C5" />
-                                <Icon name={item.icon} size={ox(18)} color="#C4C7C5" style={styles.listIcon} />
-                                <Text style={styles.promptText} numberOfLines={1}>
-                                    {item.label}
-                                </Text>
-                            </TouchableOpacity>
-                    ))}
-                </View>
-
                 {liveDropCount > 0 ? (
                     <TouchableOpacity
                         style={styles.liveDropBadge}
@@ -841,69 +983,69 @@ export default function DiscoverScreen({ navigation }: any) {
                         </Text>
                     </TouchableOpacity>
                 ) : null}
-                <TouchableOpacity
-                    style={styles.searchPill}
-                    onPress={openSearchModal}
-                    activeOpacity={0.92}
-                    accessibilityRole="button"
-                    accessibilityLabel="Search places worldwide"
-                >
-                    <View
-                        style={styles.launcherTrack}
-                        onLayout={onLauncherLayout}
-                        pointerEvents="none"
+
+                {/* WhatsApp Meta AI–style bottom chrome: Discover + location rail + tool pills. */}
+                <View style={styles.waBottomChrome}>
+                    <Text style={styles.waDiscoverTitle}>Discover</Text>
+                    <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.waLocationRailContent}
+                        style={styles.waLocationRail}
+                        decelerationRate="fast"
                     >
-                        {launcherTrackWidth > 0 ? (
-                            <ScrollView
-                                ref={destinationScrollRef}
-                                horizontal
-                                pagingEnabled
-                                scrollEnabled={false}
-                                showsHorizontalScrollIndicator={false}
-                                decelerationRate="fast"
-                            >
-                                {destinations.map((destination) => {
-                                    const countId = `place:${destination.city.toLowerCase()}`;
-                                    const cue = formatDiscoverDestinationCue(
-                                        destination,
-                                        destinationCounts[countId],
-                                    );
-                                    return (
-                                        <View
-                                            key={destination.city}
-                                            style={[styles.launcherPage, { width: launcherTrackWidth }]}
-                                            accessibilityElementsHidden
-                                            importantForAccessibility="no-hide-descendants"
-                                        >
-                                            <Text style={styles.launcherCity} numberOfLines={1}>
-                                                {destination.city}
-                                            </Text>
-                                            <Text style={styles.launcherCue} numberOfLines={1}>
-                                                {cue}
-                                            </Text>
-                                        </View>
-                                    );
-                                })}
-                            </ScrollView>
-                        ) : null}
-                        {destinations.length > 1 ? (
-                            <View style={styles.launcherDots}>
-                                {destinations.map((destination, index) => (
-                                    <View
-                                        key={`dot-${destination.city}`}
-                                        style={[
-                                            styles.launcherDot,
-                                            index === destinationIndex ? styles.launcherDotActive : null,
-                                        ]}
-                                    />
-                                ))}
-                            </View>
-                        ) : null}
+                        {destinations.map((destination, index) => {
+                            const coverUri = resolveDiscoverDestinationCover(
+                                destination.city,
+                                activePlaces.covers,
+                                destination.country,
+                            );
+                            const proxy = discoverPlacePhotoUri(destination.city);
+                            // Second rail card only (Dublin) — muted looping regional MP4.
+                            const previewVideoUri =
+                                index === 1 ? dublinPreviewVideoUri : null;
+                            return (
+                                <DiscoverLocationRailCard
+                                    key={destination.city}
+                                    destination={destination}
+                                    coverUri={proxy || coverUri}
+                                    index={index}
+                                    previewVideoUri={previewVideoUri}
+                                    screenFocused={isDiscoverFocused}
+                                    onPress={() => selectPopularCity(destination.city)}
+                                />
+                            );
+                        })}
+                    </ScrollView>
+                    <View style={styles.waPillRow}>
+                        <DiscoverWaActionPill
+                            label="Home"
+                            icon="home-outline"
+                            onPress={() => {
+                                if (nationalPlace) {
+                                    openScopedFeed('national', nationalPlace);
+                                    return;
+                                }
+                                openFollowingFeed();
+                            }}
+                        />
+                        <DiscoverWaActionPill
+                            label="Discover"
+                            icon="compass-outline"
+                            onPress={openSearchModal}
+                        />
+                        <DiscoverWaActionPill
+                            label="Following"
+                            icon="people-outline"
+                            onPress={openFollowingFeed}
+                        />
+                        <DiscoverWaActionPill
+                            label="Search"
+                            icon="search-outline"
+                            onPress={() => navigateMainTab(navigation, 'Search')}
+                        />
                     </View>
-                    <View style={styles.searchEndBtn} pointerEvents="none">
-                        <Icon name="search-outline" size={ox(20)} color="#FFFFFF" />
-                    </View>
-                </TouchableOpacity>
+                </View>
             </View>
         </View>
     );
@@ -1420,9 +1562,12 @@ const styles = StyleSheet.create({
     },
     hero: {
         flex: 1,
+        // Sit greeting + mark nearer true page center (below the midpoint of the
+        // flex gap above the bottom Discover chrome).
         justifyContent: 'center',
         alignItems: 'stretch',
-        paddingBottom: ox(28),
+        paddingTop: ox(72),
+        paddingBottom: ox(12),
     },
     heroSpacer: {
         height: ox(8),
@@ -1449,26 +1594,6 @@ const styles = StyleSheet.create({
         alignSelf: 'center',
         paddingBottom: ox(8),
     },
-    promptList: {
-        marginBottom: ox(22),
-        paddingHorizontal: ox(2),
-        gap: ox(20),
-    },
-    promptRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: ox(10),
-        paddingVertical: ox(2),
-    },
-    promptText: {
-        flex: 1,
-        minWidth: 0,
-        color: '#C4C7C5',
-        fontSize: ox(15),
-        lineHeight: ox(21),
-        fontWeight: '400',
-        includeFontPadding: false,
-    },
     resultsPanel: {
         borderRadius: ox(16),
         borderWidth: 1,
@@ -1485,7 +1610,6 @@ const styles = StyleSheet.create({
         color: UCL_TEXT_PLACEHOLDER,
         fontSize: ox(14),
     },
-    listIcon: { marginRight: ox(6) },
     liveDropBadge: {
         alignSelf: 'center',
         flexDirection: 'row',
@@ -1502,72 +1626,102 @@ const styles = StyleSheet.create({
         fontSize: ox(13),
         fontWeight: '700',
     },
-    searchPill: {
+    waBottomChrome: {
         width: '100%',
-        minWidth: 0,
-        flexDirection: 'row',
-        alignItems: 'center',
-        borderRadius: ox(30),
-        backgroundColor: 'rgba(139, 92, 246, 0.08)',
-        borderWidth: 1,
-        borderColor: '#FFFFFF',
-        paddingLeft: ox(16),
-        paddingRight: ox(8),
-        minHeight: ox(64),
+        marginTop: ox(4),
     },
-    searchEndBtn: {
-        width: ox(28),
-        height: ox(28),
-        borderRadius: ox(14),
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginLeft: ox(4),
-        backgroundColor: 'transparent',
-        borderWidth: 0,
-    },
-    launcherTrack: {
-        flex: 1,
-        minWidth: 0,
-        height: ox(52),
-        justifyContent: 'center',
-    },
-    launcherPage: {
-        justifyContent: 'center',
-        paddingRight: ox(8),
-        paddingVertical: ox(2),
-    },
-    launcherCity: {
+    waDiscoverTitle: {
         color: '#FFFFFF',
-        fontSize: ox(16),
-        lineHeight: ox(20),
+        fontSize: ox(20),
+        lineHeight: ox(24),
         fontWeight: '700',
+        letterSpacing: 0.2,
+        marginBottom: ox(12),
         includeFontPadding: false,
     },
-    launcherCue: {
-        marginTop: ox(2),
-        color: '#94A3B8',
+    waLocationRail: {
+        marginHorizontal: ox(-20),
+    },
+    waLocationRailContent: {
+        paddingHorizontal: ox(20),
+        paddingBottom: ox(4),
+        gap: ox(10),
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+    },
+    waLocationCard: {
+        width: WA_LOCATION_CARD,
+        height: WA_LOCATION_CARD,
+        borderRadius: WA_LOCATION_RADIUS,
+        overflow: 'hidden',
+        backgroundColor: '#1A1A1C',
+        justifyContent: 'flex-end',
+    },
+    waLocationKenBurns: {
+        position: 'absolute',
+        top: -KEN_BURNS_BLEED,
+        left: -KEN_BURNS_BLEED,
+        width: WA_LOCATION_CARD + KEN_BURNS_BLEED * 2,
+        height: WA_LOCATION_CARD + KEN_BURNS_BLEED * 2,
+    },
+    waLocationStillHidden: {
+        opacity: 0,
+    },
+    waLocationImage: {
+        width: '100%',
+        height: '100%',
+    },
+    waLocationVideo: {
+        ...StyleSheet.absoluteFillObject,
+        width: '100%',
+        height: '100%',
+    },
+    waLocationScrim: {
+        ...StyleSheet.absoluteFillObject,
+    },
+    waLocationLabel: {
+        position: 'absolute',
+        left: ox(8),
+        right: ox(8),
+        bottom: ox(8),
+        color: '#FFFFFF',
         fontSize: ox(12),
         lineHeight: ox(15),
-        fontWeight: '500',
+        fontWeight: '600',
         includeFontPadding: false,
     },
-    launcherDots: {
-        position: 'absolute',
-        right: ox(4),
-        bottom: ox(2),
+    waPillRow: {
+        marginTop: ox(18),
         flexDirection: 'row',
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
+        paddingHorizontal: ox(8),
+    },
+    waPill: {
+        flex: 1,
+        minWidth: 0,
+        maxWidth: ox(80),
         alignItems: 'center',
-        gap: ox(4),
     },
-    launcherDot: {
-        width: ox(5),
-        height: ox(5),
-        borderRadius: ox(3),
-        backgroundColor: 'rgba(255,255,255,0.22)',
+    waPillCircle: {
+        width: ox(52),
+        height: ox(52),
+        borderRadius: ox(26),
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: WA_PILL_CIRCLE,
     },
-    launcherDotActive: {
-        backgroundColor: 'rgba(255,255,255,0.85)',
-        width: ox(7),
+    waPillCircleSelected: {
+        backgroundColor: '#3A3A3C',
+    },
+    waPillLabel: {
+        marginTop: ox(8),
+        color: '#FFFFFF',
+        fontSize: ox(12),
+        lineHeight: ox(14),
+        fontWeight: '500',
+        textAlign: 'center',
+        includeFontPadding: false,
     },
     clearBtn: {
         width: ox(28),
