@@ -11,6 +11,7 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-nativ
 import Icon from 'react-native-vector-icons/Ionicons';
 import type { StickerOverlay } from '../types';
 import { clampStickerY, STICKER_SAFE_ZONE_BOTTOM, STICKER_SAFE_ZONE_TOP } from '../utils/stickerLayoutNative';
+import { storyCaptionLookFromOverlay, storyCaptionPaint } from '../utils/storyCaptionStyleNative';
 
 type Props = {
     overlay: StickerOverlay;
@@ -24,10 +25,10 @@ type Props = {
     safeZoneBottom?: number;
 };
 
-function fontSizePx(size?: 'small' | 'medium' | 'large'): number {
-    if (size === 'small') return 14;
-    if (size === 'large') return 22;
-    return 18;
+function fontSizePx(size?: 'small' | 'medium' | 'large', bubble = false): number {
+    if (size === 'small') return bubble ? 13 : 14;
+    if (size === 'large') return bubble ? 20 : 22;
+    return bubble ? 16 : 18;
 }
 
 export default function StickerOverlayNative({
@@ -72,9 +73,15 @@ export default function StickerOverlayNative({
         (Boolean(overlay.textContent) && !isLocationSticker && !isLinkSticker);
     const isPillSticker = isLocationSticker || isLinkSticker;
 
-    const textFont = fontSizePx(overlay.fontSize);
+    const textFont = fontSizePx(overlay.fontSize, overlay.fontStyle === 'bubble');
     const captionLength = (overlay.textContent || overlay.sticker.name || '').length;
-    const textWidth = isTextSticker ? Math.max(160, containerWidth * 0.78) : 0;
+    const textMaxWidth = isTextSticker ? Math.max(160, containerWidth * 0.82) : 0;
+    const textWidth = isTextSticker
+        ? Math.min(
+              textMaxWidth,
+              Math.max(88, captionLength * textFont * 0.72 + 48),
+          )
+        : 0;
     const textLines = isTextSticker
         ? Math.min(4, Math.max(1, Math.ceil(Math.max(captionLength, 1) / 22)))
         : 1;
@@ -88,7 +95,13 @@ export default function StickerOverlayNative({
         overlay.sticker.category === 'GIF'
             ? 80 * overlay.scale
             : isTextSticker
-              ? Math.max(56, textLines * textFont * 1.25 + 16) * overlay.scale
+              ? Math.max(
+                    56,
+                    textLines * textFont * 1.25 +
+                        16 +
+                        (overlay.textBackground && overlay.textBackground !== 'none' ? 12 : 0) +
+                        (overlay.fontStyle === 'bubble' ? 16 : 0),
+                ) * overlay.scale
               : isPillSticker
                 ? 36 * overlay.scale
                 : 50 * overlay.scale;
@@ -226,19 +239,29 @@ export default function StickerOverlayNative({
             </Text>
         </View>
     ) : overlay.textContent && overlay.sticker.category === 'Text' ? (
-        <Text
-            style={[
-                styles.textSticker,
-                {
-                    width: Math.max(120, textWidth - 20),
-                    color: overlay.textColor || '#FFFFFF',
-                    fontSize: fontSizePx(overlay.fontSize) * overlay.scale,
-                },
-            ]}
-            numberOfLines={4}
-        >
-            {overlay.textContent}
-        </Text>
+        (() => {
+            const look = storyCaptionLookFromOverlay(overlay);
+            const paint = storyCaptionPaint(look);
+            return (
+                <View style={paint.pill}>
+                    <Text
+                        style={[
+                            styles.textSticker,
+                            paint.text,
+                            {
+                                maxWidth: Math.max(120, textMaxWidth - 16),
+                                fontSize:
+                                    fontSizePx(overlay.fontSize, look.fontStyle === 'bubble') *
+                                    overlay.scale,
+                            },
+                        ]}
+                        numberOfLines={4}
+                    >
+                        {overlay.textContent}
+                    </Text>
+                </View>
+            );
+        })()
     ) : overlay.sticker.url ? (
         <Image source={{ uri: overlay.sticker.url }} style={styles.imageSticker} resizeMode="contain" />
     ) : (
@@ -249,13 +272,20 @@ export default function StickerOverlayNative({
 
     return (
         <Animated.View
+            onLayout={(event) => {
+                if (!isTextSticker && !isPillSticker) return;
+                const { width: measuredW, height: measuredH } = event.nativeEvent.layout;
+                if (measuredW > 0) halfW.value = measuredW / 2;
+                if (measuredH > 0) halfH.value = measuredH / 2;
+            }}
             style={[
                 styles.root,
                 {
-                    width: isPillSticker ? undefined : width,
-                    height: isPillSticker ? undefined : height,
-                    minWidth: isPillSticker ? 96 : Math.max(width, 48),
-                    minHeight: isPillSticker ? 40 : Math.max(height, 48),
+                    width: isPillSticker || isTextSticker ? undefined : width,
+                    height: isPillSticker || isTextSticker ? undefined : height,
+                    maxWidth: isTextSticker ? textMaxWidth : undefined,
+                    minWidth: isPillSticker ? 96 : isTextSticker ? 48 : Math.max(width, 48),
+                    minHeight: isPillSticker ? 40 : isTextSticker ? 40 : Math.max(height, 48),
                     opacity: overlay.opacity,
                     zIndex: isSelected ? 30 : 20,
                 },
@@ -332,9 +362,6 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         textAlign: 'center',
         letterSpacing: -0.2,
-        textShadowColor: 'rgba(0,0,0,0.65)',
-        textShadowOffset: { width: 0, height: 1 },
-        textShadowRadius: 6,
         paddingHorizontal: 4,
     },
     imageSticker: { width: '100%', height: '100%' },

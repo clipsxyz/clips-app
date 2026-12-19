@@ -3,7 +3,9 @@ import {
     ActivityIndicator,
     Keyboard,
     KeyboardAvoidingView,
+    Modal,
     Platform,
+    Pressable,
     ScrollView,
     StyleSheet,
     Text,
@@ -22,7 +24,6 @@ import { getAvatarForHandle, resolveAvatarForUser } from '../api/users';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import { useAuth } from '../context/Auth';
 import Avatar from './Avatar.native';
-import StoryModalShell from './StoryModalShell.native';
 
 type TagUser = {
     handle: string;
@@ -221,8 +222,6 @@ export default function UserTaggingModalNative({
         };
     }, [visible, searchQuery]);
 
-    if (!visible) return null;
-
     const searching = Boolean(searchQuery.trim());
     const visibleUsers = searching ? users : suggestedUsers;
     const newlySelected = selectedKeys.filter((key) => !taggedKeys.includes(key));
@@ -337,6 +336,8 @@ export default function UserTaggingModalNative({
         </>
     );
 
+    if (!visible) return null;
+
     if (embedded) {
         return (
             <View style={styles.embeddedRoot} pointerEvents="box-none">
@@ -369,13 +370,55 @@ export default function UserTaggingModalNative({
     }
 
     return (
-        <StoryModalShell visible={visible} onRequestClose={onClose}>
-            {body}
-        </StoryModalShell>
+        <Modal
+            visible={visible}
+            transparent
+            animationType="slide"
+            onRequestClose={onClose}
+            statusBarTranslucent
+        >
+            <View style={styles.sheetOverlay}>
+                <Pressable style={styles.sheetBackdrop} onPress={onClose} />
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                    style={styles.sheetAvoid}
+                >
+                    <LinearGradient
+                        colors={['#000000', '#060609', '#140D2E', '#1E1344']}
+                        locations={[0, 0.65, 0.84, 1]}
+                        start={{ x: 0.5, y: 0 }}
+                        end={{ x: 0.5, y: 1 }}
+                        style={[styles.sheetCard, { paddingBottom: Math.max(insets.bottom, 16) }]}
+                    >
+                        {body}
+                    </LinearGradient>
+                </KeyboardAvoidingView>
+            </View>
+        </Modal>
     );
 }
 
 const styles = StyleSheet.create({
+    sheetOverlay: {
+        flex: 1,
+        justifyContent: 'flex-end',
+    },
+    sheetBackdrop: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: 'rgba(0,0,0,0.72)',
+    },
+    sheetAvoid: {
+        width: '100%',
+    },
+    sheetCard: {
+        width: '100%',
+        backgroundColor: '#000000',
+        borderTopLeftRadius: 16,
+        borderTopRightRadius: 16,
+        overflow: 'hidden',
+        paddingHorizontal: 16,
+        paddingTop: 8,
+    },
     embeddedRoot: {
         ...StyleSheet.absoluteFillObject,
         zIndex: 20,

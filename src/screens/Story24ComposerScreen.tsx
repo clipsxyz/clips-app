@@ -4,9 +4,9 @@ import {
     ActivityIndicator,
     Image,
     Keyboard,
+    KeyboardAvoidingView,
     LayoutChangeEvent,
-    NativeScrollEvent,
-    NativeSyntheticEvent,
+    Modal,
     Platform,
     Pressable,
     ScrollView,
@@ -14,19 +14,17 @@ import {
     Text,
     TextInput,
     TouchableOpacity,
-    useWindowDimensions,
     View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
-import Avatar from '../components/Avatar.native';
+import StoryLocationPicker from '../components/StoryLocationPicker.native';
 import Video, { type VideoRef } from 'react-native-video';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/Auth';
 import { isMockMode } from '../config/runtimeEnv';
 import { hapticLight } from '../utils/hapticsNative';
 import StickerOverlayNative from '../components/StickerOverlay.native';
-import StoryModalShell from '../components/StoryModalShell.native';
 import StoryNewsHeadlineScaffold, {
     NEWS_HEADLINE_CTA_LABEL,
 } from '../components/StoryNewsHeadlineScaffold.native';
@@ -36,6 +34,7 @@ import TaggedUserOverlayNative, {
 import UserTaggingModalNative from '../components/UserTaggingModal.native';
 import type { StickerOverlay } from '../types';
 import {
+    clampStickerY,
     STORY_STICKER_SAFE_ZONE_BOTTOM,
     STORY_STICKER_SAFE_ZONE_TOP,
 } from '../utils/stickerLayoutNative';
@@ -46,16 +45,27 @@ import { VideoCompressCancelled } from '../utils/compressVideoForUploadNative';
 import { showUploadOverlayNative } from '../utils/uploadOverlayNative';
 import { ox } from '../constants/nativeOpticalScale';
 import { normalizeHttpUrl } from '../utils/linkPreview';
+import {
+    DEFAULT_STORY_CAPTION_LOOK,
+    STORY_CAPTION_COLORS,
+    STORY_CAPTION_FONT_PRESETS,
+    nextStoryCaptionAlign,
+    nextStoryCaptionBackground,
+    storyCaptionFontTextStyle,
+    storyCaptionLookFromOverlay,
+    storyCaptionPaint,
+    type StoryCaptionAlign,
+    type StoryCaptionLook,
+} from '../utils/storyCaptionStyleNative';
 
 type StoryAudience = 'public' | 'close_friends' | 'only_me';
-type RailAction = 'text' | 'location' | 'link' | 'tag' | 'audience';
+type RailAction = 'text' | 'location' | 'link' | 'tag' | 'schedule' | 'audience';
 
-const RAIL_ACTIONS: RailAction[] = ['text', 'location', 'link', 'tag', 'audience'];
-const RAIL_SLOT = 72;
-
-/** Fixed position for the caption sticker (percent of canvas). */
-const CAPTION_STICKER_Y = 42;
-/** Instagram story text is a soft visual cap of about 250 characters. */
+/** Default caption overlay sits mid-canvas, below the header chrome. */
+const CAPTION_STICKER_Y = 50;
+const CAPTION_STICKER_MIN_Y = 18;
+const TAG_STICKER_MIN_Y = 24;
+/** Instagram Story text has no published hard cap; ~250 is the usual visible 9:16 limit. */
 const CAPTION_MAX_CHARS = 250;
 const CAPTION_STICKER_ID = 'story-caption';
 /** Spawn free-move stickers mid-canvas so they aren't under the footer rail. */
@@ -72,66 +82,86 @@ function audienceLabel(audience: StoryAudience): string {
 }
 
 function audienceHint(audience: StoryAudience): string {
-    if (audience === 'close_friends') return 'Followers can view this story';
-    if (audience === 'only_me') return 'Only you can view this story';
-    return 'Anyone can view this story';
+    if (audience === 'close_friends') return 'Followers can view this Short';
+    if (audience === 'only_me') return 'Only you can view this Short';
+    return 'Anyone can view this Short';
 }
 
-function audienceHintColor(audience: StoryAudience): string {
-    if (audience === 'close_friends') return '#a7f3d0';
-    if (audience === 'only_me') return '#e2e8f0';
-    return '#bae6fd';
-}
-
-function audienceRingColors(audience: StoryAudience, centered: boolean): string {
-    if (audience === 'close_friends') return centered ? '#34d399' : 'rgba(52,211,153,0.78)';
-    if (audience === 'only_me') return centered ? '#cbd5e1' : 'rgba(203,213,225,0.78)';
-    return centered ? '#7dd3fc' : 'rgba(125,211,252,0.78)';
-}
-
-function audienceInnerBg(audience: StoryAudience): string {
-    if (audience === 'close_friends') return 'rgba(5,46,22,0.9)';
-    if (audience === 'only_me') return 'rgba(30,41,59,0.9)';
-    return 'rgba(8,47,73,0.9)';
-}
-
-function RailIcon({
-    action,
-    centered,
-}: {
-    action: RailAction;
-    centered: boolean;
-    audience: StoryAudience;
-}) {
-    const size = centered ? 20 : 18;
-    if (action === 'text') {
-        return <Text style={[styles.railTypeIcon, centered && styles.railTypeIconCentered]}>T</Text>;
+function audiencePillColors(audience: StoryAudience): { bg: string; text: string; rail: string } {
+    if (audience === 'close_friends') {
+        return { bg: 'rgba(16,185,129,0.28)', text: '#6EE7B7', rail: 'rgba(16,185,129,0.55)' };
     }
-    if (action === 'location') return <Icon name="location-outline" size={size} color="#FFFFFF" />;
-    if (action === 'link') return <Icon name="link-outline" size={size} color="#FFFFFF" />;
-    if (action === 'tag') return <Icon name="person-outline" size={size} color="#FFFFFF" />;
-    return <Icon name="people-outline" size={size} color="#FFFFFF" />;
+    if (audience === 'only_me') {
+        return { bg: 'rgba(148,163,184,0.28)', text: '#E2E8F0', rail: 'rgba(148,163,184,0.55)' };
+    }
+    return { bg: 'rgba(56,189,248,0.28)', text: '#7DD3FC', rail: 'rgba(56,189,248,0.55)' };
+}
+
+function RailIcon({ action }: { action: RailAction }) {
+    if (action === 'text') {
+        return <Text style={styles.railTypeIcon}>Aa</Text>;
+    }
+    if (action === 'location') return <Icon name="location-outline" size={20} color="#FFFFFF" />;
+    if (action === 'link') return <Icon name="link-outline" size={20} color="#FFFFFF" />;
+    if (action === 'tag') return <Icon name="person-outline" size={20} color="#FFFFFF" />;
+    if (action === 'schedule') return <Icon name="time-outline" size={20} color="#FFFFFF" />;
+    return <Icon name="people-outline" size={20} color="#FFFFFF" />;
 }
 
 function buildCaptionSticker(
     caption: string,
-    existing?: Pick<StickerOverlay, 'x' | 'y' | 'scale' | 'rotation'> | null,
+    existing?: Pick<
+        StickerOverlay,
+        | 'x'
+        | 'y'
+        | 'scale'
+        | 'rotation'
+        | 'textColor'
+        | 'fontStyle'
+        | 'textBackground'
+        | 'textAlign'
+    > | null,
+    look: StoryCaptionLook = DEFAULT_STORY_CAPTION_LOOK,
 ): StickerOverlay | null {
     const text = caption.slice(0, CAPTION_MAX_CHARS);
     if (!text.trim()) return null;
+    const resolved = storyCaptionLookFromOverlay({
+        textColor: existing?.textColor || look.textColor,
+        fontStyle: existing?.fontStyle || look.fontStyle,
+        textBackground: existing?.textBackground || look.textBackground,
+        textAlign: existing?.textAlign || look.textAlign,
+    });
     return {
         id: CAPTION_STICKER_ID,
         stickerId: CAPTION_STICKER_ID,
         sticker: { id: CAPTION_STICKER_ID, name: text.trim(), category: 'Text', isTrending: false },
         x: existing?.x ?? 50,
-        y: existing?.y ?? CAPTION_STICKER_Y,
+        y: clampStickerY(existing?.y ?? CAPTION_STICKER_Y, {
+            min: CAPTION_STICKER_MIN_Y,
+            max: STORY_STICKER_SAFE_ZONE_BOTTOM,
+        }),
         scale: existing?.scale ?? 1,
         rotation: existing?.rotation ?? 0,
         opacity: 1,
         textContent: text,
-        textColor: '#FFFFFF',
+        textColor: resolved.textColor,
         fontSize: 'large',
+        fontStyle: resolved.fontStyle,
+        textBackground: resolved.textBackground,
+        textAlign: resolved.textAlign,
     };
+}
+
+function CaptionAlignIcon({ align }: { align: StoryCaptionAlign }) {
+    const widths = [ox(16), ox(10), ox(14)];
+    const alignItems = align === 'left' ? 'flex-start' : align === 'right' ? 'flex-end' : 'center';
+    return (
+        <View style={[styles.captionAlignIcon, { alignItems }]}>
+            {widths.map((width, index) => (
+                <View key={index} style={[styles.captionAlignLine, { width }]} />
+            ))}
+        </View>
+    );
 }
 
 function buildLinkSticker(url: string, existing?: StickerOverlay | null): StickerOverlay {
@@ -156,8 +186,6 @@ function buildLinkSticker(url: string, existing?: StickerOverlay | null): Sticke
 export default function Story24ComposerScreen({ navigation, route }: any) {
     const { user } = useAuth();
     const insets = useSafeAreaInsets();
-    const { width: screenWidth } = useWindowDimensions();
-    const railPadWidth = screenWidth * 0.4;
 
     const mediaUrl = String(route.params?.mediaUrl || '');
     const mediaType: 'image' | 'video' =
@@ -165,13 +193,14 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
     const videoCoverTime = Number(route.params?.videoCoverTime || 0);
 
     const [captionSticker, setCaptionSticker] = useState<StickerOverlay | null>(null);
+    const [captionLook, setCaptionLook] = useState<StoryCaptionLook>(DEFAULT_STORY_CAPTION_LOOK);
+    const [captionStyleTab, setCaptionStyleTab] = useState<'fonts' | 'colors'>('fonts');
     const [captionOpen, setCaptionOpen] = useState(false);
     const [keyboardHeight, setKeyboardHeight] = useState(0);
     const [linkSticker, setLinkSticker] = useState<StickerOverlay | null>(null);
     const [locationStickers, setLocationStickers] = useState<StickerOverlay[]>([]);
     const [taggedUsers, setTaggedUsers] = useState<TaggedUserOverlayItem[]>([]);
     const [storyAudience, setStoryAudience] = useState<StoryAudience>('public');
-    const [centeredRail, setCenteredRail] = useState<RailAction>('text');
     const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
     const [selectedTaggedUserId, setSelectedTaggedUserId] = useState<string | null>(null);
     const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
@@ -182,21 +211,35 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
     const [showLocationModal, setShowLocationModal] = useState(false);
     const [showLinkModal, setShowLinkModal] = useState(false);
     const [showTagModal, setShowTagModal] = useState(false);
-    const [locationDraft, setLocationDraft] = useState('');
     const [linkUrlDraft, setLinkUrlDraft] = useState('');
 
-    const railRef = useRef<ScrollView | null>(null);
     const videoRef = useRef<VideoRef>(null);
     const captionInputRef = useRef<TextInput>(null);
     const captionAnchor = useRef({ x: 50, y: CAPTION_STICKER_Y, scale: 1, rotation: 0 });
-    const captionText = captionSticker?.textContent ?? '';
+    const captionDraftRef = useRef('');
+    const captionEditingRef = useRef(false);
+    const [captionDraft, setCaptionDraft] = useState('');
+    const captionText = captionOpen ? captionDraft : (captionSticker?.textContent ?? '');
+    const captionPaint = storyCaptionPaint(captionLook);
+    const captionOverlayY = clampStickerY(captionSticker?.y ?? captionAnchor.current.y ?? CAPTION_STICKER_Y, {
+        min: CAPTION_STICKER_MIN_Y,
+        max: STORY_STICKER_SAFE_ZONE_BOTTOM,
+    });
 
     const movableStickers = useMemo(() => {
         const list: StickerOverlay[] = [...locationStickers];
         if (linkSticker) list.push(linkSticker);
-        if (captionSticker?.textContent) list.push(captionSticker);
+        if (!captionOpen && captionSticker?.textContent) {
+            list.push({
+                ...captionSticker,
+                y: clampStickerY(captionSticker.y, {
+                    min: CAPTION_STICKER_MIN_Y,
+                    max: STORY_STICKER_SAFE_ZONE_BOTTOM,
+                }),
+            });
+        }
         return list;
-    }, [captionSticker, linkSticker, locationStickers]);
+    }, [captionOpen, captionSticker, linkSticker, locationStickers]);
 
     const allOverlays = useMemo(() => {
         const text = captionSticker?.textContent?.trim() ?? '';
@@ -204,6 +247,10 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
             ? {
                   ...captionSticker!,
                   textContent: text,
+                  y: clampStickerY(captionSticker!.y, {
+                      min: CAPTION_STICKER_MIN_Y,
+                      max: STORY_STICKER_SAFE_ZONE_BOTTOM,
+                  }),
                   sticker: { ...captionSticker!.sticker, name: text },
               }
             : null;
@@ -212,52 +259,15 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
         return [...(caption ? [caption] : []), ...extras];
     }, [captionSticker, linkSticker, locationStickers]);
 
-    const centerRailAction = useCallback(
-        (action: RailAction, animated = true) => {
-            const index = RAIL_ACTIONS.indexOf(action);
-            if (index < 0) return;
-            const scrollX = railPadWidth + index * RAIL_SLOT - screenWidth / 2 + RAIL_SLOT / 2;
-            railRef.current?.scrollTo({ x: Math.max(0, scrollX), animated });
-        },
-        [railPadWidth, screenWidth],
-    );
-
-    const updateCenteredRailFromScroll = useCallback(
-        (scrollX: number) => {
-            const centerX = scrollX + screenWidth / 2;
-            let closest: RailAction = 'text';
-            let minDist = Number.POSITIVE_INFINITY;
-            RAIL_ACTIONS.forEach((action, index) => {
-                const itemCenter = railPadWidth + index * RAIL_SLOT + RAIL_SLOT / 2;
-                const dist = Math.abs(itemCenter - centerX);
-                if (dist < minDist) {
-                    minDist = dist;
-                    closest = action;
-                }
-            });
-            setCenteredRail(closest);
-        },
-        [railPadWidth, screenWidth],
-    );
-
     useEffect(() => {
         if (!mediaUrl) {
             navigation.replace('Clip');
         }
     }, [mediaUrl, navigation]);
 
-    useEffect(() => {
-        const timer = setTimeout(() => centerRailAction('text', false), 60);
-        return () => clearTimeout(timer);
-    }, [centerRailAction]);
-
     const onPreviewLayout = (e: LayoutChangeEvent) => {
         const { width, height } = e.nativeEvent.layout;
         if (width > 0 && height > 0) setPreviewSize({ width, height });
-    };
-
-    const onRailScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-        updateCenteredRailFromScroll(e.nativeEvent.contentOffset.x);
     };
 
     const openLinkEditor = () => {
@@ -270,60 +280,73 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
             setStoryAudience((prev) =>
                 prev === 'public' ? 'close_friends' : prev === 'close_friends' ? 'only_me' : 'public',
             );
-            setCenteredRail('audience');
-            centerRailAction('audience');
             return;
         }
         if (action === 'text') {
-            setCenteredRail('text');
-            centerRailAction('text');
             openCaptionBar();
             return;
         }
-        if (centeredRail !== action) {
-            setCenteredRail(action);
-            centerRailAction(action);
+        if (action === 'location') {
+            if (captionOpen) closeCaptionBar();
+            setShowLocationModal(true);
             return;
         }
-        if (action === 'location') setShowLocationModal(true);
         if (action === 'link') openLinkEditor();
         if (action === 'tag') setShowTagModal(true);
+        if (action === 'schedule') setScheduleSheetOpen(true);
     };
 
+    const rememberCaptionAnchor = useCallback((overlay?: StickerOverlay | null) => {
+        if (!overlay) return;
+        captionAnchor.current = {
+            x: overlay.x,
+            y: clampStickerY(overlay.y, {
+                min: CAPTION_STICKER_MIN_Y,
+                max: STORY_STICKER_SAFE_ZONE_BOTTOM,
+            }),
+            scale: overlay.scale,
+            rotation: overlay.rotation,
+        };
+    }, []);
+
+    const syncCaptionDraft = useCallback((value: string) => {
+        const next = value.slice(0, CAPTION_MAX_CHARS);
+        captionDraftRef.current = next;
+        setCaptionDraft(next);
+        return next;
+    }, []);
+
     const openCaptionBar = useCallback(() => {
+        const existing = captionSticker?.textContent ?? '';
+        captionDraftRef.current = existing;
+        setCaptionDraft(existing);
+        rememberCaptionAnchor(captionSticker);
+        captionEditingRef.current = true;
+        setCaptionLook(storyCaptionLookFromOverlay(captionSticker));
+        setCaptionStyleTab('fonts');
         setCaptionOpen(true);
         requestAnimationFrame(() => captionInputRef.current?.focus());
-    }, []);
+    }, [captionSticker, rememberCaptionAnchor]);
 
     const updateCaptionText = useCallback((value: string) => {
-        const next = value.slice(0, CAPTION_MAX_CHARS);
+        if (!captionEditingRef.current) return;
+        const next = syncCaptionDraft(value);
         setCaptionSticker((current) => {
-            if (current) {
-                captionAnchor.current = {
-                    x: current.x,
-                    y: current.y,
-                    scale: current.scale,
-                    rotation: current.rotation,
-                };
-            }
-            return buildCaptionSticker(next, current ?? captionAnchor.current);
+            rememberCaptionAnchor(current);
+            return buildCaptionSticker(next, current ?? captionAnchor.current, captionLook);
         });
-    }, []);
+    }, [captionLook, rememberCaptionAnchor, syncCaptionDraft]);
 
     const closeCaptionBar = useCallback(() => {
+        const draft = captionDraftRef.current.slice(0, CAPTION_MAX_CHARS);
+        captionEditingRef.current = false;
         setCaptionSticker((current) => {
-            if (!current) return null;
-            captionAnchor.current = {
-                x: current.x,
-                y: current.y,
-                scale: current.scale,
-                rotation: current.rotation,
-            };
-            return buildCaptionSticker(current.textContent?.trim() || '', current);
+            rememberCaptionAnchor(current);
+            return buildCaptionSticker(draft, current ?? captionAnchor.current, captionLook);
         });
         setCaptionOpen(false);
         Keyboard.dismiss();
-    }, []);
+    }, [captionLook, rememberCaptionAnchor]);
 
     useEffect(() => {
         const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -338,10 +361,10 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
         };
     }, []);
 
-    const addLocationSticker = () => {
-        const label = locationDraft.trim();
+    const addLocationSticker = (rawLabel: string) => {
+        const label = rawLabel.trim();
         if (!label) {
-            gazetteerAlert('Add location', 'Enter a location for your story.');
+            gazetteerAlert('Add location', 'Choose a location for your Short.');
             return;
         }
         const id = `location-${Date.now()}`;
@@ -361,7 +384,6 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
         setLocationStickers((prev) => [...prev, sticker]);
         setSelectedOverlayId(id);
         setSelectedTaggedUserId(null);
-        setLocationDraft('');
         setShowLocationModal(false);
     };
 
@@ -386,15 +408,42 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
         if (selectedOverlayId === linkSticker?.id) setSelectedOverlayId(null);
     };
 
+    const applyCaptionLook = useCallback((patch: Partial<StoryCaptionLook>) => {
+        setCaptionLook((prev) => {
+            const next = { ...prev, ...patch };
+            setCaptionSticker((current) =>
+                current
+                    ? {
+                          ...current,
+                          textColor: next.textColor,
+                          fontStyle: next.fontStyle,
+                          textBackground: next.textBackground,
+                          textAlign: next.textAlign,
+                      }
+                    : current,
+            );
+            return next;
+        });
+    }, []);
+
     const updateMovableSticker = useCallback((updated: StickerOverlay) => {
         if (updated.id === CAPTION_STICKER_ID || updated.sticker.category === 'Text') {
             captionAnchor.current = {
                 x: updated.x,
-                y: updated.y,
+                y: clampStickerY(updated.y, {
+                    min: CAPTION_STICKER_MIN_Y,
+                    max: STORY_STICKER_SAFE_ZONE_BOTTOM,
+                }),
                 scale: updated.scale,
                 rotation: updated.rotation,
             };
-            setCaptionSticker(updated);
+            setCaptionLook(storyCaptionLookFromOverlay(updated));
+            setCaptionSticker({
+                ...updated,
+                y: captionAnchor.current.y,
+            });
+            captionDraftRef.current = updated.textContent ?? '';
+            setCaptionDraft(updated.textContent ?? '');
             return;
         }
         if (updated.sticker.category === 'Link' || updated.linkUrl) {
@@ -408,6 +457,9 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
         (id: string) => {
             if (id === CAPTION_STICKER_ID) {
                 setCaptionSticker(null);
+                captionDraftRef.current = '';
+                setCaptionDraft('');
+                captionAnchor.current = { x: 50, y: CAPTION_STICKER_Y, scale: 1, rotation: 0 };
             } else if (linkSticker?.id === id) {
                 setLinkSticker(null);
             } else {
@@ -531,11 +583,14 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
         count?: number;
     }> = [
         { id: 'text', label: 'Text', count: captionText.trim() ? 1 : 0 },
+        { id: 'tag', label: 'Tag', count: taggedUsers.length },
         { id: 'location', label: 'Location', count: locationStickers.length },
         { id: 'link', label: 'Link', count: linkSticker ? 1 : 0 },
-        { id: 'tag', label: 'Tag', count: taggedUsers.length },
+        { id: 'schedule', label: 'Schedule', count: scheduledAt ? 1 : 0 },
         { id: 'audience', label: audienceLabel(storyAudience) },
     ];
+    const footerBottomPad = Math.max(insets.bottom, 12);
+    const audienceColors = audiencePillColors(storyAudience);
 
     if (!mediaUrl) {
         return (
@@ -575,6 +630,54 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
 
                 <StoryNewsHeadlineScaffold mode="editor" showEmptyGuides={false} />
 
+                {captionOpen ? (
+                    <View
+                        style={[
+                            styles.captionCanvasWrap,
+                            { top: `${captionOverlayY}%` },
+                        ]}
+                        pointerEvents="box-none"
+                    >
+                        <View style={captionPaint.pill}>
+                            <TextInput
+                                ref={captionInputRef}
+                                value={captionDraft}
+                                onChangeText={updateCaptionText}
+                                onEndEditing={(event) => updateCaptionText(event.nativeEvent.text)}
+                                onBlur={(event) => updateCaptionText(event.nativeEvent.text)}
+                                placeholder="Add a caption..."
+                                placeholderTextColor={
+                                    captionPaint.text.color === '#111111'
+                                        ? 'rgba(17,17,17,0.45)'
+                                        : 'rgba(255,255,255,0.55)'
+                                }
+                                style={[
+                                    styles.captionCanvasInput,
+                                    captionPaint.text,
+                                    storyCaptionFontTextStyle(captionLook.fontStyle),
+                                    {
+                                        width: Math.min(
+                                            Math.max(160, (previewSize.width || 320) - 56),
+                                            Math.max(
+                                                120,
+                                                Math.ceil(
+                                                    (captionDraft || 'Add a caption...').length *
+                                                        (captionLook.fontStyle === 'mono' ? 17 : 19),
+                                                ) + 32,
+                                            ),
+                                        ),
+                                    },
+                                ]}
+                                maxLength={CAPTION_MAX_CHARS}
+                                multiline
+                                autoFocus
+                                scrollEnabled={false}
+                                textAlign={captionLook.textAlign}
+                            />
+                        </View>
+                    </View>
+                ) : null}
+
                 {previewSize.width > 0 &&
                     movableStickers.map((overlay) => (
                         <StickerOverlayNative
@@ -582,7 +685,11 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
                             overlay={overlay}
                             containerWidth={previewSize.width}
                             containerHeight={previewSize.height}
-                            safeZoneTop={STORY_STICKER_SAFE_ZONE_TOP}
+                            safeZoneTop={
+                                overlay.id === CAPTION_STICKER_ID || overlay.sticker.category === 'Text'
+                                    ? CAPTION_STICKER_MIN_Y
+                                    : STORY_STICKER_SAFE_ZONE_TOP
+                            }
                             safeZoneBottom={STORY_STICKER_SAFE_ZONE_BOTTOM}
                             isSelected={selectedOverlayId === overlay.id}
                             onSelect={() => {
@@ -601,7 +708,7 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
                             taggedUser={taggedUser}
                             containerWidth={previewSize.width}
                             containerHeight={previewSize.height}
-                            safeZoneTop={STORY_STICKER_SAFE_ZONE_TOP}
+                            safeZoneTop={TAG_STICKER_MIN_Y}
                             safeZoneBottom={STORY_STICKER_SAFE_ZONE_BOTTOM}
                             isSelected={selectedTaggedUserId === taggedUser.id}
                             onSelect={() => {
@@ -621,10 +728,37 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
                     ))}
 
                 <View style={[styles.headerOverlay, { paddingTop: Math.max(insets.top, 8) }]}>
+                    {captionOpen ? (
+                        <View style={styles.headerBtn} />
+                    ) : (
                     <TouchableOpacity onPress={handleClose} style={styles.headerBtn} hitSlop={8}>
                         <Icon name="close" size={ox(24)} color="#FFFFFF" />
                     </TouchableOpacity>
-                    <Text style={styles.headerTitle}>Your Story</Text>
+                    )}
+                    <Text style={styles.headerTitle}>{captionOpen ? '' : 'Your Short'}</Text>
+                    {captionOpen ? (
+                        <View style={styles.captionHeaderActions}>
+                            <Text
+                                style={[
+                                    styles.captionCharCount,
+                                    captionDraft.length >= CAPTION_MAX_CHARS - 20
+                                        ? styles.captionCharCountWarn
+                                        : null,
+                                ]}
+                                accessibilityLabel={`${captionDraft.length} of ${CAPTION_MAX_CHARS} characters`}
+                            >
+                                {captionDraft.length}/{CAPTION_MAX_CHARS}
+                            </Text>
+                            <TouchableOpacity
+                                onPress={closeCaptionBar}
+                                hitSlop={8}
+                                accessibilityRole="button"
+                                accessibilityLabel="Done"
+                            >
+                                <Text style={styles.captionDoneText}>Done</Text>
+                            </TouchableOpacity>
+                        </View>
+                    ) : (
                     <View style={styles.headerActions}>
                         <TouchableOpacity
                             onPress={() => setScheduleSheetOpen(true)}
@@ -652,6 +786,7 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
                             )}
                         </TouchableOpacity>
                     </View>
+                    )}
                 </View>
 
                 {scheduledAt ? (
@@ -680,88 +815,73 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
                 />
 
                 {captionOpen ? null : (
-                <View
-                    style={[styles.footerOverlay, { paddingBottom: Math.max(insets.bottom, 12) }]}
-                    pointerEvents="box-none"
-                >
-                    <Text style={[styles.audienceHint, { color: audienceHintColor(storyAudience) }]}>
-                        {audienceHint(storyAudience)}
-                    </Text>
-                    <ScrollView
-                        ref={railRef}
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        decelerationRate="fast"
-                        snapToInterval={RAIL_SLOT}
-                        snapToAlignment="center"
-                        onScroll={onRailScroll}
-                        scrollEventThrottle={16}
-                        contentContainerStyle={styles.railContent}
+                    <View
+                        style={[
+                            styles.sideRail,
+                            {
+                                top: Math.max(insets.top, 8) + ox(64),
+                                bottom: footerBottomPad + ox(92),
+                            },
+                        ]}
+                        pointerEvents="box-none"
                     >
-                        <View style={{ width: railPadWidth }} />
                         {railItems.map((item) => {
-                            const centered = centeredRail === item.id;
                             const isAudience = item.id === 'audience';
-                            const innerSize = centered ? 44 : 40;
                             return (
                                 <TouchableOpacity
                                     key={item.id}
-                                    style={[styles.railSlot, { opacity: centered ? 1 : 0.62 }]}
+                                    style={styles.sideRailBtn}
                                     onPress={() => handleRailPress(item.id)}
                                     activeOpacity={0.85}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={item.label}
                                 >
-                                    <View style={{ transform: [{ scale: centered ? 1.1 : 0.86 }] }}>
-                                        <View
-                                            style={[
-                                                styles.railRing,
-                                                centered && styles.railRingCentered,
-                                                {
-                                                    backgroundColor: isAudience
-                                                        ? audienceRingColors(storyAudience, centered)
-                                                        : centered
-                                                          ? '#FFFFFF'
-                                                          : 'rgba(255,255,255,0.8)',
-                                                },
-                                            ]}
-                                        >
-                                            <View
-                                                style={[
-                                                    styles.railInner,
-                                                    {
-                                                        width: innerSize,
-                                                        height: innerSize,
-                                                        borderRadius: innerSize / 2,
-                                                    },
-                                                    isAudience && {
-                                                        backgroundColor: audienceInnerBg(storyAudience),
-                                                    },
-                                                ]}
-                                            >
-                                                <RailIcon
-                                                    action={item.id}
-                                                    centered={centered}
-                                                    audience={storyAudience}
-                                                />
-                                                {!!item.count && !isAudience ? (
-                                                    <View style={styles.countBadge}>
-                                                        <Text style={styles.countBadgeText}>
-                                                            {item.count}
-                                                        </Text>
-                                                    </View>
-                                                ) : null}
+                                    <View
+                                        style={[
+                                            styles.sideRailCircle,
+                                            isAudience ? { backgroundColor: audienceColors.rail } : null,
+                                        ]}
+                                    >
+                                        <RailIcon action={item.id} />
+                                        {!!item.count && !isAudience ? (
+                                            <View style={styles.countBadge}>
+                                                <Text style={styles.countBadgeText}>{item.count}</Text>
                                             </View>
-                                        </View>
-                                        <Text
-                                            style={[styles.railLabel, centered && styles.railLabelActive]}
-                                        >
-                                            {item.label}
-                                        </Text>
+                                        ) : null}
                                     </View>
                                 </TouchableOpacity>
                             );
                         })}
-                        <View style={{ width: railPadWidth }} />
-                    </ScrollView>
+                    </View>
+                )}
+
+                {captionOpen ? null : (
+                <View
+                    style={[styles.footerOverlay, { paddingBottom: footerBottomPad }]}
+                    pointerEvents="box-none"
+                >
+                    <TouchableOpacity
+                        style={styles.captionPeek}
+                        onPress={openCaptionBar}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel="Add a caption"
+                    >
+                        <Text
+                            style={[
+                                styles.captionPeekText,
+                                !captionText.trim() ? styles.captionPeekPlaceholder : null,
+                            ]}
+                            numberOfLines={1}
+                        >
+                            {captionText.trim() || 'Add a caption...'}
+                        </Text>
+                    </TouchableOpacity>
+                    <View style={[styles.audienceHintPill, { backgroundColor: audienceColors.bg }]}>
+                        <Text style={[styles.audienceHint, { color: audienceColors.text }]}>
+                            {audienceHint(storyAudience)}
+                        </Text>
+                    </View>
                 </View>
                 )}
 
@@ -778,129 +898,259 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
                             },
                         ]}
                     >
-                        <Avatar
-                            src={user?.avatarUrl}
-                            name={user?.handle || 'You'}
-                            size={ox(34)}
-                            hideBorder
-                        />
-                        <TextInput
-                            ref={captionInputRef}
-                            value={captionText}
-                            onChangeText={updateCaptionText}
-                            placeholder="Add a caption..."
-                            placeholderTextColor="rgba(255,255,255,0.55)"
-                            style={styles.captionInput}
-                            maxLength={CAPTION_MAX_CHARS}
-                            multiline
-                            autoFocus
-                            returnKeyType="done"
-                            blurOnSubmit
-                            onSubmitEditing={closeCaptionBar}
-                        />
-                        <TouchableOpacity
-                            style={styles.captionDone}
-                            onPress={closeCaptionBar}
-                            accessibilityRole="button"
-                            accessibilityLabel="Done"
-                            hitSlop={8}
+                        <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            keyboardShouldPersistTaps="always"
+                            contentContainerStyle={styles.captionStyleRow}
                         >
-                            <Icon name="checkmark" size={ox(20)} color="#111827" />
-                        </TouchableOpacity>
+                            {captionStyleTab === 'fonts'
+                                ? STORY_CAPTION_FONT_PRESETS.map((preset) => {
+                                      const active = captionLook.fontStyle === preset.id;
+                                      return (
+                                          <TouchableOpacity
+                                              key={preset.id}
+                                              style={[
+                                                  styles.captionFontChip,
+                                                  preset.id === 'bubble' ? styles.captionFontChipBubble : null,
+                                                  active ? styles.captionFontChipActive : null,
+                                              ]}
+                                              onPress={() => applyCaptionLook({ fontStyle: preset.id })}
+                                              accessibilityRole="button"
+                                              accessibilityLabel={`${preset.label} font`}
+                                          >
+                                              <Text
+                                                  style={[
+                                                      styles.captionFontChipText,
+                                                      storyCaptionFontTextStyle(preset.id),
+                                                      active ? styles.captionFontChipTextActive : null,
+                                                  ]}
+                                              >
+                                                  {preset.label}
+                                              </Text>
+                                          </TouchableOpacity>
+                                      );
+                                  })
+                                : STORY_CAPTION_COLORS.map((color) => {
+                                      const active =
+                                          captionLook.textColor.toLowerCase() === color.toLowerCase();
+                                      return (
+                                          <View
+                                              key={color}
+                                              style={[
+                                                  styles.captionColorSwatchRing,
+                                                  active ? styles.captionColorSwatchRingActive : null,
+                                              ]}
+                                          >
+                                              <TouchableOpacity
+                                                  style={[
+                                                      styles.captionColorSwatch,
+                                                      { backgroundColor: color },
+                                                      color === '#FFFFFF'
+                                                          ? styles.captionColorSwatchLight
+                                                          : null,
+                                                      color === '#111111'
+                                                          ? styles.captionColorSwatchDark
+                                                          : null,
+                                                  ]}
+                                                  onPress={() => applyCaptionLook({ textColor: color })}
+                                                  accessibilityRole="button"
+                                                  accessibilityLabel={`Caption color ${color}`}
+                                              />
+                                          </View>
+                                      );
+                                  })}
+                        </ScrollView>
+                        <View style={styles.captionIconBar}>
+                            <TouchableOpacity
+                                style={[
+                                    styles.captionIconBtn,
+                                    captionStyleTab === 'fonts' ? styles.captionIconBtnActive : null,
+                                ]}
+                                onPress={() => setCaptionStyleTab('fonts')}
+                                accessibilityRole="button"
+                                accessibilityLabel="Fonts"
+                            >
+                                <Text
+                                    style={[
+                                        styles.captionAaIcon,
+                                        captionStyleTab === 'fonts' ? styles.captionAaIconActive : null,
+                                    ]}
+                                >
+                                    Aa
+                                </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[
+                                    styles.captionIconBtn,
+                                    captionStyleTab === 'colors' ? styles.captionIconBtnActive : null,
+                                ]}
+                                onPress={() => setCaptionStyleTab('colors')}
+                                accessibilityRole="button"
+                                accessibilityLabel="Colors"
+                            >
+                                <LinearGradient
+                                    colors={['#FACC15', '#FB7185', '#A855F7', '#3B82F6', '#22C55E']}
+                                    start={{ x: 0, y: 0 }}
+                                    end={{ x: 1, y: 1 }}
+                                    style={styles.captionColorWheel}
+                                />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.captionIconBtn}
+                                onPress={() =>
+                                    applyCaptionLook({
+                                        textAlign: nextStoryCaptionAlign(captionLook.textAlign),
+                                    })
+                                }
+                                accessibilityRole="button"
+                                accessibilityLabel="Alignment"
+                            >
+                                <CaptionAlignIcon align={captionLook.textAlign} />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[
+                                    styles.captionBgIcon,
+                                    captionLook.textBackground === 'solid'
+                                        ? styles.captionBgIconSolid
+                                        : null,
+                                    captionLook.textBackground === 'translucent'
+                                        ? styles.captionBgIconDim
+                                        : null,
+                                ]}
+                                onPress={() =>
+                                    applyCaptionLook({
+                                        textBackground: nextStoryCaptionBackground(
+                                            captionLook.textBackground,
+                                        ),
+                                    })
+                                }
+                                accessibilityRole="button"
+                                accessibilityLabel="Caption background"
+                            >
+                                <Text
+                                    style={[
+                                        styles.captionBgIconText,
+                                        captionLook.textBackground === 'solid'
+                                            ? styles.captionBgIconTextSolid
+                                            : null,
+                                    ]}
+                                >
+                                    A
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
+                        <View style={styles.captionQuickRow}>
+                            <TouchableOpacity
+                                style={styles.captionQuickAction}
+                                onPress={() => {
+                                    closeCaptionBar();
+                                    setShowTagModal(true);
+                                }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Mention"
+                            >
+                                <Icon name="at" size={ox(16)} color="#FFFFFF" />
+                                <Text style={styles.captionQuickText}>Mention</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.captionQuickAction}
+                                onPress={() => {
+                                    closeCaptionBar();
+                                    setShowLocationModal(true);
+                                }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Location"
+                            >
+                                <Icon name="location-outline" size={ox(16)} color="#FFFFFF" />
+                                <Text style={styles.captionQuickText}>Location</Text>
+                            </TouchableOpacity>
+                        </View>
                     </View>
                 ) : null}
             </View>
 
-            <StoryModalShell
+            <StoryLocationPicker
                 visible={showLocationModal}
-                onRequestClose={() => setShowLocationModal(false)}
-            >
-                <View style={modalStyles.header}>
-                    <View style={modalStyles.headerLeft}>
-                        <Icon name="location-outline" size={ox(22)} color="#FFFFFF" />
-                        <Text style={modalStyles.title}>Add Location</Text>
-                    </View>
-                    <TouchableOpacity onPress={() => setShowLocationModal(false)} hitSlop={8}>
-                        <Icon name="close" size={ox(20)} color="#FFFFFF" />
-                    </TouchableOpacity>
-                </View>
-                <Text style={modalStyles.label}>Location</Text>
-                <LinearGradient
-                    colors={['#22C55E', '#FFD400', '#FF4D9A']}
-                    style={modalStyles.fieldRing}
-                >
-                    <TextInput
-                        value={locationDraft}
-                        onChangeText={setLocationDraft}
-                        placeholder="e.g., Dublin, Ireland"
-                        placeholderTextColor="#6B7280"
-                        style={modalStyles.input}
-                        maxLength={50}
-                        autoCorrect={false}
-                    />
-                </LinearGradient>
-                <View style={modalStyles.actions}>
-                    <TouchableOpacity
-                        style={modalStyles.cancelBtn}
-                        onPress={() => setShowLocationModal(false)}
-                    >
-                        <Text style={modalStyles.cancelBtnText}>Cancel</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={modalStyles.confirmBtn} onPress={addLocationSticker}>
-                        <Text style={modalStyles.confirmBtnText}>Add Location</Text>
-                    </TouchableOpacity>
-                </View>
-            </StoryModalShell>
+                nearby={{
+                    local: user?.local,
+                    regional: user?.regional,
+                    national: user?.national,
+                }}
+                onClose={() => setShowLocationModal(false)}
+                onSelect={addLocationSticker}
+            />
 
-            <StoryModalShell visible={showLinkModal} onRequestClose={() => setShowLinkModal(false)}>
-                <View style={modalStyles.header}>
-                    <View style={modalStyles.headerLeft}>
-                        <Icon name="link-outline" size={ox(22)} color="#FFFFFF" />
-                        <Text style={modalStyles.title}>TAP TO READ</Text>
-                    </View>
-                    <TouchableOpacity onPress={() => setShowLinkModal(false)} hitSlop={8}>
-                        <Icon name="close" size={ox(20)} color="#FFFFFF" />
-                    </TouchableOpacity>
-                </View>
-                <Text style={modalStyles.hint}>
-                    Paste the article URL. The sticker always shows “TAP TO READ”.
-                </Text>
-                <Text style={modalStyles.label}>URL</Text>
-                <LinearGradient
-                    colors={['#22C55E', '#FFD400', '#FF4D9A']}
-                    style={modalStyles.fieldRing}
-                >
-                    <TextInput
-                        value={linkUrlDraft}
-                        onChangeText={setLinkUrlDraft}
-                        placeholder="https://example.com/article"
-                        placeholderTextColor="#6B7280"
-                        style={modalStyles.input}
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        autoFocus
-                    />
-                </LinearGradient>
-                <View style={modalStyles.actions}>
-                    {linkSticker ? (
-                        <TouchableOpacity style={modalStyles.cancelBtn} onPress={clearLink}>
-                            <Text style={modalStyles.cancelBtnText}>Remove</Text>
-                        </TouchableOpacity>
-                    ) : (
-                        <TouchableOpacity
-                            style={modalStyles.cancelBtn}
-                            onPress={() => setShowLinkModal(false)}
+            <Modal
+                visible={showLinkModal}
+                transparent
+                animationType="slide"
+                onRequestClose={() => setShowLinkModal(false)}
+                statusBarTranslucent
+            >
+                <View style={styles.linkSheetOverlay}>
+                    <Pressable style={styles.linkSheetBackdrop} onPress={() => setShowLinkModal(false)} />
+                    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+                        <LinearGradient
+                            colors={['#000000', '#060609', '#140D2E', '#1E1344']}
+                            locations={[0, 0.65, 0.84, 1]}
+                            start={{ x: 0.5, y: 0 }}
+                            end={{ x: 0.5, y: 1 }}
+                            style={[styles.linkSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}
                         >
-                            <Text style={modalStyles.cancelBtnText}>Cancel</Text>
-                        </TouchableOpacity>
-                    )}
-                    <TouchableOpacity style={modalStyles.confirmBtn} onPress={saveLink}>
-                        <Text style={modalStyles.confirmBtnText}>
-                            {linkSticker ? 'Update Link' : 'Add Link'}
-                        </Text>
-                    </TouchableOpacity>
+                            <View style={styles.linkSheetTop}>
+                                <View style={styles.linkSheetHandle} />
+                                <TouchableOpacity
+                                    onPress={() => setShowLinkModal(false)}
+                                    style={styles.linkSheetClose}
+                                    hitSlop={10}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Close link sheet"
+                                >
+                                    <Icon name="chevron-down" size={22} color="#FFFFFF" />
+                                </TouchableOpacity>
+                            </View>
+                            <Text style={styles.linkSheetTitle}>TAP TO READ</Text>
+                            <Text style={styles.linkSheetHint}>
+                                Paste the article URL. The sticker always shows “TAP TO READ”.
+                            </Text>
+                            <View style={styles.linkSearchWrap}>
+                                <Icon name="link-outline" size={18} color="#8E8E93" />
+                                <TextInput
+                                    value={linkUrlDraft}
+                                    onChangeText={setLinkUrlDraft}
+                                    placeholder="https://example.com/article"
+                                    placeholderTextColor="#8E8E93"
+                                    style={styles.linkSearchInput}
+                                    autoCapitalize="none"
+                                    autoCorrect={false}
+                                    autoFocus
+                                    underlineColorAndroid="transparent"
+                                />
+                            </View>
+                            <View style={styles.linkActions}>
+                                {linkSticker ? (
+                                    <TouchableOpacity style={styles.linkCancelBtn} onPress={clearLink}>
+                                        <Text style={styles.linkCancelBtnText}>Remove</Text>
+                                    </TouchableOpacity>
+                                ) : (
+                                    <TouchableOpacity
+                                        style={styles.linkCancelBtn}
+                                        onPress={() => setShowLinkModal(false)}
+                                    >
+                                        <Text style={styles.linkCancelBtnText}>Cancel</Text>
+                                    </TouchableOpacity>
+                                )}
+                                <TouchableOpacity style={styles.linkConfirmBtn} onPress={saveLink}>
+                                    <Text style={styles.linkConfirmBtnText}>
+                                        {linkSticker ? 'Update Link' : 'Add Link'}
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+                        </LinearGradient>
+                    </KeyboardAvoidingView>
                 </View>
-            </StoryModalShell>
+            </Modal>
 
             <UserTaggingModalNative
                 visible={showTagModal}
@@ -911,51 +1161,6 @@ export default function Story24ComposerScreen({ navigation, route }: any) {
         </View>
     );
 }
-
-const modalStyles = StyleSheet.create({
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: ox(16),
-    },
-    headerLeft: { flexDirection: 'row', alignItems: 'center', gap: ox(8) },
-    title: { color: '#FFFFFF', fontSize: ox(20), fontWeight: '700' },
-    hint: { color: '#9CA3AF', fontSize: ox(13), marginBottom: ox(12), lineHeight: ox(18) },
-    label: { color: '#D1D5DB', fontSize: ox(14), fontWeight: '500', marginBottom: ox(8) },
-    fieldRing: {
-        borderRadius: ox(14),
-        padding: 1.5,
-        marginBottom: ox(14),
-    },
-    input: {
-        borderWidth: 0,
-        borderRadius: ox(12.5),
-        paddingHorizontal: ox(14),
-        paddingVertical: ox(12),
-        color: '#FFFFFF',
-        fontSize: ox(15),
-        backgroundColor: '#000000',
-    },
-    actions: { flexDirection: 'row', gap: ox(12), marginTop: ox(4) },
-    cancelBtn: {
-        flex: 1,
-        paddingVertical: ox(14),
-        borderRadius: ox(12),
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.2)',
-        alignItems: 'center',
-    },
-    cancelBtnText: { color: '#FFFFFF', fontSize: ox(15), fontWeight: '600' },
-    confirmBtn: {
-        flex: 1,
-        paddingVertical: ox(14),
-        borderRadius: ox(12),
-        backgroundColor: '#FFFFFF',
-        alignItems: 'center',
-    },
-    confirmBtnText: { color: '#000000', fontSize: ox(15), fontWeight: '600' },
-});
 
 const styles = StyleSheet.create({
     root: { flex: 1, backgroundColor: '#000000' },
@@ -1019,24 +1224,59 @@ const styles = StyleSheet.create({
         zIndex: 50,
         backgroundColor: 'rgba(0,0,0,0.2)',
     },
-    audienceHint: { textAlign: 'center', fontSize: ox(11), paddingTop: ox(8), paddingBottom: ox(4) },
-    railContent: { alignItems: 'center', paddingTop: ox(8), paddingBottom: ox(12) },
-    railSlot: { width: RAIL_SLOT, height: ox(76), alignItems: 'center', justifyContent: 'center' },
-    railRing: { padding: ox(2), borderRadius: ox(999) },
-    railRingCentered: {
-        shadowColor: '#FFFFFF',
-        shadowOffset: { width: 0, height: 0 },
-        shadowOpacity: 0.24,
-        shadowRadius: 12,
-        elevation: 8,
+    captionPeek: {
+        marginHorizontal: ox(16),
+        marginTop: ox(10),
+        marginBottom: ox(4),
+        minHeight: ox(40),
+        borderRadius: ox(20),
+        backgroundColor: 'rgba(0,0,0,0.45)',
+        justifyContent: 'center',
+        paddingHorizontal: ox(14),
     },
-    railInner: {
-        backgroundColor: 'rgba(0,0,0,0.85)',
+    captionPeekText: {
+        color: '#FFFFFF',
+        fontSize: ox(15),
+        fontWeight: '600',
+    },
+    captionPeekPlaceholder: {
+        color: 'rgba(255,255,255,0.62)',
+        fontWeight: '500',
+    },
+    audienceHintPill: {
+        alignSelf: 'center',
+        marginTop: ox(8),
+        marginBottom: ox(8),
+        paddingHorizontal: ox(12),
+        paddingVertical: ox(6),
+        borderRadius: ox(999),
+    },
+    audienceHint: {
+        textAlign: 'center',
+        fontSize: ox(12),
+        fontWeight: '700',
+    },
+    sideRail: {
+        position: 'absolute',
+        right: ox(10),
+        zIndex: 50,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: ox(12),
+    },
+    sideRailBtn: {
         alignItems: 'center',
         justifyContent: 'center',
     },
-    railTypeIcon: { color: '#FFFFFF', fontSize: ox(18), fontWeight: '700' },
-    railTypeIconCentered: { fontSize: ox(20) },
+    sideRailCircle: {
+        width: ox(42),
+        height: ox(42),
+        borderRadius: ox(21),
+        backgroundColor: 'rgba(0,0,0,0.42)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    railTypeIcon: { color: '#FFFFFF', fontSize: ox(16), fontWeight: '700' },
     countBadge: {
         position: 'absolute',
         top: -4,
@@ -1050,36 +1290,277 @@ const styles = StyleSheet.create({
         paddingHorizontal: ox(4),
     },
     countBadgeText: { color: '#000000', fontSize: ox(10), fontWeight: '700' },
-    railLabel: { marginTop: ox(4), color: '#FFFFFF', fontSize: ox(10), opacity: 0.75, textAlign: 'center' },
-    railLabelActive: { opacity: 0.95, fontWeight: '600' },
+    captionCanvasWrap: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        zIndex: 8,
+        alignItems: 'center',
+        paddingHorizontal: ox(28),
+        transform: [{ translateY: -28 }],
+    },
+    captionCanvasInput: {
+        minWidth: ox(88),
+        maxWidth: '100%',
+        fontSize: ox(24),
+        paddingVertical: ox(4),
+        paddingHorizontal: ox(4),
+    },
+    captionHeaderActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(12),
+    },
+    captionCharCount: {
+        color: 'rgba(255,255,255,0.72)',
+        fontSize: ox(13),
+        fontWeight: '600',
+    },
+    captionCharCountWarn: {
+        color: '#FBBF24',
+    },
+    captionDoneText: {
+        color: '#FFFFFF',
+        fontSize: ox(17),
+        fontWeight: '700',
+    },
     captionBar: {
         position: 'absolute',
         left: 0,
         right: 0,
         zIndex: 60,
+        paddingTop: ox(8),
+        backgroundColor: 'rgba(18,18,20,0.94)',
+    },
+    captionStyleRow: {
         flexDirection: 'row',
         alignItems: 'center',
+        gap: ox(10),
+        paddingHorizontal: ox(14),
+        paddingBottom: ox(10),
+        minHeight: ox(44),
+    },
+    captionFontChip: {
         paddingHorizontal: ox(12),
-        paddingTop: ox(10),
-        backgroundColor: 'rgba(15,23,42,0.78)',
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: 'rgba(255,255,255,0.22)',
+        paddingVertical: ox(7),
+        borderRadius: ox(10),
+        backgroundColor: 'transparent',
     },
-    captionInput: {
-        flex: 1,
-        marginHorizontal: ox(10),
-        maxHeight: ox(88),
-        color: '#FFFFFF',
-        fontSize: ox(16),
-        fontWeight: '600',
-        paddingVertical: ox(8),
+    captionFontChipBubble: {
+        borderRadius: ox(999),
+        paddingHorizontal: ox(16),
     },
-    captionDone: {
+    captionFontChipActive: {
+        backgroundColor: '#FFFFFF',
+    },
+    captionFontChipText: {
+        color: 'rgba(255,255,255,0.72)',
+        fontSize: ox(15),
+        fontWeight: '700',
+    },
+    captionFontChipTextActive: {
+        color: '#111111',
+    },
+    captionColorSwatchRing: {
         width: ox(34),
         height: ox(34),
         borderRadius: ox(17),
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: 'transparent',
+    },
+    captionColorSwatchRingActive: {
+        borderColor: '#FFFFFF',
+    },
+    captionColorSwatch: {
+        width: ox(28),
+        height: ox(28),
+        borderRadius: ox(14),
+    },
+    captionColorSwatchLight: {
+        borderWidth: 1,
+        borderColor: 'rgba(0,0,0,0.18)',
+    },
+    captionColorSwatchDark: {
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.55)',
+    },
+    captionAlignIcon: {
+        width: ox(16),
+        justifyContent: 'center',
+        gap: ox(3),
+    },
+    captionAlignLine: {
+        height: 2,
+        borderRadius: 1,
+        backgroundColor: '#FFFFFF',
+    },
+    captionIconBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-around',
+        paddingHorizontal: ox(10),
+        paddingVertical: ox(8),
+        backgroundColor: 'rgba(255,255,255,0.06)',
+    },
+    captionIconBtn: {
+        width: ox(40),
+        height: ox(40),
+        borderRadius: ox(10),
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    captionIconBtnActive: {
+        backgroundColor: 'rgba(255,255,255,0.16)',
+    },
+    captionAaIcon: {
+        color: '#FFFFFF',
+        fontSize: ox(18),
+        fontWeight: '700',
+    },
+    captionAaIconActive: {
+        color: '#FFFFFF',
+    },
+    captionColorWheel: {
+        width: ox(24),
+        height: ox(24),
+        borderRadius: ox(12),
+    },
+    captionBgIcon: {
+        width: ox(28),
+        height: ox(28),
+        borderRadius: ox(6),
+        borderWidth: 1.5,
+        borderColor: '#FFFFFF',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    captionBgIconSolid: {
+        backgroundColor: '#FFFFFF',
+    },
+    captionBgIconDim: {
+        backgroundColor: 'rgba(255,255,255,0.28)',
+    },
+    captionBgIconText: {
+        color: '#FFFFFF',
+        fontSize: ox(15),
+        fontWeight: '800',
+    },
+    captionBgIconTextSolid: {
+        color: '#111111',
+    },
+    captionQuickRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: ox(22),
+        paddingVertical: ox(12),
+    },
+    captionQuickAction: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(6),
+    },
+    captionQuickText: {
+        color: '#FFFFFF',
+        fontSize: ox(15),
+        fontWeight: '600',
+    },
+    linkSheetOverlay: {
+        flex: 1,
+        justifyContent: 'flex-end',
+    },
+    linkSheetBackdrop: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: 'rgba(0,0,0,0.72)',
+    },
+    linkSheet: {
+        borderTopLeftRadius: 16,
+        borderTopRightRadius: 16,
+        overflow: 'hidden',
+        paddingHorizontal: 16,
+        paddingTop: 8,
+    },
+    linkSheetTop: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: 28,
+        marginBottom: 10,
+    },
+    linkSheetHandle: {
+        width: 36,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: 'rgba(255,255,255,0.28)',
+    },
+    linkSheetClose: {
+        position: 'absolute',
+        right: 0,
+        top: 0,
+        width: 32,
+        height: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    linkSheetTitle: {
+        textAlign: 'center',
+        color: '#FFFFFF',
+        fontSize: 18,
+        fontWeight: '700',
+    },
+    linkSheetHint: {
+        textAlign: 'center',
+        color: 'rgba(255,255,255,0.72)',
+        fontSize: 14,
+        lineHeight: 20,
+        marginTop: 6,
+        marginBottom: 14,
+        paddingHorizontal: 8,
+    },
+    linkSearchWrap: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        borderRadius: 12,
+        paddingHorizontal: 12,
+        backgroundColor: '#2C2C2E',
+        marginBottom: 14,
+        gap: 8,
+    },
+    linkSearchInput: {
+        flex: 1,
+        color: '#FFFFFF',
+        fontSize: 16,
+        paddingVertical: 11,
+    },
+    linkActions: {
+        flexDirection: 'row',
+        gap: 10,
+    },
+    linkCancelBtn: {
+        flex: 1,
+        minHeight: 46,
+        borderRadius: 999,
+        backgroundColor: '#2C2C2E',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    linkCancelBtnText: {
+        color: '#FFFFFF',
+        fontSize: 16,
+        fontWeight: '700',
+    },
+    linkConfirmBtn: {
+        flex: 1,
+        minHeight: 46,
+        borderRadius: 999,
         backgroundColor: '#FFFFFF',
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    linkConfirmBtnText: {
+        color: '#111111',
+        fontSize: 16,
+        fontWeight: '700',
     },
 });

@@ -693,6 +693,9 @@ function normalizeStickerOverlay(sticker: any): StickerOverlay {
         textContent: sticker?.textContent ?? sticker?.text_content ?? undefined,
         textColor: sticker?.textColor ?? sticker?.text_color ?? undefined,
         fontSize: sticker?.fontSize ?? sticker?.font_size ?? undefined,
+        fontStyle: sticker?.fontStyle ?? sticker?.font_style ?? undefined,
+        textBackground: sticker?.textBackground ?? sticker?.text_background ?? undefined,
+        textAlign: sticker?.textAlign ?? sticker?.text_align ?? undefined,
         linkUrl: sticker?.linkUrl ?? sticker?.link_url ?? undefined,
         linkName: sticker?.linkName ?? sticker?.link_name ?? undefined,
         linkStyle: sticker?.linkStyle ?? sticker?.link_style ?? undefined,
@@ -753,8 +756,16 @@ function normalizeTaggedPositions(
 }
 
 function normalizeStoryStickers(stickers: any): StickerOverlay[] | undefined {
-    if (!Array.isArray(stickers)) return undefined;
-    return stickers.map(normalizeStickerOverlay);
+    let list = stickers;
+    if (typeof list === 'string' && list.trim()) {
+        try {
+            list = JSON.parse(list);
+        } catch {
+            return undefined;
+        }
+    }
+    if (!Array.isArray(list)) return undefined;
+    return list.map(normalizeStickerOverlay);
 }
 
 /** Newest first (Instagram-style): first slide is the latest post in the 24h window. */

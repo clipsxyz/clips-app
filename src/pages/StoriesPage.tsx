@@ -2597,8 +2597,8 @@ export default function StoriesPage() {
                                     );
                                 })()}
 
-                                {/* Sticker Overlays for all stories (but never on re-shared posts from feed) */}
-                                {currentStory?.stickers && currentStory.stickers.length > 0 && !currentStory?.sharedFromPost && (
+                                {/* Sticker Overlays, including share captions on re-shared feed cards */}
+                                {currentStory?.stickers && currentStory.stickers.length > 0 && (
                                     <>
                                         {(() => {
                                             const seenLocations = new Set<string>();

@@ -491,6 +491,12 @@ export type StickerOverlay = {
   textContent?: string; // Text content for text stickers
   textColor?: string; // Text color
   fontSize?: 'small' | 'medium' | 'large'; // Font size
+  /** Built-in system font preset for Shorts captions. Optional for older payloads. */
+  fontStyle?: 'classic' | 'poster' | 'bubble' | 'editor' | 'mono' | 'italic';
+  /** Caption pill behind the text. Optional for older payloads. */
+  textBackground?: 'none' | 'solid' | 'translucent';
+  /** Caption alignment. Optional for older payloads. */
+  textAlign?: 'left' | 'center' | 'right';
   linkUrl?: string; // URL for link stickers
   linkName?: string; // Display name/description for link stickers
   linkStyle?: 'light' | 'dark' | 'gradient'; // Visual style for link stickers

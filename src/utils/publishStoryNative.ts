@@ -91,13 +91,23 @@ export async function publishMediaStory24(options: {
         location: options.location,
         stickers: options.stickers,
     });
+    const captionText =
+        options.caption?.trim() ||
+        composerStickers
+            .map((overlay) => {
+                if (overlay?.linkUrl) return '';
+                if (overlay?.sticker?.category === 'Location') return '';
+                return String(overlay?.textContent || '').trim();
+            })
+            .find((value) => value.length > 0) ||
+        undefined;
 
     const story = await createStory(
         options.userId,
         options.userHandle,
         options.mediaUrl,
         options.mediaType,
-        undefined, // text
+        captionText,
         options.location, // location
         undefined, // textColor
         undefined, // textSize

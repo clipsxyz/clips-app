@@ -32,7 +32,6 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import LinearGradient from 'react-native-linear-gradient';
-import { SHORTS_INDICATOR_RING_COLORS } from '../utils/storyRingNative';
 import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
 import StoriesPopIcon from '../components/StoriesPopIcon.native';
 import StoryViewerMedia from '../components/stories/StoryViewerMedia.native';
@@ -102,6 +101,7 @@ import {
     storyPostedAgo,
 } from '../utils/storyViewerMeta';
 import { getTextStoryStyle, storyPrefersTextCanvas } from '../utils/storyTextStyleNative';
+import { storyCaptionLookFromOverlay, storyCaptionPaint } from '../utils/storyCaptionStyleNative';
 import {
     getGlobalVideoMutedNative,
     setGlobalVideoMutedNative,
@@ -1885,8 +1885,14 @@ export default function StoriesScreen({ route, navigation }: any) {
     // Caption card is for media Shorts only — never on text-canvas Shorts
     // (PNG export + caption was stacking two copies of the same body).
     // Never caption over a text-card Short — PNG bake + caption is the overlap bug.
+    const hasCaptionSticker = (currentStory?.stickers || []).some((overlay) => {
+        if (overlay?.linkUrl) return false;
+        if (overlay?.sticker?.category === 'Location') return false;
+        return String(overlay?.textContent || '').trim().length > 0;
+    });
     const showMediaTextOverlay =
         !!currentStoryText &&
+        !hasCaptionSticker &&
         !profileShareHandle &&
         !currentStory?.sharedFromPost &&
         !textOnlyCurrentSlide &&
@@ -1982,12 +1988,14 @@ export default function StoriesScreen({ route, navigation }: any) {
         );
     }
 
-    // Gradient frame. Story media and the message row sit inside it; outside stays black.
+    // Matte dark card. Story media and the message row sit inside it; outside stays black.
     const storyCardInsetX = 18;
     const storyCardRadius = 28;
-    const storyBorder = 4;
     const storyCardTop = insets.top + 14;
     const storyCardBottom = Math.max(insets.bottom, 0) + 78;
+    const storyCardInnerHeight = Math.max(1, height - storyCardTop - storyCardBottom);
+    const storyCardInnerWidth = Math.max(1, width - storyCardInsetX * 2);
+    const storyTagMinTop = 78;
     // Text-only: paint the frame/stage with the theme base so a short media layer
     // can never flash the default black strip under the gradient.
     const textOnlyFrameColor =
@@ -2003,10 +2011,7 @@ export default function StoriesScreen({ route, navigation }: any) {
             <Animated.View style={[styles.storyViewer, dismissShellStyle]}>
             {/* One clipped frame. The story, header, and pills live inside it.
                 The screen around this frame stays black. */}
-            <LinearGradient
-                colors={[...SHORTS_INDICATOR_RING_COLORS]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
+            <View
                 pointerEvents="box-none"
                 style={[
                     styles.storyFrame,
@@ -2016,17 +2021,8 @@ export default function StoriesScreen({ route, navigation }: any) {
                         left: storyCardInsetX,
                         right: storyCardInsetX,
                         borderRadius: storyCardRadius,
-                        padding: storyBorder,
-                        backgroundColor: 'transparent',
-                    },
-                ]}
-            >
-            <View
-                pointerEvents="box-none"
-                style={[
-                    styles.storyFrameInner,
-                    {
-                        borderRadius: storyCardRadius - storyBorder,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: 'rgba(255,255,255,0.14)',
                         backgroundColor: textOnlyFrameColor,
                     },
                 ]}
@@ -2353,19 +2349,16 @@ export default function StoriesScreen({ route, navigation }: any) {
                     ) : null}
 
                     {(() => {
-                        // Text-only Shorts keep location/@tags inside the sliding canvas.
-                        // Absolute stickers here would detach and double-render during swipe.
-                        // Also skip free-text stickers when the body is already on the canvas —
-                        // reused sticker keys across Shorts left the previous quote painted on top.
-                        if (textOnlyCurrentSlide) return null;
-                        // Shared feed cards keep original post copy on story.text, but that
-                        // body is painted on the inset card — not as a canvas overlay. Reshare
-                        // notes/captions live in stickers and must still render.
-                        const bodyOnCanvas =
-                            Boolean(getStoryOverlayText(currentStory)) &&
-                            !currentStory?.sharedFromPost;
+                        // Text-only canvases already paint the body + location/@tags.
+                        // Extra stickers (share captions, links) still need to render —
+                        // skipping the whole layer left only the location pill on the post.
+                        const canvasBody = (
+                            currentStory?.sharedFromPost
+                                ? String(originalPost?.text || originalPost?.caption || '').trim()
+                                : getStoryOverlayText(currentStory)
+                        ).toLowerCase();
                         const seenLocations = new Set<string>();
-                        return Array.isArray(currentStory.stickers)
+                        const stickerNodes = Array.isArray(currentStory.stickers)
                             ? currentStory.stickers.map((overlay) => {
                             if (overlay?.linkUrl) {
                                 const label = (overlay.linkName || overlay.textContent || 'Shop now').trim();
@@ -2404,6 +2397,8 @@ export default function StoriesScreen({ route, navigation }: any) {
                             if (!caption) return null;
                             const isLocation = overlay.sticker?.category === 'Location';
                             if (isLocation) {
+                                // Text canvases already show the place under the body.
+                                if (textOnlyCurrentSlide) return null;
                                 const key = caption.toLowerCase();
                                 if (seenLocations.has(key)) return null;
                                 seenLocations.add(key);
@@ -2435,14 +2430,28 @@ export default function StoriesScreen({ route, navigation }: any) {
                                     </View>
                                 );
                             }
-                            // Body already drawn by StoryViewerMedia — skip duplicate text stickers.
-                            if (bodyOnCanvas) return null;
+                            // Media Shorts store the caption on story.text AND as a sticker.
+                            // Skip only when that body is already painted on a text/share canvas.
+                            if (
+                                canvasBody &&
+                                caption.toLowerCase() === canvasBody &&
+                                (textOnlyCurrentSlide || Boolean(currentStory?.sharedFromPost))
+                            ) {
+                                return null;
+                            }
+                            const look = storyCaptionLookFromOverlay(overlay);
+                            const bubble = look.fontStyle === 'bubble';
                             const fontSize =
                                 overlay.fontSize === 'small'
-                                    ? ox(16)
+                                    ? ox(15)
                                     : overlay.fontSize === 'large'
-                                      ? ox(28)
-                                      : ox(22);
+                                      ? bubble
+                                          ? ox(22)
+                                          : ox(26)
+                                      : bubble
+                                        ? ox(18)
+                                        : ox(20);
+                            const paint = storyCaptionPaint(look, { compact: true });
                             return (
                                 <View
                                     key={`${currentStory.id}-txt-${overlay.id}`}
@@ -2451,7 +2460,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                                         styles.storyTextSticker,
                                         {
                                             left: `${overlay.x ?? 50}%`,
-                                            top: `${overlay.y ?? 42}%`,
+                                            top: `${overlay.y ?? 50}%`,
                                             opacity: overlay.opacity ?? 1,
                                             transform: [
                                                 { translateX: '-50%' },
@@ -2462,28 +2471,63 @@ export default function StoriesScreen({ route, navigation }: any) {
                                         },
                                     ]}
                                 >
-                                    <Text
-                                        numberOfLines={4}
-                                        style={[
-                                            styles.storyTextStickerLabel,
-                                            {
-                                                color: overlay.textColor || '#FFFFFF',
-                                                fontSize,
-                                                lineHeight: Math.round(fontSize * 1.25),
-                                            },
-                                        ]}
-                                    >
-                                        {caption}
-                                    </Text>
+                                    <View style={paint.pill}>
+                                        <Text
+                                            numberOfLines={4}
+                                            style={[
+                                                styles.storyTextStickerLabel,
+                                                paint.text,
+                                                {
+                                                    fontSize,
+                                                    lineHeight: Math.round(fontSize * 1.25),
+                                                },
+                                            ]}
+                                        >
+                                            {caption}
+                                        </Text>
+                                    </View>
                                 </View>
                             );
                         })
-                            : null;
+                            : [];
+                        const locationLabel = String(currentStory.location || '').trim();
+                        const hasLocationSticker = (currentStory.stickers || []).some((overlay) => {
+                            if (overlay?.sticker?.category !== 'Location') return false;
+                            return String(overlay.textContent || overlay.sticker?.name || '').trim().length > 0;
+                        });
+                        const locationFallback =
+                            !textOnlyCurrentSlide && locationLabel && !hasLocationSticker ? (
+                                <View
+                                    key={`${currentStory.id}-loc-fallback`}
+                                    pointerEvents="none"
+                                    style={[
+                                        styles.storyTextSticker,
+                                        {
+                                            left: '50%',
+                                            top: '50%',
+                                            transform: [{ translateX: '-50%' }, { translateY: '-50%' }],
+                                        },
+                                    ]}
+                                >
+                                    <View style={styles.storyLocationPill}>
+                                        <Icon name="location-sharp" size={ox(14)} color="#FFFFFF" />
+                                        <Text numberOfLines={1} style={styles.storyLocationText}>
+                                            {locationLabel}
+                                        </Text>
+                                    </View>
+                                </View>
+                            ) : null;
+                        return (
+                            <>
+                                {stickerNodes}
+                                {locationFallback}
+                            </>
+                        );
                     })()}
 
                     {/* Text-only Shorts render @tags under the body in StoryViewerMedia —
                         absolute center pins would sit on top of the post text / detach on swipe. */}
-                    {profileShareHandle || textOnlyCurrentSlide ? null : (
+                    {profileShareHandle || (textOnlyCurrentSlide && !currentStory?.sharedFromPost) ? null : (
                         <View
                             pointerEvents="box-none"
                             style={[
@@ -2494,9 +2538,16 @@ export default function StoriesScreen({ route, navigation }: any) {
                             ]}
                         >
                             {storyTagPins(currentStory).map((pin) => {
-                                const safeY = Math.min(
-                                    78,
-                                    Math.max(currentStory?.sharedFromPost ? 18 : 14, pin.y),
+                                const halfWidthPct = Math.min(36, 12 + pin.handle.length * 1.15);
+                                const halfWidthPx = (halfWidthPct / 100) * storyCardInnerWidth;
+                                const safeLeft = Math.min(
+                                    storyCardInnerWidth - halfWidthPx,
+                                    Math.max(halfWidthPx, (pin.x / 100) * storyCardInnerWidth),
+                                );
+                                const rawTop = (Math.min(78, Math.max(0, pin.y)) / 100) * storyCardInnerHeight;
+                                const tagTop = Math.max(
+                                    currentStory?.sharedFromPost ? 92 : storyTagMinTop,
+                                    Math.min(storyCardInnerHeight - 44, rawTop),
                                 );
                                 return (
                                     <TouchableOpacity
@@ -2513,8 +2564,8 @@ export default function StoriesScreen({ route, navigation }: any) {
                                         style={[
                                             styles.storyTagPill,
                                             {
-                                                left: `${pin.x}%`,
-                                                top: `${safeY}%`,
+                                                left: safeLeft,
+                                                top: tagTop,
                                             },
                                         ]}
                                         accessibilityRole="button"
@@ -2535,7 +2586,6 @@ export default function StoriesScreen({ route, navigation }: any) {
                 </>
             )}
             </View>
-            </LinearGradient>
             {currentStory && currentGroup ? (
                 <StoryBottomBar
                     hidden={isHoldingToPause}
@@ -2871,13 +2921,6 @@ const styles = StyleSheet.create({
     storyFrame: {
         position: 'absolute',
         overflow: 'hidden',
-    },
-    storyFrameInner: {
-        flex: 1,
-        alignSelf: 'stretch',
-        width: '100%',
-        height: '100%',
-        overflow: 'hidden',
         backgroundColor: '#000000',
     },
     mediaLayer: {
@@ -3187,7 +3230,7 @@ const styles = StyleSheet.create({
     storyTagPill: {
         position: 'absolute',
         zIndex: 32,
-        transform: [{ translateX: '-50%' }, { translateY: '-50%' }],
+        transform: [{ translateX: '-50%' }],
         paddingHorizontal: ox(12),
         paddingVertical: ox(6),
         borderRadius: ox(999),
@@ -3207,18 +3250,18 @@ const styles = StyleSheet.create({
     storyTextSticker: {
         position: 'absolute',
         zIndex: 30,
-        maxWidth: '82%',
+        elevation: 30,
+        maxWidth: '86%',
         alignItems: 'center',
         justifyContent: 'center',
+        overflow: 'visible',
     },
     storyTextStickerLabel: {
-        flexShrink: 1,
         fontWeight: '700',
         textAlign: 'center',
         letterSpacing: -0.2,
-        textShadowColor: 'rgba(0,0,0,0.65)',
-        textShadowOffset: { width: 0, height: 1 },
-        textShadowRadius: 6,
+        paddingHorizontal: ox(2),
+        flexShrink: 0,
     },
     storyLocationPill: {
         flexDirection: 'row',
