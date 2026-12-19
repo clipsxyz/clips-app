@@ -574,6 +574,12 @@ export default function InstantCreateScreen({ navigation, route }: any) {
         void pickGalleryMedia({ asStory: true });
     }, [pickGalleryMedia, recording]);
 
+    const openStoryLinkCreate = useCallback(() => {
+        if (recording) return;
+        setError(null);
+        navigation.navigate('StoryLinkCreate');
+    }, [navigation, recording]);
+
     const takePhoto = async () => {
         if (busy || recording || !cameraAllowed || !cameraRef.current) return;
         setBusy(true);
@@ -835,6 +841,20 @@ export default function InstantCreateScreen({ navigation, route }: any) {
                     ) : null}
 
                     <View style={styles.cameraControls} pointerEvents="box-none">
+                        {!recording ? (
+                            <View style={styles.linkPillRow}>
+                                <TouchableOpacity
+                                    style={styles.linkPill}
+                                    onPress={openStoryLinkCreate}
+                                    activeOpacity={0.85}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Shorts link"
+                                >
+                                    <Icon name="link-outline" size={ox(16)} color="#FFFFFF" />
+                                    <Text style={styles.linkPillText}>Shorts</Text>
+                                </TouchableOpacity>
+                            </View>
+                        ) : null}
                         <View style={styles.shutterRow}>
                             <GalleryFanButton
                                 recent={recentGallery}
@@ -1099,6 +1119,27 @@ const styles = StyleSheet.create({
         bottom: 0,
         paddingBottom: ox(16),
         zIndex: 4,
+    },
+    linkPillRow: {
+        alignItems: 'center',
+        marginBottom: ox(14),
+    },
+    linkPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(8),
+        paddingHorizontal: ox(16),
+        paddingVertical: ox(10),
+        borderRadius: ox(999),
+        backgroundColor: 'rgba(0,0,0,0.48)',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255,255,255,0.28)',
+    },
+    linkPillText: {
+        color: '#FFFFFF',
+        fontSize: ox(14),
+        fontWeight: '700',
+        letterSpacing: 0.2,
     },
     shutterRow: {
         flexDirection: 'row',

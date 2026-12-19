@@ -709,7 +709,6 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
                     setTaggedUsers((prev) =>
                         prev.includes(normalized) ? prev : [...prev, normalized],
                     );
-                    setShowTagUserModal(false);
                 }}
             />
             <GazetteerAlertSheet

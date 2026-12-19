@@ -160,18 +160,18 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
             <TouchableOpacity onPress={handleClose} hitSlop={10} accessibilityLabel="Cancel">
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
-            <Text style={styles.headerTitle}>Add link</Text>
+            <Text style={styles.headerTitle}>Shorts</Text>
             <TouchableOpacity
               style={[styles.shareBtn, canShare && styles.shareBtnActive]}
               onPress={() => void handleShare()}
               disabled={!canShare}
-              accessibilityLabel="Share to story"
+              accessibilityLabel="Share to Shorts"
             >
               {isSubmitting ? (
                 <ActivityIndicator size="small" color="#111827" />
               ) : (
                 <Text style={[styles.shareBtnText, !canShare && styles.shareBtnTextDisabled]}>
-                  Share
+                  Share to Shorts
                 </Text>
               )}
             </TouchableOpacity>
@@ -248,7 +248,7 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
                     {!keyboardOpen ? (
                       <Text style={styles.emptyBody}>
                         Paste a YouTube, TikTok, Instagram, or web URL. The share card shows on
-                        your story.
+                        your Shorts.
                       </Text>
                     ) : null}
                     {hostHint ? (
@@ -346,16 +346,16 @@ const styles = StyleSheet.create({
   cancelText: { color: '#FFFFFF', fontSize: ox(16), fontWeight: '500' },
   headerTitle: { color: '#FFFFFF', fontSize: ox(16), fontWeight: '700' },
   shareBtn: {
-    minWidth: ox(72),
+    minWidth: ox(118),
     height: ox(34),
-    paddingHorizontal: ox(14),
+    paddingHorizontal: ox(12),
     borderRadius: ox(17),
     backgroundColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   shareBtnActive: { backgroundColor: '#FFFFFF' },
-  shareBtnText: { color: '#111827', fontSize: ox(14), fontWeight: '700' },
+  shareBtnText: { color: '#111827', fontSize: ox(13), fontWeight: '700' },
   shareBtnTextDisabled: { color: 'rgba(255,255,255,0.45)' },
   stageSlot: {
     flex: 1,

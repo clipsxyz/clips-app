@@ -2358,7 +2358,12 @@ export default function StoriesScreen({ route, navigation }: any) {
                         // Also skip free-text stickers when the body is already on the canvas —
                         // reused sticker keys across Shorts left the previous quote painted on top.
                         if (textOnlyCurrentSlide) return null;
-                        const bodyOnCanvas = Boolean(getStoryOverlayText(currentStory));
+                        // Shared feed cards keep original post copy on story.text, but that
+                        // body is painted on the inset card — not as a canvas overlay. Reshare
+                        // notes/captions live in stickers and must still render.
+                        const bodyOnCanvas =
+                            Boolean(getStoryOverlayText(currentStory)) &&
+                            !currentStory?.sharedFromPost;
                         const seenLocations = new Set<string>();
                         return Array.isArray(currentStory.stickers)
                             ? currentStory.stickers.map((overlay) => {
@@ -2478,35 +2483,51 @@ export default function StoriesScreen({ route, navigation }: any) {
 
                     {/* Text-only Shorts render @tags under the body in StoryViewerMedia —
                         absolute center pins would sit on top of the post text / detach on swipe. */}
-                    {profileShareHandle || textOnlyCurrentSlide
-                        ? null
-                        : storyTagPins(currentStory).map((pin) => (
-                              <TouchableOpacity
-                                  key={`tag-${pin.handle}`}
-                                  activeOpacity={0.85}
-                                  onPress={() => {
-                                      closeStories();
-                                      setTimeout(() => {
-                                          navigation.navigate('ViewProfile', {
-                                              handle: pin.handle,
-                                          });
-                                      }, 100);
-                                  }}
-                                  style={[
-                                      styles.storyTagPill,
-                                      {
-                                          left: `${pin.x}%`,
-                                          top: `${pin.y}%`,
-                                      },
-                                  ]}
-                                  accessibilityRole="button"
-                                  accessibilityLabel={`View @${pin.handle}`}
-                              >
-                                  <Text style={styles.storyTagPillText} numberOfLines={1}>
-                                      @{pin.handle}
-                                  </Text>
-                              </TouchableOpacity>
-                          ))}
+                    {profileShareHandle || textOnlyCurrentSlide ? null : (
+                        <View
+                            pointerEvents="box-none"
+                            style={[
+                                styles.storyTagLayer,
+                                currentStory?.sharedFromPost
+                                    ? styles.storyTagLayerShared
+                                    : null,
+                            ]}
+                        >
+                            {storyTagPins(currentStory).map((pin) => {
+                                const safeY = Math.min(
+                                    78,
+                                    Math.max(currentStory?.sharedFromPost ? 18 : 14, pin.y),
+                                );
+                                return (
+                                    <TouchableOpacity
+                                        key={`tag-${pin.handle}`}
+                                        activeOpacity={0.85}
+                                        onPress={() => {
+                                            closeStories();
+                                            setTimeout(() => {
+                                                navigation.navigate('ViewProfile', {
+                                                    handle: pin.handle,
+                                                });
+                                            }, 100);
+                                        }}
+                                        style={[
+                                            styles.storyTagPill,
+                                            {
+                                                left: `${pin.x}%`,
+                                                top: `${safeY}%`,
+                                            },
+                                        ]}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`View @${pin.handle}`}
+                                    >
+                                        <Text style={styles.storyTagPillText} numberOfLines={1}>
+                                            @{pin.handle}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
+                    )}
 
                     {deliveryFx ? (
                         <StoryDeliveryFx fx={deliveryFx} onComplete={handleDeliveryFxComplete} />
@@ -3149,6 +3170,19 @@ const styles = StyleSheet.create({
         width: width * 0.35,
         zIndex: 40,
         elevation: 40,
+    },
+    storyTagLayer: {
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 32,
+        paddingTop: ox(18),
+    },
+    storyTagLayerShared: {
+        top: ox(72),
+        bottom: ox(28),
+        left: ox(28),
+        right: ox(28),
+        paddingTop: ox(16),
+        overflow: 'visible',
     },
     storyTagPill: {
         position: 'absolute',

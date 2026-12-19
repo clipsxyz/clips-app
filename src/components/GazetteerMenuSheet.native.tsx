@@ -19,8 +19,6 @@ import {
     UCL_TEXT_PRIMARY,
 } from '../theme/gazetteerAmbientNative';
 
-const SHORTS_RING = ['#A78BFA', '#7C3AED', '#DB2777'] as const;
-
 export type GazetteerMenuOption = {
     label: string;
     onPress: () => void;
@@ -93,71 +91,74 @@ export default function GazetteerMenuSheet({
 
     const body = (
         <>
-            <View style={styles.handleWrap}>
+            <View style={[styles.handleWrap, shortsTone ? styles.handleWrapShorts : null]}>
                 <View style={[styles.handle, shortsTone ? styles.handleShorts : null]} />
+                {shortsTone ? (
+                    <TouchableOpacity
+                        style={styles.closeBtnShorts}
+                        onPress={onDismiss}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close Your Shorts"
+                    >
+                        <Icon name="chevron-down" size={22} color="#FFFFFF" />
+                    </TouchableOpacity>
+                ) : null}
             </View>
-            <Text style={[styles.gazetteerLabel, shortsTone ? styles.gazetteerLabelShorts : null]}>
-                {shortsTone ? 'Your Shorts' : 'Gazetteer says'}
-            </Text>
-            <Text style={styles.title}>{title}</Text>
-            {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+            {shortsTone ? null : <Text style={styles.gazetteerLabel}>Gazetteer says</Text>}
+            <Text style={[styles.title, shortsTone ? styles.titleShorts : null]}>{title}</Text>
+            {subtitle ? (
+                <Text style={[styles.subtitle, shortsTone ? styles.subtitleShorts : null]}>{subtitle}</Text>
+            ) : null}
             <ScrollView style={styles.optionsScroll} bounces={false}>
-                {options.map((option, index) => {
-                    const row = (
-                        <TouchableOpacity
-                            key={`${index}-${option.label}`}
-                            style={[
-                                styles.optionBtn,
-                                shortsTone ? styles.optionBtnShorts : null,
-                                option.icon ? styles.optionBtnWithIcon : null,
-                            ]}
-                            onPress={() => {
-                                onWillSelect?.();
-                                onDismiss();
-                                setTimeout(() => option.onPress(), 80);
-                            }}
-                            activeOpacity={0.85}
-                        >
-                            {option.icon ? (
-                                <View
-                                    style={[
-                                        styles.optionIconWrap,
-                                        shortsTone ? styles.optionIconWrapShorts : null,
-                                    ]}
-                                >
-                                    <Icon name={option.icon} size={20} color={UCL_TEXT_PRIMARY} />
-                                </View>
-                            ) : null}
-                            <Text
+                {options.map((option, index) => (
+                    <TouchableOpacity
+                        key={`${index}-${option.label}`}
+                        style={[
+                            styles.optionBtn,
+                            shortsTone ? styles.optionBtnShorts : null,
+                            option.icon ? styles.optionBtnWithIcon : null,
+                        ]}
+                        onPress={() => {
+                            onWillSelect?.();
+                            onDismiss();
+                            setTimeout(() => option.onPress(), 80);
+                        }}
+                        activeOpacity={0.85}
+                    >
+                        {option.icon ? (
+                            <View
                                 style={[
-                                    styles.optionText,
-                                    option.destructive ? styles.optionTextDestructive : null,
-                                    option.icon ? styles.optionTextWithIcon : null,
+                                    styles.optionIconWrap,
+                                    shortsTone ? styles.optionIconWrapShorts : null,
                                 ]}
                             >
-                                {option.label}
-                            </Text>
-                        </TouchableOpacity>
-                    );
-                    if (!shortsTone) return row;
-                    return (
-                        <LinearGradient
-                            key={`${index}-${option.label}-edge`}
-                            colors={[...SHORTS_RING]}
-                            start={{ x: 0, y: 0.5 }}
-                            end={{ x: 1, y: 0.5 }}
-                            style={styles.optionEdge}
+                                <Icon
+                                    name={option.icon}
+                                    size={20}
+                                    color={shortsTone ? '#FFFFFF' : UCL_TEXT_PRIMARY}
+                                />
+                            </View>
+                        ) : null}
+                        <Text
+                            style={[
+                                styles.optionText,
+                                option.destructive ? styles.optionTextDestructive : null,
+                                option.icon ? styles.optionTextWithIcon : null,
+                            ]}
                         >
-                            {row}
-                        </LinearGradient>
-                    );
-                })}
+                            {option.label}
+                        </Text>
+                    </TouchableOpacity>
+                ))}
             </ScrollView>
             <TouchableOpacity
                 style={[styles.cancelBtn, shortsTone ? styles.cancelBtnShorts : null]}
                 onPress={onDismiss}
             >
-                <Text style={styles.cancelBtnText}>{cancelLabel}</Text>
+                <Text style={[styles.cancelBtnText, shortsTone ? styles.cancelBtnTextShorts : null]}>
+                    {cancelLabel}
+                </Text>
             </TouchableOpacity>
         </>
     );
@@ -170,24 +171,33 @@ export default function GazetteerMenuSheet({
                     style={[
                         styles.sheet,
                         shortsTone ? styles.sheetShorts : null,
-                        {
-                            marginHorizontal: sheetLayout.marginHorizontal,
-                            width: sheetLayout.sheetWidth,
-                            alignSelf: 'center',
-                            paddingBottom: Math.max(insets.bottom, 16),
-                            opacity: fade,
-                            transform: [{ translateY: rise }],
-                        },
+                        shortsTone
+                            ? {
+                                  width: '100%',
+                                  alignSelf: 'stretch',
+                                  paddingBottom: Math.max(insets.bottom, 16),
+                                  opacity: fade,
+                                  transform: [{ translateY: rise }],
+                              }
+                            : {
+                                  marginHorizontal: sheetLayout.marginHorizontal,
+                                  width: sheetLayout.sheetWidth,
+                                  alignSelf: 'center',
+                                  paddingBottom: Math.max(insets.bottom, 16),
+                                  opacity: fade,
+                                  transform: [{ translateY: rise }],
+                              },
                     ]}
                 >
                     {shortsTone ? (
                         <LinearGradient
-                            colors={[...SHORTS_RING]}
-                            start={{ x: 0, y: 0.5 }}
-                            end={{ x: 1, y: 0.5 }}
-                            style={styles.shortsEdge}
+                            colors={['#000000', '#060609', '#140D2E', '#1E1344']}
+                            locations={[0, 0.65, 0.84, 1]}
+                            start={{ x: 0.5, y: 0 }}
+                            end={{ x: 0.5, y: 1 }}
+                            style={styles.shortsInner}
                         >
-                            <View style={styles.shortsInner}>{body}</View>
+                            {body}
                         </LinearGradient>
                     ) : (
                         <PassportSheetCanvas tone="ucl" contentStyle={styles.sheetInner}>
@@ -221,20 +231,14 @@ const styles = StyleSheet.create({
     },
     sheetShorts: {
         borderWidth: 0,
-        backgroundColor: 'transparent',
-    },
-    shortsEdge: {
-        borderTopLeftRadius: 24,
-        borderTopRightRadius: 24,
-        padding: 1.5,
+        borderTopLeftRadius: 16,
+        borderTopRightRadius: 16,
+        backgroundColor: '#000000',
     },
     shortsInner: {
-        borderTopLeftRadius: 22.5,
-        borderTopRightRadius: 22.5,
-        overflow: 'hidden',
-        backgroundColor: '#0B0711',
-        paddingHorizontal: 20,
-        paddingTop: 4,
+        backgroundColor: 'transparent',
+        paddingHorizontal: 16,
+        paddingTop: 8,
     },
     sheetInner: {
         paddingHorizontal: 20,
@@ -250,8 +254,32 @@ const styles = StyleSheet.create({
         borderRadius: 2,
         backgroundColor: UCL_TEXT_PRIMARY,
     },
+    handleWrapShorts: {
+        minHeight: 28,
+        justifyContent: 'center',
+        paddingBottom: 10,
+    },
     handleShorts: {
-        backgroundColor: '#C084FC',
+        width: 36,
+        backgroundColor: 'rgba(255,255,255,0.28)',
+    },
+    closeBtnShorts: {
+        position: 'absolute',
+        right: 0,
+        top: 0,
+        width: 32,
+        height: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    titleShorts: {
+        color: '#FFFFFF',
+        fontWeight: '700',
+        marginBottom: 6,
+    },
+    subtitleShorts: {
+        color: 'rgba(255,255,255,0.72)',
+        marginBottom: 16,
     },
     gazetteerLabel: {
         fontSize: 12,
@@ -261,10 +289,6 @@ const styles = StyleSheet.create({
         color: UCL_TEXT_PRIMARY,
         textAlign: 'center',
         marginBottom: 10,
-    },
-    gazetteerLabelShorts: {
-        color: '#E9D5FF',
-        letterSpacing: 1.2,
     },
     title: {
         fontSize: 18,
@@ -284,11 +308,6 @@ const styles = StyleSheet.create({
         maxHeight: 320,
         marginBottom: 8,
     },
-    optionEdge: {
-        borderRadius: 16,
-        padding: 1,
-        marginBottom: 10,
-    },
     optionBtn: {
         borderRadius: 14,
         borderWidth: 1,
@@ -305,8 +324,10 @@ const styles = StyleSheet.create({
     optionBtnShorts: {
         marginBottom: 0,
         borderWidth: 0,
-        borderRadius: 15,
-        backgroundColor: '#000000',
+        borderRadius: 0,
+        backgroundColor: 'transparent',
+        paddingVertical: 10,
+        paddingHorizontal: 4,
     },
     optionBtnWithIcon: {
         justifyContent: 'flex-start',
@@ -322,8 +343,11 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     optionIconWrapShorts: {
-        backgroundColor: 'rgba(124, 58, 237, 0.35)',
-        borderColor: 'rgba(196, 181, 253, 0.45)',
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        backgroundColor: '#2C2C2E',
+        borderWidth: 0,
     },
     optionText: {
         color: UCL_TEXT_PRIMARY,
@@ -348,12 +372,19 @@ const styles = StyleSheet.create({
         marginTop: 4,
     },
     cancelBtnShorts: {
-        borderColor: 'rgba(196, 181, 253, 0.35)',
-        backgroundColor: 'rgba(124, 58, 237, 0.18)',
+        minHeight: 46,
+        borderWidth: 0,
+        backgroundColor: '#2C2C2E',
+        marginTop: 8,
     },
     cancelBtnText: {
         fontSize: 15,
         fontWeight: '600',
         color: UCL_TEXT_PRIMARY,
+    },
+    cancelBtnTextShorts: {
+        color: '#FFFFFF',
+        fontSize: 16,
+        fontWeight: '700',
     },
 });
