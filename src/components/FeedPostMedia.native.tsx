@@ -54,6 +54,12 @@ import {
     intrinsicRatio,
     resolveIntrinsicSize,
 } from '../utils/mediaAspectRatio';
+import {
+    SQUARE_COVER_FOCUS_Y,
+    coverCropLayout,
+    shouldTopBiasSquareCover,
+    type CoverCropLayout,
+} from '../utils/newsfeedSquareFraming';
 import { mediaItemsEqual } from '../utils/feedPostCompareNative';
 import { normalizeHex } from '../utils/feedAmbientPalette';
 import {
@@ -188,6 +194,8 @@ type FeedNativeVideoProps = {
     /** Pixel box for the TextureView. Percent/absoluteFill parents collapse to 0×0 on Android. */
     frameWidth?: number;
     frameHeight?: number;
+    cropTop?: number;
+    cropLeft?: number;
     /** Post viewer / My Feed: no opacity wrapper, no transparent shutter. */
     opaqueSurface?: boolean;
     videoRef: React.Ref<VideoRef>;
@@ -228,6 +236,8 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
     resizeMode = 'cover',
     frameWidth,
     frameHeight,
+    cropTop = 0,
+    cropLeft = 0,
     opaqueSurface = false,
     videoRef,
     progressUpdateInterval = 100,
@@ -306,8 +316,8 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
     const videoStyle = hasValidVideoFrame(frameWidth ?? 0, frameHeight ?? 0)
         ? {
               position: 'absolute' as const,
-              top: 0,
-              left: 0,
+              top: cropTop,
+              left: cropLeft,
               width: frameWidth,
               height: frameHeight,
               overflow: 'hidden' as const,
@@ -358,6 +368,8 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
     prev.opaqueSurface === next.opaqueSurface &&
     prev.frameWidth === next.frameWidth &&
     prev.frameHeight === next.frameHeight &&
+    prev.cropTop === next.cropTop &&
+    prev.cropLeft === next.cropLeft &&
     prev.progressUpdateInterval === next.progressUpdateInterval,
 );
 
@@ -574,6 +586,12 @@ const FeedPostMedia = React.memo(
      * a 9:16 clip and a 4:3 clip were indistinguishable and both got the wrong box.
      */
     const [measuredSize, setMeasuredSize] = useState<{
+        slideIndex: number;
+        width: number;
+        height: number;
+    } | null>(null);
+    /** Decoded media size used only for square cover-crop. Never resizes the card. */
+    const [cropMediaSize, setCropMediaSize] = useState<{
         slideIndex: number;
         width: number;
         height: number;
@@ -1064,6 +1082,7 @@ const FeedPostMedia = React.memo(
     const reportMeasuredSize = useCallback(
         (size: { width: number; height: number }) => {
             if (intrinsicRatio(size.width, size.height) == null) return;
+            setCropMediaSize({ slideIndex: currentIndex, ...size });
             if (mode === 'feed' && height > 0) {
                 onIntrinsicSize?.(size);
                 return;
@@ -1724,6 +1743,27 @@ const FeedPostMedia = React.memo(
             : height > 0
               ? Math.min(contentHeight, height)
               : contentHeight;
+    const squareCrop: CoverCropLayout | null = (() => {
+        if (
+            !cropMediaSize ||
+            cropMediaSize.slideIndex !== currentIndex ||
+            !shouldTopBiasSquareCover({
+                frameWidth: width,
+                frameHeight,
+                mediaWidth: cropMediaSize.width,
+                mediaHeight: cropMediaSize.height,
+            })
+        ) {
+            return null;
+        }
+        return coverCropLayout({
+            frameWidth: width,
+            frameHeight,
+            mediaWidth: cropMediaSize.width,
+            mediaHeight: cropMediaSize.height,
+            focusY: SQUARE_COVER_FOCUS_Y,
+        });
+    })();
     const viewerSurface = mode === 'detail' || immediateVideoSurface;
     const frameStyle = {
         width,
@@ -1802,7 +1842,17 @@ const FeedPostMedia = React.memo(
                 <View style={[styles.mediaFrame, frameStyle]} collapsable={false}>
                     <CachedImage
                         source={{ uri: slideUrl }}
-                        style={styles.stillImage}
+                        style={
+                            squareCrop
+                                ? {
+                                      position: 'absolute',
+                                      width: squareCrop.width,
+                                      height: squareCrop.height,
+                                      left: squareCrop.left,
+                                      top: squareCrop.top,
+                                  }
+                                : styles.stillImage
+                        }
                         resizeMode={slideResizeMode}
                         resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
                         progressiveRenderingEnabled={false}
@@ -1874,8 +1924,10 @@ const FeedPostMedia = React.memo(
                 mode={mode}
                 resizeMode={slideResizeMode}
                 isViewable={feedSurfaceMounted}
-                frameWidth={width}
-                frameHeight={frameHeight}
+                frameWidth={squareCrop ? squareCrop.width : width}
+                frameHeight={squareCrop ? squareCrop.height : frameHeight}
+                cropTop={squareCrop ? squareCrop.top : 0}
+                cropLeft={squareCrop ? squareCrop.left : 0}
                 opaqueSurface={
                     viewerSurface ||
                     (Platform.OS === 'android' && mode === 'feed')
@@ -1972,11 +2024,28 @@ const FeedPostMedia = React.memo(
                         {slidePosterUri ? (
                             <Animated.Image
                                 source={{ uri: slidePosterUri, cache: 'force-cache' }}
-                                style={StyleSheet.absoluteFill}
+                                style={
+                                    squareCrop
+                                        ? {
+                                              position: 'absolute',
+                                              width: squareCrop.width,
+                                              height: squareCrop.height,
+                                              left: squareCrop.left,
+                                              top: squareCrop.top,
+                                          }
+                                        : StyleSheet.absoluteFill
+                                }
                                 resizeMode={slideResizeMode}
                                 resizeMethod={Platform.OS === 'android' ? 'scale' : undefined}
                                 fadeDuration={0}
-                                onLoad={() => {
+                                onLoad={(e) => {
+                                    const src = e.nativeEvent.source;
+                                    if (src && slideIsCurrent) {
+                                        reportMeasuredSize({
+                                            width: Number(src.width),
+                                            height: Number(src.height),
+                                        });
+                                    }
                                     paintedPosterUrisRef.current.add(slidePosterUri);
                                     if (!slideIsCurrent) return;
                                     if (slidePosterUri !== activePosterUriRef.current) return;
@@ -2369,6 +2438,7 @@ const styles = StyleSheet.create({
         ...StyleSheet.absoluteFill,
         width: '100%',
         height: '100%',
+        overflow: 'hidden',
         zIndex: Platform.OS === 'android' ? 3 : 1,
         elevation: Platform.OS === 'android' ? 3 : 0,
     },

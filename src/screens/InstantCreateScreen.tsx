@@ -231,7 +231,9 @@ export default function InstantCreateScreen({ navigation, route }: any) {
     const { hasPermission: hasMicPermission, requestPermission: requestMicPermission } =
         useMicrophonePermission();
 
-    const [mode, setMode] = useState<CreateMode>('photo');
+    const [mode, setMode] = useState<CreateMode>(
+        route?.name === 'CreatePost' ? 'post' : 'photo',
+    );
     const [position, setPosition] = useState<'back' | 'front'>('back');
     const [flashOn, setFlashOn] = useState(false);
     const [startOnFront, setStartOnFront] = useState(
@@ -478,7 +480,7 @@ export default function InstantCreateScreen({ navigation, route }: any) {
             if (carousel && accepted.length >= 2) {
                 const items = accepted
                     .filter((a) => a.uri)
-                    .slice(0, 10)
+                    .slice(0, MAX_GALLERY_ITEMS)
                     .map((a) => {
                         const isVideo = assetIsVideo(a);
                         const slide: {
@@ -563,9 +565,8 @@ export default function InstantCreateScreen({ navigation, route }: any) {
     const openPostFromRoll = useCallback(() => {
         if (recording) return;
         setError(null);
-        // Same full camera-roll path as Shorts (system gallery / GalleryRollPicker).
-        void pickGalleryMedia({ asStory: false });
-    }, [pickGalleryMedia, recording]);
+        setMode('post');
+    }, [recording]);
 
     const openShortsFromRoll = useCallback(() => {
         if (recording) return;
@@ -704,21 +705,28 @@ export default function InstantCreateScreen({ navigation, route }: any) {
     return (
         <View style={styles.root}>
             {showNewPost ? (
-                <NewPostRollPicker
-                    visible
-                    onClose={exitNewPostToCamera}
-                    onOpenCamera={exitNewPostToCamera}
-                    onNext={handleNewPostNext}
-                    onPermissionDenied={() =>
-                        setHubAlert({
-                            title: 'Gallery access needed',
-                            message:
-                                'Allow access to all photos and videos in Settings so you can see your full camera roll.',
-                            icon: 'alert',
-                            confirmButtonText: 'OK',
-                        })
-                    }
-                />
+                <View style={styles.root}>
+                    <View style={styles.cameraStage} pointerEvents="none">
+                        <View style={styles.cameraFallback} />
+                    </View>
+                    <View style={StyleSheet.absoluteFill}>
+                        <NewPostRollPicker
+                            visible
+                            onClose={exitNewPostToCamera}
+                            onOpenCamera={exitNewPostToCamera}
+                            onNext={handleNewPostNext}
+                            onPermissionDenied={() =>
+                                setHubAlert({
+                                    title: 'Gallery access needed',
+                                    message:
+                                        'Allow access to all photos and videos in Settings so you can see your full camera roll.',
+                                    icon: 'alert',
+                                    confirmButtonText: 'OK',
+                                })
+                            }
+                        />
+                    </View>
+                </View>
             ) : (
                 <View style={styles.cameraStage}>
                     {cameraActive ? (

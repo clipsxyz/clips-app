@@ -20,6 +20,12 @@ import { getKnownUserHandles } from '../api/users';
 import GalleryPreviewComposerPanel, {
     type GalleryPickerTab,
 } from '../components/gallery/GalleryPreviewComposerPanel.native';
+import NewsfeedPostDetails from '../components/gallery/NewsfeedPostDetails.native';
+import NewsfeedRatioStage, {
+    applyNewsfeedFrame,
+    type NewsfeedFrameRatio,
+} from '../components/gallery/NewsfeedRatioStage.native';
+import { SQUARE_COVER_FOCUS_Y } from '../utils/newsfeedSquareFraming';
 import { dismissPlaceSuggestions } from '../components/PlaceAutocompleteField.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import StickerOverlayNative from '../components/StickerOverlay.native';
@@ -148,6 +154,12 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
     const [isSavingDraft, setIsSavingDraft] = useState(false);
     const [draftAlert, setDraftAlert] = useState<DraftSaveSheetState | null>(null);
     const [cardBodyExpanded, setCardBodyExpanded] = useState(true);
+    const fromDraft = !!route.params?.fromDraft || !!route.params?.draftResumeKey;
+    const [composeStage, setComposeStage] = useState<'ratio' | 'details'>(
+        story24 || fromDraft ? 'details' : 'ratio',
+    );
+    const [frameRatio, setFrameRatio] = useState<NewsfeedFrameRatio>('portrait');
+    const [frameFocusY, setFrameFocusY] = useState(SQUARE_COVER_FOCUS_Y);
     const videoRef = useRef<VideoRef>(null);
     const previewCaptureRef = useRef<View>(null);
 
@@ -183,6 +195,7 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
         );
         setStickers(Array.isArray(route.params?.draftStickers) ? route.params.draftStickers : []);
         setCardTab(initialItems.length > 1 ? 'carousel' : 'caption');
+        setComposeStage('details');
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [draftResumeKey]);
 
@@ -236,11 +249,12 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
                     ...prev,
                     ...toAdd.filter((item) => !existingUris.has(item.uri)),
                 ];
-                return merged.slice(0, CAROUSEL_MAX);
+                const sliced = merged.slice(0, CAROUSEL_MAX);
+                return story24 ? sliced : applyNewsfeedFrame(sliced, frameRatio);
             });
             setCardTab('carousel');
         })();
-    }, [carouselItems.length]);
+    }, [carouselItems.length, frameRatio, story24]);
 
     const applyAssets = useCallback((assets: ImagePicker.Asset[]) => {
         const next = assetsToCarouselItems(assets, CAROUSEL_MAX);
@@ -410,7 +424,8 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
 
         const captionText = caption.trim();
         const locationLabel = location.trim() || user.regional || 'Unknown';
-        const first = carouselItems[0];
+        const framedItems = fromDraft ? carouselItems : applyNewsfeedFrame(carouselItems, frameRatio);
+        const first = framedItems[0];
         if (!first) return;
 
         setIsUploading(true);
@@ -423,7 +438,7 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
             location: locationLabel,
             localMediaUri: first.uri,
             localThumbUri: first.uri,
-            localMediaItems: isCarousel ? carouselItems : undefined,
+            localMediaItems: framedItems.length > 1 ? framedItems : undefined,
             mediaType: first.type,
             mediaWidth: first.width,
             mediaHeight: first.height,
@@ -502,6 +517,116 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
         setCaption(next.slice(0, TEXT_POST_BODY_MAX_LENGTH));
         setMentionQuery(null);
     };
+
+    if (!story24 && composeStage === 'ratio') {
+        return (
+            <NewsfeedRatioStage
+                item={carouselItems[carouselActiveIndex] || carouselItems[0]}
+                itemCount={carouselItems.length}
+                ratio={frameRatio}
+                focusY={frameFocusY}
+                onChangeRatio={setFrameRatio}
+                onChangeFocusY={setFrameFocusY}
+                onCancel={() => navigation.goBack()}
+                canDone={carouselItems.length > 0}
+                onDone={() => {
+                    if (carouselItems.length === 0) return;
+                    setCarouselItems((prev) => applyNewsfeedFrame(prev, frameRatio));
+                    setComposeStage('details');
+                }}
+            />
+        );
+    }
+
+    if (!story24) {
+        const scheduledLabel =
+            scheduledAt
+                ? scheduledAt.toLocaleString(undefined, {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                  })
+                : null;
+        return (
+            <View style={styles.root}>
+                <NewsfeedPostDetails
+                    user={user}
+                    items={carouselItems}
+                    activeIndex={carouselActiveIndex}
+                    onActiveIndexChange={setCarouselActiveIndex}
+                    ratio={frameRatio}
+                    focusY={frameFocusY}
+                    caption={caption}
+                    onCaptionChange={onCaptionChange}
+                    mentionSuggestions={mentionSuggestions}
+                    onInsertMention={insertMention}
+                    location={location}
+                    venue={venue}
+                    landmark={landmark}
+                    onLocationChange={setLocation}
+                    onVenueChange={setVenue}
+                    onLandmarkChange={setLandmark}
+                    taggedUsers={taggedUsers}
+                    onOpenTagModal={() => setShowTagUserModal(true)}
+                    linkUrl={attachedLinkUrl}
+                    linkDraft={linkDraft}
+                    onLinkDraftChange={setLinkDraft}
+                    onLinkUrlChange={setAttachedLinkUrl}
+                    scheduledLabel={scheduledLabel}
+                    onOpenSchedule={() => setScheduleSheetOpen(true)}
+                    onClearSchedule={() => setScheduledAt(null)}
+                    isUploading={isUploading}
+                    isSavingDraft={isSavingDraft}
+                    onSaveDraft={() => void handleSaveDraft()}
+                    onShare={() => void handlePost()}
+                    onBack={() => {
+                        if (fromDraft) {
+                            navigation.goBack();
+                            return;
+                        }
+                        setComposeStage('ratio');
+                    }}
+                    onAddMedia={addCarouselFromPicker}
+                />
+                <SchedulePostSheet
+                    visible={scheduleSheetOpen}
+                    initial={scheduledAt}
+                    onClose={() => setScheduleSheetOpen(false)}
+                    onConfirm={(when) => {
+                        setScheduledAt(when);
+                        setScheduleSheetOpen(false);
+                    }}
+                />
+                <UserTaggingModalNative
+                    visible={showTagUserModal}
+                    onClose={() => setShowTagUserModal(false)}
+                    taggedUsers={taggedUsers}
+                    onSelectUser={(handle) => {
+                        const normalized = handle.replace(/^@+/, '').trim();
+                        if (!normalized) return;
+                        setTaggedUsers((prev) =>
+                            prev.includes(normalized) ? prev : [...prev, normalized],
+                        );
+                    }}
+                />
+                <GazetteerAlertSheet
+                    visible={draftAlert != null}
+                    title={draftAlert?.title ?? ''}
+                    message={draftAlert?.message}
+                    icon={draftAlert?.icon ?? 'alert'}
+                    confirmButtonText={draftAlert?.confirmButtonText ?? 'OK'}
+                    onConfirm={() => {
+                        const action = draftAlert?.onConfirm;
+                        setDraftAlert(null);
+                        action?.();
+                    }}
+                    onDismiss={() => setDraftAlert(null)}
+                />
+            </View>
+        );
+    }
 
     return (
         <View style={styles.root}>

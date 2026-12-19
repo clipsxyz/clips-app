@@ -77,6 +77,7 @@ export default function SchedulePostSheet({ visible, initial, onClose, onConfirm
         <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
             <Pressable style={styles.backdrop} onPress={onClose}>
                 <Pressable style={styles.sheet} onPress={() => {}}>
+                    <View style={styles.handle} />
                     <Text style={styles.title}>Schedule post</Text>
                     <Text style={styles.subtitle}>It goes on the feed at this time.</Text>
 
@@ -159,11 +160,19 @@ const styles = StyleSheet.create({
     },
     sheet: {
         paddingHorizontal: 20,
-        paddingTop: 22,
+        paddingTop: 10,
         paddingBottom: 28,
         borderTopLeftRadius: 22,
         borderTopRightRadius: 22,
-        backgroundColor: '#16181D',
+        backgroundColor: '#1C1C1E',
+    },
+    handle: {
+        alignSelf: 'center',
+        width: 36,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: 'rgba(255,255,255,0.35)',
+        marginBottom: 14,
     },
     title: {
         color: '#FFFFFF',

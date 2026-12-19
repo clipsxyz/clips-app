@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
     Dimensions,
@@ -12,11 +12,9 @@ import {
     View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import Video from 'react-native-video';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ox } from '../constants/nativeOpticalScale';
-import { materializeDmFile } from '../utils/dmDeviceFilesNative';
-import { copyLocalUriToCacheFile } from '../utils/localFileNative';
+import { CAROUSEL_MAX_ITEMS } from '../constants';
 import {
     GALLERY_ALBUM_RECENTS,
     listGalleryAlbums,
@@ -25,8 +23,9 @@ import {
     type GalleryRollMedia,
 } from '../utils/galleryRollNative';
 
-const COLS = 4;
-const GAP = 2;
+const COLS = 3;
+const GAP = 6;
+const SIDE = 10;
 
 export type NewPostSelection = {
     uri: string;
@@ -61,7 +60,8 @@ export default function NewPostRollPicker({
 }: Props) {
     const insets = useSafeAreaInsets();
     const windowWidth = Dimensions.get('window').width;
-    const cell = Math.floor((windowWidth - GAP * (COLS - 1)) / COLS);
+    const cell = Math.floor((windowWidth - SIDE * 2 - GAP * (COLS - 1)) / COLS);
+    const cellHeight = Math.round(cell * 1.38);
 
     const [loading, setLoading] = useState(false);
     const [albums, setAlbums] = useState<GalleryAlbum[]>([
@@ -72,77 +72,12 @@ export default function NewPostRollPicker({
     const [media, setMedia] = useState<GalleryRollMedia[]>([]);
     const [selectMode, setSelectMode] = useState(false);
     const [selectedUris, setSelectedUris] = useState<string[]>([]);
-    const [previewUri, setPreviewUri] = useState<string | null>(null);
-    /** Playable file:// for the big preview (content:// MP4s need materializing). */
-    const [previewPlayUri, setPreviewPlayUri] = useState<string | null>(null);
-    const [previewLoading, setPreviewLoading] = useState(false);
-    const playableCacheRef = useRef<Map<string, string>>(new Map());
+    const [limitHint, setLimitHint] = useState(false);
 
     const albumTitle = useMemo(
         () => albums.find((a) => a.id === albumId)?.title || 'Recents',
         [albums, albumId],
     );
-
-    const previewItem = useMemo(() => {
-        if (!previewUri) return null;
-        return media.find((m) => m.uri === previewUri) || null;
-    }, [media, previewUri]);
-
-    const resolvePlayableUri = useCallback(async (uri: string): Promise<string> => {
-        const cached = playableCacheRef.current.get(uri);
-        if (cached) return cached;
-        if (/^file:\/\//i.test(uri) || (uri.startsWith('/') && !uri.includes('://'))) {
-            playableCacheRef.current.set(uri, uri);
-            return uri;
-        }
-        try {
-            const copied = await copyLocalUriToCacheFile(uri);
-            if (copied) {
-                playableCacheRef.current.set(uri, copied);
-                return copied;
-            }
-        } catch {
-            /* fall through */
-        }
-        try {
-            const viaDm = await materializeDmFile(uri);
-            if (viaDm) {
-                playableCacheRef.current.set(uri, viaDm);
-                return viaDm;
-            }
-        } catch {
-            /* fall through */
-        }
-        return uri;
-    }, []);
-
-    useEffect(() => {
-        if (!visible || !previewItem) {
-            setPreviewPlayUri(null);
-            setPreviewLoading(false);
-            return;
-        }
-        let cancelled = false;
-        const sourceUri = previewItem.uri;
-        setPreviewPlayUri(null);
-        if (!previewItem.isVideo) {
-            // Photos: content:// works in <Image>; keep original.
-            setPreviewPlayUri(sourceUri);
-            setPreviewLoading(false);
-            return;
-        }
-        setPreviewLoading(true);
-        void (async () => {
-            const playable = await resolvePlayableUri(sourceUri);
-            if (!cancelled) {
-                setPreviewPlayUri(playable);
-                setPreviewLoading(false);
-            }
-        })();
-        return () => {
-            cancelled = true;
-        };
-    }, [visible, previewItem, resolvePlayableUri]);
 
     const loadAlbum = useCallback(
         async (nextAlbumId: string) => {
@@ -152,13 +87,11 @@ export default function NewPostRollPicker({
                 if (rows === 'denied') {
                     onPermissionDenied();
                     setMedia([]);
-                    setPreviewUri(null);
                     setSelectedUris([]);
                     return;
                 }
                 setMedia(rows);
-                setSelectedUris([]);
-                setPreviewUri(rows[0]?.uri ?? null);
+                setSelectedUris(rows[0] ? [rows[0].uri] : []);
             } finally {
                 setLoading(false);
             }
@@ -171,6 +104,7 @@ export default function NewPostRollPicker({
         let cancelled = false;
         void (async () => {
             setSelectMode(false);
+            setLimitHint(false);
             setAlbumMenuOpen(false);
             setAlbumId(GALLERY_ALBUM_RECENTS);
             try {
@@ -187,7 +121,6 @@ export default function NewPostRollPicker({
     }, [visible, loadAlbum]);
 
     const toggleSelect = (item: GalleryRollMedia) => {
-        setPreviewUri(item.uri);
         if (!selectMode) {
             setSelectedUris([item.uri]);
             return;
@@ -197,20 +130,20 @@ export default function NewPostRollPicker({
                 const next = prev.filter((u) => u !== item.uri);
                 return next.length ? next : [item.uri];
             }
-            if (prev.length >= 10) return prev;
+            if (prev.length >= CAROUSEL_MAX_ITEMS) {
+                setLimitHint(true);
+                return prev;
+            }
+            setLimitHint(false);
             return [...prev, item.uri];
         });
     };
 
     const handleNext = () => {
-        const uris =
-            selectedUris.length > 0
-                ? selectedUris
-                : previewUri
-                  ? [previewUri]
-                  : media[0]
-                    ? [media[0].uri]
-                    : [];
+        const uris = (selectedUris.length > 0 ? selectedUris : media[0] ? [media[0].uri] : []).slice(
+            0,
+            CAROUSEL_MAX_ITEMS,
+        );
         const items = uris
             .map((uri) => media.find((m) => m.uri === uri))
             .filter((m): m is GalleryRollMedia => !!m)
@@ -232,179 +165,158 @@ export default function NewPostRollPicker({
 
     if (!visible) return null;
 
+    const canNext = selectedUris.length > 0 || media.length > 0;
+
     return (
-        <View style={[styles.root, { paddingTop: Math.max(insets.top, 8) }]}>
-            <View style={styles.topBar}>
-                <TouchableOpacity
-                    style={styles.topBtn}
-                    onPress={onClose}
-                    accessibilityLabel="Close new post"
-                >
-                    <Icon name="close" size={ox(28)} color="#FFFFFF" />
-                </TouchableOpacity>
-                <Text style={styles.topTitle}>New post</Text>
-                <TouchableOpacity
-                    style={styles.nextBtn}
-                    onPress={handleNext}
-                    disabled={!previewUri && selectedUris.length === 0}
-                    accessibilityLabel="Next"
-                >
-                    <Text
-                        style={[
-                            styles.nextText,
-                            !previewUri && selectedUris.length === 0 ? styles.nextTextDim : null,
-                        ]}
+        <View style={styles.scrim}>
+            <Pressable style={styles.scrimTap} onPress={onClose} accessibilityLabel="Close gallery" />
+            <View
+                style={[
+                    styles.sheet,
+                    {
+                        paddingTop: Math.max(insets.top * 0.15, 8),
+                        paddingBottom: Math.max(insets.bottom, 8),
+                    },
+                ]}
+            >
+                <View style={styles.handle} />
+                <View style={styles.titleRow}>
+                    <TouchableOpacity
+                        style={styles.sideBtn}
+                        onPress={onClose}
+                        accessibilityLabel="Close gallery"
                     >
-                        Next
+                        <Icon name="close" size={ox(22)} color="#FFFFFF" />
+                    </TouchableOpacity>
+                    <Text style={styles.title}>Gallery</Text>
+                    <TouchableOpacity
+                        style={styles.sideBtn}
+                        onPress={handleNext}
+                        disabled={!canNext}
+                        accessibilityLabel="Next"
+                    >
+                        <Text style={[styles.nextText, !canNext && styles.nextTextDim]}>Next</Text>
+                    </TouchableOpacity>
+                </View>
+
+                <Text style={styles.limitCopy}>
+                    {selectMode
+                        ? `Carousel: ${selectedUris.length} of ${CAROUSEL_MAX_ITEMS} selected`
+                        : `You can add up to ${CAROUSEL_MAX_ITEMS} photos or videos`}
+                </Text>
+                {limitHint ? (
+                    <Text style={styles.limitWarn}>
+                        A carousel can include up to {CAROUSEL_MAX_ITEMS} items.
                     </Text>
-                </TouchableOpacity>
-            </View>
+                ) : null}
 
-            <View style={styles.preview}>
-                {previewItem ? (
-                    <>
-                        {previewItem.thumbUri || !previewItem.isVideo ? (
-                            <Image
-                                source={{
-                                    uri: previewItem.thumbUri || previewItem.uri,
-                                }}
-                                style={StyleSheet.absoluteFill}
-                                resizeMode="cover"
-                            />
-                        ) : (
-                            <View style={[StyleSheet.absoluteFill, styles.previewEmpty]} />
-                        )}
-                        {previewItem.isVideo && previewPlayUri && !previewLoading ? (
-                            <Video
-                                key={previewPlayUri}
-                                source={{ uri: previewPlayUri }}
-                                style={StyleSheet.absoluteFill}
-                                resizeMode="cover"
-                                muted
-                                volume={0}
-                                repeat
-                                paused={false}
-                                controls={false}
-                                poster={previewItem.thumbUri}
-                                ignoreSilentSwitch="obey"
-                                playInBackground={false}
-                                playWhenInactive={false}
-                            />
-                        ) : null}
-                        {previewItem.isVideo && previewLoading ? (
-                            <View style={styles.previewPlay} pointerEvents="none">
-                                <ActivityIndicator color="#FFFFFF" size="large" />
+                <View style={styles.toolbar}>
+                    <TouchableOpacity
+                        style={styles.albumBtn}
+                        onPress={() => setAlbumMenuOpen(true)}
+                        accessibilityLabel={`Album ${albumTitle}`}
+                    >
+                        <Text style={styles.albumText}>{albumTitle}</Text>
+                        <Icon name="chevron-down" size={ox(14)} color="rgba(255,255,255,0.7)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={[styles.selectBtn, selectMode && styles.selectBtnOn]}
+                        onPress={() => {
+                            setSelectMode((v) => {
+                                const next = !v;
+                                setLimitHint(false);
+                                if (!next && selectedUris[0]) setSelectedUris([selectedUris[0]]);
+                                return next;
+                            });
+                        }}
+                        accessibilityLabel="Select multiple"
+                        accessibilityState={{ selected: selectMode }}
+                    >
+                        <Text style={[styles.selectText, selectMode && styles.selectTextOn]}>
+                            {selectMode
+                                ? `${selectedUris.length}/${CAROUSEL_MAX_ITEMS}`
+                                : 'Select'}
+                        </Text>
+                    </TouchableOpacity>
+                </View>
+
+                <FlatList
+                    data={gridData}
+                    keyExtractor={(row, index) =>
+                        row.kind === 'camera' ? 'camera-tile' : `${row.item.uri}-${index}`
+                    }
+                    numColumns={COLS}
+                    style={styles.grid}
+                    contentContainerStyle={styles.gridContent}
+                    columnWrapperStyle={styles.gridRow}
+                    initialNumToRender={18}
+                    windowSize={7}
+                    ListEmptyComponent={
+                        loading ? (
+                            <View style={styles.gridLoading}>
+                                <ActivityIndicator color="#FFFFFF" />
                             </View>
-                        ) : null}
-                    </>
-                ) : (
-                    <View style={styles.previewEmpty}>
-                        {loading ? (
-                            <ActivityIndicator color="#FFFFFF" />
-                        ) : (
-                            <Text style={styles.previewEmptyText}>No photos yet</Text>
-                        )}
-                    </View>
-                )}
-            </View>
-
-            <View style={styles.toolbar}>
-                <TouchableOpacity
-                    style={styles.albumBtn}
-                    onPress={() => setAlbumMenuOpen(true)}
-                    accessibilityLabel={`Album ${albumTitle}`}
-                >
-                    <Text style={styles.albumText}>{albumTitle}</Text>
-                    <Icon name="chevron-down" size={ox(16)} color="#FFFFFF" />
-                </TouchableOpacity>
-                <TouchableOpacity
-                    style={[styles.selectBtn, selectMode && styles.selectBtnOn]}
-                    onPress={() => {
-                        setSelectMode((v) => {
-                            const next = !v;
-                            if (!next && previewUri) setSelectedUris([previewUri]);
-                            return next;
-                        });
-                    }}
-                    accessibilityLabel="Select multiple"
-                    accessibilityState={{ selected: selectMode }}
-                >
-                    <Icon
-                        name={selectMode ? 'checkbox' : 'copy-outline'}
-                        size={ox(16)}
-                        color={selectMode ? '#000000' : '#FFFFFF'}
-                    />
-                    <Text style={[styles.selectText, selectMode && styles.selectTextOn]}>Select</Text>
-                </TouchableOpacity>
-            </View>
-
-            <FlatList
-                data={gridData}
-                keyExtractor={(row, index) =>
-                    row.kind === 'camera' ? 'camera-tile' : `${row.item.uri}-${index}`
-                }
-                numColumns={COLS}
-                style={styles.grid}
-                contentContainerStyle={styles.gridContent}
-                columnWrapperStyle={styles.gridRow}
-                initialNumToRender={24}
-                windowSize={7}
-                ListEmptyComponent={
-                    loading ? (
-                        <View style={styles.gridLoading}>
-                            <ActivityIndicator color="#FFFFFF" />
-                        </View>
-                    ) : null
-                }
-                renderItem={({ item }) => {
-                    if (item.kind === 'camera') {
+                        ) : null
+                    }
+                    renderItem={({ item }) => {
+                        if (item.kind === 'camera') {
+                            return (
+                                <Pressable
+                                    onPress={onOpenCamera}
+                                    style={[styles.cell, { width: cell, height: cellHeight }]}
+                                    accessibilityLabel="Open camera"
+                                >
+                                    <View style={styles.cameraTile}>
+                                        <Icon name="camera" size={ox(26)} color="#FFFFFF" />
+                                    </View>
+                                </Pressable>
+                            );
+                        }
+                        const mediaItem = item.item;
+                        const selectedIndex = selectedUris.indexOf(mediaItem.uri);
+                        const selected = selectedIndex >= 0;
+                        const thumb =
+                            mediaItem.thumbUri || (!mediaItem.isVideo ? mediaItem.uri : undefined);
+                        const badge = mediaItem.isVideo
+                            ? formatDurationBadge(mediaItem.duration)
+                            : '';
                         return (
                             <Pressable
-                                onPress={onOpenCamera}
-                                style={[styles.cell, { width: cell, height: cell }]}
-                                accessibilityLabel="Open camera"
+                                onPress={() => toggleSelect(mediaItem)}
+                                style={[
+                                    styles.cell,
+                                    { width: cell, height: cellHeight },
+                                    selected && styles.cellSelected,
+                                ]}
+                                accessibilityLabel={mediaItem.isVideo ? 'Video' : 'Photo'}
+                                accessibilityState={{ selected }}
                             >
-                                <View style={styles.cameraTile}>
-                                    <Icon name="camera" size={ox(28)} color="#FFFFFF" />
-                                </View>
+                                {thumb ? (
+                                    <Image source={{ uri: thumb }} style={styles.thumb} />
+                                ) : (
+                                    <View style={styles.thumbFallback}>
+                                        <Icon name="videocam" size={ox(22)} color="#FFFFFF" />
+                                    </View>
+                                )}
+                                {badge ? (
+                                    <View style={styles.durationBadge}>
+                                        <Text style={styles.durationText}>{badge}</Text>
+                                    </View>
+                                ) : null}
+                                {selectMode || selected ? (
+                                    <View style={[styles.check, selected && styles.checkOn]}>
+                                        {selected && selectMode ? (
+                                            <Text style={styles.checkNum}>{selectedIndex + 1}</Text>
+                                        ) : selected ? (
+                                            <Icon name="checkmark" size={ox(12)} color="#111111" />
+                                        ) : null}
+                                    </View>
+                                ) : null}
                             </Pressable>
                         );
-                    }
-                    const mediaItem = item.item;
-                    const selectedIndex = selectedUris.indexOf(mediaItem.uri);
-                    const selected = selectedIndex >= 0;
-                    const thumb = mediaItem.thumbUri || (!mediaItem.isVideo ? mediaItem.uri : undefined);
-                    const badge = mediaItem.isVideo ? formatDurationBadge(mediaItem.duration) : '';
-                    return (
-                        <Pressable
-                            onPress={() => toggleSelect(mediaItem)}
-                            style={[styles.cell, { width: cell, height: cell }]}
-                            accessibilityLabel={mediaItem.isVideo ? 'Video' : 'Photo'}
-                            accessibilityState={{ selected }}
-                        >
-                            {thumb ? (
-                                <Image source={{ uri: thumb }} style={styles.thumb} />
-                            ) : (
-                                <View style={styles.thumbFallback}>
-                                    <Icon name="videocam" size={ox(22)} color="#FFFFFF" />
-                                </View>
-                            )}
-                            {badge ? (
-                                <View style={styles.durationBadge}>
-                                    <Text style={styles.durationText}>{badge}</Text>
-                                </View>
-                            ) : null}
-                            {selectMode || selected ? (
-                                <View style={[styles.check, selected && styles.checkOn]}>
-                                    {selected ? (
-                                        <Text style={styles.checkNum}>{selectedIndex + 1}</Text>
-                                    ) : null}
-                                </View>
-                            ) : null}
-                        </Pressable>
-                    );
-                }}
-            />
+                    }}
+                />
+            </View>
 
             <Modal
                 visible={albumMenuOpen}
@@ -414,6 +326,7 @@ export default function NewPostRollPicker({
             >
                 <Pressable style={styles.albumScrim} onPress={() => setAlbumMenuOpen(false)}>
                     <View style={[styles.albumSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+                        <View style={styles.handle} />
                         <Text style={styles.albumSheetTitle}>Select album</Text>
                         {albums.map((album) => {
                             const active = album.id === albumId;
@@ -444,127 +357,135 @@ export default function NewPostRollPicker({
 }
 
 const styles = StyleSheet.create({
-    root: {
+    scrim: {
         flex: 1,
-        backgroundColor: '#000000',
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        justifyContent: 'flex-end',
     },
-    topBar: {
-        height: ox(48),
+    scrimTap: {
+        height: 28,
+    },
+    sheet: {
+        flex: 1,
+        backgroundColor: '#1C1C1E',
+        borderTopLeftRadius: 22,
+        borderTopRightRadius: 22,
+        overflow: 'hidden',
+    },
+    handle: {
+        alignSelf: 'center',
+        width: 36,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: 'rgba(255,255,255,0.28)',
+        marginTop: 8,
+        marginBottom: 10,
+    },
+    titleRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: ox(8),
+        paddingHorizontal: 8,
+        marginBottom: 8,
     },
-    topBtn: {
-        width: ox(44),
-        height: ox(44),
+    sideBtn: {
+        minWidth: 56,
+        height: 36,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    topTitle: {
+    title: {
         color: '#FFFFFF',
-        fontSize: ox(16),
+        fontSize: ox(17),
         fontWeight: '700',
     },
-    nextBtn: {
-        minWidth: ox(56),
-        height: ox(44),
-        alignItems: 'flex-end',
-        justifyContent: 'center',
-        paddingHorizontal: ox(10),
-    },
     nextText: {
-        color: '#3897F0',
+        color: '#6C8CFF',
         fontSize: ox(16),
         fontWeight: '700',
     },
     nextTextDim: {
         opacity: 0.35,
     },
-    preview: {
-        width: '100%',
-        aspectRatio: 1,
-        backgroundColor: '#111111',
-        overflow: 'hidden',
+    limitCopy: {
+        color: 'rgba(255,255,255,0.62)',
+        fontSize: ox(13),
+        fontWeight: '500',
+        textAlign: 'center',
+        marginBottom: 8,
+        paddingHorizontal: SIDE,
     },
-    previewEmpty: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    previewEmptyText: {
-        color: 'rgba(255,255,255,0.55)',
-        fontSize: ox(14),
+    limitWarn: {
+        color: '#FDE68A',
+        fontSize: ox(12),
         fontWeight: '600',
-    },
-    previewPlay: {
-        ...StyleSheet.absoluteFillObject,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(0,0,0,0.22)',
+        textAlign: 'center',
+        marginBottom: 8,
+        paddingHorizontal: SIDE,
     },
     toolbar: {
-        height: ox(48),
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: ox(14),
-        backgroundColor: '#000000',
+        paddingHorizontal: SIDE,
+        paddingBottom: 10,
     },
     albumBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: ox(4),
+        gap: 4,
     },
     albumText: {
-        color: '#FFFFFF',
-        fontSize: ox(15),
-        fontWeight: '700',
+        color: 'rgba(255,255,255,0.82)',
+        fontSize: ox(14),
+        fontWeight: '600',
     },
     selectBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: ox(6),
-        paddingHorizontal: ox(12),
-        paddingVertical: ox(7),
-        borderRadius: ox(999),
-        backgroundColor: 'rgba(255,255,255,0.14)',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 14,
+        backgroundColor: 'rgba(255,255,255,0.1)',
     },
     selectBtnOn: {
         backgroundColor: '#FFFFFF',
     },
     selectText: {
         color: '#FFFFFF',
-        fontSize: ox(13),
+        fontSize: ox(12),
         fontWeight: '700',
     },
     selectTextOn: {
-        color: '#000000',
+        color: '#111111',
     },
     grid: {
         flex: 1,
-        backgroundColor: '#000000',
     },
     gridContent: {
-        paddingBottom: ox(8),
+        paddingHorizontal: SIDE,
+        paddingBottom: 12,
     },
     gridRow: {
         gap: GAP,
         marginBottom: GAP,
     },
     gridLoading: {
-        paddingTop: ox(40),
+        paddingTop: 40,
         alignItems: 'center',
     },
     cell: {
-        backgroundColor: '#1A1A1A',
+        borderRadius: 10,
         overflow: 'hidden',
+        backgroundColor: '#2A2A2C',
+    },
+    cellSelected: {
+        borderWidth: 2,
+        borderColor: '#FFFFFF',
     },
     cameraTile: {
         flex: 1,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#1C1C1E',
+        backgroundColor: '#2A2A2C',
     },
     thumb: {
         width: '100%',
@@ -574,12 +495,12 @@ const styles = StyleSheet.create({
         flex: 1,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#222222',
+        backgroundColor: '#2A2A2C',
     },
     durationBadge: {
         position: 'absolute',
-        right: ox(5),
-        bottom: ox(5),
+        right: 6,
+        bottom: 6,
     },
     durationText: {
         color: '#FFFFFF',
@@ -591,11 +512,11 @@ const styles = StyleSheet.create({
     },
     check: {
         position: 'absolute',
-        top: ox(6),
-        right: ox(6),
-        width: ox(22),
-        height: ox(22),
-        borderRadius: ox(11),
+        top: 6,
+        right: 6,
+        width: 20,
+        height: 20,
+        borderRadius: 10,
         borderWidth: 1.5,
         borderColor: 'rgba(255,255,255,0.9)',
         backgroundColor: 'rgba(0,0,0,0.25)',
@@ -603,11 +524,11 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     checkOn: {
-        backgroundColor: '#3897F0',
-        borderColor: '#3897F0',
+        backgroundColor: '#FFFFFF',
+        borderColor: '#FFFFFF',
     },
     checkNum: {
-        color: '#FFFFFF',
+        color: '#111111',
         fontSize: ox(11),
         fontWeight: '800',
     },
@@ -618,24 +539,24 @@ const styles = StyleSheet.create({
     },
     albumSheet: {
         backgroundColor: '#1C1C1E',
-        borderTopLeftRadius: ox(16),
-        borderTopRightRadius: ox(16),
-        paddingTop: ox(14),
+        borderTopLeftRadius: 22,
+        borderTopRightRadius: 22,
+        paddingTop: 4,
         maxHeight: '55%',
     },
     albumSheetTitle: {
         color: 'rgba(255,255,255,0.55)',
         fontSize: ox(13),
         fontWeight: '600',
-        paddingHorizontal: ox(18),
-        marginBottom: ox(8),
+        paddingHorizontal: 18,
+        marginBottom: 8,
     },
     albumRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: ox(18),
-        paddingVertical: ox(14),
+        paddingHorizontal: 18,
+        paddingVertical: 14,
     },
     albumRowText: {
         color: 'rgba(255,255,255,0.75)',
