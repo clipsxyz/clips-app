@@ -34,7 +34,7 @@ type Props = {
     options: GazetteerMenuOption[];
     cancelLabel?: string;
     /** Your Shorts chip aesthetic — spectrum edge + glass pills. */
-    tone?: 'default' | 'shorts';
+    tone?: 'default' | 'shorts' | 'feed';
     /** Runs before the sheet closes when a row is chosen, so cancel is not treated as a selection. */
     onWillSelect?: () => void;
     onDismiss: () => void;
@@ -52,6 +52,8 @@ export default function GazetteerMenuSheet({
     onDismiss,
 }: Props) {
     const shortsTone = tone === 'shorts';
+    const feedTone = tone === 'feed';
+    const canvasTone = shortsTone || feedTone;
     const insets = useSafeAreaInsets();
     const { width } = useWindowDimensions();
     const sheetLayout = useMemo(() => {
@@ -91,24 +93,24 @@ export default function GazetteerMenuSheet({
 
     const body = (
         <>
-            <View style={[styles.handleWrap, shortsTone ? styles.handleWrapShorts : null]}>
-                <View style={[styles.handle, shortsTone ? styles.handleShorts : null]} />
-                {shortsTone ? (
+            <View style={[styles.handleWrap, canvasTone ? styles.handleWrapShorts : null]}>
+                <View style={[styles.handle, canvasTone ? styles.handleShorts : null]} />
+                {canvasTone ? (
                     <TouchableOpacity
                         style={styles.closeBtnShorts}
                         onPress={onDismiss}
                         hitSlop={10}
                         accessibilityRole="button"
-                        accessibilityLabel="Close Your Shorts"
+                        accessibilityLabel={feedTone ? 'Close' : 'Close Your Shorts'}
                     >
                         <Icon name="chevron-down" size={22} color="#FFFFFF" />
                     </TouchableOpacity>
                 ) : null}
             </View>
-            {shortsTone ? null : <Text style={styles.gazetteerLabel}>Gazetteer says</Text>}
-            <Text style={[styles.title, shortsTone ? styles.titleShorts : null]}>{title}</Text>
+            {canvasTone ? null : <Text style={styles.gazetteerLabel}>Gazetteer says</Text>}
+            <Text style={[styles.title, canvasTone ? styles.titleShorts : null]}>{title}</Text>
             {subtitle ? (
-                <Text style={[styles.subtitle, shortsTone ? styles.subtitleShorts : null]}>{subtitle}</Text>
+                <Text style={[styles.subtitle, canvasTone ? styles.subtitleShorts : null]}>{subtitle}</Text>
             ) : null}
             <ScrollView style={styles.optionsScroll} bounces={false}>
                 {options.map((option, index) => (
@@ -117,7 +119,8 @@ export default function GazetteerMenuSheet({
                         style={[
                             styles.optionBtn,
                             shortsTone ? styles.optionBtnShorts : null,
-                            option.icon ? styles.optionBtnWithIcon : null,
+                            feedTone ? styles.optionBtnFeed : null,
+                            option.icon && !feedTone ? styles.optionBtnWithIcon : null,
                         ]}
                         onPress={() => {
                             onWillSelect?.();
@@ -127,22 +130,27 @@ export default function GazetteerMenuSheet({
                         activeOpacity={0.85}
                     >
                         {option.icon ? (
-                            <View
-                                style={[
-                                    styles.optionIconWrap,
-                                    shortsTone ? styles.optionIconWrapShorts : null,
-                                ]}
-                            >
-                                <Icon
-                                    name={option.icon}
-                                    size={20}
-                                    color={shortsTone ? '#FFFFFF' : UCL_TEXT_PRIMARY}
-                                />
-                            </View>
+                            feedTone ? (
+                                <Icon name={option.icon} size={22} color="#FFFFFF" />
+                            ) : (
+                                <View
+                                    style={[
+                                        styles.optionIconWrap,
+                                        shortsTone ? styles.optionIconWrapShorts : null,
+                                    ]}
+                                >
+                                    <Icon
+                                        name={option.icon}
+                                        size={20}
+                                        color={shortsTone ? '#FFFFFF' : UCL_TEXT_PRIMARY}
+                                    />
+                                </View>
+                            )
                         ) : null}
                         <Text
                             style={[
                                 styles.optionText,
+                                feedTone ? styles.optionTextFeed : null,
                                 option.destructive ? styles.optionTextDestructive : null,
                                 option.icon ? styles.optionTextWithIcon : null,
                             ]}
@@ -153,10 +161,10 @@ export default function GazetteerMenuSheet({
                 ))}
             </ScrollView>
             <TouchableOpacity
-                style={[styles.cancelBtn, shortsTone ? styles.cancelBtnShorts : null]}
+                style={[styles.cancelBtn, canvasTone ? styles.cancelBtnShorts : null]}
                 onPress={onDismiss}
             >
-                <Text style={[styles.cancelBtnText, shortsTone ? styles.cancelBtnTextShorts : null]}>
+                <Text style={[styles.cancelBtnText, canvasTone ? styles.cancelBtnTextShorts : null]}>
                     {cancelLabel}
                 </Text>
             </TouchableOpacity>
@@ -170,8 +178,8 @@ export default function GazetteerMenuSheet({
                 <Animated.View
                     style={[
                         styles.sheet,
-                        shortsTone ? styles.sheetShorts : null,
-                        shortsTone
+                        canvasTone ? styles.sheetShorts : null,
+                        canvasTone
                             ? {
                                   width: '100%',
                                   alignSelf: 'stretch',
@@ -189,7 +197,7 @@ export default function GazetteerMenuSheet({
                               },
                     ]}
                 >
-                    {shortsTone ? (
+                    {canvasTone ? (
                         <LinearGradient
                             colors={['#000000', '#060609', '#140D2E', '#1E1344']}
                             locations={[0, 0.65, 0.84, 1]}
@@ -328,6 +336,24 @@ const styles = StyleSheet.create({
         backgroundColor: 'transparent',
         paddingVertical: 10,
         paddingHorizontal: 4,
+    },
+    optionBtnFeed: {
+        marginBottom: 0,
+        borderWidth: 0,
+        borderRadius: 12,
+        backgroundColor: 'transparent',
+        paddingVertical: 12,
+        paddingHorizontal: 8,
+        minHeight: 52,
+        gap: 16,
+        justifyContent: 'flex-start',
+    },
+    optionTextFeed: {
+        flex: 1,
+        fontSize: 18,
+        fontWeight: '600',
+        color: '#FFFFFF',
+        textAlign: 'left',
     },
     optionBtnWithIcon: {
         justifyContent: 'flex-start',

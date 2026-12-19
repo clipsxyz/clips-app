@@ -7124,6 +7124,7 @@ onVisitProfile={() =>
 
             <GazetteerAlertSheet
                 visible={reclipConfirmPost != null}
+                tone="feed"
                 title="Reshare this to followers?"
                 message="This post will be shared to your followers in their Following feed."
                 icon="alert"

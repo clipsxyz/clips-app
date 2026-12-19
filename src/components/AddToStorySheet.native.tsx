@@ -103,6 +103,7 @@ export default function AddToStorySheet({
         <>
             <GazetteerMenuSheet
                 visible={visible}
+                tone="feed"
                 title="Add to your story"
                 subtitle="Photo, video, or a link"
                 options={[

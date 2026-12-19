@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 import PassportSheetCanvas from './PassportSheetCanvas.native';
 import {
     UCL_CANVAS_NAVY,
@@ -28,6 +29,8 @@ type Props = {
     confirmDestructive?: boolean;
     /** Centered dark card. Passport settings use this; other screens keep the bottom sheet. */
     variant?: 'sheet' | 'card';
+    /** Discover canvas sheet, matching Choose a feed. */
+    tone?: 'default' | 'feed';
     onConfirm: () => void;
     onDismiss: () => void;
 };
@@ -47,11 +50,13 @@ export default function GazetteerAlertSheet({
     showCancelButton = false,
     confirmDestructive = false,
     variant = 'sheet',
+    tone = 'default',
     onConfirm,
     onDismiss,
 }: Props) {
     const insets = useSafeAreaInsets();
     const { width } = useWindowDimensions();
+    const feedTone = tone === 'feed';
     const sheetLayout = useMemo(() => {
         const sheetWidth = Math.min(width - 32, 400);
         const marginHorizontal = Math.max(16, Math.floor((width - sheetWidth) / 2));
@@ -103,6 +108,69 @@ export default function GazetteerAlertSheet({
         );
     }
 
+    const sheetBody = feedTone ? (
+        <>
+            <View style={styles.feedTop}>
+                <View style={styles.feedHandle} />
+                <TouchableOpacity
+                    onPress={onDismiss}
+                    style={styles.feedClose}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close"
+                >
+                    <Icon name="chevron-down" size={22} color="#FFFFFF" />
+                </TouchableOpacity>
+            </View>
+            <Text style={styles.feedTitle}>{title}</Text>
+            {message ? <Text style={styles.feedMessage}>{message}</Text> : null}
+            <TouchableOpacity
+                style={[styles.feedConfirmBtn, confirmDestructive && styles.confirmBtnDanger]}
+                onPress={onConfirm}
+            >
+                <Text style={[styles.feedConfirmBtnText, confirmDestructive && styles.confirmBtnDangerText]}>
+                    {confirmButtonText}
+                </Text>
+            </TouchableOpacity>
+            {showCancelButton ? (
+                <TouchableOpacity style={styles.feedCancelBtn} onPress={onDismiss}>
+                    <Text style={styles.feedCancelBtnText}>{cancelButtonText}</Text>
+                </TouchableOpacity>
+            ) : null}
+        </>
+    ) : (
+        <>
+            <View style={styles.handleWrap}>
+                <View style={styles.handle} />
+            </View>
+
+            <Text style={styles.gazetteerLabel}>Gazetteer says</Text>
+
+            {showIcon ? (
+                <View style={styles.iconWrap}>
+                    <Icon name={iconName} size={44} color={UCL_TEXT_PRIMARY} />
+                </View>
+            ) : null}
+
+            <Text style={styles.title}>{title}</Text>
+            {message ? <Text style={styles.message}>{message}</Text> : null}
+
+            <TouchableOpacity
+                style={[styles.confirmBtn, confirmDestructive && styles.confirmBtnDanger]}
+                onPress={onConfirm}
+            >
+                <Text style={[styles.confirmBtnText, confirmDestructive && styles.confirmBtnDangerText]}>
+                    {confirmButtonText}
+                </Text>
+            </TouchableOpacity>
+            {showCancelButton ? (
+                <TouchableOpacity style={styles.cancelBtn} onPress={onDismiss}>
+                    <Text style={styles.cancelBtnText}>{cancelButtonText}</Text>
+                </TouchableOpacity>
+            ) : null}
+        </>
+    );
+
     return (
         <Modal
             visible
@@ -120,44 +188,36 @@ export default function GazetteerAlertSheet({
                 <View
                     style={[
                         styles.sheet,
-                        {
-                            marginHorizontal: sheetLayout.marginHorizontal,
-                            width: sheetLayout.sheetWidth,
-                            alignSelf: 'center',
-                            paddingBottom: Math.max(insets.bottom, 16),
-                        },
+                        feedTone ? styles.sheetFeed : null,
+                        feedTone
+                            ? {
+                                  width: '100%',
+                                  alignSelf: 'stretch',
+                                  paddingBottom: Math.max(insets.bottom, 16),
+                              }
+                            : {
+                                  marginHorizontal: sheetLayout.marginHorizontal,
+                                  width: sheetLayout.sheetWidth,
+                                  alignSelf: 'center',
+                                  paddingBottom: Math.max(insets.bottom, 16),
+                              },
                     ]}
                 >
-                    <PassportSheetCanvas tone="ucl" contentStyle={styles.sheetInner}>
-                        <View style={styles.handleWrap}>
-                            <View style={styles.handle} />
-                        </View>
-
-                        <Text style={styles.gazetteerLabel}>Gazetteer says</Text>
-
-                        {showIcon ? (
-                            <View style={styles.iconWrap}>
-                                <Icon name={iconName} size={44} color={UCL_TEXT_PRIMARY} />
-                            </View>
-                        ) : null}
-
-                        <Text style={styles.title}>{title}</Text>
-                        {message ? <Text style={styles.message}>{message}</Text> : null}
-
-                        <TouchableOpacity
-                            style={[styles.confirmBtn, confirmDestructive && styles.confirmBtnDanger]}
-                            onPress={onConfirm}
+                    {feedTone ? (
+                        <LinearGradient
+                            colors={['#000000', '#060609', '#140D2E', '#1E1344']}
+                            locations={[0, 0.65, 0.84, 1]}
+                            start={{ x: 0.5, y: 0 }}
+                            end={{ x: 0.5, y: 1 }}
+                            style={styles.feedInner}
                         >
-                            <Text style={[styles.confirmBtnText, confirmDestructive && styles.confirmBtnDangerText]}>
-                                {confirmButtonText}
-                            </Text>
-                        </TouchableOpacity>
-                        {showCancelButton ? (
-                            <TouchableOpacity style={styles.cancelBtn} onPress={onDismiss}>
-                                <Text style={styles.cancelBtnText}>{cancelButtonText}</Text>
-                            </TouchableOpacity>
-                        ) : null}
-                    </PassportSheetCanvas>
+                            {sheetBody}
+                        </LinearGradient>
+                    ) : (
+                        <PassportSheetCanvas tone="ucl" contentStyle={styles.sheetInner}>
+                            {sheetBody}
+                        </PassportSheetCanvas>
+                    )}
                 </View>
             </View>
         </Modal>
@@ -328,5 +388,80 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 15,
         fontWeight: '600',
+    },
+    sheetFeed: {
+        borderWidth: 0,
+        borderTopLeftRadius: 16,
+        borderTopRightRadius: 16,
+        backgroundColor: '#000000',
+    },
+    feedInner: {
+        backgroundColor: 'transparent',
+        paddingHorizontal: 16,
+        paddingTop: 8,
+    },
+    feedTop: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: 28,
+        marginBottom: 10,
+    },
+    feedHandle: {
+        alignSelf: 'center',
+        width: 36,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: 'rgba(255,255,255,0.28)',
+    },
+    feedClose: {
+        position: 'absolute',
+        right: 0,
+        top: 0,
+        width: 32,
+        height: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    feedTitle: {
+        textAlign: 'center',
+        color: '#FFFFFF',
+        fontSize: 18,
+        fontWeight: '700',
+        paddingHorizontal: 8,
+    },
+    feedMessage: {
+        textAlign: 'center',
+        color: 'rgba(255,255,255,0.72)',
+        fontSize: 14,
+        lineHeight: 20,
+        marginTop: 6,
+        marginBottom: 18,
+        paddingHorizontal: 8,
+    },
+    feedConfirmBtn: {
+        minHeight: 46,
+        borderRadius: 999,
+        backgroundColor: '#FFFFFF',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 8,
+    },
+    feedConfirmBtnText: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: '#0B0B0E',
+    },
+    feedCancelBtn: {
+        minHeight: 46,
+        borderRadius: 999,
+        backgroundColor: '#2C2C2E',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 4,
+    },
+    feedCancelBtnText: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: '#FFFFFF',
     },
 });
