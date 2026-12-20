@@ -21,6 +21,7 @@ type NativeGalleryRoll = {
     listMedia?: (options: {
         albumId?: string;
         limit?: number;
+        offset?: number;
         mediaType?: string;
     }) => Promise<Array<Record<string, unknown>>>;
 };
@@ -28,9 +29,15 @@ type NativeGalleryRoll = {
 const native = NativeModules.GalleryRollPicker as NativeGalleryRoll | undefined;
 
 const RECENTS_ID = 'recents';
+const ALL_TITLE = 'All';
 
 function asText(value: unknown): string {
     return typeof value === 'string' ? value.trim() : '';
+}
+
+function albumTitle(id: string, title: string): string {
+    if (id === RECENTS_ID || id === 'all') return ALL_TITLE;
+    return title;
 }
 
 function mapMediaRow(row: Record<string, unknown>): GalleryRollMedia | null {
@@ -58,10 +65,10 @@ function mapMediaRow(row: Record<string, unknown>): GalleryRollMedia | null {
     };
 }
 
-/** Albums for the New post dropdown. Falls back to Recents-only when native list is missing. */
+/** Albums for the New post dropdown. Falls back to All-only when native list is missing. */
 export async function listGalleryAlbums(): Promise<GalleryAlbum[]> {
     const allowed = await ensureGalleryMediaPermission();
-    if (!allowed) return [{ id: RECENTS_ID, title: 'Recents' }];
+    if (!allowed) return [{ id: RECENTS_ID, title: ALL_TITLE }];
 
     if (Platform.OS === 'android' && typeof native?.listAlbums === 'function') {
         try {
@@ -69,52 +76,60 @@ export async function listGalleryAlbums(): Promise<GalleryAlbum[]> {
             const albums = (rows || [])
                 .map((row) => {
                     const id = asText(row.id);
-                    const title = asText(row.title) || 'Album';
+                    const title = albumTitle(id, asText(row.title) || 'Album');
                     return id ? { id, title } : null;
                 })
                 .filter((row): row is GalleryAlbum => row != null);
             if (albums.length > 0) {
-                if (!albums.some((a) => a.id === RECENTS_ID)) {
-                    return [{ id: RECENTS_ID, title: 'Recents' }, ...albums];
+                if (!albums.some((a) => a.id === RECENTS_ID || a.id === 'all')) {
+                    return [{ id: RECENTS_ID, title: ALL_TITLE }, ...albums];
                 }
-                return albums;
+                return albums.map((album) =>
+                    album.id === RECENTS_ID || album.id === 'all'
+                        ? { ...album, title: ALL_TITLE }
+                        : album,
+                );
             }
         } catch (err) {
             console.warn('[listGalleryAlbums] native failed', err);
         }
     }
 
-    return [{ id: RECENTS_ID, title: 'Recents' }];
+    return [{ id: RECENTS_ID, title: ALL_TITLE }];
 }
 
 /** Grid media for New post. Prefers GalleryRollPicker.listMedia; else DmDeviceFiles.recentMedia. */
 export async function listGalleryRollMedia(options?: {
     albumId?: string;
     limit?: number;
+    offset?: number;
 }): Promise<GalleryRollMedia[] | 'denied'> {
     const allowed = await ensureGalleryMediaPermission();
     if (!allowed) return 'denied';
 
     const albumId = options?.albumId || RECENTS_ID;
     const limit = Math.max(1, Math.min(400, options?.limit ?? 120));
+    const offset = Math.max(0, options?.offset ?? 0);
 
     if (Platform.OS === 'android' && typeof native?.listMedia === 'function') {
         try {
             const rows = await native.listMedia({
                 albumId,
                 limit,
+                offset,
                 mediaType: 'any',
             });
             const mapped = (rows || [])
                 .map(mapMediaRow)
                 .filter((row): row is GalleryRollMedia => row != null);
-            if (mapped.length > 0) return mapped.slice(0, limit);
+            return mapped.slice(0, limit);
         } catch (err) {
             console.warn('[listGalleryRollMedia] native failed, falling back', err);
         }
     }
 
-    // Fallback: recent camera-roll rows (no album filter).
+    // Fallback: recent camera-roll rows (no album filter / paging).
+    if (offset > 0) return [];
     const recent = await listDmRecentMedia(Math.min(limit, 40));
     return recent.map((row) => ({
         uri: row.uri,
@@ -127,3 +142,5 @@ export async function listGalleryRollMedia(options?: {
 }
 
 export { RECENTS_ID as GALLERY_ALBUM_RECENTS };
+export { RECENTS_ID as GALLERY_ALBUM_ALL };
+export { ALL_TITLE as GALLERY_ALBUM_ALL_TITLE };

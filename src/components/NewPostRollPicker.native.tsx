@@ -1,11 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
+    AppState,
     Dimensions,
     FlatList,
     Image,
     Modal,
     Pressable,
+    RefreshControl,
     StyleSheet,
     Text,
     TouchableOpacity,
@@ -16,7 +18,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ox } from '../constants/nativeOpticalScale';
 import { CAROUSEL_MAX_ITEMS } from '../constants';
 import {
-    GALLERY_ALBUM_RECENTS,
+    GALLERY_ALBUM_ALL,
+    GALLERY_ALBUM_ALL_TITLE,
     listGalleryAlbums,
     listGalleryRollMedia,
     type GalleryAlbum,
@@ -26,6 +29,7 @@ import {
 const COLS = 3;
 const GAP = 6;
 const SIDE = 10;
+const PAGE_SIZE = 90;
 
 export type NewPostSelection = {
     uri: string;
@@ -64,36 +68,90 @@ export default function NewPostRollPicker({
     const cellHeight = Math.round(cell * 1.38);
 
     const [loading, setLoading] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [hasMore, setHasMore] = useState(true);
     const [albums, setAlbums] = useState<GalleryAlbum[]>([
-        { id: GALLERY_ALBUM_RECENTS, title: 'Recents' },
+        { id: GALLERY_ALBUM_ALL, title: GALLERY_ALBUM_ALL_TITLE },
     ]);
-    const [albumId, setAlbumId] = useState(GALLERY_ALBUM_RECENTS);
+    const [albumId, setAlbumId] = useState(GALLERY_ALBUM_ALL);
     const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
     const [media, setMedia] = useState<GalleryRollMedia[]>([]);
     const [selectMode, setSelectMode] = useState(false);
     const [selectedUris, setSelectedUris] = useState<string[]>([]);
     const [limitHint, setLimitHint] = useState(false);
+    const mediaRef = useRef<GalleryRollMedia[]>([]);
+    const albumIdRef = useRef(GALLERY_ALBUM_ALL);
+    const loadingMoreRef = useRef(false);
+    const hasMoreRef = useRef(true);
+    mediaRef.current = media;
+    albumIdRef.current = albumId;
+    hasMoreRef.current = hasMore;
 
     const albumTitle = useMemo(
-        () => albums.find((a) => a.id === albumId)?.title || 'Recents',
+        () => albums.find((a) => a.id === albumId)?.title || GALLERY_ALBUM_ALL_TITLE,
         [albums, albumId],
     );
 
     const loadAlbum = useCallback(
-        async (nextAlbumId: string) => {
-            setLoading(true);
+        async (
+            nextAlbumId: string,
+            mode: 'replace' | 'append' | 'refresh' = 'replace',
+        ) => {
+            if (mode === 'append') {
+                if (
+                    loadingMoreRef.current ||
+                    !hasMoreRef.current ||
+                    mediaRef.current.length === 0
+                ) {
+                    return;
+                }
+                loadingMoreRef.current = true;
+                setLoadingMore(true);
+            } else if (mode === 'refresh') {
+                setRefreshing(true);
+            } else {
+                setLoading(true);
+                setHasMore(true);
+            }
             try {
-                const rows = await listGalleryRollMedia({ albumId: nextAlbumId, limit: 160 });
+                const offset = mode === 'append' ? mediaRef.current.length : 0;
+                const rows = await listGalleryRollMedia({
+                    albumId: nextAlbumId,
+                    limit: PAGE_SIZE,
+                    offset,
+                });
                 if (rows === 'denied') {
                     onPermissionDenied();
                     setMedia([]);
                     setSelectedUris([]);
+                    setHasMore(false);
+                    return;
+                }
+                const nextHasMore = rows.length >= PAGE_SIZE;
+                setHasMore(nextHasMore);
+                if (mode === 'append') {
+                    setMedia((prev) => {
+                        const seen = new Set(prev.map((item) => item.uri));
+                        const extra = rows.filter((item) => !seen.has(item.uri));
+                        if (extra.length === 0) setHasMore(false);
+                        return extra.length ? [...prev, ...extra] : prev;
+                    });
                     return;
                 }
                 setMedia(rows);
-                setSelectedUris(rows[0] ? [rows[0].uri] : []);
+                setSelectedUris((prev) => {
+                    if (mode === 'refresh' && prev.length) {
+                        const keep = prev.filter((uri) => rows.some((row) => row.uri === uri));
+                        if (keep.length) return keep;
+                    }
+                    return rows[0] ? [rows[0].uri] : [];
+                });
             } finally {
                 setLoading(false);
+                setRefreshing(false);
+                setLoadingMore(false);
+                loadingMoreRef.current = false;
             }
         },
         [onPermissionDenied],
@@ -106,18 +164,28 @@ export default function NewPostRollPicker({
             setSelectMode(false);
             setLimitHint(false);
             setAlbumMenuOpen(false);
-            setAlbumId(GALLERY_ALBUM_RECENTS);
+            setAlbumId(GALLERY_ALBUM_ALL);
             try {
                 const nextAlbums = await listGalleryAlbums();
                 if (!cancelled && nextAlbums.length) setAlbums(nextAlbums);
             } catch {
-                if (!cancelled) setAlbums([{ id: GALLERY_ALBUM_RECENTS, title: 'Recents' }]);
+                if (!cancelled) {
+                    setAlbums([{ id: GALLERY_ALBUM_ALL, title: GALLERY_ALBUM_ALL_TITLE }]);
+                }
             }
-            if (!cancelled) await loadAlbum(GALLERY_ALBUM_RECENTS);
+            if (!cancelled) await loadAlbum(GALLERY_ALBUM_ALL, 'replace');
         })();
         return () => {
             cancelled = true;
         };
+    }, [visible, loadAlbum]);
+
+    useEffect(() => {
+        if (!visible) return;
+        const sub = AppState.addEventListener('change', (state) => {
+            if (state === 'active') void loadAlbum(albumIdRef.current, 'refresh');
+        });
+        return () => sub.remove();
     }, [visible, loadAlbum]);
 
     const toggleSelect = (item: GalleryRollMedia) => {
@@ -251,8 +319,27 @@ export default function NewPostRollPicker({
                     columnWrapperStyle={styles.gridRow}
                     initialNumToRender={18}
                     windowSize={7}
+                    onEndReachedThreshold={0.4}
+                    onEndReached={() => {
+                        if (!loading && !refreshing) void loadAlbum(albumId, 'append');
+                    }}
+                    refreshControl={
+                        <RefreshControl
+                            refreshing={refreshing}
+                            onRefresh={() => void loadAlbum(albumId, 'refresh')}
+                            tintColor="#FFFFFF"
+                            colors={['#FFFFFF']}
+                        />
+                    }
                     ListEmptyComponent={
                         loading ? (
+                            <View style={styles.gridLoading}>
+                                <ActivityIndicator color="#FFFFFF" />
+                            </View>
+                        ) : null
+                    }
+                    ListFooterComponent={
+                        loadingMore ? (
                             <View style={styles.gridLoading}>
                                 <ActivityIndicator color="#FFFFFF" />
                             </View>
@@ -337,7 +424,7 @@ export default function NewPostRollPicker({
                                     onPress={() => {
                                         setAlbumMenuOpen(false);
                                         setAlbumId(album.id);
-                                        void loadAlbum(album.id);
+                                        void loadAlbum(album.id, 'replace');
                                     }}
                                 >
                                     <Text style={[styles.albumRowText, active && styles.albumRowTextOn]}>

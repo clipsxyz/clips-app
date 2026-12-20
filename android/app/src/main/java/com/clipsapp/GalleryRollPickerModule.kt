@@ -255,7 +255,7 @@ class GalleryRollPickerModule(private val reactContext: ReactApplicationContext)
 
     /**
      * Album list for the in-app "New post" roll picker.
-     * Always includes a synthetic Recents album first.
+     * Always includes a synthetic All album first (every folder).
      */
     @ReactMethod
     fun listAlbums(promise: Promise) {
@@ -277,7 +277,7 @@ class GalleryRollPickerModule(private val reactContext: ReactApplicationContext)
                 val out: WritableArray = Arguments.createArray()
                 val recents = Arguments.createMap()
                 recents.putString("id", ALBUM_RECENTS)
-                recents.putString("title", "Recents")
+                recents.putString("title", "All")
                 out.pushMap(recents)
                 for (entry in buckets.values) {
                     out.pushMap(entry)
@@ -291,7 +291,7 @@ class GalleryRollPickerModule(private val reactContext: ReactApplicationContext)
 
     /**
      * Media rows for the in-app grid.
-     * options: { albumId?: string, limit?: number, mediaType?: "any"|"image"|"video" }
+     * options: { albumId?: string, limit?: number, offset?: number, mediaType?: "any"|"image"|"video" }
      */
     @ReactMethod
     fun listMedia(options: ReadableMap, promise: Promise) {
@@ -301,18 +301,24 @@ class GalleryRollPickerModule(private val reactContext: ReactApplicationContext)
                     if (options.hasKey("albumId")) options.getString("albumId") else ALBUM_RECENTS
                 val limit =
                     if (options.hasKey("limit")) options.getInt("limit").coerceIn(1, 400) else 120
+                val offset =
+                    if (options.hasKey("offset")) options.getInt("offset").coerceAtLeast(0) else 0
                 val mediaType =
                     if (options.hasKey("mediaType")) options.getString("mediaType") else "any"
+                // Fetch offset+limit from each collection, then merge. ColorOS stores some
+                // screen-record DATE_ADDED values in milliseconds, so recency is normalized.
+                val fetchCount = (offset + limit).coerceAtMost(MAX_MEDIA_WINDOW)
                 val rows = ArrayList<MediaRow>()
                 if (mediaType != "video") {
-                    rows.addAll(queryImageRows(albumId, limit))
+                    rows.addAll(queryImageRows(albumId, fetchCount))
                 }
                 if (mediaType != "image" && mediaType != "photo") {
-                    rows.addAll(queryVideoRows(albumId, limit))
+                    rows.addAll(queryVideoRows(albumId, fetchCount))
                 }
-                rows.sortByDescending { it.dateAdded }
+                rows.sortWith(compareByDescending<MediaRow> { it.recencySec }.thenByDescending { it.id })
+                val page = if (offset >= rows.size) emptyList() else rows.drop(offset).take(limit)
                 val out: WritableArray = Arguments.createArray()
-                for (row in rows.take(limit)) {
+                for (row in page) {
                     val map: WritableMap = Arguments.createMap()
                     map.putString("uri", row.uri.toString())
                     map.putString("type", row.mime)
@@ -333,12 +339,13 @@ class GalleryRollPickerModule(private val reactContext: ReactApplicationContext)
     }
 
     private data class MediaRow(
+        val id: Long,
         val uri: Uri,
         val mime: String,
         val name: String,
         val isVideo: Boolean,
         val durationSec: Double,
-        val dateAdded: Long,
+        val recencySec: Long,
     )
 
     private fun collectBuckets(
@@ -370,22 +377,23 @@ class GalleryRollPickerModule(private val reactContext: ReactApplicationContext)
         }
     }
 
-    private fun queryImageRows(albumId: String?, limit: Int): List<MediaRow> {
+    private fun queryImageRows(albumId: String?, maxRows: Int): List<MediaRow> {
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.MIME_TYPE,
             MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.DATE_ADDED,
+            MediaStore.Images.Media.DATE_MODIFIED,
             MediaStore.Images.Media.BUCKET_ID,
         )
         val selection: String?
         val args: Array<String>?
-        if (albumId.isNullOrBlank() || albumId == ALBUM_RECENTS) {
+        if (isAllAlbums(albumId)) {
             selection = null
             args = null
         } else {
             selection = "${MediaStore.Images.Media.BUCKET_ID}=?"
-            args = arrayOf(albumId)
+            args = arrayOf(albumId!!)
         }
         val rows = ArrayList<MediaRow>()
         reactContext.contentResolver.query(
@@ -393,17 +401,19 @@ class GalleryRollPickerModule(private val reactContext: ReactApplicationContext)
             projection,
             selection,
             args,
-            "${MediaStore.Images.Media.DATE_ADDED} DESC",
+            MEDIA_SORT,
         )?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
             val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-            val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+            val addedCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+            val modifiedCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
             var count = 0
-            while (cursor.moveToNext() && count < limit) {
+            while (cursor.moveToNext() && count < maxRows) {
                 val id = cursor.getLong(idCol)
                 rows.add(
                     MediaRow(
+                        id = id,
                         uri = Uri.withAppendedPath(
                             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                             id.toString(),
@@ -412,7 +422,10 @@ class GalleryRollPickerModule(private val reactContext: ReactApplicationContext)
                         name = cursor.getString(nameCol) ?: "photo.jpg",
                         isVideo = false,
                         durationSec = 0.0,
-                        dateAdded = cursor.getLong(dateCol),
+                        recencySec = recencySeconds(
+                            cursor.getLong(addedCol),
+                            cursor.getLong(modifiedCol),
+                        ),
                     ),
                 )
                 count += 1
@@ -421,23 +434,24 @@ class GalleryRollPickerModule(private val reactContext: ReactApplicationContext)
         return rows
     }
 
-    private fun queryVideoRows(albumId: String?, limit: Int): List<MediaRow> {
+    private fun queryVideoRows(albumId: String?, maxRows: Int): List<MediaRow> {
         val projection = arrayOf(
             MediaStore.Video.Media._ID,
             MediaStore.Video.Media.MIME_TYPE,
             MediaStore.Video.Media.DISPLAY_NAME,
             MediaStore.Video.Media.DURATION,
             MediaStore.Video.Media.DATE_ADDED,
+            MediaStore.Video.Media.DATE_MODIFIED,
             MediaStore.Video.Media.BUCKET_ID,
         )
         val selection: String?
         val args: Array<String>?
-        if (albumId.isNullOrBlank() || albumId == ALBUM_RECENTS) {
+        if (isAllAlbums(albumId)) {
             selection = null
             args = null
         } else {
             selection = "${MediaStore.Video.Media.BUCKET_ID}=?"
-            args = arrayOf(albumId)
+            args = arrayOf(albumId!!)
         }
         val rows = ArrayList<MediaRow>()
         reactContext.contentResolver.query(
@@ -445,19 +459,21 @@ class GalleryRollPickerModule(private val reactContext: ReactApplicationContext)
             projection,
             selection,
             args,
-            "${MediaStore.Video.Media.DATE_ADDED} DESC",
+            MEDIA_SORT,
         )?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
             val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
             val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
-            val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+            val addedCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+            val modifiedCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
             var count = 0
-            while (cursor.moveToNext() && count < limit) {
+            while (cursor.moveToNext() && count < maxRows) {
                 val id = cursor.getLong(idCol)
                 val durationMs = cursor.getLong(durationCol)
                 rows.add(
                     MediaRow(
+                        id = id,
                         uri = Uri.withAppendedPath(
                             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                             id.toString(),
@@ -466,13 +482,31 @@ class GalleryRollPickerModule(private val reactContext: ReactApplicationContext)
                         name = cursor.getString(nameCol) ?: "video.mp4",
                         isVideo = true,
                         durationSec = if (durationMs > 0) durationMs / 1000.0 else 0.0,
-                        dateAdded = cursor.getLong(dateCol),
+                        recencySec = recencySeconds(
+                            cursor.getLong(addedCol),
+                            cursor.getLong(modifiedCol),
+                        ),
                     ),
                 )
                 count += 1
             }
         }
         return rows
+    }
+
+    private fun isAllAlbums(albumId: String?): Boolean {
+        if (albumId.isNullOrBlank()) return true
+        return albumId == ALBUM_RECENTS || albumId == ALBUM_ALL
+    }
+
+    /** ColorOS may store DATE_ADDED in milliseconds while DATE_MODIFIED stays in seconds. */
+    private fun epochSeconds(raw: Long): Long {
+        if (raw <= 0L) return 0L
+        return if (raw > 10_000_000_000L) raw / 1000L else raw
+    }
+
+    private fun recencySeconds(dateAdded: Long, dateModified: Long): Long {
+        return maxOf(epochSeconds(dateAdded), epochSeconds(dateModified))
     }
 
     private fun writeThumb(uri: Uri): String? {
@@ -495,6 +529,10 @@ class GalleryRollPickerModule(private val reactContext: ReactApplicationContext)
         const val NAME = "GalleryRollPicker"
         private const val REQUEST_CODE = 27181
         private const val ALBUM_RECENTS = "recents"
+        private const val ALBUM_ALL = "all"
+        private const val MAX_MEDIA_WINDOW = 2000
+        private const val MEDIA_SORT =
+            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC, ${MediaStore.MediaColumns.DATE_ADDED} DESC"
         private val GALLERY_PACKAGES = listOf(
             "com.coloros.gallery3d",
             "com.oplus.gallery",
