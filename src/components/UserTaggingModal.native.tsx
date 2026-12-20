@@ -38,6 +38,10 @@ type Props = {
     taggedUsers: string[];
     /** Render inside the parent modal so Android does not tear down the preview surface. */
     embedded?: boolean;
+    /** Newsfeed New post uses a full-height picker; Shorts keep the compact sheet. */
+    presentation?: 'sheet' | 'fullscreen';
+    /** When set, Done replaces the full tagged set, including removals. */
+    onTaggedUsersChange?: (handles: string[]) => void;
 };
 
 function normalizeHandle(handle: string): string {
@@ -89,7 +93,10 @@ export default function UserTaggingModalNative({
     onSelectUser,
     taggedUsers,
     embedded = false,
+    presentation = 'sheet',
+    onTaggedUsersChange,
 }: Props) {
+    const fullscreen = presentation === 'fullscreen';
     const { user } = useAuth();
     const [searchQuery, setSearchQuery] = useState('');
     const [users, setUsers] = useState<TagUser[]>([]);
@@ -235,6 +242,14 @@ export default function UserTaggingModalNative({
 
     const confirmAdd = () => {
         const pool = mergeUsers(pickedUsers, mergeUsers(visibleUsers, suggestedUsers));
+        if (onTaggedUsersChange) {
+            const handles = selectedKeys
+                .map((key) => pool.find((row) => handleKey(row.handle) === key)?.handle || key)
+                .filter(Boolean);
+            onTaggedUsersChange(handles);
+            onClose();
+            return;
+        }
         newlySelected.forEach((key) => {
             const match = pool.find((row) => handleKey(row.handle) === key);
             const handle = match?.handle || key;
@@ -245,20 +260,42 @@ export default function UserTaggingModalNative({
 
     const body = (
         <>
-            <View style={styles.sheetTop}>
-                <View style={styles.grabber} />
-                <TouchableOpacity
-                    style={styles.closeBtn}
-                    onPress={onClose}
-                    hitSlop={10}
-                    accessibilityRole="button"
-                    accessibilityLabel="Close tag people"
-                >
-                    <Icon name="chevron-down" size={22} color="#FFFFFF" />
-                </TouchableOpacity>
-            </View>
+            {fullscreen ? (
+                <View style={[styles.fullHeader, { paddingTop: Math.max(insets.top, 10) }]}>
+                    <TouchableOpacity
+                        style={styles.fullHeaderBtn}
+                        onPress={onClose}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close tag people"
+                    >
+                        <Icon name="close" size={24} color="#FFFFFF" />
+                    </TouchableOpacity>
+                    <Text style={styles.fullHeaderTitle}>Tag people</Text>
+                    <TouchableOpacity
+                        style={styles.fullHeaderBtn}
+                        onPress={confirmAdd}
+                        accessibilityRole="button"
+                        accessibilityLabel="Done tagging people"
+                    >
+                        <Text style={styles.fullHeaderDone}>Done</Text>
+                    </TouchableOpacity>
+                </View>
+            ) : (
+                <View style={styles.sheetTop}>
+                    <View style={styles.grabber} />
+                    <TouchableOpacity
+                        style={styles.closeBtn}
+                        onPress={onClose}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close tag people"
+                    >
+                        <Icon name="chevron-down" size={22} color="#FFFFFF" />
+                    </TouchableOpacity>
+                </View>
+            )}
 
-            <View style={styles.searchWrap}>
+            <View style={[styles.searchWrap, fullscreen && styles.searchWrapFull]}>
                 <Icon name="search" size={18} color="#8E8E93" style={styles.searchIcon} />
                 <TextInput
                     ref={searchInputRef}
@@ -272,9 +309,14 @@ export default function UserTaggingModalNative({
                 />
             </View>
 
-            <Text style={styles.helper}>Tagged people will appear on your Short</Text>
+            {fullscreen ? null : (
+                <Text style={styles.helper}>Tagged people will appear on your Short</Text>
+            )}
 
-            <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
+            <ScrollView
+                style={fullscreen ? styles.listFull : styles.list}
+                keyboardShouldPersistTaps="handled"
+            >
                 {isLoading && visibleUsers.length === 0 ? (
                     <ActivityIndicator color="#FFFFFF" style={styles.loader} />
                 ) : visibleUsers.length === 0 ? (
@@ -292,7 +334,7 @@ export default function UserTaggingModalNative({
                         return (
                             <TouchableOpacity
                                 key={row.handle}
-                                style={styles.userRow}
+                                style={[styles.userRow, fullscreen && styles.userRowFull]}
                                 onPress={() => toggleUser(row)}
                                 accessibilityRole="checkbox"
                                 accessibilityState={{ checked: selected }}
@@ -305,11 +347,11 @@ export default function UserTaggingModalNative({
                                 />
                                 <View style={styles.userCopy}>
                                     <Text style={styles.userName} numberOfLines={1}>
-                                        {row.handle}
+                                        {fullscreen && subtitle ? subtitle : row.handle}
                                     </Text>
-                                    {subtitle ? (
+                                    {fullscreen || subtitle ? (
                                         <Text style={styles.userHandle} numberOfLines={1}>
-                                            {subtitle}
+                                            {fullscreen ? `@${row.handle}` : subtitle}
                                         </Text>
                                     ) : null}
                                 </View>
@@ -322,17 +364,19 @@ export default function UserTaggingModalNative({
                 )}
             </ScrollView>
 
-            <TouchableOpacity
-                style={[styles.addBtn, newlySelected.length === 0 && styles.addBtnDisabled]}
-                onPress={confirmAdd}
-                disabled={newlySelected.length === 0}
-                accessibilityRole="button"
-                accessibilityLabel="Add tagged people"
-            >
-                <Text style={styles.addBtnText}>
-                    {newlySelected.length > 0 ? `Add ${newlySelected.length}` : 'Add'}
-                </Text>
-            </TouchableOpacity>
+            {fullscreen ? null : (
+                <TouchableOpacity
+                    style={[styles.addBtn, newlySelected.length === 0 && styles.addBtnDisabled]}
+                    onPress={confirmAdd}
+                    disabled={newlySelected.length === 0}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add tagged people"
+                >
+                    <Text style={styles.addBtnText}>
+                        {newlySelected.length > 0 ? `Add ${newlySelected.length}` : 'Add'}
+                    </Text>
+                </TouchableOpacity>
+            )}
         </>
     );
 
@@ -366,6 +410,24 @@ export default function UserTaggingModalNative({
                     </LinearGradient>
                 </KeyboardAvoidingView>
             </View>
+        );
+    }
+
+    if (fullscreen) {
+        return (
+            <Modal
+                visible={visible}
+                animationType="slide"
+                onRequestClose={onClose}
+                statusBarTranslucent
+            >
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                    style={[styles.fullRoot, { paddingBottom: Math.max(insets.bottom, 12) }]}
+                >
+                    {body}
+                </KeyboardAvoidingView>
+            </Modal>
         );
     }
 
@@ -485,11 +547,47 @@ const styles = StyleSheet.create({
     list: { maxHeight: 340 },
     loader: { marginVertical: 24 },
     empty: { color: '#8E8E93', textAlign: 'center', paddingVertical: 24, fontSize: 14 },
+    fullRoot: {
+        flex: 1,
+        backgroundColor: '#121214',
+        paddingHorizontal: 16,
+    },
+    fullHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingBottom: 10,
+    },
+    fullHeaderBtn: {
+        minWidth: 56,
+        height: 40,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    fullHeaderTitle: {
+        color: '#FFFFFF',
+        fontSize: 17,
+        fontWeight: '700',
+    },
+    fullHeaderDone: {
+        color: '#6C8CFF',
+        fontSize: 16,
+        fontWeight: '700',
+    },
+    searchWrapFull: {
+        marginBottom: 8,
+    },
+    listFull: {
+        flex: 1,
+    },
     userRow: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
         paddingVertical: 10,
+    },
+    userRowFull: {
+        paddingVertical: 14,
     },
     userCopy: { flex: 1 },
     userName: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },

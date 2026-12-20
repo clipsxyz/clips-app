@@ -8,8 +8,8 @@ export type DraftSaveSheetState = {
 
 export function savedToDraftsSheet(onConfirm?: () => void): DraftSaveSheetState {
     return {
-        title: 'Saved to Drafts!',
-        message: 'You can find it in your profile. Tap a draft to continue and post.',
+        title: 'Saved to drafts',
+        message: 'Your draft is on your profile page. Open Drafts there to continue and post.',
         icon: 'success',
         confirmButtonText: 'Done',
         onConfirm,

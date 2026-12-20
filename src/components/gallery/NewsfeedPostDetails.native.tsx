@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Dimensions,
-    Image,
     Keyboard,
     KeyboardAvoidingView,
     Modal,
@@ -14,13 +13,23 @@ import {
     TextInput,
     TouchableOpacity,
     View,
+    useWindowDimensions,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import PlaceAutocompleteField, { dismissPlaceSuggestions } from '../PlaceAutocompleteField.native';
-import type { LocationSuggestion } from '../../api/locations';
-import { composerPlaceFieldsFromSuggestion } from '../../utils/composerPlaceFields';
+import { dismissPlaceSuggestions } from '../PlaceAutocompleteField.native';
+import {
+    PLACE_SEARCH_DEBOUNCE_MS,
+    PLACE_SEARCH_MIN_CHARS,
+    searchLocalGazetteer,
+    searchLocations,
+    type LocationSuggestion,
+} from '../../api/locations';
+import {
+    composerFieldLabelFromSuggestion,
+    composerPlaceFieldsFromSuggestion,
+} from '../../utils/composerPlaceFields';
 import { warmPlaceGeocode } from '../../utils/pickPlaceFeedScope';
 import { TEXT_POST_BODY_MAX_LENGTH, CAROUSEL_MAX_ITEMS } from '../../constants';
 import { normalizeHttpUrl } from '../../utils/linkPreview';
@@ -30,9 +39,33 @@ import type { LocalCarouselItem } from '../../utils/prepareCarouselMediaForPostN
 import type { User } from '../../types';
 import type { NewsfeedFrameRatio } from './NewsfeedRatioStage.native';
 import NewsfeedFramedMedia from './NewsfeedFramedMedia.native';
+import CarouselSlideThumb from '../CarouselSlideThumb.native';
 import { SQUARE_COVER_FOCUS_Y } from '../../utils/newsfeedSquareFraming';
 
 type SheetKind = 'location' | 'link' | null;
+type PlacePickMode = 'location' | 'venue' | 'landmark';
+
+const PLACE_MODE_CHIPS: Array<{ id: PlacePickMode; label: string; icon: string }> = [
+    { id: 'location', label: 'Location', icon: 'location-outline' },
+    { id: 'venue', label: 'Venue', icon: 'business-outline' },
+    { id: 'landmark', label: 'Landmark', icon: 'flag-outline' },
+];
+const QUICK_VENUES = [
+    'Wembley Stadium',
+    '3Arena',
+    'Phoenix Park Cafe',
+    'Madison Square Garden',
+    'O2 Arena',
+    'Croke Park',
+    'Aviva Stadium',
+];
+const QUICK_LANDMARKS = [
+    'Eiffel Tower',
+    'Colosseum',
+    'Big Ben',
+    'Statue of Liberty',
+    'Christ the Redeemer',
+];
 
 type Props = {
     user: User | null;
@@ -154,12 +187,19 @@ export default function NewsfeedPostDetails({
     onAddMedia,
 }: Props) {
     const insets = useSafeAreaInsets();
+    const { width: windowW, height: windowH } = useWindowDimensions();
     const [sheet, setSheet] = useState<SheetKind>(null);
     const [keyboardHeight, setKeyboardHeight] = useState(0);
     const restingWindowHeight = useRef(Dimensions.get('window').height);
     const [linkError, setLinkError] = useState<string | null>(null);
+    const [locationQuery, setLocationQuery] = useState('');
+    const [locationResults, setLocationResults] = useState<LocationSuggestion[]>([]);
+    const [locationSearching, setLocationSearching] = useState(false);
+    const [placeMode, setPlaceMode] = useState<PlacePickMode>('location');
     const active = items[activeIndex] || items[0];
     const aspect = ratio === 'square' ? 1 : 4 / 5;
+    const previewHeight = Math.round(windowH * 0.34);
+    const previewWidth = Math.min(windowW - 72, Math.round(previewHeight * aspect));
 
     useEffect(() => {
         const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -215,7 +255,68 @@ export default function NewsfeedPostDetails({
         dismissPlaceSuggestions();
         Keyboard.dismiss();
         setSheet(null);
+        setLocationQuery('');
+        setLocationResults([]);
+        setLocationSearching(false);
+        setPlaceMode('location');
     };
+
+    const applyPlacePick = (suggestion: LocationSuggestion, mode: PlacePickMode) => {
+        warmPlaceGeocode(suggestion);
+        const typed = mode === 'location' ? suggestion : { ...suggestion, type: mode };
+        const fields = composerPlaceFieldsFromSuggestion(typed);
+        if (mode === 'location') {
+            onLocationChange(fields.location || composerFieldLabelFromSuggestion(suggestion, 'location'));
+        } else if (mode === 'venue') {
+            onVenueChange(composerFieldLabelFromSuggestion(typed, 'venue'));
+            if (!location.trim() && fields.location) onLocationChange(fields.location);
+        } else {
+            onLandmarkChange(composerFieldLabelFromSuggestion(typed, 'landmark'));
+            if (!location.trim() && fields.location) onLocationChange(fields.location);
+        }
+        setLocationQuery('');
+        setLocationResults([]);
+        setLocationSearching(false);
+    };
+
+    const applyQuickPlace = (name: string, mode: PlacePickMode) => {
+        if (mode === 'location') onLocationChange(name);
+        else if (mode === 'venue') onVenueChange(name);
+        else onLandmarkChange(name);
+        setLocationQuery('');
+        setLocationResults([]);
+    };
+
+    useEffect(() => {
+        if (sheet !== 'location') return undefined;
+        const q = locationQuery.trim();
+        if (q.length < PLACE_SEARCH_MIN_CHARS) {
+            setLocationResults([]);
+            setLocationSearching(false);
+            return undefined;
+        }
+        let cancelled = false;
+        const ctrl = new AbortController();
+        setLocationSearching(true);
+        setLocationResults(searchLocalGazetteer(q, 20, placeMode));
+        const timer = setTimeout(() => {
+            void searchLocations(q, 20, placeMode, ctrl.signal)
+                .then((rows) => {
+                    if (!cancelled) setLocationResults(rows);
+                })
+                .catch(() => {
+                    if (!cancelled) setLocationResults(searchLocalGazetteer(q, 20, placeMode));
+                })
+                .finally(() => {
+                    if (!cancelled) setLocationSearching(false);
+                });
+        }, PLACE_SEARCH_DEBOUNCE_MS);
+        return () => {
+            cancelled = true;
+            ctrl.abort();
+            clearTimeout(timer);
+        };
+    }, [locationQuery, placeMode, sheet]);
 
     const sharePad =
         keyboardHeight > 0 ? keyboardHeight + 8 : Math.max(insets.bottom, 12);
@@ -235,17 +336,7 @@ export default function NewsfeedPostDetails({
                     <Icon name="arrow-back" size={24} color="#FFFFFF" />
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>New post</Text>
-                <TouchableOpacity
-                    onPress={onSaveDraft}
-                    disabled={isSavingDraft || items.length === 0}
-                    accessibilityLabel="Save draft"
-                >
-                    {isSavingDraft ? (
-                        <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                        <Text style={styles.saveDraft}>Draft</Text>
-                    )}
-                </TouchableOpacity>
+                <View style={styles.headerSpacer} />
             </View>
 
             <ScrollView
@@ -259,7 +350,12 @@ export default function NewsfeedPostDetails({
                 }}
             >
                 <Pressable onPress={() => Keyboard.dismiss()} style={styles.previewWrap}>
-                    <View style={[styles.previewFrame, { aspectRatio: aspect }]}>
+                    <View
+                        style={[
+                            styles.previewFrame,
+                            { width: previewWidth, height: previewHeight },
+                        ]}
+                    >
                         {active?.uri ? (
                             <NewsfeedFramedMedia
                                 uri={active.uri}
@@ -278,7 +374,11 @@ export default function NewsfeedPostDetails({
                             ? `Carousel full · ${CAROUSEL_MAX_ITEMS} of ${CAROUSEL_MAX_ITEMS}`
                             : `${items.length} of ${CAROUSEL_MAX_ITEMS} · you can add up to ${CAROUSEL_MAX_ITEMS}`}
                     </Text>
-                    <View style={styles.carouselRow}>
+                    <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.carouselRow}
+                    >
                         {items.map((item, index) => (
                             <TouchableOpacity
                                 key={`${item.uri}-${index}`}
@@ -288,7 +388,11 @@ export default function NewsfeedPostDetails({
                                     index === activeIndex && styles.thumbOn,
                                 ]}
                             >
-                                <Image source={{ uri: item.uri }} style={styles.thumbImage} />
+                                <CarouselSlideThumb
+                                    size={30}
+                                    uri={item.uri}
+                                    type={item.type === 'video' ? 'video' : 'image'}
+                                />
                             </TouchableOpacity>
                         ))}
                         {items.length < CAROUSEL_MAX_ITEMS ? (
@@ -297,10 +401,10 @@ export default function NewsfeedPostDetails({
                                 onPress={onAddMedia}
                                 accessibilityLabel={`Add photos or videos, ${items.length} of ${CAROUSEL_MAX_ITEMS}`}
                             >
-                                <Icon name="add" size={18} color="#FFFFFF" />
+                                <Icon name="add" size={16} color="#FFFFFF" />
                             </TouchableOpacity>
                         ) : null}
-                    </View>
+                    </ScrollView>
                 </Pressable>
 
                 <View style={styles.captionBlock}>
@@ -351,7 +455,12 @@ export default function NewsfeedPostDetails({
 
                 <TouchableOpacity
                     style={styles.row}
-                    onPress={() => setSheet('location')}
+                    onPress={() => {
+                        setLocationQuery('');
+                        setLocationResults([]);
+                        setPlaceMode('location');
+                        setSheet('location');
+                    }}
                     accessibilityRole="button"
                     accessibilityLabel="Add location"
                 >
@@ -442,6 +551,25 @@ export default function NewsfeedPostDetails({
 
             <View style={[styles.shareBar, { paddingBottom: sharePad }]}>
                 <TouchableOpacity
+                    style={[
+                        styles.draftBtn,
+                        (isSavingDraft || items.length === 0) && styles.shareBtnOff,
+                    ]}
+                    onPress={() => {
+                        Keyboard.dismiss();
+                        onSaveDraft();
+                    }}
+                    disabled={isSavingDraft || items.length === 0}
+                    accessibilityRole="button"
+                    accessibilityLabel={isSavingDraft ? 'Saving draft' : 'Save draft'}
+                >
+                    {isSavingDraft ? (
+                        <ActivityIndicator color="#FFFFFF" />
+                    ) : (
+                        <Text style={styles.draftText}>Save draft</Text>
+                    )}
+                </TouchableOpacity>
+                <TouchableOpacity
                     style={[styles.shareBtn, (isUploading || items.length === 0) && styles.shareBtnOff]}
                     onPress={() => {
                         Keyboard.dismiss();
@@ -459,65 +587,197 @@ export default function NewsfeedPostDetails({
                 </TouchableOpacity>
             </View>
 
-            <MatteSheet
+            <Modal
                 visible={sheet === 'location'}
-                title="Add location"
-                onClose={closeSheet}
+                animationType="slide"
+                onRequestClose={closeSheet}
+                statusBarTranslucent
             >
-                <ScrollView
-                    keyboardShouldPersistTaps="always"
-                    onScrollBeginDrag={dismissPlaceSuggestions}
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                    style={[styles.locationRoot, { paddingBottom: Math.max(insets.bottom, 12) }]}
                 >
-                    <Text style={styles.fieldLabel}>Story location</Text>
-                    <PlaceAutocompleteField
-                        bare
-                        showIcon={false}
-                        mode="location"
-                        value={location}
-                        onChange={onLocationChange}
-                        onSelectSuggestion={(s: LocationSuggestion) => {
-                            warmPlaceGeocode(s);
-                            const fields = composerPlaceFieldsFromSuggestion(s);
-                            onLocationChange(fields.location);
-                            if (fields.venue) onVenueChange(fields.venue);
-                            if (fields.landmark) onLandmarkChange(fields.landmark);
-                        }}
-                        placeholder="Add story location"
-                    />
-                    <Text style={styles.fieldLabel}>Venue</Text>
-                    <PlaceAutocompleteField
-                        bare
-                        showIcon={false}
-                        mode="venue"
-                        value={venue}
-                        onChange={onVenueChange}
-                        onSelectSuggestion={(s: LocationSuggestion) => {
-                            warmPlaceGeocode(s);
-                            const fields = composerPlaceFieldsFromSuggestion(s);
-                            if (fields.location) onLocationChange(fields.location);
-                            onVenueChange(fields.venue || fields.location);
-                            if (fields.landmark) onLandmarkChange(fields.landmark);
-                        }}
-                        placeholder="Add venue"
-                    />
-                    <Text style={styles.fieldLabel}>Landmark</Text>
-                    <PlaceAutocompleteField
-                        bare
-                        showIcon={false}
-                        mode="landmark"
-                        value={landmark}
-                        onChange={onLandmarkChange}
-                        onSelectSuggestion={(s: LocationSuggestion) => {
-                            warmPlaceGeocode(s);
-                            const fields = composerPlaceFieldsFromSuggestion(s);
-                            if (fields.location) onLocationChange(fields.location);
-                            if (fields.venue) onVenueChange(fields.venue);
-                            onLandmarkChange(fields.landmark || fields.location);
-                        }}
-                        placeholder="Add landmark (optional)"
-                    />
-                </ScrollView>
-            </MatteSheet>
+                    <View style={[styles.locationHeader, { paddingTop: Math.max(insets.top, 10) }]}>
+                        <TouchableOpacity
+                            style={styles.locationHeaderBtn}
+                            onPress={closeSheet}
+                            accessibilityRole="button"
+                            accessibilityLabel="Close location picker"
+                        >
+                            <Icon name="close" size={24} color="#FFFFFF" />
+                        </TouchableOpacity>
+                        <Text style={styles.locationHeaderTitle}>
+                            {placeMode === 'venue'
+                                ? 'Select a venue'
+                                : placeMode === 'landmark'
+                                  ? 'Select a landmark'
+                                  : 'Select a location'}
+                        </Text>
+                        <TouchableOpacity
+                            style={styles.locationHeaderBtn}
+                            onPress={closeSheet}
+                            accessibilityRole="button"
+                            accessibilityLabel="Done selecting location"
+                        >
+                            <Text style={styles.locationHeaderDone}>Done</Text>
+                        </TouchableOpacity>
+                    </View>
+                    <View style={styles.locationSearchWrap}>
+                        <Icon name="search" size={18} color="#8E8E93" />
+                        <TextInput
+                            value={locationQuery}
+                            onChangeText={setLocationQuery}
+                            placeholder={
+                                placeMode === 'venue'
+                                    ? 'Search for a venue...'
+                                    : placeMode === 'landmark'
+                                      ? 'Search for a landmark...'
+                                      : 'Search for a location...'
+                            }
+                            placeholderTextColor="#8E8E93"
+                            style={styles.locationSearchInput}
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            autoFocus
+                        />
+                    </View>
+                    <View style={styles.placeModeRow}>
+                        {PLACE_MODE_CHIPS.map((chip) => {
+                            const on = placeMode === chip.id;
+                            return (
+                                <TouchableOpacity
+                                    key={chip.id}
+                                    style={[styles.placeModeChip, on && styles.placeModeChipOn]}
+                                    onPress={() => {
+                                        setPlaceMode(chip.id);
+                                        setLocationResults([]);
+                                    }}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected: on }}
+                                    accessibilityLabel={chip.label}
+                                >
+                                    <Icon
+                                        name={chip.icon}
+                                        size={15}
+                                        color={on ? '#111111' : '#FFFFFF'}
+                                    />
+                                    <Text style={[styles.placeModeText, on && styles.placeModeTextOn]}>
+                                        {chip.label}
+                                    </Text>
+                                </TouchableOpacity>
+                            );
+                        })}
+                    </View>
+                    <ScrollView keyboardShouldPersistTaps="handled" style={styles.locationList}>
+                        {location.trim() || venue.trim() || landmark.trim() ? (
+                            <View style={styles.selectedPlaces}>
+                                {location.trim() ? (
+                                    <TouchableOpacity
+                                        style={styles.selectedPlaceRow}
+                                        onPress={() => onLocationChange('')}
+                                    >
+                                        <Text style={styles.selectedPlaceLabel}>Location</Text>
+                                        <Text style={styles.selectedPlaceValue} numberOfLines={1}>
+                                            {location.trim()}
+                                        </Text>
+                                        <Icon name="close" size={16} color="rgba(255,255,255,0.55)" />
+                                    </TouchableOpacity>
+                                ) : null}
+                                {venue.trim() ? (
+                                    <TouchableOpacity
+                                        style={styles.selectedPlaceRow}
+                                        onPress={() => onVenueChange('')}
+                                    >
+                                        <Text style={styles.selectedPlaceLabel}>Venue</Text>
+                                        <Text style={styles.selectedPlaceValue} numberOfLines={1}>
+                                            {venue.trim()}
+                                        </Text>
+                                        <Icon name="close" size={16} color="rgba(255,255,255,0.55)" />
+                                    </TouchableOpacity>
+                                ) : null}
+                                {landmark.trim() ? (
+                                    <TouchableOpacity
+                                        style={styles.selectedPlaceRow}
+                                        onPress={() => onLandmarkChange('')}
+                                    >
+                                        <Text style={styles.selectedPlaceLabel}>Landmark</Text>
+                                        <Text style={styles.selectedPlaceValue} numberOfLines={1}>
+                                            {landmark.trim()}
+                                        </Text>
+                                        <Icon name="close" size={16} color="rgba(255,255,255,0.55)" />
+                                    </TouchableOpacity>
+                                ) : null}
+                            </View>
+                        ) : null}
+                        {locationQuery.trim().length < PLACE_SEARCH_MIN_CHARS
+                            ? (placeMode === 'venue'
+                                  ? QUICK_VENUES
+                                  : placeMode === 'landmark'
+                                    ? QUICK_LANDMARKS
+                                    : locationChips
+                              ).map((chip) => (
+                                  <TouchableOpacity
+                                      key={chip}
+                                      style={styles.locationRow}
+                                      onPress={() => applyQuickPlace(chip, placeMode)}
+                                  >
+                                      <Icon
+                                          name={
+                                              placeMode === 'venue'
+                                                  ? 'business-outline'
+                                                  : placeMode === 'landmark'
+                                                    ? 'flag-outline'
+                                                    : 'location-outline'
+                                          }
+                                          size={22}
+                                          color="#FFFFFF"
+                                      />
+                                      <View style={styles.locationCopy}>
+                                          <Text style={styles.locationTitle}>{chip}</Text>
+                                      </View>
+                                  </TouchableOpacity>
+                              ))
+                            : null}
+                        {locationSearching && locationResults.length === 0 ? (
+                            <ActivityIndicator color="#FFFFFF" style={styles.locationLoader} />
+                        ) : null}
+                        {locationQuery.trim().length >= PLACE_SEARCH_MIN_CHARS &&
+                        !locationSearching &&
+                        locationResults.length === 0 ? (
+                            <Text style={styles.locationEmpty}>No places found</Text>
+                        ) : null}
+                        {locationResults.map((row, index) => {
+                            const title = row.display_name || row.name.split(',')[0];
+                            const meta = [row.city, row.country].filter(Boolean).join(', ');
+                            const iconName =
+                                placeMode === 'venue'
+                                    ? 'business-outline'
+                                    : placeMode === 'landmark'
+                                      ? 'flag-outline'
+                                      : 'location-outline';
+                            return (
+                                <TouchableOpacity
+                                    key={`${row.place_id || row.type}-${row.name}-${index}`}
+                                    style={styles.locationRow}
+                                    onPress={() => applyPlacePick(row, placeMode)}
+                                >
+                                    <Icon name={iconName} size={22} color="#FFFFFF" />
+                                    <View style={styles.locationCopy}>
+                                        <Text style={styles.locationTitle} numberOfLines={1}>
+                                            {title}
+                                        </Text>
+                                        {meta && meta.toLowerCase() !== title.toLowerCase() ? (
+                                            <Text style={styles.locationMeta} numberOfLines={1}>
+                                                {meta}
+                                            </Text>
+                                        ) : null}
+                                    </View>
+                                </TouchableOpacity>
+                            );
+                        })}
+                    </ScrollView>
+                </KeyboardAvoidingView>
+            </Modal>
 
             <MatteSheet visible={sheet === 'link'} title="Learn more link" onClose={closeSheet}>
                 <Text style={styles.sheetHint}>
@@ -608,11 +868,9 @@ const styles = StyleSheet.create({
         flex: 1,
         marginLeft: 4,
     },
-    saveDraft: {
-        color: 'rgba(255,255,255,0.7)',
-        fontSize: 14,
-        fontWeight: '600',
-        paddingHorizontal: 8,
+    headerSpacer: {
+        width: 40,
+        height: 40,
     },
     scroll: {
         flex: 1,
@@ -623,37 +881,35 @@ const styles = StyleSheet.create({
     previewWrap: {
         alignItems: 'center',
         paddingHorizontal: 28,
-        paddingTop: 8,
+        paddingTop: 4,
     },
     previewFrame: {
-        width: '100%',
-        maxWidth: 280,
         backgroundColor: '#111111',
         overflow: 'hidden',
+        borderRadius: 16,
     },
     emptyPick: {
         flex: 1,
         alignItems: 'center',
         justifyContent: 'center',
-        minHeight: 180,
     },
     limitCopy: {
         color: 'rgba(255,255,255,0.55)',
         fontSize: 12,
         fontWeight: '500',
-        marginTop: 10,
+        marginTop: 6,
         textAlign: 'center',
     },
     carouselRow: {
         flexDirection: 'row',
-        flexWrap: 'wrap',
         gap: 6,
-        marginTop: 10,
-        justifyContent: 'center',
+        marginTop: 6,
+        paddingHorizontal: 4,
+        alignItems: 'center',
     },
     thumb: {
-        width: 36,
-        height: 36,
+        width: 32,
+        height: 32,
         borderRadius: 6,
         overflow: 'hidden',
         borderWidth: 1,
@@ -662,13 +918,9 @@ const styles = StyleSheet.create({
     thumbOn: {
         borderColor: '#FFFFFF',
     },
-    thumbImage: {
-        width: '100%',
-        height: '100%',
-    },
     thumbAdd: {
-        width: 36,
-        height: 36,
+        width: 32,
+        height: 32,
         borderRadius: 6,
         alignItems: 'center',
         justifyContent: 'center',
@@ -676,20 +928,21 @@ const styles = StyleSheet.create({
     },
     captionBlock: {
         paddingHorizontal: 16,
-        paddingTop: 18,
-        paddingBottom: 8,
+        paddingTop: 10,
+        paddingBottom: 4,
     },
     captionInput: {
         color: '#FFFFFF',
         fontSize: 16,
-        minHeight: 44,
+        minHeight: 36,
+        maxHeight: 72,
         padding: 0,
         textAlignVertical: 'top',
     },
     charCount: {
         color: 'rgba(255,255,255,0.38)',
-        fontSize: 12,
-        marginTop: 6,
+        fontSize: 11,
+        marginTop: 2,
         textAlign: 'right',
     },
     mentionList: {
@@ -710,7 +963,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 16,
-        paddingVertical: 14,
+        paddingVertical: 11,
         gap: 12,
     },
     rowBody: {
@@ -728,12 +981,12 @@ const styles = StyleSheet.create({
     },
     chipRow: {
         paddingHorizontal: 16,
-        paddingBottom: 8,
+        paddingBottom: 4,
         gap: 8,
     },
     chip: {
         paddingHorizontal: 12,
-        paddingVertical: 8,
+        paddingVertical: 6,
         borderRadius: 16,
         backgroundColor: '#2A2A2C',
         maxWidth: 180,
@@ -750,11 +1003,28 @@ const styles = StyleSheet.create({
         color: '#111111',
     },
     shareBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
         paddingHorizontal: 16,
         paddingTop: 8,
         backgroundColor: '#000000',
     },
+    draftBtn: {
+        flex: 1,
+        minHeight: 48,
+        borderRadius: 12,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#2A2A2C',
+        marginRight: 10,
+    },
+    draftText: {
+        color: '#FFFFFF',
+        fontSize: 16,
+        fontWeight: '700',
+    },
     shareBtn: {
+        flex: 1,
         minHeight: 48,
         borderRadius: 12,
         alignItems: 'center',
@@ -814,14 +1084,6 @@ const styles = StyleSheet.create({
         fontSize: 13,
         marginBottom: 12,
     },
-    fieldLabel: {
-        color: 'rgba(255,255,255,0.5)',
-        fontSize: 12,
-        fontWeight: '700',
-        letterSpacing: 0.3,
-        marginTop: 12,
-        marginBottom: 6,
-    },
     linkInput: {
         color: '#FFFFFF',
         fontSize: 16,
@@ -851,5 +1113,132 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 14,
         fontWeight: '600',
+    },
+    locationRoot: {
+        flex: 1,
+        backgroundColor: '#121214',
+    },
+    locationHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 8,
+        paddingBottom: 8,
+    },
+    locationHeaderBtn: {
+        minWidth: 56,
+        height: 40,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    locationHeaderTitle: {
+        color: '#FFFFFF',
+        fontSize: 17,
+        fontWeight: '700',
+    },
+    locationHeaderDone: {
+        color: '#6C8CFF',
+        fontSize: 16,
+        fontWeight: '700',
+    },
+    locationSearchWrap: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginHorizontal: 16,
+        marginBottom: 8,
+        borderRadius: 12,
+        paddingHorizontal: 12,
+        backgroundColor: '#2C2C2E',
+        gap: 8,
+    },
+    locationSearchInput: {
+        flex: 1,
+        color: '#FFFFFF',
+        fontSize: 16,
+        paddingVertical: 11,
+    },
+    placeModeRow: {
+        flexDirection: 'row',
+        gap: 8,
+        paddingHorizontal: 16,
+        paddingBottom: 10,
+    },
+    placeModeChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 16,
+        backgroundColor: '#2A2A2C',
+    },
+    placeModeChipOn: {
+        backgroundColor: '#FFFFFF',
+    },
+    placeModeText: {
+        color: '#FFFFFF',
+        fontSize: 13,
+        fontWeight: '600',
+    },
+    placeModeTextOn: {
+        color: '#111111',
+    },
+    selectedPlaces: {
+        marginHorizontal: 16,
+        marginBottom: 8,
+        borderRadius: 12,
+        backgroundColor: '#1C1C1E',
+        overflow: 'hidden',
+    },
+    selectedPlaceRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+    },
+    selectedPlaceLabel: {
+        color: 'rgba(255,255,255,0.5)',
+        fontSize: 12,
+        fontWeight: '700',
+        width: 72,
+    },
+    selectedPlaceValue: {
+        flex: 1,
+        color: '#FFFFFF',
+        fontSize: 14,
+        fontWeight: '600',
+    },
+    locationList: {
+        flex: 1,
+    },
+    locationRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+    },
+    locationCopy: {
+        flex: 1,
+    },
+    locationTitle: {
+        color: '#FFFFFF',
+        fontSize: 16,
+        fontWeight: '600',
+    },
+    locationMeta: {
+        color: 'rgba(255,255,255,0.5)',
+        fontSize: 13,
+        marginTop: 2,
+    },
+    locationLoader: {
+        marginTop: 24,
+    },
+    locationEmpty: {
+        color: '#8E8E93',
+        textAlign: 'center',
+        paddingVertical: 24,
+        fontSize: 14,
     },
 });

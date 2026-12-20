@@ -603,6 +603,8 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
                     visible={showTagUserModal}
                     onClose={() => setShowTagUserModal(false)}
                     taggedUsers={taggedUsers}
+                    presentation="fullscreen"
+                    onTaggedUsersChange={setTaggedUsers}
                     onSelectUser={(handle) => {
                         const normalized = handle.replace(/^@+/, '').trim();
                         if (!normalized) return;
