@@ -728,6 +728,7 @@ export async function updateAuthProfile(data: {
     display_name?: string;
     handle?: string;
     avatar_url?: string | null;
+    email?: string;
     bio?: string | null;
     places_traveled?: string[];
     favourite_places?: string[];

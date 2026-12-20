@@ -155,7 +155,6 @@ import FeedPageLayout, {
     FEED_CARD_CAPTION_PADDING,
     FEED_CARD_ENGAGEMENT_BAR_DIMMED,
     FEED_CARD_MEDIA_WRAP,
-    FEED_CARD_SPONSORED_ROW,
     FEED_CARD_UPLOAD_OVERLAY,
     FEED_CARD_UPLOAD_SUBTITLE,
     FEED_CARD_UPLOAD_TITLE,
@@ -202,7 +201,6 @@ import { Dimensions } from 'react-native';
 import UploadProgressToast from '../components/UploadProgressToast.native';
 import { subscribeUploadOverlay } from '../utils/uploadOverlayNative';
 import FeedEngagementRow from '../components/FeedEngagementRow';
-import FeedEngagementRightActions from '../components/FeedEngagementRightActions.native';
 import FeedPostHeader from '../components/FeedPostHeader.native';
 import FeedCaptionText from '../components/FeedCaptionText.native';
 import FeedLearnMoreSticker from '../components/FeedLearnMoreSticker.native';
@@ -227,11 +225,9 @@ import FeedOverlayHost from '../components/FeedOverlayHost.native';
 import ShareToStoriesModal from '../components/ShareToStoriesModal.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import DeletePostConfirmSheet from '../components/DeletePostConfirmSheet.native';
-import BoostMetricsPanel from '../components/BoostMetricsPanel.native';
-import ActiveBoostStatusCard from '../components/ActiveBoostStatusCard.native';
 import BoostSelectionModal from '../components/BoostSelectionModal.native';
 import { subscribeStoriesRefresh } from '../utils/storiesRefreshNative';
-import { getActiveBoost, getAllActiveBoostLabels } from '../api/boost';
+import { getAllActiveBoostLabels } from '../api/boost';
 import { checkLocationAlert, toggleLocationAlert } from '../api/locationAlerts';
 import { BOOST_STATUS_REFRESH_EVENT } from '../navigation/linking';
 import { withActiveBoost } from '../utils/boostFeedTracking';
@@ -1318,8 +1314,6 @@ const FeedCard = React.memo(function FeedCard({
         }
     }
     const likeButtonRef = React.useRef<View>(null);
-    const [isMetricsOpen, setIsMetricsOpen] = React.useState(false);
-    const [boostMetricsActive, setBoostMetricsActive] = React.useState(Boolean(post.isBoosted));
     const [learnMoreOpen, setLearnMoreOpen] = React.useState(false);
     const isMutualFollow = useMutualFollow(post, isCurrentUser);
     const videoMediaRef = React.useRef<FeedPostMediaHandle>(null);
@@ -1533,8 +1527,9 @@ const FeedCard = React.memo(function FeedCard({
             hasPendingFollowRequest(viewerHandle, profileHandle),
     );
     const postTags = Array.isArray(post.tags) ? post.tags : [];
-    const showBoostMetrics =
-        isCurrentUser && !post.originalUserHandle && (post.isBoosted || boostMetricsActive);
+    const showPromotedCta = Boolean(
+        post.isBoosted && (onVisitHandle || onVisitProfile || profileHandle),
+    );
 
     const carouselIndexRef = React.useRef(carouselIndex);
     carouselIndexRef.current = carouselIndex;
@@ -1635,20 +1630,6 @@ const FeedCard = React.memo(function FeedCard({
         carouselResumeAppliedRef.current = true;
         setCarouselIndex(index);
     }, []);
-
-    React.useEffect(() => {
-        if (!isCurrentUser || post.originalUserHandle) {
-            setBoostMetricsActive(false);
-            return;
-        }
-        let cancelled = false;
-        void getActiveBoost(post.id).then((boost) => {
-            if (!cancelled) setBoostMetricsActive(Boolean(boost?.isActive));
-        });
-        return () => {
-            cancelled = true;
-        };
-    }, [post.id, isCurrentUser, post.originalUserHandle, post.isBoosted]);
 
     const mediaGesturesEnabled = !isClientUploading && !isClientUploadFailed;
 
@@ -1776,12 +1757,6 @@ const FeedCard = React.memo(function FeedCard({
         <View style={FEED_POST_CARD_STYLE}>
             <FeedPostTagRow tags={postTags} />
 
-            {post.isBoosted && (
-                <View style={FEED_CARD_SPONSORED_ROW}>
-                    <PromotedBadge />
-                </View>
-            )}
-
             {textOnlyPost ? (
                 <>
                 <FeedTextOnlyFeedLayout
@@ -1840,14 +1815,28 @@ const FeedCard = React.memo(function FeedCard({
                         distributed
                         tone="feed"
                     />
-                    {showBoostMetrics ? (
-                        <FeedEngagementRightActions
-                            showMetrics
-                            metricsOpen={isMetricsOpen}
-                            onToggleMetrics={() => setIsMetricsOpen((v) => !v)}
-                        />
-                    ) : null}
                 </View>
+                {post.isBoosted ? (
+                    <View style={styles.promotedMetaRow}>
+                        <PromotedBadge compact />
+                    </View>
+                ) : null}
+                {showPromotedCta ? (
+                    <View style={styles.promotedCtaTextOnlyWrap}>
+                        <Pressable
+                            style={styles.promotedCta}
+                            onPress={() => {
+                                if (onVisitHandle) onVisitHandle(profileHandle);
+                                else onVisitProfile?.();
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel="View profile"
+                        >
+                            <Text style={styles.promotedCtaText}>View profile</Text>
+                            <Icon name="chevron-forward" size={16} color="#FFFFFF" />
+                        </Pressable>
+                    </View>
+                ) : null}
                 </>
             ) : (
                 <>
@@ -2016,14 +2005,6 @@ const FeedCard = React.memo(function FeedCard({
                                 distributed
                                 tone="feed"
                             />
-                            {showBoostMetrics ? (
-                                <FeedEngagementRightActions
-                                    showMetrics
-                                    metricsOpen={isMetricsOpen}
-                                    onToggleMetrics={() => setIsMetricsOpen((v) => !v)}
-                                    tone="feed"
-                                />
-                            ) : null}
                         </View>
                     ) : null}
 
@@ -2031,7 +2012,9 @@ const FeedCard = React.memo(function FeedCard({
                 </>
             )}
 
-            {!textOnlyPost && hasFeedMedia && (displayCaption.length > 0 || Boolean(learnMoreUrl)) ? (
+            {!textOnlyPost &&
+            hasFeedMedia &&
+            (displayCaption.length > 0 || Boolean(learnMoreUrl) || Boolean(post.isBoosted)) ? (
                 <View style={FEED_CARD_CAPTION_PADDING}>
                     {displayCaption.length > 0 ? (
                         <Pressable
@@ -2049,7 +2032,17 @@ const FeedCard = React.memo(function FeedCard({
                             />
                         </Pressable>
                     ) : null}
-                    {learnMoreUrl ? (
+                    {post.isBoosted ? (
+                        <View
+                            style={[
+                                styles.promotedMeta,
+                                displayCaption.length > 0 ? styles.promotedMetaAfterCaption : null,
+                            ]}
+                        >
+                            <PromotedBadge compact />
+                        </View>
+                    ) : null}
+                    {learnMoreUrl && !post.isBoosted ? (
                         <View style={{ marginTop: displayCaption.length > 0 ? 10 : 0 }}>
                             <FeedLearnMoreSticker
                                 align="start"
@@ -2058,19 +2051,26 @@ const FeedCard = React.memo(function FeedCard({
                             />
                         </View>
                     ) : null}
+                    {showPromotedCta ? (
+                        <Pressable
+                            style={styles.promotedCta}
+                            onPress={() => {
+                                if (onVisitHandle) onVisitHandle(profileHandle);
+                                else onVisitProfile?.();
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel="View profile"
+                        >
+                            <Text style={styles.promotedCtaText}>View profile</Text>
+                            <Icon name="chevron-forward" size={16} color="#FFFFFF" />
+                        </Pressable>
+                    ) : null}
                     <InAppLinkBrowserSheet
                         visible={learnMoreOpen}
                         url={learnMoreUrl}
                         onClose={() => setLearnMoreOpen(false)}
                     />
                 </View>
-            ) : null}
-
-            {showBoostMetrics ? (
-                <ActiveBoostStatusCard post={post} />
-            ) : null}
-            {showBoostMetrics ? (
-                <BoostMetricsPanel post={post} isOpen={isMetricsOpen} />
             ) : null}
 
             {post.bannerText ? <FeedNewsTicker text={post.bannerText} /> : null}
@@ -7771,6 +7771,39 @@ const styles = StyleSheet.create({
         borderColor: 'rgba(255, 255, 255, 0.55)',
         zIndex: 80,
         elevation: Platform.OS === 'android' ? 80 : 0,
+    },
+    promotedMetaRow: {
+        paddingHorizontal: 12,
+        paddingTop: 6,
+        paddingBottom: 2,
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    promotedMeta: {
+        marginTop: 0,
+    },
+    promotedMetaAfterCaption: {
+        marginTop: 6,
+    },
+    promotedCtaTextOnlyWrap: {
+        paddingHorizontal: 12,
+        paddingBottom: 10,
+    },
+    promotedCta: {
+        marginTop: 10,
+        height: 42,
+        borderRadius: 8,
+        paddingHorizontal: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 2,
+        backgroundColor: '#FE2C55',
+    },
+    promotedCtaText: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '700',
     },
     /** Action bar sits under media as a sibling — never absolute over the poster. */
     mediaEngagementBelow: {

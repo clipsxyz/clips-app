@@ -61,6 +61,8 @@ import ProfilePostNotifySheet, {
     type ProfilePostNotifySheetMode,
 } from '../components/ProfilePostNotifySheet.native';
 import ShareProfileSheet from '../components/ShareProfileSheet.native';
+import ProfileBioLink from '../components/ProfileBioLink.native';
+import InAppLinkBrowserSheet from '../components/InAppLinkBrowserSheet.native';
 import ProfileQRCodeModal from '../components/ProfileQRCodeModal.native';
 import PickGroupToInviteFeedUserModal from '../components/PickGroupToInviteFeedUserModal.native';
 import ViewProfileConnectionsModal, {
@@ -123,6 +125,7 @@ export default function ViewProfileScreen({ route, navigation }: any) {
     const [showInviteToGroup, setShowInviteToGroup] = useState(false);
     const [showNoPlacesAlert, setShowNoPlacesAlert] = useState(false);
     const [showFollowRequestAlert, setShowFollowRequestAlert] = useState(false);
+    const [profileLinkBrowserUrl, setProfileLinkBrowserUrl] = useState<string | null>(null);
     const [profilePostsCursor, setProfilePostsCursor] = useState<string | number | null>(null);
     const [profilePostsHasMore, setProfilePostsHasMore] = useState(false);
     const [profilePostsLoadingMore, setProfilePostsLoadingMore] = useState(false);
@@ -1377,21 +1380,17 @@ const result = await followOrRequest({
                     <Text style={styles.bio}>{profileUser.bio.trim()}</Text>
                 ) : null}
 
-                {(socialLinks.website ||
-                    socialLinks.x ||
+                <ProfileBioLink
+                    url={socialLinks.website}
+                    onPress={(href) => setProfileLinkBrowserUrl(href)}
+                    style={styles.bioLink}
+                />
+
+                {(socialLinks.x ||
                     socialLinks.instagram ||
                     socialLinks.tiktok ||
                     socialLinks.podcast) ? (
                     <View style={styles.socialLinksRow}>
-                            {socialLinks.website ? (
-                                <TouchableOpacity
-                                    style={styles.socialLinkIconButton}
-                                    onPress={() => void openExternalLink(socialLinks.website)}
-                                    accessibilityLabel="Website"
-                                >
-                                    <Icon name="link-outline" size={ox(20)} color="#FFFFFF" />
-                                </TouchableOpacity>
-                            ) : null}
                             {socialLinks.x ? (
                                 <TouchableOpacity
                                     style={styles.socialLinkIconButton}
@@ -1655,6 +1654,11 @@ const result = await followOrRequest({
                 onConfirm={() => setShowFollowRequestAlert(false)}
                 onDismiss={() => setShowFollowRequestAlert(false)}
             />
+            <InAppLinkBrowserSheet
+                visible={profileLinkBrowserUrl != null}
+                url={profileLinkBrowserUrl}
+                onClose={() => setProfileLinkBrowserUrl(null)}
+            />
             </View>
         </GazetteerScreenShell>
     );
@@ -1905,6 +1909,9 @@ const styles = StyleSheet.create({
         lineHeight: 21,
         paddingHorizontal: 16,
         paddingTop: 12,
+    },
+    bioLink: {
+        paddingHorizontal: 16,
     },
     bioPlaceholder: {
         fontSize: ox(14),

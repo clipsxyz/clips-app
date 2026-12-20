@@ -97,6 +97,8 @@ import ShareToStoriesModal from '../components/ShareToStoriesModal.native';
 import FeedShareModal from '../components/FeedShareModal';
 import CollectionCoverThumb from '../components/CollectionCoverThumb.native';
 import ProfilePassportCards, { type ProfileCardId } from '../components/ProfilePassportCards.native';
+import ProfileBioLink from '../components/ProfileBioLink.native';
+import InAppLinkBrowserSheet from '../components/InAppLinkBrowserSheet.native';
 import ProfilePictureModal from '../components/ProfilePictureModal.native';
 import ProfileStoryRing from '../components/ProfileStoryRing.native';
 import { useStoryRingState } from '../hooks/useHasActiveStories';
@@ -172,6 +174,7 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     const [profileMenuOpen, setProfileMenuOpen] = useState(false);
     const [placesSheetOpen, setPlacesSheetOpen] = useState(false);
     const [shareProfileOpen, setShareProfileOpen] = useState(false);
+    const [profileLinkBrowserUrl, setProfileLinkBrowserUrl] = useState<string | null>(null);
     const [tabsPinned, setTabsPinned] = useState(false);
     const [profileHeaderHeight, setProfileHeaderHeight] = useState(0);
     const [identityHeight, setIdentityHeight] = useState(0);
@@ -211,7 +214,11 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         const value = String(url || '').trim();
         if (!value) return;
         const href = /^https?:\/\//i.test(value) ? value : `https://${value}`;
-        void Linking.openURL(href).catch(() => {});
+        try {
+            void Linking.openURL(href).catch(() => {});
+        } catch {
+            // Ignore unsupported schemes / missing handlers.
+        }
     };
     const openPlaces = () => {
         setPlacesSheetOpen(true);
@@ -1386,13 +1393,13 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
 
                 {user?.bio?.trim() ? <Text style={styles.identityBio}>{user.bio.trim()}</Text> : null}
 
-                {(socialLinks.website || socialLinks.x || socialLinks.instagram || socialLinks.tiktok || socialLinks.podcast) ? (
+                <ProfileBioLink
+                    url={socialLinks.website}
+                    onPress={(href) => setProfileLinkBrowserUrl(href)}
+                />
+
+                {(socialLinks.x || socialLinks.instagram || socialLinks.tiktok || socialLinks.podcast) ? (
                     <View style={styles.socialLinksRow}>
-                        {socialLinks.website ? (
-                            <TouchableOpacity style={styles.socialLinkIcon} onPress={() => openExternalProfileLink(socialLinks.website)} accessibilityLabel="Website">
-                                <Icon name="link-outline" size={ox(20)} color="#FFFFFF" />
-                            </TouchableOpacity>
-                        ) : null}
                         {socialLinks.x ? (
                             <TouchableOpacity
                                 style={styles.socialLinkIcon}
@@ -2336,6 +2343,15 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                     <TouchableOpacity
                         style={styles.editSheetOption}
                         activeOpacity={0.85}
+                        onPress={() => setOpenPassportCardRequest('link')}
+                    >
+                        <Icon name="link-outline" size={ox(24)} color="#FFFFFF" />
+                        <Text style={styles.editSheetOptionText}>Link</Text>
+                        <Icon name="chevron-forward" size={ox(20)} color="rgba(255,255,255,0.35)" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.editSheetOption}
+                        activeOpacity={0.85}
                         onPress={() => setOpenPassportCardRequest('social')}
                     >
                         <Icon name="link-outline" size={ox(24)} color="#FFFFFF" />
@@ -2554,6 +2570,11 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 visible={showProfilePictureModal}
                 onClose={() => setShowProfilePictureModal(false)}
                 onCreateAvatar={() => navigation.navigate('AvatarCreator')}
+            />
+            <InAppLinkBrowserSheet
+                visible={profileLinkBrowserUrl != null}
+                url={profileLinkBrowserUrl}
+                onClose={() => setProfileLinkBrowserUrl(null)}
             />
         </GazetteerScreenShell>
     );

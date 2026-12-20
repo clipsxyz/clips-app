@@ -176,6 +176,68 @@ class AuthControllerTest extends TestCase
         ]);
     }
 
+    public function test_update_profile_can_change_email(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'old@example.com',
+        ]);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->putJson('/api/auth/profile', [
+                'email' => '  New.Address@Example.com ',
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJson([
+                'id' => $user->id,
+                'email' => 'new.address@example.com',
+            ]);
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'email' => 'new.address@example.com',
+        ]);
+    }
+
+    public function test_update_profile_rejects_taken_email(): void
+    {
+        User::factory()->create([
+            'email' => 'taken@example.com',
+        ]);
+        $user = User::factory()->create([
+            'email' => 'mine@example.com',
+        ]);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->putJson('/api/auth/profile', [
+                'email' => 'taken@example.com',
+            ]);
+
+        $response->assertStatus(400);
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'email' => 'mine@example.com',
+        ]);
+    }
+
+    public function test_update_profile_rejects_invalid_email(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'mine@example.com',
+        ]);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->putJson('/api/auth/profile', [
+                'email' => 'not-an-email',
+            ]);
+
+        $response->assertStatus(400);
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'email' => 'mine@example.com',
+        ]);
+    }
+
     public function test_update_profile_rejects_invalid_avatar_preset(): void
     {
         $user = User::factory()->create([

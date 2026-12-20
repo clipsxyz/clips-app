@@ -377,6 +377,12 @@ class AuthController extends Controller
             return response()->json(['error' => 'Unauthorized'], 401);
         }
 
+        if ($request->exists('email')) {
+            $request->merge([
+                'email' => strtolower(trim((string) $request->input('email', ''))),
+            ]);
+        }
+
         $validator = Validator::make($request->all(), [
             'display_name' => 'sometimes|string|min:1|max:100',
             'handle' => [
@@ -386,6 +392,13 @@ class AuthController extends Controller
                 'max:100',
                 'regex:/^[a-zA-Z0-9]+@[a-zA-Z0-9]+$/',
                 Rule::unique('users', 'handle')->ignore($user->id),
+            ],
+            'email' => [
+                'sometimes',
+                'required',
+                'email',
+                'max:255',
+                Rule::unique('users', 'email')->ignore($user->id),
             ],
             'bio' => 'sometimes|nullable|string|max:5000',
             'places_traveled' => 'sometimes|nullable|array|max:80',
@@ -427,6 +440,15 @@ class AuthController extends Controller
         foreach ($fillable as $field) {
             if (array_key_exists($field, $data)) {
                 $user->{$field} = $data[$field];
+            }
+        }
+        if (array_key_exists('email', $data)) {
+            $nextEmail = (string) $data['email'];
+            if (strcasecmp((string) $user->email, $nextEmail) !== 0) {
+                $user->email = $nextEmail;
+                if (Schema::hasColumn('users', 'email_verified_at')) {
+                    $user->email_verified_at = null;
+                }
             }
         }
         if (array_key_exists('location_local', $data)

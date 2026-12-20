@@ -28,6 +28,8 @@ import { fetchCitiesForRegion, fetchRegionsForCountry } from '../utils/googleMap
 import { parsedPlaceFeedFromSuggestion } from '../utils/placeFeedLevels';
 import type { LocationSuggestion } from '../api/locations';
 import type { User } from '../types';
+import { gazetteerAlert } from '../utils/gazetteerAlertNative';
+import { parseProfileBioLinkInput } from '../utils/profileBioLink';
 import {
     profilePassportCard,
     profilePassportEditHub,
@@ -41,6 +43,7 @@ import {
 export type ProfileCardId =
     | 'name'
     | 'bio'
+    | 'link'
     | 'social'
     | 'personal'
     | 'account'
@@ -259,6 +262,8 @@ export default function ProfilePassportCards({
 
     const [displayName, setDisplayName] = useState(user?.name || '');
     const [bio, setBio] = useState(user?.bio || '');
+    const [emailDraft, setEmailDraft] = useState(user?.email || '');
+    const [bioLink, setBioLink] = useState(user?.socialLinks?.website || '');
     const [socialLinks, setSocialLinks] = useState({
         website: user?.socialLinks?.website || '',
         x: user?.socialLinks?.x || '',
@@ -296,6 +301,8 @@ export default function ProfilePassportCards({
     useEffect(() => {
         setDisplayName(user?.name || '');
         setBio(user?.bio || '');
+        setEmailDraft(user?.email || '');
+        setBioLink(user?.socialLinks?.website || '');
         setSocialLinks({
             website: user?.socialLinks?.website || '',
             x: user?.socialLinks?.x || '',
@@ -333,6 +340,13 @@ export default function ProfilePassportCards({
                     }
                     if (key === 'countryFlag') {
                         next.countryFlag = typeof val === 'string' && val.trim() ? val.trim() : undefined;
+                        continue;
+                    }
+                    if (key === 'socialLinks') {
+                        next.socialLinks =
+                            val && typeof val === 'object' && Object.keys(val as object).length > 0
+                                ? (val as User['socialLinks'])
+                                : undefined;
                         continue;
                     }
                     if (val === undefined || val === null) continue;
@@ -505,6 +519,8 @@ export default function ProfilePassportCards({
                 return 'Edit name';
             case 'bio':
                 return 'Edit Bio';
+            case 'link':
+                return 'Link';
             case 'social':
                 return 'Social Links';
             case 'personal':
@@ -578,13 +594,67 @@ export default function ProfilePassportCards({
 
     const saveBio = async () => {
         if (!user) return;
-        setSaving(true);
         const bioTrim = bio.trim();
+        const emailTrim = emailDraft.trim().toLowerCase();
+        if (!emailTrim || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim)) {
+            gazetteerAlert('Invalid email', 'Enter the email you use to sign in.');
+            return;
+        }
+        setSaving(true);
         try {
-            const ok = await persistLaravelProfile({ bio: bioTrim || null });
-            if (!ok) login({ ...user, bio: bioTrim || undefined });
+            const patch: { bio: string | null; email?: string } = { bio: bioTrim || null };
+            if (emailTrim !== String(user.email || '').trim().toLowerCase()) {
+                patch.email = emailTrim;
+            }
+            const ok = await persistLaravelProfile(patch);
+            if (!ok) {
+                if (isLaravelApiEnabled()) {
+                    gazetteerAlert('Could not save', 'That email may already be in use. Try another address.');
+                    return;
+                }
+                login({ ...user, bio: bioTrim || undefined, email: emailTrim });
+            }
         } catch {
-            login({ ...user, bio: bioTrim || undefined });
+            if (isLaravelApiEnabled()) {
+                gazetteerAlert('Could not save', 'Could not update your profile. Try again.');
+                return;
+            }
+            login({ ...user, bio: bioTrim || undefined, email: emailTrim });
+        } finally {
+            setSaving(false);
+        }
+        setSelectedCard(null);
+    };
+
+    const persistSocialLinks = async (nextSocial: NonNullable<User['socialLinks']>) => {
+        if (!user) return false;
+        const hasAny = Object.values(nextSocial).some(Boolean);
+        const payload = hasAny ? nextSocial : {};
+        try {
+            const ok = await persistLaravelProfile({ social_links: payload });
+            if (!ok) login({ ...user, socialLinks: hasAny ? nextSocial : undefined });
+            return true;
+        } catch {
+            login({ ...user, socialLinks: hasAny ? nextSocial : undefined });
+            return true;
+        }
+    };
+
+    const saveLink = async () => {
+        if (!user) return;
+        const parsed = parseProfileBioLinkInput(bioLink);
+        if (!parsed.ok) {
+            gazetteerAlert('Invalid link', 'Enter a valid website URL.');
+            return;
+        }
+        setSaving(true);
+        const nextSocial = {
+            ...(user.socialLinks || {}),
+            website: parsed.value,
+        };
+        if (!parsed.value) delete nextSocial.website;
+        try {
+            await persistSocialLinks(nextSocial);
         } finally {
             setSaving(false);
             setSelectedCard(null);
@@ -593,20 +663,21 @@ export default function ProfilePassportCards({
 
     const saveSocial = async () => {
         if (!user) return;
+        const parsedWebsite = parseProfileBioLinkInput(socialLinks.website);
+        if (!parsedWebsite.ok) {
+            gazetteerAlert('Invalid link', 'Enter a valid website URL.');
+            return;
+        }
         setSaving(true);
         const nextSocial = {
-            website: socialLinks.website.trim() || undefined,
+            website: parsedWebsite.value,
             x: socialLinks.x.trim() || undefined,
             instagram: socialLinks.instagram.trim() || undefined,
             tiktok: socialLinks.tiktok.trim() || undefined,
             podcast: socialLinks.podcast.trim() || undefined,
         };
-        const hasAny = Object.values(nextSocial).some(Boolean);
         try {
-            const ok = await persistLaravelProfile({ social_links: nextSocial });
-            if (!ok) login({ ...user, socialLinks: hasAny ? nextSocial : undefined });
-        } catch {
-            login({ ...user, socialLinks: hasAny ? nextSocial : undefined });
+            await persistSocialLinks(nextSocial);
         } finally {
             setSaving(false);
             setSelectedCard(null);
@@ -838,15 +909,44 @@ export default function ProfilePassportCards({
                         maxLength={220}
                     />
                     <Text style={styles.fieldHint}>This will be visible on your profile</Text>
-                    {user?.email ? (
-                        <>
-                            <Text style={[styles.fieldLabel, styles.fieldSpaced]}>Email</Text>
-                            <TextInput style={[styles.wordInput, styles.inputDisabled]} value={user.email} editable={false} />
-                            <Text style={styles.fieldHint}>Email cannot be changed</Text>
-                        </>
-                    ) : null}
+                    <Text style={[styles.fieldLabel, styles.fieldSpaced]}>Email</Text>
+                    <TextInput
+                        style={styles.wordInput}
+                        value={emailDraft}
+                        onChangeText={setEmailDraft}
+                        placeholder="you@email.com"
+                        placeholderTextColor="#6B7280"
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        autoComplete="email"
+                        textContentType="emailAddress"
+                    />
+                    <Text style={styles.fieldHint}>This is the email you use to sign in</Text>
                     <TouchableOpacity style={styles.saveBtn} onPress={() => void saveBio()} disabled={saving}>
                         {saving ? <ActivityIndicator color="#111827" /> : <Text style={styles.saveBtnText}>Save Bio</Text>}
+                    </TouchableOpacity>
+                </>
+            );
+        }
+
+        if (selectedCard === 'link') {
+            return (
+                <>
+                    <Text style={styles.fieldLabel}>Website</Text>
+                    <TextInput
+                        style={styles.wordInput}
+                        value={bioLink}
+                        onChangeText={setBioLink}
+                        placeholder="linktr.ee/yourname"
+                        placeholderTextColor="#6B7280"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="url"
+                    />
+                    <Text style={styles.fieldHint}>Leave empty to remove the link from your profile</Text>
+                    <TouchableOpacity style={styles.saveBtn} onPress={() => void saveLink()} disabled={saving}>
+                        {saving ? <ActivityIndicator color="#111827" /> : <Text style={styles.saveBtnText}>Save Link</Text>}
                     </TouchableOpacity>
                 </>
             );
@@ -872,6 +972,8 @@ export default function ProfilePassportCards({
                                 placeholder={f.placeholder}
                                 placeholderTextColor="#6B7280"
                                 autoCapitalize="none"
+                                autoCorrect={false}
+                                keyboardType={f.key === 'website' || f.key === 'podcast' ? 'url' : 'default'}
                             />
                         </View>
                     ))}
