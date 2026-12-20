@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { gazetteerAlert } from '../utils/gazetteerAlertNative';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { unifiedSearch, type SearchSections } from '../api/search';
@@ -23,6 +24,10 @@ import ProfileGridThumb from '../components/ProfileGridThumb.native';
 import { ox } from '../constants/nativeOpticalScale';
 
 type SearchMode = 'locations' | 'venues' | 'landmarks' | 'users' | 'posts' | 'nearby';
+
+/** Same page canvas as Discover: black hero, soft violet at the bottom. */
+const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
+const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 type SearchRefinement = 'all' | 'local' | 'regional';
 type RecentSearchItem = { q: string; mode: SearchMode; ts: number };
 
@@ -474,7 +479,19 @@ const SearchScreen: React.FC = ({ navigation }: any) => {
 
     return (
         <>
-        <GazetteerScreenShell ambient={false} edges={['top']} contentStyle={styles.shell}>
+        <GazetteerScreenShell
+            ambient={false}
+            edges={['top']}
+            style={styles.shellRoot}
+            contentStyle={styles.shell}
+        >
+            <LinearGradient
+                colors={[...DISCOVER_CANVAS_COLORS]}
+                locations={[...DISCOVER_CANVAS_LOCATIONS]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={styles.canvas}
+            >
             <View style={styles.header}>
                 <View style={styles.headerTop}>
                     <TouchableOpacity
@@ -853,6 +870,7 @@ const SearchScreen: React.FC = ({ navigation }: any) => {
                     ) : null}
                 </ScrollView>
             )}
+            </LinearGradient>
         </GazetteerScreenShell>
         <PlaceFeedScopePickerModal
             visible={!!scopePicker}
@@ -869,8 +887,15 @@ const SearchScreen: React.FC = ({ navigation }: any) => {
 };
 
 const styles = StyleSheet.create({
+    shellRoot: {
+        backgroundColor: '#000000',
+    },
     shell: {
-        backgroundColor: '#000',
+        backgroundColor: 'transparent',
+    },
+    canvas: {
+        flex: 1,
+        backgroundColor: '#000000',
     },
     header: {
         paddingHorizontal: ox(16),

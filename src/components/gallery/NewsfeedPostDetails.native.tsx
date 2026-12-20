@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import Clipboard from '@react-native-clipboard/clipboard';
+import LinearGradient from 'react-native-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { dismissPlaceSuggestions } from '../PlaceAutocompleteField.native';
 import {
@@ -44,6 +45,10 @@ import { SQUARE_COVER_FOCUS_Y } from '../../utils/newsfeedSquareFraming';
 
 type SheetKind = 'location' | 'link' | null;
 type PlacePickMode = 'location' | 'venue' | 'landmark';
+
+/** Same page canvas as Discover: black hero, soft violet at the bottom. */
+const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
+const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 
 const PLACE_MODE_CHIPS: Array<{ id: PlacePickMode; label: string; icon: string }> = [
     { id: 'location', label: 'Location', icon: 'location-outline' },
@@ -580,7 +585,7 @@ export default function NewsfeedPostDetails({
                     accessibilityLabel={scheduledLabel ? 'Schedule' : 'Share'}
                 >
                     {isUploading ? (
-                        <ActivityIndicator color="#FFFFFF" />
+                        <ActivityIndicator color="#111111" />
                     ) : (
                         <Text style={styles.shareText}>{scheduledLabel ? 'Schedule' : 'Share'}</Text>
                     )}
@@ -593,9 +598,16 @@ export default function NewsfeedPostDetails({
                 onRequestClose={closeSheet}
                 statusBarTranslucent
             >
+                <LinearGradient
+                    colors={[...DISCOVER_CANVAS_COLORS]}
+                    locations={[...DISCOVER_CANVAS_LOCATIONS]}
+                    start={{ x: 0.5, y: 0 }}
+                    end={{ x: 0.5, y: 1 }}
+                    style={styles.locationRoot}
+                >
                 <KeyboardAvoidingView
                     behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                    style={[styles.locationRoot, { paddingBottom: Math.max(insets.bottom, 12) }]}
+                    style={[styles.locationBody, { paddingBottom: Math.max(insets.bottom, 12) }]}
                 >
                     <View style={[styles.locationHeader, { paddingTop: Math.max(insets.top, 10) }]}>
                         <TouchableOpacity
@@ -777,6 +789,7 @@ export default function NewsfeedPostDetails({
                         })}
                     </ScrollView>
                 </KeyboardAvoidingView>
+                </LinearGradient>
             </Modal>
 
             <MatteSheet visible={sheet === 'link'} title="Learn more link" onClose={closeSheet}>
@@ -1029,13 +1042,13 @@ const styles = StyleSheet.create({
         borderRadius: 12,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#5B6CFF',
+        backgroundColor: '#FFFFFF',
     },
     shareBtnOff: {
         opacity: 0.45,
     },
     shareText: {
-        color: '#FFFFFF',
+        color: '#111111',
         fontSize: 16,
         fontWeight: '700',
     },
@@ -1116,7 +1129,10 @@ const styles = StyleSheet.create({
     },
     locationRoot: {
         flex: 1,
-        backgroundColor: '#121214',
+        backgroundColor: '#000000',
+    },
+    locationBody: {
+        flex: 1,
     },
     locationHeader: {
         flexDirection: 'row',

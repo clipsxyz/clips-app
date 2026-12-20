@@ -155,6 +155,10 @@ function isPublicMessageImageUrl(url: string): boolean {
 
 const DM_CAMERA_VIDEO_SEC = 15;
 
+/** Same page canvas as Discover: black hero, soft violet at the bottom. */
+const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
+const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
+
 type DmComposeDraft = {
     imageUrl: string;
     caption: string;
@@ -4689,6 +4693,14 @@ export default function MessagesScreen({ route, navigation }: any) {
                         onPress={() => setAttachSheetOpen(false)}
                     />
                     <View style={[styles.attachSheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+                        <LinearGradient
+                            colors={[...DISCOVER_CANVAS_COLORS]}
+                            locations={[...DISCOVER_CANVAS_LOCATIONS]}
+                            start={{ x: 0.5, y: 0 }}
+                            end={{ x: 0.5, y: 1 }}
+                            pointerEvents="none"
+                            style={StyleSheet.absoluteFill}
+                        />
                         <View style={styles.attachSheetHandle} />
                         <View style={styles.attachSheetHeader}>
                             <Text style={styles.attachSheetTitle}>Attach</Text>
@@ -5443,11 +5455,12 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0,0,0,0.45)',
     },
     attachSheet: {
-        backgroundColor: '#111B21',
+        backgroundColor: '#000000',
         borderTopLeftRadius: 18,
         borderTopRightRadius: 18,
         paddingTop: 8,
         paddingHorizontal: 8,
+        overflow: 'hidden',
     },
     attachSheetHandle: {
         alignSelf: 'center',

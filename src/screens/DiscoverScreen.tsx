@@ -90,7 +90,6 @@ const POPULAR = [
     'Dublin', 'Cork', 'London', 'Paris', 'Berlin', 'New York', 'Tokyo', 'Sydney',
 ];
 
-const SHEET_SURFACE = '#14161A';
 const SHEET_SURFACE_RAISED = '#181A1F';
 /** WhatsApp Meta AI–style circular tool pills. */
 const WA_PILL_CIRCLE = '#2C2C2E';
@@ -1098,7 +1097,7 @@ export default function DiscoverScreen({ navigation }: any) {
                                     </TouchableOpacity>
                                 ))}
                             </View>
-                            <View style={styles.pillGridRow}>
+                            <View style={[styles.pillGridRow, styles.pillGridRowSecond]}>
                                 {scopePills.slice(2, 3).map((pill) => (
                                     <TouchableOpacity
                                         key={pill.key}
@@ -1173,7 +1172,7 @@ export default function DiscoverScreen({ navigation }: any) {
             >
                 {/*
                   Full-screen Modal (flex:1 — never screenHeight). Sheet pinned with
-                  animated top + bottom:0 so #14161A meets the bottom edge.
+                  animated top + bottom:0 so the Discover canvas meets the bottom edge.
                 */}
                 <GestureHandlerRootView
                     style={[
@@ -1203,6 +1202,14 @@ export default function DiscoverScreen({ navigation }: any) {
                                 : null,
                         ]}
                     >
+                        <LinearGradient
+                            colors={[...DISCOVER_CANVAS_COLORS]}
+                            locations={[...DISCOVER_CANVAS_LOCATIONS]}
+                            start={{ x: 0.5, y: 0 }}
+                            end={{ x: 0.5, y: 1 }}
+                            pointerEvents="none"
+                            style={StyleSheet.absoluteFill}
+                        />
                         {/* Drag chrome only — list ScrollView stays outside so pans aren't stolen. */}
                         <GestureDetector gesture={whereSheetGesture}>
                             <View style={styles.sheetDragChrome}>
@@ -1531,13 +1538,15 @@ const styles = StyleSheet.create({
     pillGrid: {
         flex: 1,
         minWidth: 0,
-        gap: ox(10),
     },
     pillGridRow: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: ox(8),
         flexWrap: 'nowrap',
+    },
+    pillGridRowSecond: {
+        marginTop: ox(12),
     },
     scopePill: {
         flex: 1,
@@ -1788,7 +1797,7 @@ const styles = StyleSheet.create({
         borderWidth: StyleSheet.hairlineWidth,
         borderBottomWidth: 0,
         borderColor: 'rgba(255,255,255,0.10)',
-        backgroundColor: SHEET_SURFACE,
+        backgroundColor: '#000000',
         paddingHorizontal: ox(16),
         paddingTop: ox(10),
         paddingBottom: 0,
@@ -1800,7 +1809,7 @@ const styles = StyleSheet.create({
     expandedSearchHeaderSticky: {
         flexShrink: 0,
         zIndex: 2,
-        backgroundColor: SHEET_SURFACE,
+        backgroundColor: 'transparent',
     },
     dragHandleRow: {
         alignItems: 'center',
