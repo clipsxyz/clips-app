@@ -60,13 +60,23 @@ export async function markPendingCreatedPostNative(post: Post): Promise<void> {
     }
 }
 
-export async function consumePendingCreatedPostNative(): Promise<Post | null> {
+export async function peekPendingCreatedPostNative(): Promise<Post | null> {
     try {
         const raw = await AsyncStorage.getItem(PENDING_CREATED_POST_KEY);
         if (!raw) return null;
-        await AsyncStorage.removeItem(PENDING_CREATED_POST_KEY);
         const parsed = JSON.parse(raw);
         return parsed && typeof parsed === 'object' ? (parsed as Post) : null;
+    } catch {
+        return null;
+    }
+}
+
+export async function consumePendingCreatedPostNative(): Promise<Post | null> {
+    try {
+        const pending = await peekPendingCreatedPostNative();
+        if (!pending) return null;
+        await AsyncStorage.removeItem(PENDING_CREATED_POST_KEY);
+        return pending;
     } catch {
         return null;
     }

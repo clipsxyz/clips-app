@@ -82,6 +82,7 @@ import {
     upsertLocalPost,
     mergeEngagementStats,
     postMatchesLocationTab,
+    postCreatedAtMs,
     clearLocalFeedPostsStorage,
 } from '../api/posts';
 import { isMockMode } from '../api/apiMode';
@@ -199,6 +200,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { navigateMainTab } from '../navigation/mainTabs';
 import { Dimensions } from 'react-native';
 import UploadProgressToast from '../components/UploadProgressToast.native';
+import { subscribeUploadOverlay } from '../utils/uploadOverlayNative';
 import FeedEngagementRow from '../components/FeedEngagementRow';
 import FeedEngagementRightActions from '../components/FeedEngagementRightActions.native';
 import FeedPostHeader from '../components/FeedPostHeader.native';
@@ -297,6 +299,7 @@ import {
 } from '../utils/feedContentPrefsMobile';
 import {
     dismissPendingFeedUpload,
+    peekLastCompletedFeedPost,
     subscribePendingFeedUploadComplete,
     subscribePendingFeedUploads,
 } from '../utils/pendingFeedUploadNative';
@@ -2542,6 +2545,15 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const feedLoadGenRef = useRef(0);
     /** Keeps freshly created posts visible if a force-refresh finishes after upload complete. */
     const recentCreatedPostsRef = useRef<Post[]>([]);
+    /**
+     * Just-published video that must own autoplay after insert. Viewability sticky
+     * would otherwise keep the previous on-screen clip, and data patches never re-arm.
+     */
+    const pendingCreatedAutoplayIdRef = useRef<string | null>(null);
+    const pendingCreatedAutoplayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const pendingCreatedAutoplayRetryTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+    const armCreatedFeedPostAutoplayRef = useRef<(post: Post) => void>(() => {});
+    const applyCompletedFeedPostRef = useRef<(tempId: string, createdPost: Post) => void>(() => {});
     const feedRetryBusyRef = useRef(false);
     const pagesRef = useRef<Post[][]>([]);
     const lastEngagementByIdRef = useRef(
@@ -2962,6 +2974,94 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const scheduleActiveFeedVideoRef = useRef(scheduleActiveFeedVideo);
     scheduleActiveFeedVideoRef.current = scheduleActiveFeedVideo;
 
+    const armCreatedFeedPostAutoplay = useCallback((post: Post) => {
+        const id = String(post.id);
+        feedScrollYRef.current = 0;
+        requestAnimationFrame(() => {
+            flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
+        });
+        if (!postHasVideoMedia(post)) {
+            pendingCreatedAutoplayIdRef.current = null;
+            return;
+        }
+        pendingCreatedAutoplayIdRef.current = id;
+        lastViewableVideoPostIdRef.current = id;
+        const tryArm = () => {
+            if (pendingCreatedAutoplayIdRef.current !== id) return;
+            if (
+                !isFeedFocusedRef.current ||
+                feedAutoplayOverlayBlocks() ||
+                !feedAutoplayAllowedRef.current
+            ) {
+                return;
+            }
+            // A programmatic jump to the new card can raise the scroll gate. The pin
+            // still owns playback, so do not wait for a later finger settle.
+            if (feedScrollingRef.current && pendingCreatedAutoplayIdRef.current === id) {
+                feedScrollingRef.current = false;
+            }
+            if (feedScrollingRef.current) return;
+            if (String(activeVideoPostIdRef.current) === id) {
+                setFeedAudioFocusPostId(id);
+                notifyActiveFeedVideoListeners();
+                return;
+            }
+            activeVideoPostIdRef.current = null;
+            scheduleActiveFeedVideoRef.current(id, true);
+            setFeedAudioFocusPostId(id);
+            notifyActiveFeedVideoListeners();
+        };
+        if (pendingCreatedAutoplayTimerRef.current) {
+            clearTimeout(pendingCreatedAutoplayTimerRef.current);
+        }
+        pendingCreatedAutoplayRetryTimersRef.current.forEach((timer) => clearTimeout(timer));
+        pendingCreatedAutoplayRetryTimersRef.current = [];
+        requestAnimationFrame(() => {
+            requestAnimationFrame(tryArm);
+        });
+        pendingCreatedAutoplayTimerRef.current = setTimeout(tryArm, 180);
+        pendingCreatedAutoplayRetryTimersRef.current = [
+            setTimeout(tryArm, 420),
+            setTimeout(tryArm, 900),
+        ];
+    }, [feedAutoplayOverlayBlocks]);
+    armCreatedFeedPostAutoplayRef.current = armCreatedFeedPostAutoplay;
+
+    /**
+     * Cold start / post-insert can leave both active ids null when the first 60%
+     * viewability pass misses the opening video. Seed that first clip directly.
+     * Once a player is assigned, FlatList viewability owns later scroll handoffs.
+     */
+    const seedFirstFeedVideoIfUnassigned = useCallback(() => {
+        if (!isFeedFocusedRef.current) return;
+        if (feedScrollingRef.current) return;
+        if (feedAutoplayOverlayBlocks()) return;
+        if (!feedAutoplayAllowedRef.current) return;
+        if (activeVideoPostIdRef.current || getActiveFeedVideoPostId()) return;
+        // First-card seed only: do not start an off-screen clip after the user has left the top.
+        if (feedScrollYRef.current > 48) return;
+        const rows = flatForRenderRef.current;
+        for (const row of rows) {
+            if (row.kind !== 'post') continue;
+            if (!postHasVideoMedia(row.post)) continue;
+            const id = String(row.post.id);
+            lastViewableVideoPostIdRef.current = id;
+            scheduleActiveFeedVideoRef.current(id, true);
+            return;
+        }
+    }, [feedAutoplayOverlayBlocks]);
+    const seedFirstFeedVideoIfUnassignedRef = useRef(seedFirstFeedVideoIfUnassigned);
+    seedFirstFeedVideoIfUnassignedRef.current = seedFirstFeedVideoIfUnassigned;
+    const scheduleFirstFeedVideoSeed = useCallback(() => {
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+                seedFirstFeedVideoIfUnassignedRef.current();
+            });
+        });
+    }, []);
+    const scheduleFirstFeedVideoSeedRef = useRef(scheduleFirstFeedVideoSeed);
+    scheduleFirstFeedVideoSeedRef.current = scheduleFirstFeedVideoSeed;
+
     /**
      * Longer than scrollEventThrottle (32ms) and long enough that a brief mid-drag pause
      * or direction reverse cannot look like rest and flush queued height updates.
@@ -3172,18 +3272,50 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             visibleVideos.sort((a, b) => a.index - b.index);
 
             const currentId = activeVideoPostIdRef.current;
+            const pendingCreatedId = pendingCreatedAutoplayIdRef.current;
             // While scrolling, always track the top-most qualifying video (no sticky) so
             // settle lands on what the user scrolled to. When idle, stick on the playing
             // card while it remains viewable so a peek of the next row can't steal it.
             let nextId: string | null = null;
+            if (pendingCreatedId) {
+                const pendingVisible = visibleVideos.some(
+                    (v) => String(v.post.id) === pendingCreatedId,
+                );
+                const userScrolledAway =
+                    feedScrollDragMovedRef.current &&
+                    visibleVideos.length > 0 &&
+                    !pendingVisible;
+                if (userScrolledAway) {
+                    // User scrolled off the just-published clip; stop pinning autoplay to it.
+                    pendingCreatedAutoplayIdRef.current = null;
+                } else {
+                    // Keep the new clip as the owner even before FlatList reports it
+                    // ≥60% viewable. Falling through here re-selected the previous
+                    // video and left the new card frozen on its poster.
+                    nextId = pendingCreatedId;
+                }
+            }
             if (
+                !nextId &&
                 !feedScrollingRef.current &&
                 currentId &&
                 visibleVideos.some((v) => String(v.post.id) === String(currentId))
             ) {
                 nextId = currentId;
-            } else if (visibleVideos.length > 0) {
+            } else if (!nextId && visibleVideos.length > 0) {
                 nextId = visibleVideos[0].post.id;
+            } else if (
+                !nextId &&
+                !feedScrollingRef.current &&
+                feedScrollYRef.current <= 48
+            ) {
+                // Opening card can miss the 60% test under the Stories rail / tall media.
+                // Keep the first video as owner until the user actually scrolls.
+                for (const row of flatForRenderRef.current) {
+                    if (row.kind !== 'post' || !postHasVideoMedia(row.post)) continue;
+                    nextId = String(row.post.id);
+                    break;
+                }
             }
 
             lastViewableVideoPostIdRef.current = nextId;
@@ -3249,6 +3381,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             }
 
             const restoreId =
+                pendingCreatedAutoplayIdRef.current ??
                 scenesReturn?.postId ??
                 lastViewableVideoPostIdRef.current ??
                 getActiveFeedVideoPostId();
@@ -3276,6 +3409,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             const finishRestore = () => {
                 if (cancelled || feedAutoplayOverlayBlocks()) return;
                 rearmVisibleVideo(restoreId);
+                if (!restoreId) {
+                    scheduleFirstFeedVideoSeedRef.current();
+                }
                 setTimeout(() => {
                     if (cancelled) return;
                     suppressFeedViewabilityRef.current = false;
@@ -4403,46 +4539,76 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         });
     }, []);
 
+    useEffect(() => {
+        let previousStatus: string | null = null;
+        return subscribeUploadOverlay((state) => {
+            const nextStatus = state?.status ?? null;
+            const finishedOptimizing =
+                previousStatus === 'uploading' && nextStatus !== 'uploading';
+            previousStatus = nextStatus;
+            if (!finishedOptimizing) return;
+            // Header collapse is 280ms; seed after the list has the new viewport.
+            scheduleFirstFeedVideoSeedRef.current();
+            setTimeout(() => {
+                seedFirstFeedVideoIfUnassignedRef.current();
+            }, 320);
+        });
+    }, []);
+
     // Avoid leaking another account's just-created posts into this viewer's feed.
     useEffect(() => {
         recentCreatedPostsRef.current = [];
+        pendingCreatedAutoplayIdRef.current = null;
     }, [userId]);
 
-    useEffect(() => {
-        return subscribePendingFeedUploadComplete((tempId, createdPost) => {
-            const decorated = decorateForUser(userId, createdPost);
-            if (decorated.status === 'scheduled') {
-                setPendingUploadTick((tick) => tick + 1);
-                return;
-            }
-            recentCreatedPostsRef.current = [
-                decorated,
-                ...recentCreatedPostsRef.current.filter((p) => String(p.id) !== String(decorated.id)),
-            ].slice(0, 20);
-            const feedTab = String(feedFetchCtxRef.current.filter || '').trim();
-            // Never pin a new post onto a foreign location feed (Rome/Berlin ≠ Finglas).
-            if (feedTab && feedTab.toLowerCase() !== 'discover' && !postMatchesLocationTab(decorated, feedTab)) {
-                setPendingUploadTick((tick) => tick + 1);
-                return;
-            }
-            setPages((prev) => {
-                if (prev.length === 0) {
-                    return [[decorated]];
-                }
-                const [first, ...rest] = prev;
-                const nextFirst = [
-                    decorated,
-                    ...first.filter(
-                        (p) =>
-                            String(p.id) !== String(tempId) &&
-                            String(p.id) !== String(decorated.id),
-                    ),
-                ];
-                return [nextFirst, ...rest];
-            });
+    const applyCompletedFeedPost = useCallback((tempId: string, createdPost: Post) => {
+        const decorated = decorateForUser(userId, createdPost);
+        if (decorated.status === 'scheduled') {
             setPendingUploadTick((tick) => tick + 1);
+            return;
+        }
+        recentCreatedPostsRef.current = [
+            decorated,
+            ...recentCreatedPostsRef.current.filter((p) => String(p.id) !== String(decorated.id)),
+        ].slice(0, 20);
+        const feedTab = String(feedFetchCtxRef.current.filter || '').trim();
+        // Never pin a new post onto a foreign location feed (Rome/Berlin ≠ Finglas).
+        if (feedTab && feedTab.toLowerCase() !== 'discover' && !postMatchesLocationTab(decorated, feedTab)) {
+            setPendingUploadTick((tick) => tick + 1);
+            return;
+        }
+        setPages((prev) => {
+            if (prev.length === 0) {
+                return [[decorated]];
+            }
+            const [first, ...rest] = prev;
+            const nextFirst = [
+                decorated,
+                ...first.filter(
+                    (p) =>
+                        String(p.id) !== String(tempId) &&
+                        String(p.id) !== String(decorated.id),
+                ),
+            ];
+            return [nextFirst, ...rest];
         });
+        setPendingUploadTick((tick) => tick + 1);
+        armCreatedFeedPostAutoplayRef.current(decorated);
     }, [userId]);
+    applyCompletedFeedPostRef.current = applyCompletedFeedPost;
+
+    useEffect(() => {
+        const unsubscribe = subscribePendingFeedUploadComplete((tempId, createdPost) => {
+            applyCompletedFeedPostRef.current(tempId, createdPost);
+        });
+        // navigation.reset after Share can remount Feed before the upload finishes.
+        // If complete already fired, recover the post and arm autoplay from here.
+        const missed = peekLastCompletedFeedPost();
+        if (missed && Date.now() - missed.at < 120000) {
+            applyCompletedFeedPostRef.current(missed.tempId, missed.post);
+        }
+        return unsubscribe;
+    }, [userId, applyCompletedFeedPost]);
 
     const applyFeedPageResult = React.useCallback(
         (items: Post[], nextCursor: string | number | null) => {
@@ -4495,10 +4661,75 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 kept: merged.length,
                 sample: merged.slice(0, 5).map((p) => p.userHandle),
             });
+            const lastCompleted = peekLastCompletedFeedPost();
+            if (lastCompleted && Date.now() - lastCompleted.at < 120000) {
+                const decoratedLast = decorateForUser(userId, lastCompleted.post);
+                const feedTabForLast = String(feedFetchCtxRef.current.filter || '').trim();
+                const lastFitsTab =
+                    !feedTabForLast ||
+                    feedTabForLast.toLowerCase() === 'discover' ||
+                    postMatchesLocationTab(decoratedLast, feedTabForLast);
+                if (
+                    lastFitsTab &&
+                    decoratedLast.status !== 'scheduled' &&
+                    !merged.some((p) => String(p.id) === String(decoratedLast.id))
+                ) {
+                    merged = [decoratedLast, ...merged];
+                    recentCreatedPostsRef.current = [
+                        decoratedLast,
+                        ...recentCreatedPostsRef.current.filter(
+                            (p) => String(p.id) !== String(decoratedLast.id),
+                        ),
+                    ].slice(0, 20);
+                }
+            }
             if (merged.length > 0) {
                 setPages([merged]);
                 setCursor(nextCursor);
                 setEnd(nextCursor == null);
+                const pendingCreatedId = pendingCreatedAutoplayIdRef.current;
+                const pendingCreated = pendingCreatedId
+                    ? merged.find((p) => String(p.id) === pendingCreatedId)
+                    : undefined;
+                const lastCompletedPost =
+                    lastCompleted && Date.now() - lastCompleted.at < 120000
+                        ? merged.find((p) => String(p.id) === String(lastCompleted.post.id))
+                        : undefined;
+                const armTarget = pendingCreated ?? lastCompletedPost;
+                if (armTarget && postHasVideoMedia(armTarget)) {
+                    armCreatedFeedPostAutoplayRef.current(armTarget);
+                } else {
+                    scheduleFirstFeedVideoSeedRef.current();
+                    void import('../api/postsStorage.native')
+                        .then((m) => m.peekPendingCreatedPostNative())
+                        .then((stored) => {
+                            if (!stored || !postHasVideoMedia(stored)) return;
+                            const createdAt = postCreatedAtMs(stored);
+                            if (!createdAt || Date.now() - createdAt > 120000) return;
+                            const decoratedStored = decorateForUser(userId, stored);
+                            const feedTabStored = String(feedFetchCtxRef.current.filter || '').trim();
+                            if (
+                                feedTabStored &&
+                                feedTabStored.toLowerCase() !== 'discover' &&
+                                !postMatchesLocationTab(decoratedStored, feedTabStored)
+                            ) {
+                                return;
+                            }
+                            setPages((prev) => {
+                                const flatPrev = prev.flat();
+                                if (flatPrev.some((p) => String(p.id) === String(decoratedStored.id))) {
+                                    return prev;
+                                }
+                                return [[decoratedStored, ...flatPrev]];
+                            });
+                            armCreatedFeedPostAutoplayRef.current(decoratedStored);
+                            return import('../api/postsStorage.native').then((m) =>
+                                m.consumePendingCreatedPostNative(),
+                            );
+                        })
+                        .catch(() => {});
+                }
+                scheduleFirstFeedVideoSeedRef.current();
             } else {
                 setPages([]);
                 setCursor(0);
@@ -4525,6 +4756,19 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             if (merged.length === 0) return prev;
             return [merged];
         });
+        const pendingCreatedId = pendingCreatedAutoplayIdRef.current;
+        const pendingCreated = pendingCreatedId
+            ? recent.find((p) => String(p.id) === pendingCreatedId)
+            : undefined;
+        const lastCompleted = peekLastCompletedFeedPost();
+        const lastCompletedPost =
+            lastCompleted && Date.now() - lastCompleted.at < 120000
+                ? recent.find((p) => String(p.id) === String(lastCompleted.post.id))
+                : undefined;
+        const armTarget = pendingCreated ?? lastCompletedPost;
+        if (armTarget && postHasVideoMedia(armTarget)) {
+            armCreatedFeedPostAutoplayRef.current(armTarget);
+        }
     }, [userId]);
 
     const reloadFeedFromStart = React.useCallback(async (opts?: { quiet?: boolean }) => {
@@ -5372,6 +5616,13 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         lastViewableVideoPostIdRef.current = null;
     }, [feedHasPosts]);
 
+    // First page settle + Stories rail insert can change which row is the opening video.
+    // Seed only while no player is assigned; viewability owns later scroll handoffs.
+    React.useEffect(() => {
+        if (!feedHasPosts) return;
+        scheduleFirstFeedVideoSeedRef.current();
+    }, [feedHasPosts, showStories24Rail, isFeedFocused]);
+
     // Warm the poster cache while a post is still several screens away. FeedPostMedia also
     // prefetches on cell mount, but that races the first paint: starting the prefetch when
     // the row ENTERS the render window is too late for a cold thumbnail. Kicking it off the
@@ -5410,8 +5661,13 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         }
         if (!feedAutoplayAllowed || !feedHasPosts) return;
         const preferred =
-            lastViewableVideoPostIdRef.current ?? getActiveFeedVideoPostId();
-        if (!preferred) return;
+            pendingCreatedAutoplayIdRef.current ??
+            lastViewableVideoPostIdRef.current ??
+            getActiveFeedVideoPostId();
+        if (!preferred) {
+            scheduleFirstFeedVideoSeedRef.current();
+            return;
+        }
         if (gainedFocus) {
             // Tab return (Boost → Home): keep the settled TextureView when possible and
             // only restore audio focus — tearing down/remounting caused black + stutter.

@@ -65,6 +65,7 @@ const pendingById = new Map<string, PendingFeedUploadJob>();
 const listeners = new Set<() => void>();
 type CompleteListener = (tempId: string, post: Post) => void;
 const completeListeners = new Set<CompleteListener>();
+let lastCompletedFeedPost: { tempId: string; post: Post; at: number } | null = null;
 
 function notify() {
     listeners.forEach((cb) => {
@@ -84,6 +85,11 @@ export function subscribePendingFeedUploads(listener: () => void): () => void {
 export function subscribePendingFeedUploadComplete(listener: CompleteListener): () => void {
     completeListeners.add(listener);
     return () => completeListeners.delete(listener);
+}
+
+/** Survives a Feed remount that missed the complete event during navigation.reset. */
+export function peekLastCompletedFeedPost(): { tempId: string; post: Post; at: number } | null {
+    return lastCompletedFeedPost;
 }
 
 export function getPendingFeedUploads(): PendingFeedUploadJob[] {
@@ -125,6 +131,7 @@ export function dismissPendingFeedUpload(tempId: string): void {
 
 export function completePendingFeedUpload(tempId: string, post: Post): void {
     pendingById.delete(tempId);
+    lastCompletedFeedPost = { tempId, post, at: Date.now() };
     notify();
     completeListeners.forEach((cb) => {
         try {

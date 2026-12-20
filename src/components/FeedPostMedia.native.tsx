@@ -277,29 +277,45 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
     // blurred Home tab (Discover / Boost) cannot keep talking under the next screen —
     // Home uses freezeOnBlur:false so TextureViews stay mounted while covered.
     useEffect(() => {
-        const player =
-            videoRef && typeof videoRef === 'object' && 'current' in videoRef
-                ? (videoRef.current as
-                      | (VideoRef & {
-                            setVolume?: (volume: number) => void;
-                            pause?: () => void;
-                            resume?: () => void;
-                        })
-                      | null)
-                : null;
-        if (!player) return;
-        const heldPaused = paused || (mode === 'feed' && scrollPaused);
-        const silent = muted || !soundOn || heldPaused;
-        try {
-            player.setVolume?.(silent ? 0 : 1);
-            // ExoPlayer on this phone ignores later `paused` prop updates. Pause is
-            // already pushed through the ref; resume has to be too, or a clip that
-            // was paused when the card left the viewport stays frozen on the way back.
-            if (heldPaused) player.pause?.();
-            else player.resume?.();
-        } catch {
-            /* player already released */
-        }
+        const applyPlayback = () => {
+            const nativePlayer =
+                videoRef && typeof videoRef === 'object' && 'current' in videoRef
+                    ? (videoRef.current as
+                          | (VideoRef & {
+                                setVolume?: (volume: number) => void;
+                                pause?: () => void;
+                                resume?: () => void;
+                            })
+                          | null)
+                    : null;
+            if (!nativePlayer) return false;
+            const heldPaused = paused || (mode === 'feed' && scrollPaused);
+            const silent = muted || !soundOn || heldPaused;
+            try {
+                nativePlayer.setVolume?.(silent ? 0 : 1);
+                // ExoPlayer on this phone ignores later `paused` prop updates. Pause is
+                // already pushed through the ref; resume has to be too, or a clip that
+                // was paused when the card left the viewport stays frozen on the way back.
+                if (heldPaused) nativePlayer.pause?.();
+                else nativePlayer.resume?.();
+            } catch {
+                /* player already released */
+            }
+            return true;
+        };
+        if (applyPlayback()) return undefined;
+        // First mount can run this effect before the native ref is attached. Retry once
+        // the TextureView exists so the opening feed card does not stay frozen.
+        const raf = requestAnimationFrame(() => {
+            applyPlayback();
+        });
+        const retry = setTimeout(() => {
+            applyPlayback();
+        }, 180);
+        return () => {
+            cancelAnimationFrame(raf);
+            clearTimeout(retry);
+        };
     }, [mode, muted, paused, scrollPaused, soundOn, videoRef]);
 
     /**
@@ -941,7 +957,21 @@ const FeedPostMedia = React.memo(
         if (mode === 'feed' && feedDurationRef.current > 0 && !feedTwoPlayHoldRef.current) {
             scheduleEndFade(feedDurationRef.current, playbackTimeRef.current || 0);
         }
-    }, [isAudioPrimary, fadeOutPosterCover, mode, scheduleEndFade]);
+        if (mode !== 'feed' || Platform.OS !== 'android' || immediateVideoSurface) return undefined;
+        // First feed card can decode at 30fps while onProgress never arrives, so the
+        // poster stays opaque until a remount (scroll away / fullscreen). Lift it once
+        // this card is the player even if the progress tick never comes.
+        const revealFallback = setTimeout(() => {
+            if (!posterRevealAllowedRef.current) return;
+            progressReadyRef.current = true;
+            firstFrameReadyRef.current = true;
+            // A hold-key reset can leave the poster opaque with covering stuck false.
+            // The opening card still needs this lift.
+            posterCoveringRef.current = true;
+            fadeOutPosterCover();
+        }, 480);
+        return () => clearTimeout(revealFallback);
+    }, [isAudioPrimary, fadeOutPosterCover, mode, scheduleEndFade, immediateVideoSurface, post.id]);
 
     useEffect(() => {
         if (mode !== 'feed') return;
@@ -1357,7 +1387,11 @@ const FeedPostMedia = React.memo(
             firstFrameReadyRef.current = false;
             progressReadyRef.current = false;
             surfacePrewarmedRef.current = false;
-            posterCoveringRef.current = coverAlreadyPainted || !activePosterUri;
+            // Opacity is reset to 1 for this hold, so the poster view is covering the
+            // TextureView even before its bitmap decode is recorded. Leaving covering
+            // false until that decode blocked progress / onLoad / the fallback lift
+            // while ExoPlayer kept playing underneath — the opening feed card looked frozen.
+            posterCoveringRef.current = true;
             posterOpacity.setValue(1);
             // Android feed: TextureView stays opaque under the poster (never opacity 0).
             videoOpacity.setValue(Platform.OS === 'android' ? 1 : 0);
@@ -2051,8 +2085,13 @@ const FeedPostMedia = React.memo(
                                     if (slidePosterUri !== activePosterUriRef.current) return;
                                     setPosterPaintedForSlide(true);
                                     markUrlLoaded(slideRawUrl);
-                                    // Never re-assert covering after reveal started/finished —
-                                    // a late decode used to snap the poster back over video.
+                                    // First decode of this hold: covering may still be false
+                                    // even though the opaque poster is already on screen.
+                                    // After a finished reveal, covering stays false and the
+                                    // fade is a no-op on an already-transparent poster.
+                                    if (!posterCoveringRef.current && posterRevealAllowedRef.current) {
+                                        posterCoveringRef.current = true;
+                                    }
                                     if (!posterCoveringRef.current) return;
                                     fadeOutPosterCover();
                                 }}
@@ -2061,6 +2100,9 @@ const FeedPostMedia = React.memo(
                                     if (!slideIsCurrent) return;
                                     setPosterPaintedForSlide(true);
                                     markUrlLoaded(slideRawUrl);
+                                    if (!posterCoveringRef.current && posterRevealAllowedRef.current) {
+                                        posterCoveringRef.current = true;
+                                    }
                                     if (!posterCoveringRef.current) return;
                                     fadeOutPosterCover();
                                 }}
