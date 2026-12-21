@@ -7,6 +7,7 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -26,8 +27,14 @@ import LinearGradient from 'react-native-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Avatar from '../components/Avatar.native';
 import VerifiedBadge from '../components/VerifiedBadge.native';
-import PlaceAutocompleteField from '../components/PlaceAutocompleteField.native';
-import type { LocationSuggestion } from '../api/locations';
+import UserTaggingModalNative from '../components/UserTaggingModal.native';
+import {
+  PLACE_SEARCH_DEBOUNCE_MS,
+  PLACE_SEARCH_MIN_CHARS,
+  searchLocalGazetteer,
+  searchLocations,
+  type LocationSuggestion,
+} from '../api/locations';
 import {
   composerFieldLabelFromSuggestion,
   composerPlaceFieldsFromSuggestion,
@@ -43,7 +50,6 @@ import {
   savedToDraftsSheet,
   type DraftSaveSheetState,
 } from '../utils/draftSaveSheetNative';
-import { unifiedSearch } from '../api/search';
 import { useAuth } from '../context/Auth';
 import { navigateMainTab } from '../navigation/mainTabs';
 import { TEXT_ONLY_CANVAS_BG, TEXT_ONLY_FEED_TEMPLATES, TEXT_STORY_TEMPLATES, type TextStoryTemplate } from '../textStoryTemplates';
@@ -62,6 +68,34 @@ import { normalizeHttpUrl } from '../utils/linkPreview';
 import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
 import { getVisitedFeedPlaces } from '../utils/visitedFeedPlaces';
 
+type PlacePickMode = 'location' | 'venue' | 'landmark';
+
+/** Same page canvas as Discover: black hero, soft violet at the bottom. */
+const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
+const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
+
+const PLACE_MODE_CHIPS: Array<{ id: PlacePickMode; label: string; icon: string }> = [
+  { id: 'location', label: 'Location', icon: 'location-outline' },
+  { id: 'venue', label: 'Venue', icon: 'business-outline' },
+  { id: 'landmark', label: 'Landmark', icon: 'flag-outline' },
+];
+const QUICK_VENUES = [
+  'Wembley Stadium',
+  '3Arena',
+  'Phoenix Park Cafe',
+  'Madison Square Garden',
+  'O2 Arena',
+  'Croke Park',
+  'Aviva Stadium',
+];
+const QUICK_LANDMARKS = [
+  'Eiffel Tower',
+  'Colosseum',
+  'Big Ben',
+  'Statue of Liberty',
+  'Christ the Redeemer',
+];
+
 function uniquePlaces(values: Array<string | undefined | null>): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
@@ -76,7 +110,6 @@ function uniquePlaces(values: Array<string | undefined | null>): string[] {
   return out;
 }
 
-type TagUser = { handle: string; displayName?: string; avatarUrl?: string };
 type TextAlignMode = 'center' | 'left';
 type TextFontStyleId = 'clean' | 'serif' | 'bold';
 type PublishDestination = 'feed' | 'shorts';
@@ -231,14 +264,15 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [showLocationSheet, setShowLocationSheet] = useState(false);
   const [showTagPeopleSheet, setShowTagPeopleSheet] = useState(false);
+  const [locationQuery, setLocationQuery] = useState('');
+  const [locationResults, setLocationResults] = useState<LocationSuggestion[]>([]);
+  const [locationSearching, setLocationSearching] = useState(false);
+  const [placeMode, setPlaceMode] = useState<PlacePickMode>('location');
   const [showTemplatePicker, setShowTemplatePicker] = useState(false);
   const [showTemplateCue, setShowTemplateCue] = useState(false);
   const cueScale = useSharedValue(0.6);
   const cueOpacity = useSharedValue(0);
   const cueTranslateY = useSharedValue(6);
-  const [tagSearchQuery, setTagSearchQuery] = useState('');
-  const [tagSearchUsers, setTagSearchUsers] = useState<TagUser[]>([]);
-  const [tagSearchLoading, setTagSearchLoading] = useState(false);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [draftAlert, setDraftAlert] = useState<DraftSaveSheetState | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -326,45 +360,35 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
   }));
 
   useEffect(() => {
-    if (!showTagPeopleSheet) return;
-    const q = tagSearchQuery.trim().replace(/^@/, '');
-    if (!q) {
-      setTagSearchUsers([]);
-      setTagSearchLoading(false);
-      return;
+    if (!showLocationSheet) return undefined;
+    const q = locationQuery.trim();
+    if (q.length < PLACE_SEARCH_MIN_CHARS) {
+      setLocationResults([]);
+      setLocationSearching(false);
+      return undefined;
     }
     let cancelled = false;
-    const timer = setTimeout(async () => {
-      setTagSearchLoading(true);
-      try {
-        const result = await unifiedSearch({ q, types: 'users', usersLimit: 20 });
-        const items = ((result as any)?.sections?.users?.items || []) as any[];
-        const queryLower = q.toLowerCase();
-        const mapped = items
-          .map((u) => ({
-            handle: String(u?.handle || '').trim(),
-            displayName: String(u?.display_name || u?.displayName || u?.handle || '').trim() || undefined,
-            avatarUrl: u?.avatar_url || u?.avatarUrl,
-          }))
-          .filter((u) => u.handle)
-          .filter((u) => {
-            const handleLower = u.handle.toLowerCase();
-            const nameLower = (u.displayName || '').toLowerCase();
-            return handleLower.includes(queryLower) || nameLower.includes(queryLower);
-          })
-          .slice(0, 20);
-        if (!cancelled) setTagSearchUsers(mapped);
-      } catch {
-        if (!cancelled) setTagSearchUsers([]);
-      } finally {
-        if (!cancelled) setTagSearchLoading(false);
-      }
-    }, 200);
+    const ctrl = new AbortController();
+    setLocationSearching(true);
+    setLocationResults(searchLocalGazetteer(q, 20, placeMode));
+    const timer = setTimeout(() => {
+      void searchLocations(q, 20, placeMode, ctrl.signal)
+        .then((rows) => {
+          if (!cancelled) setLocationResults(rows);
+        })
+        .catch(() => {
+          if (!cancelled) setLocationResults(searchLocalGazetteer(q, 20, placeMode));
+        })
+        .finally(() => {
+          if (!cancelled) setLocationSearching(false);
+        });
+    }, PLACE_SEARCH_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      ctrl.abort();
       clearTimeout(timer);
     };
-  }, [showTagPeopleSheet, tagSearchQuery]);
+  }, [locationQuery, placeMode, showLocationSheet]);
 
   const canPost = text.trim().length > 0;
 
@@ -547,12 +571,6 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
     const normalized = handle.replace(/^@+/, '').trim();
     if (!normalized || taggedUsers.includes(normalized)) return;
     setTaggedUsers((prev) => [...prev, normalized]);
-    setTagSearchQuery('');
-    setTagSearchUsers([]);
-  };
-
-  const removeTaggedUser = (handle: string) => {
-    setTaggedUsers((prev) => prev.filter((h) => h !== handle));
   };
 
   const inputColor = !isStory24
@@ -609,16 +627,61 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
     hapticLight();
   };
 
-  const clearPlaceFields = () => {
-    setLocationText('');
-    setVenueText('');
-    setLandmarkText('');
+  const closeLocationSheet = () => {
+    Keyboard.dismiss();
+    setShowLocationSheet(false);
+    setLocationQuery('');
+    setLocationResults([]);
+    setLocationSearching(false);
+    setPlaceMode('location');
   };
 
-  const closeTagPeopleSheet = () => {
-    setShowTagPeopleSheet(false);
-    setTagSearchQuery('');
-    setTagSearchUsers([]);
+  const applyPlacePick = (suggestion: LocationSuggestion, mode: PlacePickMode) => {
+    warmPlaceGeocode(suggestion);
+    const typed = mode === 'location' ? suggestion : { ...suggestion, type: mode };
+    const fields = composerPlaceFieldsFromSuggestion(typed);
+    if (mode === 'location') {
+      setLocationText(fields.location || composerFieldLabelFromSuggestion(suggestion, 'location'));
+    } else if (mode === 'venue') {
+      setVenueText(composerFieldLabelFromSuggestion(typed, 'venue'));
+      if (!locationText.trim() && fields.location) setLocationText(fields.location);
+    } else {
+      setLandmarkText(composerFieldLabelFromSuggestion(typed, 'landmark'));
+      if (!locationText.trim() && fields.location) setLocationText(fields.location);
+    }
+    setLocationQuery('');
+    setLocationResults([]);
+    setLocationSearching(false);
+  };
+
+  const applyQuickPlace = (name: string, mode: PlacePickMode) => {
+    if (mode === 'location') setLocationText(name);
+    else if (mode === 'venue') setVenueText(name);
+    else setLandmarkText(name);
+    setLocationQuery('');
+    setLocationResults([]);
+  };
+
+  const commitLinkDraft = (raw: string) => {
+    const normalized = normalizeHttpUrl(raw);
+    if (!normalized) {
+      setLinkDraftError('Enter a valid http(s) URL.');
+      return false;
+    }
+    setAttachedLinkUrl(normalized);
+    setLinkDraft(normalized);
+    setLinkDraftError(null);
+    return true;
+  };
+
+  const closeLinkSheet = () => {
+    if (linkDraft.trim()) {
+      if (!commitLinkDraft(linkDraft)) return;
+    } else {
+      setAttachedLinkUrl(null);
+      setLinkDraftError(null);
+    }
+    setShowLinkSheet(false);
   };
 
   const renderThemeStrip = (compact?: boolean) => (
@@ -1102,7 +1165,12 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.metaRow}
-                onPress={() => setShowLocationSheet(true)}
+                onPress={() => {
+                  setLocationQuery('');
+                  setLocationResults([]);
+                  setPlaceMode('location');
+                  setShowLocationSheet(true);
+                }}
                 accessibilityRole="button"
                 accessibilityLabel="Add location"
               >
@@ -1215,41 +1283,53 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
 
       <Modal
         visible={showLinkSheet && !isStory24}
-        animationType="slide"
         transparent
-        onRequestClose={() => setShowLinkSheet(false)}
+        animationType="slide"
+        onRequestClose={closeLinkSheet}
       >
-        <View style={styles.sheetOverlay}>
-          <TouchableOpacity style={styles.sheetDismiss} onPress={() => setShowLinkSheet(false)} />
-          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Add link</Text>
-              <TouchableOpacity onPress={() => setShowLinkSheet(false)} hitSlop={8}>
-                <Icon name="close" size={ox(22)} color="#FFFFFF" />
-              </TouchableOpacity>
-            </View>
-            <View style={styles.sheetBody}>
-              <Text style={styles.fieldLabel}>URL</Text>
+        <Pressable style={styles.matteScrim} onPress={closeLinkSheet}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={styles.matteAvoid}
+          >
+            <Pressable
+              style={[styles.matteSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}
+              onPress={() => undefined}
+            >
+              <View style={styles.matteHandle} />
+              <View style={styles.matteHeader}>
+                <Text style={styles.matteTitle}>Learn more link</Text>
+                <TouchableOpacity onPress={closeLinkSheet} accessibilityLabel="Close">
+                  <Text style={styles.matteDone}>Done</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.matteHint}>
+                Attach a URL so a Learn more sticker appears under your caption.
+              </Text>
               <TextInput
                 value={linkDraft}
                 onChangeText={(next) => {
                   setLinkDraft(next);
                   if (linkDraftError) setLinkDraftError(null);
+                  const normalized = normalizeHttpUrl(next);
+                  if (normalized) setAttachedLinkUrl(normalized);
+                  else if (!next.trim()) setAttachedLinkUrl(null);
+                }}
+                onBlur={() => {
+                  if (linkDraft.trim()) commitLinkDraft(linkDraft);
                 }}
                 placeholder="Paste https://…"
-                placeholderTextColor="#6B7280"
-                style={styles.linkSheetInput}
+                placeholderTextColor="rgba(255,255,255,0.4)"
+                style={styles.matteLinkInput}
                 autoCapitalize="none"
                 autoCorrect={false}
                 keyboardType="url"
-                textContentType="URL"
-                autoFocus
                 returnKeyType="done"
               />
-              {linkDraftError ? <Text style={styles.linkSheetError}>{linkDraftError}</Text> : null}
-              <View style={styles.linkSheetActions}>
+              {linkDraftError ? <Text style={styles.matteLinkError}>{linkDraftError}</Text> : null}
+              <View style={styles.matteLinkActions}>
                 <TouchableOpacity
-                  style={styles.linkSheetSecondaryBtn}
+                  style={styles.matteLinkBtn}
                   onPress={() => {
                     void (async () => {
                       try {
@@ -1259,241 +1339,236 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
                           return;
                         }
                         setLinkDraft(clip);
-                        setLinkDraftError(null);
+                        commitLinkDraft(clip);
                         hapticLight();
                       } catch {
                         gazetteerAlert('Paste failed', 'Could not read your clipboard.');
                       }
                     })();
                   }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Paste from clipboard"
                 >
-                  <Icon name="clipboard-outline" size={ox(16)} color="#FFFFFF" />
-                  <Text style={styles.linkSheetSecondaryText}>Paste</Text>
+                  <Text style={styles.matteLinkBtnText}>Paste</Text>
                 </TouchableOpacity>
-                {attachedLinkUrl ? (
+                {attachedLinkUrl || linkDraft ? (
                   <TouchableOpacity
-                    style={styles.linkSheetSecondaryBtn}
+                    style={styles.matteLinkBtn}
                     onPress={() => {
                       setAttachedLinkUrl(null);
                       setLinkDraft('');
                       setLinkDraftError(null);
-                      setShowLinkSheet(false);
-                      hapticLight();
                     }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Clear link"
                   >
-                    <Icon name="trash-outline" size={ox(16)} color="#FCA5A5" />
-                    <Text style={[styles.linkSheetSecondaryText, styles.linkSheetDangerText]}>Clear</Text>
+                    <Text style={styles.matteLinkBtnText}>Clear</Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
-              <TouchableOpacity
-                style={[
-                  styles.linkSheetSaveBtn,
-                  normalizeHttpUrl(linkDraft) ? styles.linkSheetSaveBtnActive : null,
-                ]}
-                onPress={() => {
-                  const normalized = normalizeHttpUrl(linkDraft);
-                  if (!normalized) {
-                    setLinkDraftError('Enter a valid http(s) URL.');
-                    return;
-                  }
-                  setAttachedLinkUrl(normalized);
-                  setLinkDraft(normalized);
-                  setLinkDraftError(null);
-                  setShowLinkSheet(false);
-                  hapticLight();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Save link"
-              >
-                <Text
-                  style={[
-                    styles.linkSheetSaveText,
-                    normalizeHttpUrl(linkDraft) ? styles.linkSheetSaveTextActive : null,
-                  ]}
-                >
-                  Save link
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
+            </Pressable>
+          </KeyboardAvoidingView>
+        </Pressable>
       </Modal>
 
       <Modal
         visible={showLocationSheet}
         animationType="slide"
-        transparent
-        onRequestClose={() => setShowLocationSheet(false)}
+        onRequestClose={closeLocationSheet}
+        statusBarTranslucent
       >
-        <View style={styles.sheetOverlay}>
-          <TouchableOpacity style={styles.sheetDismiss} onPress={() => setShowLocationSheet(false)} />
-          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Location</Text>
-              <TouchableOpacity onPress={() => setShowLocationSheet(false)} hitSlop={8}>
-                <Icon name="close" size={ox(22)} color="#FFFFFF" />
+        <LinearGradient
+          colors={[...DISCOVER_CANVAS_COLORS]}
+          locations={[...DISCOVER_CANVAS_LOCATIONS]}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={styles.locationRoot}
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={[styles.locationBody, { paddingBottom: Math.max(insets.bottom, 12) }]}
+          >
+            <View style={[styles.locationHeader, { paddingTop: Math.max(insets.top, 10) }]}>
+              <TouchableOpacity
+                style={styles.locationHeaderBtn}
+                onPress={closeLocationSheet}
+                accessibilityRole="button"
+                accessibilityLabel="Close location picker"
+              >
+                <Icon name="close" size={24} color="#FFFFFF" />
+              </TouchableOpacity>
+              <Text style={styles.locationHeaderTitle}>
+                {placeMode === 'venue'
+                  ? 'Select a venue'
+                  : placeMode === 'landmark'
+                    ? 'Select a landmark'
+                    : 'Select a location'}
+              </Text>
+              <TouchableOpacity
+                style={styles.locationHeaderBtn}
+                onPress={closeLocationSheet}
+                accessibilityRole="button"
+                accessibilityLabel="Done selecting location"
+              >
+                <Text style={styles.locationHeaderDone}>Done</Text>
               </TouchableOpacity>
             </View>
-            <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={styles.sheetBody}>
-              <Text style={styles.fieldLabel}>Location</Text>
-              <PlaceAutocompleteField
-                mode="location"
-                value={locationText}
-                onChange={setLocationText}
-                onSelectSuggestion={(s: LocationSuggestion) => {
-                  warmPlaceGeocode(s);
-                  // Location pick updates LOCATION only — never spills into venue/landmark.
-                  setLocationText(composerFieldLabelFromSuggestion(s, 'location'));
-                }}
-                placeholder="Add location (city, region, country)"
-                showIcon={false}
-                inputStyle={styles.detailInput}
+            <View style={styles.locationSearchWrap}>
+              <Icon name="search" size={18} color="#8E8E93" />
+              <TextInput
+                value={locationQuery}
+                onChangeText={setLocationQuery}
+                placeholder={
+                  placeMode === 'venue'
+                    ? 'Search for a venue...'
+                    : placeMode === 'landmark'
+                      ? 'Search for a landmark...'
+                      : 'Search for a location...'
+                }
+                placeholderTextColor="#8E8E93"
+                style={styles.locationSearchInput}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoFocus
               />
-
-              <Text style={styles.fieldLabel}>Venue</Text>
-              <PlaceAutocompleteField
-                mode="venue"
-                value={venueText}
-                onChange={setVenueText}
-                onSelectSuggestion={(s: LocationSuggestion) => {
-                  warmPlaceGeocode(s);
-                  const fields = composerPlaceFieldsFromSuggestion(s);
-                  // Venue pick updates VENUE only. Backfill empty LOCATION; never
-                  // clobber a set city or dump stadiums into LANDMARK.
-                  setVenueText(composerFieldLabelFromSuggestion(s, 'venue'));
-                  if (!locationText.trim() && fields.location) {
-                    setLocationText(fields.location);
-                  }
-                }}
-                placeholder="Add venue (e.g. café, stadium)"
-                showIcon={false}
-                inputStyle={styles.detailInput}
-              />
-
-              <Text style={styles.fieldLabel}>Landmark</Text>
-              <PlaceAutocompleteField
-                mode="landmark"
-                value={landmarkText}
-                onChange={setLandmarkText}
-                onSelectSuggestion={(s: LocationSuggestion) => {
-                  warmPlaceGeocode(s);
-                  const fields = composerPlaceFieldsFromSuggestion(s);
-                  // Landmark pick updates LANDMARK only. Backfill empty LOCATION;
-                  // never overwrite venue or an already-set city.
-                  setLandmarkText(composerFieldLabelFromSuggestion(s, 'landmark'));
-                  if (!locationText.trim() && fields.location) {
-                    setLocationText(fields.location);
-                  }
-                }}
-                placeholder="Add landmark (e.g. Phoenix Park, river)"
-                showIcon={false}
-                inputStyle={styles.detailInput}
-              />
-
-              {placeBadge ? (
-                <TouchableOpacity
-                  style={styles.sheetClearBtn}
-                  onPress={clearPlaceFields}
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear location"
-                >
-                  <Text style={styles.sheetClearText}>Clear place</Text>
-                </TouchableOpacity>
-              ) : null}
-            </ScrollView>
-            <TouchableOpacity style={styles.sheetDoneBtn} onPress={() => setShowLocationSheet(false)}>
-              <Text style={styles.sheetDoneText}>Done</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      <Modal
-        visible={showTagPeopleSheet}
-        animationType="slide"
-        transparent
-        onRequestClose={closeTagPeopleSheet}
-      >
-        <View style={styles.sheetOverlay}>
-          <TouchableOpacity style={styles.sheetDismiss} onPress={closeTagPeopleSheet} />
-          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Tag people</Text>
-              <TouchableOpacity onPress={closeTagPeopleSheet} hitSlop={8}>
-                <Icon name="close" size={ox(22)} color="#FFFFFF" />
-              </TouchableOpacity>
             </View>
-            <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={styles.sheetBody}>
-              <View style={styles.tagSearchRow}>
-                <Icon name="search" size={ox(16)} color="#6B7280" />
-                <TextInput
-                  value={tagSearchQuery}
-                  onChangeText={setTagSearchQuery}
-                  placeholder="Search by name or handle"
-                  placeholderTextColor="#6B7280"
-                  style={styles.tagSearchInput}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-              </View>
-              {tagSearchQuery.trim() ? (
-                <View style={styles.tagResults}>
-                  {tagSearchLoading ? (
-                    <Text style={styles.tagMeta}>Searching...</Text>
-                  ) : tagSearchUsers.length === 0 ? (
-                    <Text style={styles.tagMeta}>No users found</Text>
-                  ) : (
-                    tagSearchUsers.map((u) => {
-                      const isTagged = taggedUsers.includes(u.handle);
-                      return (
-                        <TouchableOpacity
-                          key={u.handle}
-                          style={[styles.tagUserRow, isTagged && styles.tagUserRowDisabled]}
-                          disabled={isTagged}
-                          onPress={() => addTaggedUser(u.handle)}
-                        >
-                          <Avatar
-                            src={u.avatarUrl}
-                            name={u.displayName || u.handle}
-                            size={ox(36)}
-                          />
-                          <View style={styles.tagUserCopy}>
-                            <Text style={styles.tagUserName}>{u.displayName || u.handle}</Text>
-                            <Text style={styles.tagUserHandle}>@{u.handle}</Text>
-                          </View>
-                          {isTagged ? <Text style={styles.taggedLabel}>Tagged</Text> : null}
-                        </TouchableOpacity>
-                      );
-                    })
-                  )}
-                </View>
-              ) : null}
-              {taggedUsers.length > 0 ? (
-                <View style={styles.tagChips}>
-                  {taggedUsers.map((handle) => (
+            <View style={styles.placeModeRow}>
+              {PLACE_MODE_CHIPS.map((chip) => {
+                const on = placeMode === chip.id;
+                return (
+                  <TouchableOpacity
+                    key={chip.id}
+                    style={[styles.placeModeChip, on && styles.placeModeChipOn]}
+                    onPress={() => {
+                      setPlaceMode(chip.id);
+                      setLocationResults([]);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    accessibilityLabel={chip.label}
+                  >
+                    <Icon name={chip.icon} size={15} color={on ? '#111111' : '#FFFFFF'} />
+                    <Text style={[styles.placeModeText, on && styles.placeModeTextOn]}>{chip.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled" style={styles.locationList}>
+              {locationText.trim() || venueText.trim() || landmarkText.trim() ? (
+                <View style={styles.selectedPlaces}>
+                  {locationText.trim() ? (
                     <TouchableOpacity
-                      key={handle}
-                      style={styles.tagChip}
-                      onPress={() => removeTaggedUser(handle)}
+                      style={styles.selectedPlaceRow}
+                      onPress={() => setLocationText('')}
                     >
-                      <Text style={styles.tagChipText}>@{handle}</Text>
-                      <Icon name="close" size={ox(14)} color="#FFFFFF" />
+                      <Text style={styles.selectedPlaceLabel}>Location</Text>
+                      <Text style={styles.selectedPlaceValue} numberOfLines={1}>
+                        {locationText.trim()}
+                      </Text>
+                      <Icon name="close" size={16} color="rgba(255,255,255,0.55)" />
                     </TouchableOpacity>
-                  ))}
+                  ) : null}
+                  {venueText.trim() ? (
+                    <TouchableOpacity
+                      style={styles.selectedPlaceRow}
+                      onPress={() => setVenueText('')}
+                    >
+                      <Text style={styles.selectedPlaceLabel}>Venue</Text>
+                      <Text style={styles.selectedPlaceValue} numberOfLines={1}>
+                        {venueText.trim()}
+                      </Text>
+                      <Icon name="close" size={16} color="rgba(255,255,255,0.55)" />
+                    </TouchableOpacity>
+                  ) : null}
+                  {landmarkText.trim() ? (
+                    <TouchableOpacity
+                      style={styles.selectedPlaceRow}
+                      onPress={() => setLandmarkText('')}
+                    >
+                      <Text style={styles.selectedPlaceLabel}>Landmark</Text>
+                      <Text style={styles.selectedPlaceValue} numberOfLines={1}>
+                        {landmarkText.trim()}
+                      </Text>
+                      <Icon name="close" size={16} color="rgba(255,255,255,0.55)" />
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               ) : null}
+              {locationQuery.trim().length < PLACE_SEARCH_MIN_CHARS
+                ? (placeMode === 'venue'
+                    ? QUICK_VENUES
+                    : placeMode === 'landmark'
+                      ? QUICK_LANDMARKS
+                      : locationChips
+                  ).map((chip) => (
+                    <TouchableOpacity
+                      key={chip}
+                      style={styles.locationRow}
+                      onPress={() => applyQuickPlace(chip, placeMode)}
+                    >
+                      <Icon
+                        name={
+                          placeMode === 'venue'
+                            ? 'business-outline'
+                            : placeMode === 'landmark'
+                              ? 'flag-outline'
+                              : 'location-outline'
+                        }
+                        size={22}
+                        color="#FFFFFF"
+                      />
+                      <View style={styles.locationCopy}>
+                        <Text style={styles.locationTitle}>{chip}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))
+                : null}
+              {locationSearching && locationResults.length === 0 ? (
+                <ActivityIndicator color="#FFFFFF" style={styles.locationLoader} />
+              ) : null}
+              {locationQuery.trim().length >= PLACE_SEARCH_MIN_CHARS &&
+              !locationSearching &&
+              locationResults.length === 0 ? (
+                <Text style={styles.locationEmpty}>No places found</Text>
+              ) : null}
+              {locationResults.map((row, index) => {
+                const title = row.display_name || row.name.split(',')[0];
+                const meta = [row.city, row.country].filter(Boolean).join(', ');
+                const iconName =
+                  placeMode === 'venue'
+                    ? 'business-outline'
+                    : placeMode === 'landmark'
+                      ? 'flag-outline'
+                      : 'location-outline';
+                return (
+                  <TouchableOpacity
+                    key={`${row.place_id || row.type}-${row.name}-${index}`}
+                    style={styles.locationRow}
+                    onPress={() => applyPlacePick(row, placeMode)}
+                  >
+                    <Icon name={iconName} size={22} color="#FFFFFF" />
+                    <View style={styles.locationCopy}>
+                      <Text style={styles.locationTitle} numberOfLines={1}>
+                        {title}
+                      </Text>
+                      {meta && meta.toLowerCase() !== title.toLowerCase() ? (
+                        <Text style={styles.locationMeta} numberOfLines={1}>
+                          {meta}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
             </ScrollView>
-            <TouchableOpacity style={styles.sheetDoneBtn} onPress={closeTagPeopleSheet}>
-              <Text style={styles.sheetDoneText}>Done</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+          </KeyboardAvoidingView>
+        </LinearGradient>
       </Modal>
+
+      <UserTaggingModalNative
+        visible={showTagPeopleSheet}
+        onClose={() => setShowTagPeopleSheet(false)}
+        taggedUsers={taggedUsers}
+        presentation="fullscreen"
+        onTaggedUsersChange={setTaggedUsers}
+        onSelectUser={(handle) => addTaggedUser(handle)}
+      />
 
       <Modal
         visible={showTemplatePicker}
@@ -2290,6 +2365,211 @@ const styles = StyleSheet.create({
     color: '#000000',
     fontSize: ox(14),
     fontWeight: '700',
+  },
+  matteScrim: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'flex-end',
+  },
+  matteAvoid: {
+    justifyContent: 'flex-end',
+  },
+  matteSheet: {
+    backgroundColor: '#1C1C1E',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    maxHeight: '78%',
+  },
+  matteHandle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.35)',
+    marginBottom: 12,
+  },
+  matteHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  matteTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  matteDone: {
+    color: '#6C8CFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  matteHint: {
+    color: 'rgba(255,255,255,0.55)',
+    fontSize: 13,
+    marginBottom: 12,
+  },
+  matteLinkInput: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    backgroundColor: '#2A2A2C',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
+  matteLinkError: {
+    color: '#FCA5A5',
+    fontSize: 13,
+    marginTop: 8,
+  },
+  matteLinkActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+    marginBottom: 8,
+  },
+  matteLinkBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+  },
+  matteLinkBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  locationRoot: {
+    flex: 1,
+    backgroundColor: '#000000',
+  },
+  locationBody: {
+    flex: 1,
+  },
+  locationHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 8,
+    paddingBottom: 8,
+  },
+  locationHeaderBtn: {
+    minWidth: 56,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locationHeaderTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  locationHeaderDone: {
+    color: '#6C8CFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  locationSearchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginBottom: 8,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    backgroundColor: '#2C2C2E',
+    gap: 8,
+  },
+  locationSearchInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 16,
+    paddingVertical: 11,
+  },
+  placeModeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+  },
+  placeModeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: '#2A2A2C',
+  },
+  placeModeChipOn: {
+    backgroundColor: '#FFFFFF',
+  },
+  placeModeText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  placeModeTextOn: {
+    color: '#111111',
+  },
+  selectedPlaces: {
+    marginHorizontal: 16,
+    marginBottom: 8,
+    borderRadius: 12,
+    backgroundColor: '#1C1C1E',
+    overflow: 'hidden',
+  },
+  selectedPlaceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  selectedPlaceLabel: {
+    color: 'rgba(255,255,255,0.5)',
+    fontSize: 12,
+    fontWeight: '700',
+    width: 72,
+  },
+  selectedPlaceValue: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  locationList: {
+    flex: 1,
+  },
+  locationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  locationCopy: {
+    flex: 1,
+  },
+  locationTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  locationMeta: {
+    color: 'rgba(255,255,255,0.5)',
+    fontSize: 13,
+    marginTop: 2,
+  },
+  locationLoader: {
+    marginTop: 24,
+  },
+  locationEmpty: {
+    color: '#8E8E93',
+    textAlign: 'center',
+    paddingVertical: 24,
+    fontSize: 14,
   },
   templateGrid: {
     padding: ox(16),
