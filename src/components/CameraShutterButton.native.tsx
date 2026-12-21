@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient as SvgGradient, Stop } from 'react-native-svg';
+
+const TAP_RING_COLORS = ['#A78BFA', '#7C3AED', '#DB2777'] as const;
 
 const BUTTON = 78;
 const RING = 90;
@@ -131,11 +133,18 @@ export default function CameraShutterButton({
             {spinning ? (
                 <Animated.View pointerEvents="none" style={[styles.ringSlot, { transform: [{ rotate: turn }] }]}>
                     <Svg width={RING} height={RING}>
+                        <Defs>
+                            <SvgGradient id="shutterTapRing" x1="0" y1="0" x2="1" y2="1">
+                                <Stop offset="0" stopColor={TAP_RING_COLORS[0]} />
+                                <Stop offset="0.5" stopColor={TAP_RING_COLORS[1]} />
+                                <Stop offset="1" stopColor={TAP_RING_COLORS[2]} />
+                            </SvgGradient>
+                        </Defs>
                         <Circle
                             cx={CENTER}
                             cy={CENTER}
                             r={RADIUS}
-                            stroke="#FFFFFF"
+                            stroke="url(#shutterTapRing)"
                             strokeWidth={STROKE}
                             fill="none"
                             strokeLinecap="round"

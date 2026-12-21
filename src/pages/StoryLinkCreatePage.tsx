@@ -131,8 +131,8 @@ export default function StoryLinkCreatePage() {
                     className="relative overflow-hidden rounded-[22px] border border-white/10 min-h-[280px] sm:min-h-[340px] px-3.5 py-6 flex flex-col items-center justify-center gap-3.5"
                     style={{
                         background: `
-                            radial-gradient(ellipse 80% 70% at 15% 10%, rgba(61,155,143,0.42), transparent 60%),
-                            radial-gradient(ellipse 70% 65% at 90% 90%, rgba(201,162,90,0.28), transparent 55%),
+                            radial-gradient(ellipse 80% 70% at 15% 10%, rgba(124,58,237,0.48), transparent 60%),
+                            radial-gradient(ellipse 70% 65% at 90% 90%, rgba(219,39,119,0.36), transparent 55%),
                             linear-gradient(135deg, rgba(0,0,0,0.2), rgba(0,0,0,0.55)),
                             linear-gradient(135deg, ${glowStops}),
                             #070B10

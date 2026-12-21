@@ -5,11 +5,13 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
   type KeyboardEvent,
 } from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -26,6 +28,7 @@ import {
   fallbackLinkPreview,
   isRichLinkPreview,
   linkAttachmentHostLabel,
+  normalizeHttpUrl,
 } from '../utils/linkPreview';
 import { ox } from '../constants/nativeOpticalScale';
 import { navigateMainTab } from '../navigation/mainTabs';
@@ -37,33 +40,59 @@ import {
 function hostHintFromDraft(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  const resolved =
-    extractFirstHttpUrl(trimmed) || extractFirstHttpUrl(`https://${trimmed}`);
+  const resolved = normalizeHttpUrl(trimmed);
   if (resolved) return linkAttachmentHostLabel(resolved);
+  const extracted = extractFirstHttpUrl(trimmed) || extractFirstHttpUrl(`https://${trimmed}`);
+  if (extracted) return linkAttachmentHostLabel(extracted);
   const bare = trimmed.replace(/^https?:\/\//i, '').split(/[/?#]/)[0];
   if (bare.includes('.') && bare.length > 2) return bare.replace(/^www\./i, '');
   return null;
 }
 
+function linkDraftErrorMessage(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (normalizeHttpUrl(trimmed)) return null;
+  const scheme = trimmed.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();
+  if (scheme && scheme !== 'http' && scheme !== 'https') {
+    return 'Only http and https links are supported.';
+  }
+  return 'Enter a valid http(s) URL.';
+}
+
+async function readClipboardText(): Promise<string> {
+  let clip = await Clipboard.getString();
+  if (!String(clip || '').trim()) {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    clip = await Clipboard.getString();
+  }
+  return String(clip || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .trim();
+}
+
 export default function StoryLinkCreateScreen({ navigation }: any) {
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const [linkUrl, setLinkUrl] = useState('');
   const [caption, setCaption] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [urlTouched, setUrlTouched] = useState(false);
   const noteInputRef = useRef<TextInput>(null);
+  const compactAndroid = Platform.OS === 'android' && windowHeight <= 840;
 
-  const resolvedUrl = useMemo(
-    () => extractFirstHttpUrl(linkUrl) || extractFirstHttpUrl(`https://${linkUrl.trim()}`),
-    [linkUrl],
-  );
+  const resolvedUrl = useMemo(() => normalizeHttpUrl(linkUrl), [linkUrl]);
+  const urlError = linkDraftErrorMessage(linkUrl);
   const { preview: fetchedPreview, loading } = useLinkPreview(resolvedUrl || '', { debounceMs: 0 });
   const preview = fetchedPreview || (resolvedUrl ? fallbackLinkPreview(resolvedUrl) : null);
   const canShare = Boolean(resolvedUrl) && !isSubmitting;
   const noteLive = caption.trim();
   const hostHint = useMemo(() => hostHintFromDraft(linkUrl), [linkUrl]);
   const keyboardOpen = keyboardHeight > 0;
+  const showUrlError = Boolean(urlError) && (urlTouched || linkUrl.trim().length >= 4);
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -80,20 +109,29 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
     };
   }, []);
 
+  const applyLinkDraft = useCallback((raw: string) => {
+    const trimmed = raw
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\u00A0/g, ' ')
+      .trim();
+    const normalized = normalizeHttpUrl(trimmed);
+    setLinkUrl(normalized || trimmed);
+    setUrlTouched(Boolean(trimmed) && !normalized);
+  }, []);
+
   const handlePaste = useCallback(async () => {
     try {
-      const clip = await Clipboard.getString();
-      const next = (clip || '').trim();
-      if (!next) {
+      const clip = await readClipboardText();
+      if (!clip) {
         gazetteerAlert('Clipboard empty', 'Copy a link first, then tap Paste.');
         return;
       }
-      setLinkUrl(next);
+      applyLinkDraft(clip);
       hapticLight();
     } catch {
       gazetteerAlert('Paste failed', 'Could not read your clipboard.');
     }
-  }, []);
+  }, [applyLinkDraft]);
 
   const handleClose = useCallback(() => {
     if (navigation.canGoBack()) navigation.goBack();
@@ -124,7 +162,7 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
         },
         // Only send a rich composer preview (real thumb / title). Sparse Instagram
         // chips must not short-circuit Laravel's scrape into a permanent fallback card.
-        linkPreview: isRichLinkPreview(fetchedPreview) ? fetchedPreview : undefined,
+        linkPreview: isRichLinkPreview(fetchedPreview) ? fetchedPreview ?? undefined : undefined,
       });
       hapticSuccess();
       navigateMainTab(navigation, 'Home', { forceRefreshAt: Date.now() });
@@ -135,10 +173,10 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
     }
   }, [caption, fetchedPreview, navigation, resolvedUrl, user]);
 
-  const bodyPadBottom = keyboardOpen
-    ? 0
-    : Math.max(insets.bottom, ox(12));
-  const androidKeyboardInset = Platform.OS === 'android' ? keyboardHeight : 0;
+  const bodyPadBottom = keyboardOpen ? ox(8) : Math.max(insets.bottom, ox(12));
+  const stageMaxHeight = compactAndroid
+    ? Math.round(windowHeight * (keyboardOpen ? 0.28 : 0.4))
+    : undefined;
 
   return (
     <View style={styles.root}>
@@ -152,7 +190,6 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
             styles.body,
             {
               paddingBottom: bodyPadBottom,
-              marginBottom: androidKeyboardInset,
             },
           ]}
         >
@@ -163,8 +200,14 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
             <Text style={styles.headerTitle}>Shorts</Text>
             <TouchableOpacity
               style={[styles.shareBtn, canShare && styles.shareBtnActive]}
-              onPress={() => void handleShare()}
-              disabled={!canShare}
+              onPress={() => {
+                if (!resolvedUrl) {
+                  setUrlTouched(true);
+                  return;
+                }
+                void handleShare();
+              }}
+              disabled={isSubmitting}
               accessibilityLabel="Share to Shorts"
             >
               {isSubmitting ? (
@@ -177,11 +220,19 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
             </TouchableOpacity>
           </View>
 
-          {/* Stage fills remaining space above the sticky composer — shrinks with keyboard. */}
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={styles.scrollBody}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            showsVerticalScrollIndicator={false}
+          >
           <View
             style={[
               styles.stageSlot,
               keyboardOpen ? styles.stageSlotCompact : styles.stageSlotExpanded,
+              compactAndroid ? styles.stageSlotAndroid : null,
+              stageMaxHeight ? { maxHeight: stageMaxHeight } : null,
             ]}
           >
             <View style={styles.stageShell}>
@@ -198,13 +249,13 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
                 style={styles.stageGlowMain}
               />
               <LinearGradient
-                colors={['rgba(61,155,143,0.42)', 'transparent']}
+                colors={['rgba(124,58,237,0.48)', 'transparent']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 0.85, y: 0.9 }}
                 style={styles.stageGlowTeal}
               />
               <LinearGradient
-                colors={['transparent', 'rgba(201,162,90,0.28)']}
+                colors={['transparent', 'rgba(219,39,119,0.36)']}
                 start={{ x: 0.2, y: 0.1 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.stageGlowGold}
@@ -213,12 +264,12 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
               <View
                 style={[
                   styles.stageContent,
-                  keyboardOpen ? styles.stageContentCompact : null,
+                  keyboardOpen || compactAndroid ? styles.stageContentCompact : null,
                 ]}
               >
                 {noteLive ? (
                   <Text
-                    style={[styles.noteOnStage, keyboardOpen && styles.noteOnStageCompact]}
+                    style={[styles.noteOnStage, (keyboardOpen || compactAndroid) && styles.noteOnStageCompact]}
                     numberOfLines={keyboardOpen ? 2 : 3}
                   >
                     {noteLive}
@@ -227,25 +278,31 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
 
                 {preview ? (
                   <View style={styles.cardWrap}>
-                    <PostLinkPreviewCard preview={preview} compact={keyboardOpen} />
+                    <PostLinkPreviewCard preview={preview} compact={keyboardOpen || compactAndroid} />
                   </View>
                 ) : (
                   <View style={styles.emptyCard}>
                     <View
-                      style={[styles.emptyIcon, keyboardOpen && styles.emptyIconCompact]}
+                      style={[
+                        styles.emptyIcon,
+                        (keyboardOpen || compactAndroid) && styles.emptyIconCompact,
+                      ]}
                     >
                       <Icon
                         name="link-outline"
-                        size={keyboardOpen ? ox(26) : ox(34)}
+                        size={keyboardOpen || compactAndroid ? ox(26) : ox(34)}
                         color="#FFFFFF"
                       />
                     </View>
                     <Text
-                      style={[styles.emptyTitle, keyboardOpen && styles.emptyTitleCompact]}
+                      style={[
+                        styles.emptyTitle,
+                        (keyboardOpen || compactAndroid) && styles.emptyTitleCompact,
+                      ]}
                     >
                       Share a link
                     </Text>
-                    {!keyboardOpen ? (
+                    {!keyboardOpen && !compactAndroid ? (
                       <Text style={styles.emptyBody}>
                         Paste a YouTube, TikTok, Instagram, or web URL. The share card shows on
                         your Shorts.
@@ -288,7 +345,14 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
               <Icon name="link-outline" size={ox(18)} color="rgba(255,255,255,0.55)" />
               <TextInput
                 value={linkUrl}
-                onChangeText={setLinkUrl}
+                onChangeText={(next) => {
+                  setLinkUrl(next);
+                  if (urlTouched && normalizeHttpUrl(next)) setUrlTouched(false);
+                }}
+                onBlur={() => {
+                  if (linkUrl.trim()) applyLinkDraft(linkUrl);
+                  else setUrlTouched(false);
+                }}
                 placeholder="https://…"
                 placeholderTextColor="#6B7280"
                 style={[styles.urlInput, keyboardOpen && styles.inputCompact]}
@@ -297,13 +361,26 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
                 autoFocus
                 keyboardType="url"
                 returnKeyType="next"
-                onSubmitEditing={() => noteInputRef.current?.focus()}
+                onSubmitEditing={() => {
+                  if (linkUrl.trim()) applyLinkDraft(linkUrl);
+                  noteInputRef.current?.focus();
+                }}
                 blurOnSubmit={false}
               />
-              <TouchableOpacity style={styles.pasteBtn} onPress={() => void handlePaste()}>
+              <TouchableOpacity
+                style={styles.pasteBtn}
+                onPress={() => void handlePaste()}
+                accessibilityRole="button"
+                accessibilityLabel="Paste from clipboard"
+              >
                 <Text style={styles.pasteBtnText}>Paste</Text>
               </TouchableOpacity>
             </View>
+            {showUrlError ? (
+              <Text style={styles.urlError}>{urlError}</Text>
+            ) : (
+              <Text style={styles.urlHint}>Paste a link or type a domain like example.com</Text>
+            )}
 
             <Text
               style={[
@@ -326,6 +403,7 @@ export default function StoryLinkCreateScreen({ navigation }: any) {
               returnKeyType="done"
             />
           </View>
+          </ScrollView>
         </View>
       </KeyboardAvoidingView>
     </View>
@@ -336,6 +414,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000000' },
   flex: { flex: 1 },
   body: { flex: 1, minHeight: 0 },
+  scrollBody: { flexGrow: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -358,8 +437,8 @@ const styles = StyleSheet.create({
   shareBtnText: { color: '#111827', fontSize: ox(13), fontWeight: '700' },
   shareBtnTextDisabled: { color: 'rgba(255,255,255,0.45)' },
   stageSlot: {
-    flex: 1,
-    minHeight: 0,
+    flexGrow: 1,
+    minHeight: ox(220),
     paddingHorizontal: ox(16),
   },
   stageSlotExpanded: {
@@ -367,17 +446,21 @@ const styles = StyleSheet.create({
   },
   stageSlotCompact: {
     paddingBottom: ox(6),
+    minHeight: ox(148),
+  },
+  stageSlotAndroid: {
+    minHeight: ox(168),
   },
   stageShell: {
     flex: 1,
-    minHeight: 0,
+    minHeight: ox(160),
     borderRadius: ox(22),
     overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255,255,255,0.1)',
   },
   stageGlowMain: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     opacity: 0.22,
   },
   stageGlowTeal: {
@@ -535,6 +618,18 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(61,155,143,0.55)',
   },
   pasteBtnText: { color: '#FFFFFF', fontSize: ox(13), fontWeight: '700' },
+  urlHint: {
+    color: 'rgba(255,255,255,0.48)',
+    fontSize: ox(12),
+    lineHeight: ox(16),
+    marginTop: ox(-2),
+  },
+  urlError: {
+    color: '#FCA5A5',
+    fontSize: ox(12),
+    lineHeight: ox(16),
+    marginTop: ox(-2),
+  },
   noteInput: {
     borderRadius: ox(14),
     borderWidth: 1,

@@ -88,10 +88,10 @@ export const PASSPORT_TRAVELING_BORDER_COLORS = [
     '#3d9b8f',
 ] as const;
 
-/** Stories 24 link-share canvas — same colors as the header Stories icon ring. */
-export const STORY_LINK_SHARE_CANVAS_COLORS = PASSPORT_TRAVELING_BORDER_COLORS;
+/** Stories 24 link-share canvas — pink and purple, matching the Shorts ring. */
+export const STORY_LINK_SHARE_CANVAS_COLORS = ['#A78BFA', '#7C3AED', '#DB2777'] as const;
 
-export const STORY_LINK_SHARE_CANVAS_CSS = `linear-gradient(135deg, ${PASSPORT_TRAVELING_BORDER_COLORS.join(', ')})`;
+export const STORY_LINK_SHARE_CANVAS_CSS = `linear-gradient(135deg, ${STORY_LINK_SHARE_CANVAS_COLORS.join(', ')})`;
 
 export function getAmbientPalette(variant: DiscoverAmbientVariant): AmbientPalette {
     if (variant === 'goldChrome') return GOLD_CHROME_PALETTE;

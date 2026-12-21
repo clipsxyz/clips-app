@@ -60,6 +60,21 @@ import ComposerLinkPreview from '../components/ComposerLinkPreview.native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { normalizeHttpUrl } from '../utils/linkPreview';
 import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
+import { getVisitedFeedPlaces } from '../utils/visitedFeedPlaces';
+
+function uniquePlaces(values: Array<string | undefined | null>): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of values) {
+    const value = String(raw || '').trim();
+    if (value.length < 2) continue;
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(value);
+  }
+  return out;
+}
 
 type TagUser = { handle: string; displayName?: string; avatarUrl?: string };
 type TextAlignMode = 'center' | 'left';
@@ -545,13 +560,32 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
     : activeTemplate?.textColor || '#FFFFFF';
   const composerHandle = (user?.handle || user?.name || 'You').replace(/^@+/, '');
   const placeBadge =
-    [locationText, venueText, landmarkText].map((s) => s.trim()).filter(Boolean)[0] || null;
+    [locationText, venueText, landmarkText].map((s) => s.trim()).filter(Boolean).join(' · ') ||
+    null;
   const peopleBadge =
     taggedUsers.length === 0
       ? null
-      : taggedUsers.length === 1
-        ? `@${taggedUsers[0]}`
-        : `${taggedUsers.length} people`;
+      : taggedUsers.map((h) => `@${h.replace(/^@/, '')}`).join(', ');
+  const locationChips = useMemo(
+    () =>
+      uniquePlaces([
+        ...getVisitedFeedPlaces(),
+        user?.local,
+        user?.regional,
+        user?.national,
+        ...(Array.isArray(user?.placesTraveled) ? user.placesTraveled : []),
+      ]).slice(0, 12),
+    [user],
+  );
+  const scheduledLabel = scheduledAt
+    ? scheduledAt.toLocaleString(undefined, {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : null;
   // AndroidManifest uses adjustResize — window already shrinks above the keyboard.
   // Do NOT add keyboardHeight as padding/margin on Android (that creates a dead grey gap).
   const keyboardOpen = keyboardHeight > 0;
@@ -832,16 +866,6 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
                 </TouchableOpacity>
               </View>
             ) : null}
-            {composeStep === 'review' && !isStory24 ? (
-              <TouchableOpacity
-                onPress={() => setScheduleSheetOpen(true)}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Schedule post"
-              >
-                <Icon name="time-outline" size={ox(20)} color="#FFFFFF" />
-              </TouchableOpacity>
-            ) : null}
             <TouchableOpacity
               onPress={() => void handleSaveToDrafts()}
               disabled={!canPost || isSavingDraft}
@@ -1061,75 +1085,124 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
             <View style={styles.metaGroup}>
               <TouchableOpacity
                 style={styles.metaRow}
-                onPress={() => setShowLocationSheet(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Location"
-              >
-                <Icon name="location-outline" size={ox(18)} color="#FFFFFF" />
-                <Text style={styles.metaRowLabel}>Location</Text>
-                <Text
-                  style={[styles.metaRowValue, placeBadge ? styles.metaRowValueSet : null]}
-                  numberOfLines={1}
-                >
-                  {placeBadge || 'Add'}
-                </Text>
-                <Text style={styles.metaRowChevron}>›</Text>
-              </TouchableOpacity>
-              <View style={styles.metaRowDivider} />
-              <TouchableOpacity
-                style={styles.metaRow}
                 onPress={() => setShowTagPeopleSheet(true)}
                 accessibilityRole="button"
                 accessibilityLabel="Tag people"
               >
-                <Icon name="people-outline" size={ox(18)} color="#FFFFFF" />
-                <Text style={styles.metaRowLabel}>Tag people</Text>
-                <Text
-                  style={[styles.metaRowValue, peopleBadge ? styles.metaRowValueSet : null]}
-                  numberOfLines={1}
-                >
-                  {peopleBadge || 'Add'}
-                </Text>
-                <Text style={styles.metaRowChevron}>›</Text>
-              </TouchableOpacity>
-              {!isStory24 ? (
-                <>
-                  <View style={styles.metaRowDivider} />
-                  <TouchableOpacity
-                    style={styles.metaRow}
-                    onPress={() => {
-                      setLinkDraft(attachedLinkUrl || '');
-                      setLinkDraftError(null);
-                      setShowLinkSheet(true);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Add link"
-                  >
-                    <Icon
-                      name={attachedLinkUrl ? 'link' : 'link-outline'}
-                      size={ox(18)}
-                      color={attachedLinkUrl ? '#FDE68A' : '#FFFFFF'}
-                    />
-                    <Text style={styles.metaRowLabel}>Add link</Text>
-                    <Text
-                      style={[
-                        styles.metaRowValue,
-                        attachedLinkUrl ? styles.metaRowValueSet : null,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {attachedLinkUrl
-                        ? attachedLinkUrl.replace(/^https?:\/\//i, '').slice(0, 28)
-                        : 'Add'}
+                <Icon name="person-add-outline" size={22} color="#FFFFFF" />
+                <View style={styles.metaRowBody}>
+                  <Text style={styles.metaRowLabel}>Tag people</Text>
+                  {peopleBadge ? (
+                    <Text style={styles.metaRowMeta} numberOfLines={1}>
+                      {peopleBadge}
                     </Text>
-                    <Text style={styles.metaRowChevron}>›</Text>
-                  </TouchableOpacity>
-                </>
+                  ) : null}
+                </View>
+                <Icon name="chevron-forward" size={18} color="rgba(255,255,255,0.45)" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.metaRow}
+                onPress={() => setShowLocationSheet(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Add location"
+              >
+                <Icon name="location-outline" size={22} color="#FFFFFF" />
+                <View style={styles.metaRowBody}>
+                  <Text style={styles.metaRowLabel}>Add location</Text>
+                  {placeBadge ? (
+                    <Text style={styles.metaRowMeta} numberOfLines={1}>
+                      {placeBadge}
+                    </Text>
+                  ) : null}
+                </View>
+                <Icon name="chevron-forward" size={18} color="rgba(255,255,255,0.45)" />
+              </TouchableOpacity>
+              {locationChips.length > 0 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chipRow}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {locationChips.map((chip) => {
+                    const on = locationText.trim().toLowerCase() === chip.toLowerCase();
+                    return (
+                      <TouchableOpacity
+                        key={chip}
+                        style={[styles.chip, on && styles.chipOn]}
+                        onPress={() => setLocationText(chip)}
+                        accessibilityRole="button"
+                        accessibilityLabel={chip}
+                      >
+                        <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={1}>
+                          {chip}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
+              {!isStory24 ? (
+                <TouchableOpacity
+                  style={styles.metaRow}
+                  onPress={() => {
+                    setLinkDraft(attachedLinkUrl || '');
+                    setLinkDraftError(null);
+                    setShowLinkSheet(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Learn more link"
+                >
+                  <Icon name="link-outline" size={22} color="#FFFFFF" />
+                  <View style={styles.metaRowBody}>
+                    <Text style={styles.metaRowLabel}>Learn more link</Text>
+                    {attachedLinkUrl ? (
+                      <Text style={styles.metaRowMeta} numberOfLines={1}>
+                        {attachedLinkUrl}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Icon name="chevron-forward" size={18} color="rgba(255,255,255,0.45)" />
+                </TouchableOpacity>
+              ) : null}
+              {!isStory24 ? (
+                <TouchableOpacity
+                  style={styles.metaRow}
+                  onPress={() => setScheduleSheetOpen(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Schedule post"
+                >
+                  <Icon name="time-outline" size={22} color="#FFFFFF" />
+                  <View style={styles.metaRowBody}>
+                    <Text style={styles.metaRowLabel}>Schedule post</Text>
+                    {scheduledLabel ? (
+                      <Text style={styles.metaRowMeta} numberOfLines={1}>
+                        {scheduledLabel}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {scheduledLabel ? (
+                    <TouchableOpacity
+                      onPress={() => setScheduledAt(null)}
+                      hitSlop={8}
+                      accessibilityLabel="Clear schedule"
+                    >
+                      <Icon name="close" size={16} color="rgba(255,255,255,0.55)" />
+                    </TouchableOpacity>
+                  ) : (
+                    <Icon name="chevron-forward" size={18} color="rgba(255,255,255,0.45)" />
+                  )}
+                </TouchableOpacity>
               ) : null}
             </View>
 
             <View style={styles.reviewThemeBlock}>
-              <Text style={styles.reviewSectionLabel}>Theme</Text>
+              <View style={styles.metaRow}>
+                <Icon name="color-palette-outline" size={22} color="#FFFFFF" />
+                <View style={styles.metaRowBody}>
+                  <Text style={styles.metaRowLabel}>Style</Text>
+                </View>
+              </View>
               {renderThemeStrip(true)}
             </View>
 
@@ -1811,16 +1884,8 @@ const styles = StyleSheet.create({
     marginTop: -2,
   },
   reviewThemeBlock: {
-    marginTop: ox(12),
-  },
-  reviewSectionLabel: {
-    color: 'rgba(255,255,255,0.55)',
-    fontSize: ox(11),
-    fontWeight: '700',
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-    paddingHorizontal: ox(16),
-    marginBottom: ox(6),
+    marginTop: 4,
+    paddingBottom: 8,
   },
   previewAvatarRing: {
     padding: 0,
@@ -1922,49 +1987,50 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   metaGroup: {
-    marginHorizontal: ox(16),
-    marginTop: ox(12),
-    backgroundColor: '#16181D',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    overflow: 'hidden',
+    marginTop: 12,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: ox(10),
-    paddingHorizontal: ox(14),
-    paddingVertical: ox(14),
-    minHeight: ox(48),
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    gap: 12,
   },
-  metaRowDivider: {
-    height: 1,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    marginLeft: ox(42),
+  metaRowBody: {
+    flex: 1,
   },
   metaRowLabel: {
-    flex: 1,
     color: '#FFFFFF',
-    fontSize: ox(15),
-    fontWeight: '600',
-  },
-  metaRowValue: {
-    color: '#9CA3AF',
-    fontSize: ox(13),
+    fontSize: 16,
     fontWeight: '500',
-    maxWidth: '40%',
-    textAlign: 'right',
   },
-  metaRowValueSet: {
-    color: '#E5E7EB',
+  metaRowMeta: {
+    color: 'rgba(255,255,255,0.5)',
+    fontSize: 12,
+    marginTop: 2,
   },
-  metaRowChevron: {
-    color: 'rgba(255,255,255,0.35)',
-    fontSize: ox(20),
-    fontWeight: '400',
-    marginTop: -1,
-    marginLeft: 2,
+  chipRow: {
+    paddingHorizontal: 16,
+    paddingBottom: 4,
+    gap: 8,
+  },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#2A2A2C',
+    maxWidth: 180,
+  },
+  chipOn: {
+    backgroundColor: '#FFFFFF',
+  },
+  chipText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  chipTextOn: {
+    color: '#111111',
   },
   previewMeta: {
     paddingHorizontal: ox(16),
