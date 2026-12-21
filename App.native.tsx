@@ -312,7 +312,7 @@ function MainTabs() {
       <Tab.Screen
         name="Boost"
         component={BoostTabStack}
-        options={{ title: 'Boost' }}
+        options={{ title: 'Boost', tabBarStyle: { display: 'none' } }}
       />
       <Tab.Screen
         name="Create"

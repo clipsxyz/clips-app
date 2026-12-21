@@ -8,16 +8,8 @@ import {
     View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import LinearGradient from 'react-native-linear-gradient';
 import type { Post, PostMediaItem } from '../types';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
-import {
-    FEED_CARD_MEDIA_BG,
-    FEED_CARD_RADIUS,
-    FEED_CARD_SHELL_BORDER_COLOR,
-    FEED_CARD_SHELL_BORDER_WIDTH,
-} from './FeedPageLayout.native';
-import { RATIO_PORTRAIT_9_16 } from '../utils/mediaAspectRatio';
 import { isVideoMediaUri, resolvePostPlaybackUri, siblingJpegFromVideoUrl } from '../utils/postMedia';
 import {
     getTextOnlyBackgroundColor,
@@ -26,8 +18,8 @@ import {
     isVideoPost,
 } from '../utils/effectiveTextPostStyleNative';
 
-/** Vertical 9:16 frame (width / height) so a portrait clip fills the tile. */
-export const BOOST_POST_TILE_ASPECT_RATIO = RATIO_PORTRAIT_9_16;
+/** Portrait 3:4 frame (width / height) so photo, video, and text tiles share one row height. */
+export const BOOST_POST_TILE_ASPECT_RATIO = 3 / 4;
 
 type SlideStill = PostMediaItem & {
     poster_url?: string;
@@ -128,7 +120,7 @@ type Props = {
     onPress: (origin: BoostTileOrigin) => void;
 };
 
-export default function BoostPostTile({ post, width, showBoostIcon = true, onPress }: Props) {
+export default function BoostPostTile({ post, width, showBoostIcon = false, onPress }: Props) {
     const measureRef = useRef<View>(null);
     const textOnly = isTextOnlyPost(post);
     const storedStill = boostTileImageUri(post);
@@ -253,21 +245,14 @@ export default function BoostPostTile({ post, width, showBoostIcon = true, onPre
 
             {showBoostIcon ? (
                 <View style={styles.flameWrap} pointerEvents="none">
-                    <LinearGradient
-                        colors={['#f6e27a', '#d4af37', '#f4f4f4', '#bfc5cc', '#ffe8a3']}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 1 }}
-                        style={styles.flameCircle}
-                    >
-                        <Icon name="flame" size={20} color="#111111" />
-                    </LinearGradient>
+                    <Icon name="flame" size={12} color="#FFFFFF" />
                 </View>
             ) : null}
         </Pressable>
     );
 }
 
-export function boostTileSize(cols = 3, gap = 8, horizontalPadding = 16): number {
+export function boostTileSize(cols = 3, gap = 3, horizontalPadding = 4): number {
     const screenWidth = Dimensions.get('window').width;
     return Math.floor(
         (screenWidth - horizontalPadding * 2 - gap * (cols - 1)) / cols,
@@ -276,11 +261,9 @@ export function boostTileSize(cols = 3, gap = 8, horizontalPadding = 16): number
 
 const styles = StyleSheet.create({
     tile: {
-        borderRadius: FEED_CARD_RADIUS,
+        borderRadius: 8,
         overflow: 'hidden',
-        backgroundColor: FEED_CARD_MEDIA_BG,
-        borderWidth: FEED_CARD_SHELL_BORDER_WIDTH,
-        borderColor: FEED_CARD_SHELL_BORDER_COLOR,
+        backgroundColor: '#2A2A2C',
     },
     mediaFrame: {
         position: 'absolute',
@@ -296,7 +279,7 @@ const styles = StyleSheet.create({
     placeholder: {
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#1f2937',
+        backgroundColor: '#2A2A2C',
         padding: 8,
     },
     placeholderText: {
@@ -307,36 +290,29 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     tileText: {
-        fontSize: 13,
-        fontWeight: '700',
-        lineHeight: 18,
-        padding: 10,
+        fontSize: 12,
+        fontWeight: '600',
+        lineHeight: 16,
+        padding: 8,
+        paddingBottom: 22,
     },
     playBadge: {
         position: 'absolute',
         right: 6,
-        bottom: 6,
+        top: 6,
         backgroundColor: 'rgba(0,0,0,0.55)',
-        borderRadius: 10,
-        padding: 4,
+        borderRadius: 8,
+        padding: 3,
     },
     flameWrap: {
         position: 'absolute',
-        top: 8,
-        right: 8,
-    },
-    flameCircle: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        borderWidth: 2,
-        borderColor: '#FFFFFF',
+        top: 6,
+        right: 6,
+        width: 18,
+        height: 18,
+        borderRadius: 9,
+        backgroundColor: 'rgba(0,0,0,0.55)',
         alignItems: 'center',
         justifyContent: 'center',
-        shadowColor: '#d4af37',
-        shadowOpacity: 0.45,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 4,
     },
 });

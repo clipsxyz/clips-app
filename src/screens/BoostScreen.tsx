@@ -10,6 +10,7 @@ import {
     DeviceEventEmitter,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
@@ -27,11 +28,8 @@ import BoostPostTile, {
     BOOST_POST_TILE_ASPECT_RATIO,
     boostTileSize,
 } from '../components/BoostPostTile.native';
-import {
-    FEED_CARD_RADIUS,
-} from '../components/FeedPageLayout.native';
 import { fetchBoostPosts, getBoostWindow, getAllActiveBoostLabels } from '../api/boost';
-import { boostTimeProgress, formatBoostRemaining } from '../utils/boostProgress';
+import { formatBoostRemaining } from '../utils/boostProgress';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import {
     classifyBoostStatus,
@@ -41,7 +39,6 @@ import {
 
 import BoostEmptyState from '../components/BoostEmptyState.native';
 import BoostInsightsSheet from '../components/BoostInsightsSheet.native';
-import ProfileGridPeekSheet, { type ProfileGridTapOrigin } from '../components/ProfileGridPeekSheet.native';
 import { ox } from '../constants/nativeOpticalScale';
 import { rootNavigationRef } from '../navigation/rootNavigationRef';
 import { BOOST_STATUS_REFRESH_EVENT } from '../navigation/linking';
@@ -120,10 +117,11 @@ function stampApiBoostPosts(raw: unknown[]): Post[] {
     });
 }
 
-/** Same inset and inter-card gap as the floating feed card (`marginHorizontal` 16, `marginVertical` 8). */
+/** Tight 3-column gallery geometry: 3px gutters and a 4px side inset. */
 const BOOST_GRID_COLUMNS = 3;
-const BOOST_GRID_GAP = 8;
-const BOOST_GRID_PADDING = 16;
+const BOOST_GRID_GAP = 3;
+const BOOST_GRID_PADDING = 4;
+const BOOST_TILE_RADIUS = 8;
 
 function BoostCanvas({
     children,
@@ -151,6 +149,7 @@ function BoostCanvas({
 
 const BoostScreen: React.FC = ({ navigation, route }: any) => {
     const { user } = useAuth();
+    const insets = useSafeAreaInsets();
     const userId = user?.id ?? 'anon';
 
     useEffect(() => {
@@ -176,7 +175,6 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
     const [insightsRange, setInsightsRange] = useState<'24h' | '7d' | 'all'>('24h');
     const [insightsPost, setInsightsPost] = useState<Post | null>(null);
     const [insightsVisible, setInsightsVisible] = useState(false);
-    const [gridTap, setGridTap] = useState<{ post: Post; origin: ProfileGridTapOrigin } | null>(null);
 
     // Latest request wins when the user switches tabs before the previous call returns.
     const requestGenRef = useRef(0);
@@ -381,9 +379,39 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
         navigation.navigate('CreatePost');
     }, [navigation]);
 
+    const goBack = useCallback(() => {
+        if (navigation.canGoBack?.()) {
+            navigation.goBack();
+            return;
+        }
+        const parent = navigation.getParent?.();
+        if (parent?.navigate) {
+            parent.navigate('Home');
+            return;
+        }
+        if (rootNavigationRef.isReady()) {
+            (rootNavigationRef.navigate as (name: string, params?: object) => void)('MainTabs', {
+                screen: 'Home',
+            });
+        }
+    }, [navigation]);
+
+    const backButton = (
+        <TouchableOpacity
+            onPress={goBack}
+            style={styles.backBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            hitSlop={8}
+        >
+            <Icon name="arrow-back" size={ox(26)} color="#FFFFFF" />
+        </TouchableOpacity>
+    );
+
     if (!user) {
         return (
             <BoostCanvas contentStyle={styles.centeredShell}>
+                <View style={styles.stateBack}>{backButton}</View>
                 <Text style={styles.errorText}>Please sign in to view your posts</Text>
             </BoostCanvas>
         );
@@ -392,6 +420,7 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
     if (loading) {
         return (
             <BoostCanvas contentStyle={styles.centeredShell}>
+                <View style={styles.stateBack}>{backButton}</View>
                 <ActivityIndicator size="large" color="#FFFFFF" />
             </BoostCanvas>
         );
@@ -400,6 +429,7 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
     if (error) {
         return (
             <BoostCanvas contentStyle={styles.centeredShell}>
+                <View style={styles.stateBack}>{backButton}</View>
                 <Text style={styles.errorText}>{error}</Text>
             </BoostCanvas>
         );
@@ -408,8 +438,13 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
     return (
         <BoostCanvas>
             <View style={styles.header}>
-                <Text style={styles.title}>Your Posts</Text>
-                <Text style={styles.subtitle}>Boost a post to reach more people</Text>
+                <View style={styles.titleRow}>
+                    {backButton}
+                    <View style={styles.titleCopy}>
+                        <Text style={styles.title}>Your Posts</Text>
+                        <Text style={styles.subtitle}>Boost a post to reach more people</Text>
+                    </View>
+                </View>
                 <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
@@ -486,15 +521,15 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
                     keyExtractor={(item) => item.id}
                     numColumns={BOOST_GRID_COLUMNS}
                     columnWrapperStyle={styles.gridRow}
-                    contentContainerStyle={styles.gridContent}
+                    contentContainerStyle={[
+                        styles.gridContent,
+                        { paddingBottom: Math.max(insets.bottom, 12) + 8 },
+                    ]}
                     renderItem={({ item }) => {
                         const isSelected = showBoostModal && selectedPost?.id === item.id;
                         const status = classifyBoostStatus(item);
                         const isBoosting = status === 'active';
                         const remainingMs = item.boostExpiresAt ? Math.max(0, item.boostExpiresAt - now) : 0;
-                        const timeProgress = item.boostStartsAt && item.boostExpiresAt
-                            ? boostTimeProgress(item.boostStartsAt, item.boostExpiresAt, now)
-                            : isBoosting ? 0 : 1;
                         return (
                             <View style={[styles.gridCell, { width: tileWidth }]}>
                                 <View
@@ -508,41 +543,27 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
                                     <BoostPostTile
                                         post={item}
                                         width={tileWidth}
-                                        showBoostIcon
-                                        onPress={(origin) => setGridTap({ post: item, origin })}
+                                        onPress={() => { void openBoostModal(item); }}
                                     />
-                                    <View style={styles.tileOverlayBadges} pointerEvents="none">
-                                        <Text
-                                            style={[styles.tapToBoostPill, isBoosting && styles.boostingPill]}
-                                            numberOfLines={1}
-                                        >
-                                            {isBoosting
-                                                ? (item.boostPaused
+                                    {isBoosting ? (
+                                        <View style={styles.activePill} pointerEvents="none">
+                                            <Icon name="flame" size={10} color="#FFFFFF" />
+                                            <Text style={styles.activePillText} numberOfLines={1}>
+                                                {item.boostPaused
                                                     ? 'Paused'
-                                                    : remainingMs > 0 ? `${formatBoostRemaining(remainingMs)} left` : 'Boosting')
-                                                : status === 'ended'
-                                                    ? 'Boost again'
-                                                    : 'Tap to boost'}
-                                        </Text>
-                                    </View>
-                                    {isSelected ? (
-                                        <View style={styles.selectedMark} pointerEvents="none">
-                                            <Icon name="checkmark" size={16} color="#FFFFFF" />
+                                                    : remainingMs > 0 ? `${formatBoostRemaining(remainingMs)} left` : 'Boosting'}
+                                            </Text>
                                         </View>
                                     ) : null}
                                     <TouchableOpacity
                                         onPress={() => openInsights(item)}
                                         style={styles.insightsChip}
-                                        hitSlop={6}
+                                        hitSlop={8}
+                                        accessibilityLabel="Insights"
                                     >
-                                        <Text style={styles.insightsChipText}>Insights</Text>
+                                        <Icon name="stats-chart" size={11} color="#FFFFFF" />
                                     </TouchableOpacity>
                                 </View>
-                                {status === 'active' || status === 'ended' ? (
-                                    <View style={styles.tileProgressTrack}>
-                                        <View style={[styles.tileProgressFill, { width: `${Math.round(timeProgress * 100)}%` }]} />
-                                    </View>
-                                ) : null}
                             </View>
                         );
                     }}
@@ -563,34 +584,6 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
                     if (insightsPost) openBoostDraft(insightsPost, draft);
                 }}
             />
-            {gridTap ? (
-                <ProfileGridPeekSheet
-                    post={gridTap.post}
-                    origin={gridTap.origin}
-                    profileHandle={gridTap.post.userHandle || user?.handle || ''}
-                    borderColor="#FFFFFF"
-                    onClose={() => setGridTap(null)}
-                    actions={[
-                        {
-                            label: classifyBoostStatus(gridTap.post) === 'active'
-                                ? 'View boost'
-                                : classifyBoostStatus(gridTap.post) === 'ended'
-                                    ? 'Boost again'
-                                    : 'Boost',
-                            icon: 'flame-outline',
-                            onPress: () => {
-                                const tapped = gridTap.post;
-                                setGridTap(null);
-                                // Let the clip-card modal leave before the boost sheet opens.
-                                // Android drops the back control when two modals swap in one frame.
-                                requestAnimationFrame(() => {
-                                    void openBoostModal(tapped);
-                                });
-                            },
-                        },
-                    ]}
-                />
-            ) : null}
             <BoostSelectionModal
                 isOpen={showBoostModal}
                 post={selectedPost}
@@ -630,10 +623,32 @@ const styles = StyleSheet.create({
         padding: ox(24),
     },
     header: {
-        paddingHorizontal: ox(16),
-        paddingTop: ox(12),
+        paddingHorizontal: ox(12),
+        paddingTop: ox(8),
         paddingBottom: ox(10),
         ...gazetteerHeader,
+    },
+    titleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(10),
+    },
+    titleCopy: {
+        flex: 1,
+        minWidth: 0,
+    },
+    backBtn: {
+        width: ox(48),
+        height: ox(48),
+        borderRadius: ox(24),
+        backgroundColor: '#2A2A2C',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    stateBack: {
+        position: 'absolute',
+        top: ox(8),
+        left: ox(12),
     },
     title: {
         fontSize: ox(22),
@@ -683,7 +698,7 @@ const styles = StyleSheet.create({
     },
     gridContent: {
         paddingHorizontal: BOOST_GRID_PADDING,
-        paddingBottom: ox(24),
+        paddingBottom: 20,
     },
     gridRow: {
         gap: BOOST_GRID_GAP,
@@ -691,87 +706,50 @@ const styles = StyleSheet.create({
         alignItems: 'flex-start',
     },
     gridCell: {
-        marginBottom: ox(4),
+        marginBottom: 0,
     },
     tileWrap: {
-        borderRadius: FEED_CARD_RADIUS,
+        borderRadius: BOOST_TILE_RADIUS,
         overflow: 'hidden',
         position: 'relative',
-        borderWidth: 2,
+        backgroundColor: '#2A2A2C',
+        borderWidth: 1.5,
         borderColor: 'transparent',
     },
     tileWrapBoosting: {
-        borderColor: 'rgba(255,255,255,0.85)',
+        borderColor: 'rgba(255,255,255,0.72)',
     },
     tileWrapSelected: {
-        borderColor: '#d91b5c',
-        shadowColor: '#d91b5c',
-        shadowOpacity: 0.9,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: 0 },
-        elevation: 8,
-    },
-    selectedMark: {
-        position: 'absolute',
-        top: 8,
-        left: 8,
-        width: 26,
-        height: 26,
-        borderRadius: 13,
-        backgroundColor: '#d91b5c',
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: 2,
         borderColor: '#FFFFFF',
     },
-    tileOverlayBadges: {
-        ...StyleSheet.absoluteFill,
+    activePill: {
+        position: 'absolute',
+        top: 6,
+        left: 6,
+        flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
-        paddingHorizontal: ox(8),
-        paddingBottom: ox(18),
+        gap: 3,
+        paddingHorizontal: 6,
+        paddingVertical: 3,
+        borderRadius: 8,
+        backgroundColor: 'rgba(0,0,0,0.62)',
+        maxWidth: '78%',
     },
-    boostingPill: {
-        backgroundColor: 'rgba(255,255,255,0.2)',
-        borderColor: 'rgba(255,255,255,0.75)',
-    },
-    tapToBoostPill: {
-        fontSize: ox(10),
-        fontWeight: '700',
-        textAlign: 'center',
-        paddingHorizontal: ox(8),
-        paddingVertical: ox(4),
-        borderRadius: ox(8),
-        overflow: 'hidden',
+    activePillText: {
         color: '#FFFFFF',
-        backgroundColor: 'rgba(0,0,0,0.72)',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.28)',
-    },
-    tileProgressTrack: {
-        marginTop: ox(6),
-        height: ox(4),
-        borderRadius: ox(4),
-        backgroundColor: 'rgba(255,255,255,0.12)',
-        overflow: 'hidden',
-    },
-    tileProgressFill: {
-        height: '100%',
-        backgroundColor: '#38BDF8',
+        fontSize: 10,
+        fontWeight: '600',
     },
     insightsChip: {
         position: 'absolute',
-        right: ox(6),
-        bottom: ox(6),
-        paddingHorizontal: ox(8),
-        paddingVertical: ox(4),
-        borderRadius: ox(10),
-        backgroundColor: 'rgba(0,0,0,0.62)',
-    },
-    insightsChipText: {
-        color: '#FFFFFF',
-        fontSize: ox(10),
-        fontWeight: '600',
+        right: 5,
+        bottom: 5,
+        width: 20,
+        height: 20,
+        borderRadius: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(0,0,0,0.55)',
     },
     errorText: {
         fontSize: ox(16),
