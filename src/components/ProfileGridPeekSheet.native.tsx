@@ -13,7 +13,7 @@ import {
     type StyleProp,
     type ViewStyle,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
 import Video from 'react-native-video';
 import LinearGradient from 'react-native-linear-gradient';
@@ -259,7 +259,7 @@ type Props = {
     borderColor?: string;
 };
 
-export default function ProfileGridPeekSheet({
+function ProfileGridPeekSheetBody({
     post,
     origin,
     profileHandle,
@@ -348,7 +348,6 @@ export default function ProfileGridPeekSheet({
     );
 
     return (
-        <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={close}>
             <View style={styles.root}>
                 <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
                     <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Close" />
@@ -509,6 +508,15 @@ export default function ProfileGridPeekSheet({
                     </FrameEdge>
                 </Animated.View>
             </View>
+    );
+}
+
+export default function ProfileGridPeekSheet(props: Props) {
+    return (
+        <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={props.onClose}>
+            <SafeAreaProvider>
+                <ProfileGridPeekSheetBody {...props} />
+            </SafeAreaProvider>
         </Modal>
     );
 }

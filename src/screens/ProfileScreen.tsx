@@ -303,6 +303,28 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     }, [user?.handle]);
 
     useEffect(() => {
+        const sub = DeviceEventEmitter.addListener(
+            'boostActivated',
+            (payload: { postId?: string; feedType?: 'local' | 'regional' | 'national' }) => {
+                const postId = payload?.postId ? String(payload.postId) : '';
+                if (!postId) return;
+                setPosts((prev) =>
+                    prev.map((p) =>
+                        String(p.id) === postId
+                            ? {
+                                  ...p,
+                                  isBoosted: true,
+                                  boostFeedType: payload.feedType ?? p.boostFeedType ?? 'regional',
+                              }
+                            : p,
+                    ),
+                );
+            },
+        );
+        return () => sub.remove();
+    }, []);
+
+    useEffect(() => {
         const viewerId = user?.id != null ? String(user.id) : String(user?.handle || '');
         if (!viewerId) return;
         let cancelled = false;

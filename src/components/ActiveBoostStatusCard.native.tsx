@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { DeviceEventEmitter, Pressable, StyleSheet, Text, View } from 'react-native';
+import Icon from 'react-native-vector-icons/Ionicons';
 import { gazetteerAlert } from '../utils/gazetteerAlertNative';
 import type { Post } from '../types';
 import { getBoostWindow, updateBoostDelivery, type BoostWindow } from '../api/boost';
@@ -132,13 +133,16 @@ export default function ActiveBoostStatusCard({ post, onExtend, onBoostAgain }: 
     };
 
     return (
-        <View style={styles.card}>
+        <View style={styles.wrap}>
             <Text style={styles.kicker}>{windowState.paused ? 'Paused' : active ? 'Active boost' : 'Boost ended'}</Text>
             <Text style={styles.remaining}>
+                {active || windowState.paused ? formatBoostRemaining(remaining) : 'Finished'}
+            </Text>
+            <Text style={styles.remainingMeta}>
                 {windowState.paused
-                    ? `${formatBoostRemaining(remaining)} left of ${formatBoostWindow(windowState.durationHours || previousDuration)}`
+                    ? `left of ${formatBoostWindow(windowState.durationHours || previousDuration)}`
                     : active
-                        ? `${formatBoostRemaining(remaining)} remaining of ${formatBoostWindow(windowState.durationHours || previousDuration)}`
+                        ? `remaining of ${formatBoostWindow(windowState.durationHours || previousDuration)}`
                         : 'This boost has finished'}
             </Text>
             <View style={styles.track}>
@@ -158,13 +162,30 @@ export default function ActiveBoostStatusCard({ post, onExtend, onBoostAgain }: 
             {active ? (
                 <>
                     {windowState.paused ? (
-                        <Pressable style={styles.action} disabled={busy != null} onPress={() => changeDelivery('resume')}>
-                            <Text style={styles.actionText}>{busy === 'resume' ? 'Resuming…' : 'Resume'}</Text>
+                        <Pressable
+                            style={styles.row}
+                            disabled={busy != null}
+                            onPress={() => changeDelivery('resume')}
+                        >
+                            <Icon name="play-outline" size={22} color="#FFFFFF" />
+                            <View style={styles.rowBody}>
+                                <Text style={styles.rowTitle}>{busy === 'resume' ? 'Resuming…' : 'Resume'}</Text>
+                                <Text style={styles.rowMeta}>Continue delivering this boost</Text>
+                            </View>
                         </Pressable>
                     ) : (
                         <>
-                            <Pressable style={styles.action} onPress={() => setPickingExtend((open) => !open)}>
-                                <Text style={styles.actionText}>Extend boost</Text>
+                            <Pressable style={styles.row} onPress={() => setPickingExtend((open) => !open)}>
+                                <Icon name="time-outline" size={22} color="#FFFFFF" />
+                                <View style={styles.rowBody}>
+                                    <Text style={styles.rowTitle}>Extend boost</Text>
+                                    <Text style={styles.rowMeta}>Add more time to this run</Text>
+                                </View>
+                                <Icon
+                                    name={pickingExtend ? 'chevron-up' : 'chevron-down'}
+                                    size={18}
+                                    color="rgba(255,255,255,0.45)"
+                                />
                             </Pressable>
                             {pickingExtend ? (
                                 <View style={styles.durations}>
@@ -175,18 +196,39 @@ export default function ActiveBoostStatusCard({ post, onExtend, onBoostAgain }: 
                                     ))}
                                 </View>
                             ) : null}
-                            <Pressable style={styles.secondary} disabled={busy != null} onPress={() => changeDelivery('pause')}>
-                                <Text style={styles.secondaryText}>{busy === 'pause' ? 'Pausing…' : 'Pause'}</Text>
+                            <Pressable
+                                style={styles.row}
+                                disabled={busy != null}
+                                onPress={() => changeDelivery('pause')}
+                            >
+                                <Icon name="pause-outline" size={22} color="#FFFFFF" />
+                                <View style={styles.rowBody}>
+                                    <Text style={styles.rowTitle}>{busy === 'pause' ? 'Pausing…' : 'Pause'}</Text>
+                                    <Text style={styles.rowMeta}>Hold delivery and keep remaining time</Text>
+                                </View>
                             </Pressable>
                         </>
                     )}
-                    <Pressable style={styles.secondary} disabled={busy != null} onPress={() => changeDelivery('stop')}>
-                        <Text style={styles.stopText}>{busy === 'stop' ? 'Stopping…' : 'Stop boost'}</Text>
+                    <Pressable
+                        style={styles.row}
+                        disabled={busy != null}
+                        onPress={() => changeDelivery('stop')}
+                    >
+                        <Icon name="stop-outline" size={22} color="#FCA5A5" />
+                        <View style={styles.rowBody}>
+                            <Text style={styles.stopTitle}>{busy === 'stop' ? 'Stopping…' : 'Stop boost'}</Text>
+                            <Text style={styles.rowMeta}>Ends delivery now. Unused time is not refunded.</Text>
+                        </View>
                     </Pressable>
                 </>
             ) : (
-                <Pressable style={styles.action} onPress={startAgain}>
-                    <Text style={styles.actionText}>Boost again</Text>
+                <Pressable style={styles.row} onPress={startAgain}>
+                    <Icon name="flash-outline" size={22} color="#FFFFFF" />
+                    <View style={styles.rowBody}>
+                        <Text style={styles.rowTitle}>Boost again</Text>
+                        <Text style={styles.rowMeta}>Run this post with the last radius and duration</Text>
+                    </View>
+                    <Icon name="chevron-forward" size={18} color="rgba(255,255,255,0.45)" />
                 </Pressable>
             )}
             <BoostSelectionModal
@@ -206,104 +248,102 @@ export default function ActiveBoostStatusCard({ post, onExtend, onBoostAgain }: 
 }
 
 const styles = StyleSheet.create({
-    card: {
-        marginHorizontal: 12,
-        marginBottom: 12,
-        padding: 12,
-        borderRadius: 14,
-        backgroundColor: 'rgba(255,255,255,0.06)',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.12)',
+    wrap: {
+        paddingBottom: 8,
     },
     kicker: {
-        color: '#86EFAC',
-        fontSize: 11,
-        fontWeight: '700',
-        letterSpacing: 0.4,
-        textTransform: 'uppercase',
+        color: 'rgba(255,255,255,0.5)',
+        fontSize: 12,
+        fontWeight: '600',
+        paddingHorizontal: 16,
+        paddingTop: 14,
+        paddingBottom: 4,
     },
     remaining: {
-        color: '#F9FAFB',
-        fontSize: 14,
+        color: '#FFFFFF',
+        fontSize: 28,
         fontWeight: '700',
-        marginTop: 4,
-        marginBottom: 8,
+        paddingHorizontal: 16,
+    },
+    remainingMeta: {
+        color: 'rgba(255,255,255,0.5)',
+        fontSize: 12,
+        marginTop: 2,
+        marginBottom: 10,
+        paddingHorizontal: 16,
     },
     track: {
-        height: 6,
-        borderRadius: 999,
+        height: 3,
+        borderRadius: 2,
         backgroundColor: 'rgba(255,255,255,0.12)',
         overflow: 'hidden',
+        marginHorizontal: 16,
+        marginBottom: 8,
     },
     fill: {
-        height: 6,
-        borderRadius: 999,
-        backgroundColor: '#38BDF8',
-    },
-    fillReach: {
-        height: 6,
-        borderRadius: 999,
-        backgroundColor: '#A78BFA',
-    },
-    views: {
-        color: '#F9FAFB',
-        fontSize: 13,
-        fontWeight: '700',
-        marginTop: 8,
-        marginBottom: 4,
-    },
-    viewsSecondary: {
-        color: '#D1D5DB',
-        fontSize: 12,
-        marginBottom: 6,
-    },
-    secondary: {
-        marginTop: 8,
-        alignSelf: 'flex-start',
-        borderRadius: 999,
-        paddingHorizontal: 12,
-        paddingVertical: 7,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.28)',
-    },
-    secondaryText: {
-        color: '#FFFFFF',
-        fontSize: 13,
-        fontWeight: '700',
-    },
-    stopText: {
-        color: '#FCA5A5',
-        fontSize: 13,
-        fontWeight: '700',
-    },
-    action: {
-        marginTop: 10,
-        alignSelf: 'flex-start',
-        borderRadius: 999,
-        paddingHorizontal: 12,
-        paddingVertical: 7,
+        height: '100%',
+        borderRadius: 2,
         backgroundColor: '#FFFFFF',
     },
-    actionText: {
-        color: '#111827',
-        fontSize: 13,
-        fontWeight: '700',
+    fillReach: {
+        height: '100%',
+        borderRadius: 2,
+        backgroundColor: 'rgba(255,255,255,0.55)',
+    },
+    views: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '500',
+        paddingHorizontal: 16,
+        marginTop: 4,
+    },
+    viewsSecondary: {
+        color: 'rgba(255,255,255,0.5)',
+        fontSize: 12,
+        paddingHorizontal: 16,
+        marginTop: 2,
+        marginBottom: 4,
+    },
+    row: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        gap: 12,
+        minHeight: 56,
+    },
+    rowBody: { flex: 1, minWidth: 0 },
+    rowTitle: {
+        color: '#FFFFFF',
+        fontSize: 16,
+        fontWeight: '500',
+    },
+    stopTitle: {
+        color: '#FCA5A5',
+        fontSize: 16,
+        fontWeight: '500',
+    },
+    rowMeta: {
+        color: 'rgba(255,255,255,0.5)',
+        fontSize: 12,
+        marginTop: 2,
     },
     durations: {
         flexDirection: 'row',
+        flexWrap: 'wrap',
         gap: 8,
-        marginTop: 8,
+        paddingHorizontal: 16,
+        paddingBottom: 8,
     },
     duration: {
-        borderRadius: 999,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.3)',
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: 16,
+        backgroundColor: '#2A2A2C',
     },
     durationText: {
         color: '#FFFFFF',
-        fontSize: 12,
-        fontWeight: '700',
+        fontSize: 13,
+        fontWeight: '600',
     },
 });

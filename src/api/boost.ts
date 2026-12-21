@@ -88,6 +88,53 @@ function notifyBoostActivated(postId: string, feedType?: BoostFeedType): void {
   }
 }
 
+/** Keep the in-memory boost map current so feed/profile labels update before the next API round-trip. */
+export function rememberActiveBoostLocally(
+  postId: string,
+  feedType: BoostFeedType,
+  userId = '',
+  durationHours = 6,
+): void {
+  const id = String(postId);
+  const now = Date.now();
+  const expiresAt = now + Math.max(1, durationHours) * 60 * 60 * 1000;
+  const existing = boostedPosts.find((bp) => String(bp.postId) === id);
+  if (existing) {
+    existing.isActive = true;
+    existing.feedType = feedType;
+    existing.expiresAt = Math.max(existing.expiresAt, expiresAt);
+    if (userId) existing.userId = userId;
+    return;
+  }
+  boostedPosts.push({
+    postId: id,
+    userId,
+    feedType,
+    price: 0,
+    activatedAt: now,
+    expiresAt,
+    isActive: true,
+  });
+}
+
+/** Stamp Sponsored immediately after checkout, and tell mounted screens to redraw. */
+export async function publishBoostActivated(
+  postId: string,
+  feedType: BoostFeedType,
+  opts?: { userId?: string; durationHours?: number; sessionId?: string },
+): Promise<void> {
+  const id = String(postId);
+  rememberActiveBoostLocally(id, feedType, opts?.userId ?? '', opts?.durationHours ?? 6);
+  await markPostBoostedLocally(id, feedType);
+  notifyBoostActivated(id, feedType);
+  try {
+    const { DeviceEventEmitter } = require('react-native');
+    DeviceEventEmitter?.emit?.('boostStatusRefresh', { sessionId: opts?.sessionId, postId: id, feedType });
+  } catch {
+    /* web */
+  }
+}
+
 async function markPostBoostedLocally(
   postId: string,
   feedType: BoostFeedType,

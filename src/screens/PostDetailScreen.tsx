@@ -10,6 +10,7 @@ import {
     ScrollView,
     KeyboardAvoidingView,
     Platform,
+    DeviceEventEmitter,
     useWindowDimensions,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -261,6 +262,26 @@ export default function PostDetailScreen({ route, navigation }: any) {
             cancelled = true;
         };
     }, [overflowVisible, post?.id, userId]);
+
+    useEffect(() => {
+        const sub = DeviceEventEmitter.addListener(
+            'boostActivated',
+            (payload: { postId?: string; feedType?: 'local' | 'regional' | 'national' }) => {
+                const boostedId = payload?.postId ? String(payload.postId) : '';
+                if (!boostedId) return;
+                setPost((prev) =>
+                    prev && String(prev.id) === boostedId
+                        ? {
+                              ...prev,
+                              isBoosted: true,
+                              boostFeedType: payload.feedType ?? prev.boostFeedType ?? 'regional',
+                          }
+                        : prev,
+                );
+            },
+        );
+        return () => sub.remove();
+    }, []);
 
     const loadPost = async () => {
         try {

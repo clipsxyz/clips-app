@@ -15,62 +15,40 @@ export default function BoostWizardBottomSheet({ selectedPost }: Props) {
     const caption = (selectedPost.text || selectedPost.caption || 'Untitled post').trim();
 
     return (
-        <View style={styles.card}>
+        <View style={styles.chip}>
             {thumbnailUri ? (
                 <Image source={{ uri: thumbnailUri }} style={styles.thumb} resizeMode="cover" />
             ) : (
                 <View style={styles.thumb} />
             )}
-            <View style={styles.copy}>
-                <View style={styles.badge}>
-                    <Text style={styles.badgeText}>SELECTED POST</Text>
-                </View>
-                <Text style={styles.caption} numberOfLines={1}>
-                    {caption}
-                </Text>
-            </View>
+            <Text style={styles.caption} numberOfLines={1}>
+                {caption}
+            </Text>
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    card: {
+    chip: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
-        marginTop: 12,
-        padding: 10,
-        borderRadius: 14,
-        backgroundColor: '#1E1B2E',
-        borderWidth: 1,
-        borderColor: '#3B3554',
+        gap: 8,
+        marginTop: 10,
+        paddingVertical: 6,
+        paddingHorizontal: 8,
+        borderRadius: 12,
+        backgroundColor: '#1C1C1E',
     },
     thumb: {
-        width: 48,
-        height: 48,
-        borderRadius: 10,
-        backgroundColor: '#15131F',
-    },
-    copy: {
-        flex: 1,
-        gap: 4,
-    },
-    badge: {
-        alignSelf: 'flex-start',
-        borderRadius: 999,
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        backgroundColor: 'rgba(59,53,84,0.9)',
-    },
-    badgeText: {
-        color: '#C4B5FD',
-        fontSize: 10,
-        fontWeight: '700',
-        letterSpacing: 0.4,
+        width: 28,
+        height: 28,
+        borderRadius: 6,
+        backgroundColor: '#111111',
     },
     caption: {
-        color: '#F4F4F5',
-        fontSize: 14,
-        fontWeight: '600',
+        flex: 1,
+        color: '#FFFFFF',
+        fontSize: 13,
+        fontWeight: '500',
     },
 });

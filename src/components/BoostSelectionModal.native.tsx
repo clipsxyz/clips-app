@@ -21,7 +21,7 @@ import type { Post } from '../types';
 import { useAuth } from '../context/Auth';
 import { estimateBoostPriceApi, updateAuthProfile, apiRequest } from '../api/client';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
-import { confirmBoostCheckout } from '../api/boost';
+import { confirmBoostCheckout, publishBoostActivated } from '../api/boost';
 import { openStripeCheckout } from '../utils/stripeCheckoutNative';
 import {
     boostQuoteCents,
@@ -33,9 +33,8 @@ import {
     type BoostPlacements,
 } from '../utils/boostQuote';
 import { BOOST_ACTIVATED_EVENT } from './BoostActivatedModal.native';
-import { BOOST_STATUS_REFRESH_EVENT } from '../navigation/linking';
 import Icon from 'react-native-vector-icons/Ionicons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import BoostWizardBottomSheet from './BoostWizardBottomSheet.native';
 
 export type BoostFeedType = 'local' | 'regional' | 'national';
@@ -65,6 +64,12 @@ interface BoostSelectionModalProps {
             placements?: BoostPlacements;
         }
     ) => void;
+}
+
+/** Android Modal windows sit outside the root SafeAreaProvider, so insets must be read in here. */
+function BoostModalSafeArea({ children }: { children: (bottomInset: number) => React.ReactNode }) {
+    const insets = useSafeAreaInsets();
+    return <>{children(insets.bottom)}</>;
 }
 
 const goalOptions: Array<{ id: BoostGoal; label: string; detail: string }> = [
@@ -115,10 +120,8 @@ export default function BoostSelectionModal({
     initialGoal,
     startStep = 1,
     onClose,
-    onSelect,
 }: BoostSelectionModalProps) {
     const { user } = useAuth();
-    const insets = useSafeAreaInsets();
     const [activeStep, setActiveStep] = React.useState<1 | 2 | 3>(1);
     const [selectedDuration, setSelectedDuration] = React.useState<BoostDuration>(6);
     const [selectedGoal, setSelectedGoal] = React.useState<BoostGoal>(initialGoal ?? 'views');
@@ -126,6 +129,7 @@ export default function BoostSelectionModal({
     const [localBoundaryKm, setLocalBoundaryKm] = React.useState<number>(DEFAULT_LOCAL_BOUNDARY_KM);
     const [regionalBoundaryKm, setRegionalBoundaryKm] = React.useState<number>(DEFAULT_REGIONAL_BOUNDARY_KM);
     const [showAdvancedBoundaries, setShowAdvancedBoundaries] = React.useState(false);
+    const [showPricingDetails, setShowPricingDetails] = React.useState(false);
     const [eligibleUsersCount, setEligibleUsersCount] = React.useState<number | null>(null);
     const [estimateLoading, setEstimateLoading] = React.useState(false);
     const [isProcessing, setIsProcessing] = React.useState(false);
@@ -157,6 +161,8 @@ export default function BoostSelectionModal({
         setSelectedDuration(initialDurationHours ?? 6);
         setSelectedGoal(initialGoal ?? 'views');
         setActiveStep(startStep);
+        setShowPricingDetails(false);
+        setShowAdvancedBoundaries(false);
         // Default Shorts on whenever a post is selected for boost.
         setIncludeShorts(!!(selectedPost ?? post));
     }, [isOpen, initialRadiusKm, initialDurationHours, initialGoal, startStep, selectedPost, post]);
@@ -406,8 +412,11 @@ export default function BoostSelectionModal({
                     if (confirmed.feed_type) feedType = confirmed.feed_type;
                 }
                 onClose();
-                DeviceEventEmitter.emit('boostActivated', { postId, feedType });
-                DeviceEventEmitter.emit(BOOST_STATUS_REFRESH_EVENT, { sessionId });
+                await publishBoostActivated(String(postId), feedType, {
+                    userId: user?.id ? String(user.id) : '',
+                    durationHours: selectedDuration,
+                    sessionId,
+                });
                 DeviceEventEmitter.emit(BOOST_ACTIVATED_EVENT);
             }
         } catch (error) {
@@ -457,8 +466,34 @@ export default function BoostSelectionModal({
     const checkoutLayout = activeStep === 3 || incomingStep === 3;
     const shownStep = incomingStep ?? activeStep;
 
+    const goalIcon = (id: BoostGoal) =>
+        id === 'profile_visits' ? 'person-outline' : id === 'messages' ? 'chatbubble-outline' : 'eye-outline';
+    const totalLabel = estimatedTotalPrice != null ? `€${estimatedTotalPrice.toFixed(2)}` : '--';
+
+    const shortsRow = shortsAvailable ? (
+        <Pressable
+            style={styles.optionRow}
+            onPress={() => setIncludeShorts((prev) => !prev)}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: includeShorts }}
+            accessibilityLabel="Also run in Shorts"
+        >
+            <Icon name="play-circle-outline" size={22} color="#FFFFFF" />
+            <View style={styles.optionBody}>
+                <Text style={styles.optionTitle}>Also run in Shorts</Text>
+                <Text style={styles.optionMeta}>+€{(BOOST_SHORTS_UPSELL_CENTS / 100).toFixed(2)} · Newsfeed stays included</Text>
+            </View>
+            <View style={[styles.toggle, includeShorts && styles.toggleOn]}>
+                <View style={[styles.toggleKnob, includeShorts && styles.toggleKnobOn]} />
+            </View>
+        </Pressable>
+    ) : null;
+
     return (
         <Modal visible={isOpen} transparent animationType="fade" onRequestClose={onClose}>
+          <SafeAreaProvider>
+            <BoostModalSafeArea>
+            {(bottomInset) => (
             <View style={styles.backdrop}>
                 <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
                 <View style={[styles.sheet, checkoutLayout && styles.sheetCheckout]}>
@@ -470,18 +505,15 @@ export default function BoostSelectionModal({
                                 accessibilityLabel={activeStep === 1 ? 'Close boost' : 'Back'}
                                 style={styles.headerBack}
                             >
-                                <Icon name="chevron-back" size={22} color="#FFFFFF" />
+                                <Icon name="arrow-back" size={24} color="#FFFFFF" />
                             </Pressable>
                             <Text style={styles.title}>Boost post</Text>
-                            <View style={styles.headerBack} />
+                            <Text style={styles.stepCount}>{shownStep}/3</Text>
+                        </View>
+                        <View style={styles.progressTrack}>
+                            <View style={[styles.progressFill, { width: `${(shownStep / 3) * 100}%` }]} />
                         </View>
                         <BoostWizardBottomSheet selectedPost={activePost} />
-                        <Text style={styles.stepText}>Step {shownStep} of 3</Text>
-                        <View style={styles.chips}>
-                            <Text style={styles.chip}>Radius: {radiusKm} km</Text>
-                            <Text style={styles.chip}>Tier: {derivedAudienceLabel}</Text>
-                            <Text style={styles.chip}>Duration: {selectedDurationMeta.label}</Text>
-                        </View>
                     </View>
 
                     <View
@@ -532,37 +564,39 @@ export default function BoostSelectionModal({
                                         keyboardShouldPersistTaps="handled"
                                     >
                         {step === 1 && (
-                            <View style={styles.card}>
-                                <Text style={styles.sectionTitle}>Boost overview</Text>
-                                <Text style={styles.sectionMuted}>Choose what this boost is for, then set the radius and duration.</Text>
-                                <View style={styles.goalList}>
-                                    {goalOptions.map((option) => {
-                                        const selected = selectedGoal === option.id;
-                                        return (
-                                            <Pressable
-                                                key={option.id}
-                                                style={[styles.goalOption, selected && styles.goalOptionSelected]}
-                                                onPress={() => setSelectedGoal(option.id)}
-                                            >
-                                                <Text style={[styles.goalLabel, selected && styles.goalLabelSelected]}>{option.label}</Text>
-                                                <Text style={styles.goalDetail}>{option.detail}</Text>
-                                            </Pressable>
-                                        );
-                                    })}
-                                </View>
-                                <Text style={styles.bullet}>- Appears across more feeds based on selected radius.</Text>
-                                <Text style={styles.bullet}>- Audience and budget are estimated before payment.</Text>
-                                <Text style={styles.bullet}>
-                                    - {user?.accountType === 'business' ? 'Business account enabled for local business placements.' : 'Personal account (no business placement).'}
-                                </Text>
+                            <View>
+                                <Text style={styles.sectionKicker}>Goal</Text>
+                                {goalOptions.map((option) => {
+                                    const selected = selectedGoal === option.id;
+                                    return (
+                                        <Pressable
+                                            key={option.id}
+                                            style={styles.optionRow}
+                                            onPress={() => setSelectedGoal(option.id)}
+                                            accessibilityRole="radio"
+                                            accessibilityState={{ selected }}
+                                        >
+                                            <Icon name={goalIcon(option.id)} size={22} color="#FFFFFF" />
+                                            <View style={styles.optionBody}>
+                                                <Text style={styles.optionTitle}>{option.label}</Text>
+                                                <Text style={styles.optionMeta}>{option.detail}</Text>
+                                            </View>
+                                            <View style={[styles.radio, selected && styles.radioOn]}>
+                                                {selected ? <View style={styles.radioDot} /> : null}
+                                            </View>
+                                        </Pressable>
+                                    );
+                                })}
+                                {shortsRow}
                             </View>
                         )}
 
                         {step === 2 && (
-                            <>
-                                <View style={styles.card}>
-                                    <Text style={styles.sectionTitle}>Select audience radius</Text>
-                                    <Text style={styles.metric}>{radiusKm} km</Text>
+                            <View>
+                                <Text style={styles.sectionKicker}>Audience</Text>
+                                <View style={styles.radiusBlock}>
+                                    <Text style={styles.radiusValue}>{radiusKm} km</Text>
+                                    <Text style={styles.optionMeta}>{derivedAudienceLabel}</Text>
                                     <Slider
                                         minimumValue={0.5}
                                         maximumValue={Math.max(25, Math.ceil(effectiveRegionalBoundary * 2))}
@@ -573,94 +607,135 @@ export default function BoostSelectionModal({
                                         onSlidingComplete={(value) => {
                                             commitSliderRadius(Number(value));
                                         }}
-                                        minimumTrackTintColor="#d91b5c"
-                                        maximumTrackTintColor="rgba(148,163,184,0.45)"
+                                        minimumTrackTintColor="#FFFFFF"
+                                        maximumTrackTintColor="rgba(255,255,255,0.18)"
                                         thumbTintColor="#FFFFFF"
                                     />
-                                    <View style={styles.row}>
-                                        <Pressable style={styles.smallBtn} onPress={() => adjustRadius(-0.5)}>
-                                            <Text style={styles.smallBtnText}>-0.5</Text>
+                                    <View style={styles.radiusNudge}>
+                                        <Pressable style={styles.nudgeBtn} onPress={() => adjustRadius(-0.5)} accessibilityLabel="Decrease radius">
+                                            <Icon name="remove" size={18} color="#FFFFFF" />
                                         </Pressable>
-                                        <Pressable style={styles.smallBtn} onPress={() => adjustRadius(0.5)}>
-                                            <Text style={styles.smallBtnText}>+0.5</Text>
+                                        <TextInput
+                                            value={String(radiusKm)}
+                                            keyboardType="numeric"
+                                            onChangeText={(txt) => {
+                                                const next = Number(txt);
+                                                if (Number.isFinite(next) && next > 0) setRadiusKm(next);
+                                            }}
+                                            style={styles.radiusInput}
+                                            placeholder="km"
+                                            placeholderTextColor="#6B7280"
+                                        />
+                                        <Pressable style={styles.nudgeBtn} onPress={() => adjustRadius(0.5)} accessibilityLabel="Increase radius">
+                                            <Icon name="add" size={18} color="#FFFFFF" />
                                         </Pressable>
                                     </View>
-                                    <TextInput
-                                        value={String(radiusKm)}
-                                        keyboardType="numeric"
-                                        onChangeText={(txt) => {
-                                            const next = Number(txt);
-                                            if (Number.isFinite(next) && next > 0) setRadiusKm(next);
-                                        }}
-                                        style={styles.input}
-                                        placeholder="Exact radius in km"
-                                        placeholderTextColor="#6B7280"
+                                </View>
+                                <Pressable
+                                    style={styles.optionRow}
+                                    onPress={() => setShowAdvancedBoundaries((prev) => !prev)}
+                                >
+                                    <Icon name="options-outline" size={22} color="#FFFFFF" />
+                                    <View style={styles.optionBody}>
+                                        <Text style={styles.optionTitle}>Advanced boundaries</Text>
+                                        <Text style={styles.optionMeta}>
+                                            Local {effectiveLocalBoundary} km · Regional {effectiveRegionalBoundary} km
+                                        </Text>
+                                    </View>
+                                    <Icon
+                                        name={showAdvancedBoundaries ? 'chevron-up' : 'chevron-down'}
+                                        size={18}
+                                        color="rgba(255,255,255,0.45)"
                                     />
-                                </View>
-
-                                <View style={styles.card}>
-                                    <Text style={styles.sectionTitle}>Audience tier: {derivedAudienceLabel}</Text>
-                                    <Pressable style={styles.toggleBtn} onPress={() => setShowAdvancedBoundaries((prev) => !prev)}>
-                                        <Text style={styles.toggleBtnText}>{showAdvancedBoundaries ? 'Hide advanced boundaries' : 'Show advanced boundaries'}</Text>
-                                    </Pressable>
-                                    {showAdvancedBoundaries && (
-                                        <>
-                                            <TextInput
-                                                value={String(effectiveLocalBoundary)}
-                                                keyboardType="numeric"
-                                                onChangeText={(txt) => {
-                                                    const next = Number(txt);
-                                                    if (Number.isFinite(next) && next > 0) setLocalBoundaryKm(next);
-                                                }}
-                                                style={styles.input}
-                                                placeholder="Local boundary (km)"
-                                                placeholderTextColor="#6B7280"
-                                            />
-                                            <TextInput
-                                                value={String(effectiveRegionalBoundary)}
-                                                keyboardType="numeric"
-                                                onChangeText={(txt) => {
-                                                    const next = Number(txt);
-                                                    if (Number.isFinite(next) && next > 0) setRegionalBoundaryKm(next);
-                                                }}
-                                                style={styles.input}
-                                                placeholder="Regional boundary (km)"
-                                                placeholderTextColor="#6B7280"
-                                            />
-                                        </>
-                                    )}
-                                </View>
-                            </>
+                                </Pressable>
+                                {showAdvancedBoundaries ? (
+                                    <View style={styles.advancedBlock}>
+                                        <TextInput
+                                            value={String(effectiveLocalBoundary)}
+                                            keyboardType="numeric"
+                                            onChangeText={(txt) => {
+                                                const next = Number(txt);
+                                                if (Number.isFinite(next) && next > 0) setLocalBoundaryKm(next);
+                                            }}
+                                            style={styles.input}
+                                            placeholder="Local boundary (km)"
+                                            placeholderTextColor="#6B7280"
+                                        />
+                                        <TextInput
+                                            value={String(effectiveRegionalBoundary)}
+                                            keyboardType="numeric"
+                                            onChangeText={(txt) => {
+                                                const next = Number(txt);
+                                                if (Number.isFinite(next) && next > 0) setRegionalBoundaryKm(next);
+                                            }}
+                                            style={styles.input}
+                                            placeholder="Regional boundary (km)"
+                                            placeholderTextColor="#6B7280"
+                                        />
+                                    </View>
+                                ) : null}
+                                {shortsRow}
+                            </View>
                         )}
 
                         {step === 3 && (
-                            <ScrollView
-                                style={styles.stepThreeScroll}
-                                contentContainerStyle={styles.stepThreeContent}
-                                showsVerticalScrollIndicator={false}
-                                nestedScrollEnabled
-                            >
-                                <View style={styles.stepThreeCard}>
-                                    <Text style={styles.stepThreeTitle}>Budget and duration</Text>
-                                    <Text style={styles.sectionMuted}>
-                                        Goal: {goalOptions.find((option) => option.id === selectedGoal)?.label ?? 'More views'}
-                                    </Text>
-                                    {checkoutAction === 'create' ? (
-                                        <View style={styles.goalList}>
+                            <View>
+                                <Text style={styles.sectionKicker}>Duration</Text>
+                                <View style={styles.durationPills}>
+                                    {durationOptions.map((opt) => {
+                                        const active = selectedDuration === opt.hours;
+                                        return (
+                                            <Pressable
+                                                key={opt.hours}
+                                                style={[styles.durationPill, active && styles.durationPillOn]}
+                                                onPress={() => setSelectedDuration(opt.hours)}
+                                            >
+                                                <Text style={[styles.durationPillText, active && styles.durationPillTextOn]}>
+                                                    {opt.label}
+                                                </Text>
+                                            </Pressable>
+                                        );
+                                    })}
+                                </View>
+                                {checkoutAction === 'create' ? (
+                                    <View>
+                                        <Text style={styles.sectionKicker}>Goal</Text>
+                                        <View style={styles.durationPills}>
                                             {goalOptions.map((option) => {
                                                 const selected = selectedGoal === option.id;
                                                 return (
                                                     <Pressable
                                                         key={option.id}
-                                                        style={[styles.goalOption, selected && styles.goalOptionSelected]}
+                                                        style={[styles.durationPill, selected && styles.durationPillOn]}
                                                         onPress={() => setSelectedGoal(option.id)}
                                                     >
-                                                        <Text style={[styles.goalLabel, selected && styles.goalLabelSelected]}>{option.label}</Text>
+                                                        <Text style={[styles.durationPillText, selected && styles.durationPillTextOn]}>
+                                                            {option.label}
+                                                        </Text>
                                                     </Pressable>
                                                 );
                                             })}
                                         </View>
-                                    ) : null}
+                                    </View>
+                                ) : null}
+                                <Pressable
+                                    style={styles.optionRow}
+                                    onPress={() => setShowPricingDetails((prev) => !prev)}
+                                >
+                                    <Icon name="receipt-outline" size={22} color="#FFFFFF" />
+                                    <View style={styles.optionBody}>
+                                        <Text style={styles.optionTitle}>Pricing details</Text>
+                                        <Text style={styles.optionMeta}>
+                                            {estimatedReach} · {selectedDurationMeta.label}
+                                        </Text>
+                                    </View>
+                                    <Icon
+                                        name={showPricingDetails ? 'chevron-up' : 'chevron-down'}
+                                        size={18}
+                                        color="rgba(255,255,255,0.45)"
+                                    />
+                                </Pressable>
+                                {showPricingDetails ? (
                                     <View style={styles.priceTable}>
                                         <View style={styles.priceRow}>
                                             <Text style={styles.priceHead}>Length</Text>
@@ -691,9 +766,13 @@ export default function BoostSelectionModal({
                                                 </Pressable>
                                             );
                                         })}
+                                        {stripeMinimumApplied ? (
+                                            <Text style={styles.footerMuted}>Card payments start at €0.50.</Text>
+                                        ) : null}
                                     </View>
-                                </View>
-                            </ScrollView>
+                                ) : null}
+                                {shortsRow}
+                            </View>
                         )}
                                     </ScrollView>
                                 </View>
@@ -702,66 +781,27 @@ export default function BoostSelectionModal({
                         </StageView>
                     </View>
 
-                    <View style={[styles.footer, { paddingBottom: Math.max(14, insets.bottom + 10) }]}>
-                        <Text style={styles.footerLine}>Audience: {estimatedReach}</Text>
-                        <Text style={styles.footerLine}>Duration: {selectedDurationMeta.hours}h</Text>
-                        <Text style={styles.footerLine}>
-                            Per person: EUR {(BOOST_UNIT_PRICE_EUR.stripe * multiplier).toFixed(4)}
-                        </Text>
-                        {shortsAvailable ? (
-                            <Pressable
-                                style={[styles.shortsUpsell, includeShorts && styles.shortsUpsellOn]}
-                                onPress={() => setIncludeShorts((prev) => !prev)}
-                                accessibilityRole="checkbox"
-                                accessibilityState={{ checked: includeShorts }}
-                                accessibilityLabel="Also run in Shorts"
-                            >
-                                <View style={[styles.shortsCheck, includeShorts && styles.shortsCheckOn]}>
-                                    {includeShorts ? (
-                                        <Icon name="checkmark" size={14} color="#FFFFFF" />
-                                    ) : null}
-                                </View>
-                                <View style={styles.shortsUpsellCopy}>
-                                    <Text style={styles.shortsUpsellTitle}>
-                                        Also run in Shorts (+€{(BOOST_SHORTS_UPSELL_CENTS / 100).toFixed(2)})
-                                    </Text>
-                                    <Text style={styles.sectionMuted}>
-                                        Newsfeed is included. Add Shorts for a Sponsored Short in your area.
-                                    </Text>
-                                </View>
-                            </Pressable>
+                    <View style={[styles.footer, { paddingBottom: Math.max(12, bottomInset + 8) }]}>
+                        {estimateLoading ? (
+                            <Text style={styles.footerMuted}>Calculating audience...</Text>
                         ) : null}
-                        <Text style={styles.footerLine}>
-                            Ad budget: {estimatedTotalPrice != null ? `EUR ${estimatedTotalPrice.toFixed(2)}` : '--'}
-                        </Text>
-                        {stripeMinimumApplied && (
-                            <Text style={styles.footerMuted}>Card payments start at €0.50.</Text>
-                        )}
-                        {estimateLoading && (
-                            <View style={styles.loadingRow}>
-                                <ActivityIndicator size="small" color="#f472b6" />
-                                <Text style={styles.footerMuted}>Calculating audience...</Text>
-                            </View>
-                        )}
                         {!!estimateError && <Text style={styles.errorText}>{estimateError}</Text>}
                         {!!payError && <Text style={styles.errorText}>{payError}</Text>}
                         {!!payNotice && <Text style={styles.footerMuted}>{payNotice}</Text>}
 
                         <View style={styles.actions}>
-                            <Pressable
-                                style={[styles.navBtn, activeStep === 1 && styles.navBtnDisabled]}
-                                disabled={activeStep === 1}
-                                onPress={goBack}
-                            >
-                                <View style={styles.navBtnFill} collapsable={false}>
+                            <View style={styles.totalBlock}>
+                                <Text style={styles.totalLabel}>Total</Text>
+                                <Text style={styles.totalValue}>{totalLabel}</Text>
+                            </View>
+                            {activeStep > 1 ? (
+                                <Pressable style={styles.navBtn} onPress={goBack}>
                                     <Text style={styles.navBtnText}>Back</Text>
-                                </View>
-                            </Pressable>
+                                </Pressable>
+                            ) : null}
                             {activeStep < 3 ? (
                                 <Pressable style={styles.nextBtn} onPress={goForward}>
-                                    <View style={styles.nextBtnFill} collapsable={false}>
-                                        <Text style={styles.nextBtnText}>Next</Text>
-                                    </View>
+                                    <Text style={styles.nextBtnText}>Next</Text>
                                 </Pressable>
                             ) : (
                                 <Pressable
@@ -772,26 +812,22 @@ export default function BoostSelectionModal({
                                     disabled={!canContinue || isProcessing}
                                     onPress={() => { void handleContinueToPayment(); }}
                                 >
-                                    <View style={styles.stripePayFill} collapsable={false}>
-                                        {isProcessing ? (
-                                            <ActivityIndicator color="#000000" />
-                                        ) : (
-                                            <>
-                                                <View style={styles.stripeMark}>
-                                                    <Text style={styles.stripeMarkText}>S</Text>
-                                                </View>
-                                                <Text style={styles.stripePayText} numberOfLines={1}>
-                                                    {checkoutAction === 'extend' ? 'Extend with Stripe' : 'Pay with Stripe'}
-                                                </Text>
-                                            </>
-                                        )}
-                                    </View>
+                                    {isProcessing ? (
+                                        <ActivityIndicator color="#000000" />
+                                    ) : (
+                                        <Text style={styles.stripePayText} numberOfLines={1}>
+                                            {checkoutAction === 'extend' ? 'Extend' : 'Pay with Stripe'}
+                                        </Text>
+                                    )}
                                 </Pressable>
                             )}
                         </View>
                     </View>
                 </View>
             </View>
+            )}
+            </BoostModalSafeArea>
+          </SafeAreaProvider>
         </Modal>
     );
 }
@@ -799,57 +835,61 @@ export default function BoostSelectionModal({
 const styles = StyleSheet.create({
     backdrop: {
         flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.65)',
+        backgroundColor: 'rgba(0,0,0,0.72)',
         justifyContent: 'flex-end',
     },
     sheet: {
         height: '92%',
-        backgroundColor: 'rgba(13,12,18,0.98)',
+        backgroundColor: '#000000',
         borderTopLeftRadius: 24,
         borderTopRightRadius: 24,
         overflow: 'hidden',
-        borderTopWidth: 1,
-        borderColor: 'rgba(255,255,255,0.12)',
     },
     sheetCheckout: { height: '92%' },
     header: {
         flexShrink: 0,
         paddingHorizontal: 16,
-        paddingTop: 14,
-        paddingBottom: 10,
-        borderBottomWidth: 1,
-        borderBottomColor: 'rgba(255,255,255,0.1)',
+        paddingTop: 10,
+        paddingBottom: 8,
     },
     headerTop: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
     },
     headerBack: {
-        width: 36,
-        height: 36,
+        width: 40,
+        height: 40,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    title: { color: '#F9FAFB', fontSize: 18, fontWeight: '700' },
-    stepText: { color: '#9CA3AF', fontSize: 11, marginTop: 10 },
-    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
-    chip: {
+    title: {
+        flex: 1,
         color: '#FFFFFF',
-        fontSize: 11,
+        fontSize: 18,
+        fontWeight: '700',
+        marginLeft: 4,
+    },
+    stepCount: {
+        color: 'rgba(255,255,255,0.55)',
+        fontSize: 13,
         fontWeight: '600',
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        borderRadius: 16,
+    },
+    progressTrack: {
+        height: 3,
+        borderRadius: 2,
+        backgroundColor: 'rgba(255,255,255,0.12)',
         overflow: 'hidden',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.55)',
-        backgroundColor: 'rgba(255,255,255,0.16)',
+        marginTop: 4,
+    },
+    progressFill: {
+        height: '100%',
+        backgroundColor: '#FFFFFF',
+        borderRadius: 2,
     },
     bodyStage: {
         overflow: 'hidden',
         position: 'relative',
-        backgroundColor: 'rgba(13,12,18,0.98)',
+        backgroundColor: '#000000',
     },
     bodyStageFill: { flex: 1, minHeight: 0 },
     stepTrack: {
@@ -861,219 +901,214 @@ const styles = StyleSheet.create({
     stepPage: { height: '100%' },
     settledPage: { flex: 1, minHeight: 0 },
     stepScrollFill: { flex: 1 },
-    bodyContent: { padding: 14, gap: 10 },
-    bodyContentCompact: { padding: 8, gap: 0, flexGrow: 1 },
-    stepThreeScroll: { flexGrow: 1 },
-    stepThreeContent: { flexGrow: 1 },
-    stepThreeCard: {
+    bodyContent: { paddingBottom: 16 },
+    bodyContentCompact: { paddingBottom: 16, flexGrow: 1 },
+    sectionKicker: {
+        color: 'rgba(255,255,255,0.5)',
+        fontSize: 12,
+        fontWeight: '600',
+        paddingHorizontal: 16,
+        paddingTop: 14,
+        paddingBottom: 4,
+    },
+    optionRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        gap: 12,
+        minHeight: 56,
+    },
+    optionBody: { flex: 1, minWidth: 0 },
+    optionTitle: {
+        color: '#FFFFFF',
+        fontSize: 16,
+        fontWeight: '500',
+    },
+    optionMeta: {
+        color: 'rgba(255,255,255,0.5)',
+        fontSize: 12,
+        marginTop: 2,
+    },
+    radio: {
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        borderWidth: 1.5,
+        borderColor: 'rgba(255,255,255,0.35)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    radioOn: { borderColor: '#FFFFFF' },
+    radioDot: {
+        width: 10,
+        height: 10,
+        borderRadius: 5,
+        backgroundColor: '#FFFFFF',
+    },
+    toggle: {
+        width: 44,
+        height: 26,
+        borderRadius: 13,
+        backgroundColor: '#2A2A2C',
+        padding: 3,
+        justifyContent: 'center',
+    },
+    toggleOn: { backgroundColor: '#FFFFFF' },
+    toggleKnob: {
+        width: 20,
+        height: 20,
+        borderRadius: 10,
+        backgroundColor: '#FFFFFF',
+    },
+    toggleKnobOn: {
+        alignSelf: 'flex-end',
+        backgroundColor: '#111111',
+    },
+    radiusBlock: {
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        paddingBottom: 8,
+        gap: 6,
+    },
+    radiusValue: {
+        color: '#FFFFFF',
+        fontSize: 28,
+        fontWeight: '700',
+    },
+    radiusNudge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginTop: 4,
+    },
+    nudgeBtn: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: '#2A2A2C',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    radiusInput: {
+        flex: 1,
+        height: 40,
         borderRadius: 12,
-        paddingHorizontal: 8,
-        paddingVertical: 6,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.12)',
-        backgroundColor: 'rgba(255,255,255,0.05)',
+        backgroundColor: '#1C1C1E',
+        color: '#FFFFFF',
+        textAlign: 'center',
+        fontSize: 16,
+        fontWeight: '600',
+    },
+    advancedBlock: {
+        paddingHorizontal: 16,
+        gap: 8,
+        paddingBottom: 8,
+    },
+    input: {
+        backgroundColor: '#1C1C1E',
+        color: '#FFFFFF',
+        borderRadius: 12,
+        paddingHorizontal: 12,
+        paddingVertical: 12,
+        fontSize: 15,
+    },
+    durationPills: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+    },
+    durationPill: {
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: 16,
+        backgroundColor: '#2A2A2C',
+    },
+    durationPillOn: { backgroundColor: '#FFFFFF' },
+    durationPillText: {
+        color: '#FFFFFF',
+        fontSize: 13,
+        fontWeight: '600',
+    },
+    durationPillTextOn: { color: '#111111' },
+    priceTable: {
+        marginHorizontal: 16,
+        marginBottom: 8,
+        padding: 10,
+        borderRadius: 12,
+        backgroundColor: '#1C1C1E',
         gap: 4,
     },
-    stepThreeTitle: { color: '#F3F4F6', fontSize: 14, fontWeight: '700' },
-    card: {
-        borderRadius: 12,
-        padding: 12,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.12)',
-        backgroundColor: 'rgba(255,255,255,0.05)',
-        gap: 8,
-    },
-    sectionTitle: { color: '#F3F4F6', fontSize: 16, fontWeight: '700' },
-    sectionMuted: { color: '#9CA3AF', fontSize: 12 },
-    bullet: { color: '#D1D5DB', fontSize: 12 },
-    metric: { color: '#F9FAFB', fontSize: 18, fontWeight: '700' },
-    row: { flexDirection: 'row', gap: 8 },
-    rowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    priceTable: { gap: 0 },
     priceRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingVertical: 2,
+        paddingVertical: 6,
         paddingHorizontal: 4,
         borderRadius: 8,
     },
-    priceRowActive: { backgroundColor: 'rgba(255,255,255,0.12)' },
-    priceHead: { flex: 1, color: '#9CA3AF', fontSize: 11, fontWeight: '700' },
+    priceRowActive: { backgroundColor: 'rgba(255,255,255,0.08)' },
+    priceHead: { flex: 1, color: 'rgba(255,255,255,0.45)', fontSize: 11, fontWeight: '700' },
     priceCell: { flex: 1, color: '#E5E7EB', fontSize: 12 },
     priceCellActive: { color: '#FFFFFF', fontWeight: '700' },
     priceTotal: { textAlign: 'right' },
-    shortsUpsell: {
-        marginTop: 12,
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 10,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.16)',
-        borderRadius: 14,
-        padding: 12,
-        backgroundColor: 'rgba(255,255,255,0.04)',
-    },
-    shortsUpsellOn: {
-        borderColor: 'rgba(56,189,248,0.55)',
-        backgroundColor: 'rgba(14,165,233,0.12)',
-    },
-    shortsCheck: {
-        width: 22,
-        height: 22,
-        borderRadius: 6,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.28)',
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginTop: 1,
-    },
-    shortsCheckOn: {
-        backgroundColor: '#0EA5E9',
-        borderColor: '#0EA5E9',
-    },
-    shortsUpsellCopy: { flex: 1, minWidth: 0, gap: 2 },
-    shortsUpsellTitle: { color: '#F9FAFB', fontSize: 13, fontWeight: '700' },
-    smallBtn: {
-        flex: 1,
-        alignItems: 'center',
-        paddingVertical: 10,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.18)',
-        backgroundColor: 'rgba(255,255,255,0.05)',
-    },
-    smallBtnText: { color: '#E5E7EB', fontWeight: '700' },
-    input: {
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.15)',
-        backgroundColor: 'rgba(255,255,255,0.05)',
-        color: '#F3F4F6',
-        borderRadius: 12,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        fontSize: 14,
-    },
-    toggleBtn: {
-        alignSelf: 'flex-start',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.16)',
-        borderRadius: 12,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-    },
-    toggleBtnText: { color: '#E5E7EB', fontSize: 12, fontWeight: '700' },
-    goalList: { gap: 8, marginTop: 12 },
-    goalOption: {
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.16)',
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        backgroundColor: 'rgba(255,255,255,0.04)',
-    },
-    goalOptionSelected: {
-        borderColor: '#FFFFFF',
-        backgroundColor: 'rgba(255,255,255,0.12)',
-    },
-    goalLabel: { color: '#E5E7EB', fontSize: 14, fontWeight: '700' },
-    goalLabelSelected: { color: '#FFFFFF' },
-    goalDetail: { color: '#9CA3AF', fontSize: 12, marginTop: 2 },
-    durationBtn: {
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.15)',
-        backgroundColor: 'rgba(255,255,255,0.06)',
-    },
-    durationBtnActive: {
-        borderColor: 'rgba(255,255,255,0.55)',
-        backgroundColor: 'rgba(255,255,255,0.16)',
-    },
-    durationBtnText: { color: '#D1D5DB', fontWeight: '600' },
-    durationBtnTextActive: { color: '#FFFFFF' },
     footer: {
         flexShrink: 0,
         paddingHorizontal: 16,
-        paddingTop: 10,
-        paddingBottom: 14,
-        borderTopWidth: 1,
-        borderTopColor: 'rgba(255,255,255,0.1)',
-        gap: 4,
+        paddingTop: 8,
+        backgroundColor: '#000000',
+        gap: 6,
     },
-    footerLine: { color: '#D1D5DB', fontSize: 13 },
-    footerMuted: { color: '#9CA3AF', fontSize: 12 },
-    loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 },
-    errorText: { color: '#FCA5A5', fontSize: 12, marginTop: 4 },
+    footerMuted: { color: 'rgba(255,255,255,0.5)', fontSize: 12 },
+    errorText: { color: '#FCA5A5', fontSize: 12 },
     actions: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 12,
-        marginTop: 8,
+        gap: 10,
+    },
+    totalBlock: { minWidth: 72 },
+    totalLabel: {
+        color: 'rgba(255,255,255,0.45)',
+        fontSize: 11,
+        fontWeight: '600',
+    },
+    totalValue: {
+        color: '#FFFFFF',
+        fontSize: 18,
+        fontWeight: '700',
     },
     navBtn: {
-        width: 84,
-        height: 48,
-        borderRadius: 24,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.2)',
-        overflow: 'hidden',
-    },
-    navBtnFill: {
-        flex: 1,
+        minHeight: 48,
+        paddingHorizontal: 16,
+        borderRadius: 12,
+        backgroundColor: '#2A2A2C',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    navBtnDisabled: { opacity: 0.45 },
-    navBtnText: { color: '#E5E7EB', fontWeight: '700' },
+    navBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
     nextBtn: {
         flex: 1,
-        height: 48,
-        borderRadius: 24,
-        backgroundColor: '#FFFFFF',
-        overflow: 'hidden',
-    },
-    nextBtnFill: {
-        flex: 1,
-        height: 48,
+        minHeight: 48,
+        borderRadius: 12,
         backgroundColor: '#FFFFFF',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    nextBtnText: { color: '#000000', fontSize: 15, fontWeight: '700', backgroundColor: '#FFFFFF' },
+    nextBtnText: { color: '#111111', fontSize: 16, fontWeight: '700' },
     stripePayBtn: {
         flex: 1,
-        height: 48,
-        borderRadius: 24,
+        minHeight: 48,
+        borderRadius: 12,
         backgroundColor: '#FFFFFF',
-        overflow: 'hidden',
-    },
-    stripePayFill: {
-        flex: 1,
-        height: 48,
-        backgroundColor: '#FFFFFF',
-        flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        paddingHorizontal: 16,
+        paddingHorizontal: 12,
     },
-    stripeMark: {
-        width: 18,
-        height: 18,
-        marginRight: 8,
-        borderRadius: 5,
-        backgroundColor: '#635BFF',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    stripeMarkText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
     stripePayText: {
-        color: '#000000',
-        fontSize: 15,
+        color: '#111111',
+        fontSize: 16,
         fontWeight: '700',
-        backgroundColor: '#FFFFFF',
     },
     primaryBtnDisabled: { opacity: 0.45 },
 });
-

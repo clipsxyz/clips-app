@@ -3661,7 +3661,14 @@ export async function getPostById(postId: string, userId?: string): Promise<Post
   await delay(0);
   if (isDeletedPostId(postId)) return null;
   const local = posts.find(p => p.id === postId);
-  if (local) return userId ? decorateForUser(userId, local) : local;
+  if (local) {
+    const boostLabels = await getAllActiveBoostLabels().catch(() => new Map<string, BoostFeedType>());
+    const feedType = boostLabels.get(String(local.id));
+    const stamped = feedType || local.isBoosted
+      ? { ...local, isBoosted: true as const, boostFeedType: local.boostFeedType ?? feedType ?? 'regional' }
+      : local;
+    return userId ? decorateForUser(userId, stamped) : stamped;
+  }
 
   // Frontend-only mock posts (mock-scenes-*, Ava demo, etc.) – resolve locally, never call Laravel (API expects UUID)
   if (postId.startsWith('mock-scenes-')) {
@@ -3699,14 +3706,19 @@ export async function getPostById(postId: string, userId?: string): Promise<Post
     const uuidLike = typeof userId === 'string' && UUID_REGEX.test(userId);
     const response = await apiClient.fetchPost(postId, uuidLike ? userId : undefined);
     const transformed = transformLaravelPost(response);
-    if (!posts.find(p => p.id === transformed.id)) {
-      posts.push(transformed);
+    const boostLabels = await getAllActiveBoostLabels().catch(() => new Map<string, BoostFeedType>());
+    const feedType = boostLabels.get(String(transformed.id));
+    const stamped = feedType || transformed.isBoosted
+      ? { ...transformed, isBoosted: true as const, boostFeedType: transformed.boostFeedType ?? feedType ?? 'regional' }
+      : transformed;
+    if (!posts.find(p => p.id === stamped.id)) {
+      posts.push(stamped);
     }
     if (userId) {
-      return decorateForUser(userId, transformed);
+      return decorateForUser(userId, stamped);
     }
-    markPendingCreatedPost(transformed);
-    return transformed;
+    markPendingCreatedPost(stamped);
+    return stamped;
   } catch (e: any) {
     if (e?.status !== 404 && e?.message && !e.message.includes('404')) {
       console.warn('getPostById API fallback failed:', postId, e);
@@ -4042,13 +4054,21 @@ export async function fetchPostsByUser(
 
       const uid = viewerUserId || 'me';
       syncLocalLikesFromApi(uid, transformed, { allowUnlike: Boolean(viewerUserId) });
+      const boostLabels = await getAllActiveBoostLabels().catch(() => new Map<string, BoostFeedType>());
       return transformed.slice(0, limit).map((p) => {
         const cached = posts.find((existing) => String(existing.id) === String(p.id));
-        return decorateForUser(uid, {
+        const feedType = boostLabels.get(String(p.id));
+        const decorated = decorateForUser(uid, {
           ...p,
           stats: mergeEngagementStats(p.stats, cached?.stats),
           userLiked: p.userLiked === true || cached?.userLiked === true,
         });
+        if (!feedType && !decorated.isBoosted && !cached?.isBoosted) return decorated;
+        return {
+          ...decorated,
+          isBoosted: true,
+          boostFeedType: decorated.boostFeedType ?? cached?.boostFeedType ?? feedType ?? 'regional',
+        };
       });
     } catch (error: any) {
       console.error('[fetchPostsByUser] live error', {

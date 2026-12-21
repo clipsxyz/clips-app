@@ -4,6 +4,7 @@ import {
     Text,
     StyleSheet,
     FlatList,
+    ScrollView,
     TouchableOpacity,
     ActivityIndicator,
     DeviceEventEmitter,
@@ -408,18 +409,17 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
         <BoostCanvas>
             <View style={styles.header}>
                 <Text style={styles.title}>Your Posts</Text>
-                <Text style={styles.subtitle}>Boost your posts to reach more people</Text>
-                <View style={styles.summaryRow}>
-                    <Text style={styles.summaryText}>Active: {boostSummary.active}</Text>
-                    <Text style={styles.summaryText}>Ready: {boostSummary.ready}</Text>
-                    <Text style={styles.summaryText}>Ended: {boostSummary.ended}</Text>
-                </View>
-                <View style={styles.chipsRow}>
+                <Text style={styles.subtitle}>Boost a post to reach more people</Text>
+                <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.chipStrip}
+                >
                     {([
-                        { id: 'all' as const, label: `All: ${boostSummary.all}` },
-                        { id: 'ready' as const, label: `Ready: ${boostSummary.ready}` },
-                        { id: 'active' as const, label: `Active: ${boostSummary.active}` },
-                        { id: 'ended' as const, label: `Ended: ${boostSummary.ended}` },
+                        { id: 'all' as const, label: `All ${boostSummary.all}` },
+                        { id: 'ready' as const, label: `Ready ${boostSummary.ready}` },
+                        { id: 'active' as const, label: `Active ${boostSummary.active}` },
+                        { id: 'ended' as const, label: `Ended ${boostSummary.ended}` },
                     ]).map((chip) => {
                         const active = boostFilter === chip.id;
                         return (
@@ -432,8 +432,7 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
                             </TouchableOpacity>
                         );
                     })}
-                </View>
-                <View style={styles.chipsRow}>
+                    <View style={styles.chipDivider} />
                     {([
                         { id: 'best' as const, label: 'Best' },
                         { id: 'recent' as const, label: 'Recent' },
@@ -443,29 +442,30 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
                             <TouchableOpacity
                                 key={chip.id}
                                 onPress={() => setBoostSort(chip.id)}
-                                style={[styles.smallChip, active && styles.smallChipActive]}
+                                style={[styles.filterChip, active && styles.filterChipActive]}
                             >
-                                <Text style={[styles.smallChipText, active && styles.smallChipTextActive]}>{chip.label}</Text>
+                                <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>{chip.label}</Text>
                             </TouchableOpacity>
                         );
                     })}
+                    <View style={styles.chipDivider} />
                     {([
                         { id: '24h' as const, label: '24h' },
                         { id: '7d' as const, label: '7d' },
-                        { id: 'all' as const, label: 'All' },
+                        { id: 'all' as const, label: 'All time' },
                     ]).map((chip) => {
                         const active = insightsRange === chip.id;
                         return (
                             <TouchableOpacity
-                                key={chip.id}
+                                key={`range-${chip.id}`}
                                 onPress={() => setInsightsRange(chip.id)}
-                                style={[styles.smallChip, active && styles.rangeChipActive]}
+                                style={[styles.filterChip, active && styles.filterChipActive]}
                             >
-                                <Text style={[styles.smallChipText, active && styles.smallChipTextActive]}>{chip.label}</Text>
+                                <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>{chip.label}</Text>
                             </TouchableOpacity>
                         );
                     })}
-                </View>
+                </ScrollView>
             </View>
 
             {listLoading ? (
@@ -530,19 +530,19 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
                                             <Icon name="checkmark" size={16} color="#FFFFFF" />
                                         </View>
                                     ) : null}
+                                    <TouchableOpacity
+                                        onPress={() => openInsights(item)}
+                                        style={styles.insightsChip}
+                                        hitSlop={6}
+                                    >
+                                        <Text style={styles.insightsChipText}>Insights</Text>
+                                    </TouchableOpacity>
                                 </View>
                                 {status === 'active' || status === 'ended' ? (
                                     <View style={styles.tileProgressTrack}>
                                         <View style={[styles.tileProgressFill, { width: `${Math.round(timeProgress * 100)}%` }]} />
                                     </View>
                                 ) : null}
-                                <TouchableOpacity
-                                    onPress={() => openInsights(item)}
-                                    style={styles.insightsBtn}
-                                    hitSlop={6}
-                                >
-                                    <Text style={styles.insightsBtnText}>Insights</Text>
-                                </TouchableOpacity>
                             </View>
                         );
                     }}
@@ -630,78 +630,50 @@ const styles = StyleSheet.create({
         padding: ox(24),
     },
     header: {
-        padding: ox(16),
+        paddingHorizontal: ox(16),
+        paddingTop: ox(12),
+        paddingBottom: ox(10),
         ...gazetteerHeader,
     },
     title: {
-        fontSize: ox(20),
-        fontWeight: 'bold',
+        fontSize: ox(22),
+        fontWeight: '700',
         color: '#FFFFFF',
-        marginBottom: ox(4),
+        marginBottom: ox(2),
     },
     subtitle: {
-        fontSize: ox(14),
-        color: '#9CA3AF',
+        fontSize: ox(13),
+        color: 'rgba(255,255,255,0.5)',
     },
-    summaryRow: {
+    chipStrip: {
         flexDirection: 'row',
-        gap: ox(12),
-        marginTop: ox(8),
-    },
-    summaryText: {
-        fontSize: ox(11),
-        color: '#94A3B8',
-        fontWeight: '600',
-    },
-    chipsRow: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
+        alignItems: 'center',
         gap: ox(8),
-        marginTop: ox(8),
+        marginTop: ox(12),
+        paddingRight: ox(8),
+    },
+    chipDivider: {
+        width: 1,
+        height: ox(16),
+        backgroundColor: 'rgba(255,255,255,0.16)',
+        marginHorizontal: ox(2),
     },
     filterChip: {
-        paddingHorizontal: ox(10),
-        paddingVertical: ox(6),
+        paddingHorizontal: ox(12),
+        paddingVertical: ox(7),
         borderRadius: ox(16),
-        backgroundColor: 'rgba(255, 255, 255, 0.06)',
-        borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.15)',
+        backgroundColor: '#2A2A2C',
     },
     filterChipActive: {
-        backgroundColor: 'rgba(255,255,255,0.16)',
-        borderColor: 'rgba(255,255,255,0.55)',
+        backgroundColor: '#FFFFFF',
     },
     filterChipText: {
-        fontSize: ox(11),
-        color: '#CBD5E1',
-        fontWeight: '700',
+        fontSize: ox(13),
+        fontWeight: '500',
+        color: '#FFFFFF',
     },
     filterChipTextActive: {
-        color: '#FFFFFF',
-    },
-    smallChip: {
-        paddingHorizontal: ox(9),
-        paddingVertical: ox(5),
-        borderRadius: ox(16),
-        backgroundColor: 'rgba(255, 255, 255, 0.06)',
-        borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.15)',
-    },
-    smallChipActive: {
-        backgroundColor: 'rgba(255,255,255,0.16)',
-        borderColor: 'rgba(255,255,255,0.55)',
-    },
-    rangeChipActive: {
-        backgroundColor: 'rgba(255,255,255,0.16)',
-        borderColor: 'rgba(255,255,255,0.55)',
-    },
-    smallChipText: {
-        fontSize: ox(10),
-        color: '#CBD5E1',
-        fontWeight: '700',
-    },
-    smallChipTextActive: {
-        color: '#FFFFFF',
+        color: '#111111',
     },
     emptyContainer: {
         flex: 1,
@@ -753,10 +725,11 @@ const styles = StyleSheet.create({
         borderColor: '#FFFFFF',
     },
     tileOverlayBadges: {
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
         alignItems: 'center',
         justifyContent: 'center',
         paddingHorizontal: ox(8),
+        paddingBottom: ox(18),
     },
     boostingPill: {
         backgroundColor: 'rgba(255,255,255,0.2)',
@@ -786,21 +759,19 @@ const styles = StyleSheet.create({
         height: '100%',
         backgroundColor: '#38BDF8',
     },
-    insightsBtn: {
-        marginTop: ox(6),
-        minHeight: ox(28),
-        borderRadius: ox(12),
-        borderWidth: 1,
-        borderColor: 'rgba(56, 189, 248, 0.35)',
-        backgroundColor: 'rgba(14, 165, 233, 0.12)',
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingHorizontal: ox(6),
+    insightsChip: {
+        position: 'absolute',
+        right: ox(6),
+        bottom: ox(6),
+        paddingHorizontal: ox(8),
+        paddingVertical: ox(4),
+        borderRadius: ox(10),
+        backgroundColor: 'rgba(0,0,0,0.62)',
     },
-    insightsBtnText: {
-        color: '#7DD3FC',
-        fontSize: ox(11),
-        fontWeight: '700',
+    insightsChipText: {
+        color: '#FFFFFF',
+        fontSize: ox(10),
+        fontWeight: '600',
     },
     errorText: {
         fontSize: ox(16),
