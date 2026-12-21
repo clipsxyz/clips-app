@@ -78,6 +78,7 @@ import {
     deleteCommentById,
     setCommentModerationState,
     decorateForUser,
+    unifyLoadedFeedFollow,
     getLocalPostById,
     upsertLocalPost,
     mergeEngagementStats,
@@ -3498,7 +3499,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         let cancelled = false;
         void fetchPaidDelivery(paidSurface, paidSurface === 'location' ? paidFeedType : undefined)
             .then((rows) => {
-                if (!cancelled) setPaidSlotPosts(paidSlotPostsFromDelivery(rows));
+                if (!cancelled) {
+                    setPaidSlotPosts(
+                        paidSlotPostsFromDelivery(rows).map((post) => decorateForUser(userId, post)),
+                    );
+                }
             })
             .catch(() => {
                 if (!cancelled) setPaidSlotPosts([]);
@@ -3524,7 +3529,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         let cancelled = false;
         void fetchPaidDelivery('business')
             .then((rows) => {
-                if (!cancelled) setPromotedLocalBusinesses(paidSlotPostsFromDelivery(rows));
+                if (!cancelled) {
+                    setPromotedLocalBusinesses(
+                        paidSlotPostsFromDelivery(rows).map((post) => decorateForUser(userId, post)),
+                    );
+                }
             })
             .catch(() => {
                 if (!cancelled) setPromotedLocalBusinesses([]);
@@ -4683,6 +4692,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                     ].slice(0, 20);
                 }
             }
+            merged = unifyLoadedFeedFollow(merged, {
+                followingFeed: feedTab.toLowerCase() === 'discover',
+                viewerHandle: feedFetchCtxRef.current.viewerHandle,
+                userId,
+            });
             if (merged.length > 0) {
                 setPages([merged]);
                 setCursor(nextCursor);
@@ -4906,9 +4920,14 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             if (gen !== feedLoadGenRef.current) return;
             if (appended.length > 0) {
                 const feedTab = String(feedFetchCtxRef.current.filter || '').trim();
-                const safeAppended = isLocationScopedFeedTab(feedTab)
+                const located = isLocationScopedFeedTab(feedTab)
                     ? filterPostsForLocationFeed(appended, feedTab)
                     : appended;
+                const safeAppended = unifyLoadedFeedFollow(located, {
+                    followingFeed: feedTab.toLowerCase() === 'discover',
+                    viewerHandle: feedFetchCtxRef.current.viewerHandle,
+                    userId,
+                });
                 if (safeAppended.length === 0) {
                     setCursor(walkCursor);
                     setEnd(walkCursor == null);

@@ -338,6 +338,8 @@ const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 
 const AVATAR = 96;
 const AVATAR_RING_COLOR = 'rgba(255, 255, 255, 0.22)';
+const TREE_ROW = ox(30);
+const TREE_GAP = ox(8);
 /** Airbnb-style sheet: distance (px) that maps a full expand / collapse drag. */
 const WHERE_EXPAND_DRAG_PX = 200;
 const WHERE_COLLAPSE_DRAG_PX = 160;
@@ -924,6 +926,24 @@ export default function DiscoverScreen({ navigation }: any) {
         () => expandedDestinationRows.slice(0, 8),
         [expandedDestinationRows],
     );
+    const treeItems = [
+        ...scopePills.map((pill) => ({
+            key: pill.key,
+            label: pill.label,
+            icon: pill.icon,
+            accessibilityLabel: `Open ${pill.label} feed`,
+            onPress: () => openScopedFeed(pill.scope, pill.place),
+        })),
+        {
+            key: 'following',
+            label: 'Following',
+            icon: 'people-outline',
+            accessibilityLabel: 'Open Following feed',
+            onPress: () => openFollowingFeed(),
+        },
+    ];
+    const treeSections = [treeItems.slice(0, 2), treeItems.slice(2, 4)];
+
     const openFollowingFeed = () => {
         void (async () => {
             await clearPendingLocationFeed();
@@ -1078,52 +1098,41 @@ export default function DiscoverScreen({ navigation }: any) {
                 end={{ x: 0.5, y: 1 }}
                 style={styles.root}
             >
-                <View style={[styles.header, { paddingTop: Math.max(insets.top, 8) + 12 }]}>
+                <View
+                    style={[
+                        styles.header,
+                        { paddingTop: Math.max(insets.top, 8) + ox(28), paddingHorizontal: ox(12) },
+                    ]}
+                >
                     <View style={styles.identityRow}>
-                        <View style={styles.pillGrid}>
-                            <View style={styles.pillGridRow}>
-                                {scopePills.slice(0, 2).map((pill) => (
-                                    <TouchableOpacity
-                                        key={pill.key}
-                                        onPress={() => openScopedFeed(pill.scope, pill.place)}
-                                        style={styles.scopePill}
-                                        accessibilityLabel={`Open ${pill.label} feed`}
-                                    >
-                                        <Icon name="return-down-forward-outline" size={ox(18)} color="#C4C7C5" />
-                                        <Icon name={pill.icon} size={ox(18)} color="#C4C7C5" />
-                                        <Text style={styles.scopePillText} numberOfLines={1}>
-                                            {pill.label}
-                                        </Text>
-                                    </TouchableOpacity>
-                                ))}
-                            </View>
-                            <View style={[styles.pillGridRow, styles.pillGridRowSecond]}>
-                                {scopePills.slice(2, 3).map((pill) => (
-                                    <TouchableOpacity
-                                        key={pill.key}
-                                        onPress={() => openScopedFeed(pill.scope, pill.place)}
-                                        style={styles.scopePill}
-                                        accessibilityLabel={`Open ${pill.label} feed`}
-                                    >
-                                        <Icon name="return-down-forward-outline" size={ox(18)} color="#C4C7C5" />
-                                        <Icon name={pill.icon} size={ox(18)} color="#C4C7C5" />
-                                        <Text style={styles.scopePillText} numberOfLines={1}>
-                                            {pill.label}
-                                        </Text>
-                                    </TouchableOpacity>
-                                ))}
-                                <TouchableOpacity
-                                    onPress={openFollowingFeed}
-                                    style={styles.scopePill}
-                                    accessibilityLabel="Open Following feed"
-                                >
-                                    <Icon name="return-down-forward-outline" size={ox(18)} color="#C4C7C5" />
-                                    <Icon name="people-outline" size={ox(18)} color="#C4C7C5" />
-                                    <Text style={styles.scopePillText} numberOfLines={1}>
-                                        Following
-                                    </Text>
-                                </TouchableOpacity>
-                            </View>
+                        <View style={styles.feedTrees}>
+                            {treeSections.map((section) => (
+                                <View key={section[0]?.key ?? 'tree'} style={styles.feedTree}>
+                                    {section.map((item, index) => {
+                                        const last = index === section.length - 1;
+                                        return (
+                                            <View
+                                                key={item.key}
+                                                style={[
+                                                    styles.feedTreeRow,
+                                                    last ? null : styles.feedTreeRowGap,
+                                                ]}
+                                            >
+                                                <TouchableOpacity
+                                                    onPress={item.onPress}
+                                                    style={styles.feedTreePill}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={item.accessibilityLabel}
+                                                    activeOpacity={0.8}
+                                                >
+                                                    <Icon name={item.icon} size={ox(16)} color="#C4C7C5" />
+                                                    <Text style={styles.feedTreePillText}>{item.label}</Text>
+                                                </TouchableOpacity>
+                                            </View>
+                                        );
+                                    })}
+                                </View>
+                            ))}
                         </View>
                         <View style={styles.headerAvatar}>
                             <TouchableOpacity
@@ -1531,37 +1540,48 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: ox(12),
+        gap: ox(8),
         alignSelf: 'stretch',
         overflow: 'visible',
     },
-    pillGrid: {
-        flex: 1,
-        minWidth: 0,
-    },
-    pillGridRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: ox(8),
-        flexWrap: 'nowrap',
-    },
-    pillGridRowSecond: {
-        marginTop: ox(12),
-    },
-    scopePill: {
+    feedTrees: {
         flex: 1,
         minWidth: 0,
         flexDirection: 'row',
-        alignItems: 'center',
-        gap: ox(4),
+        alignItems: 'flex-start',
+        gap: ox(10),
     },
-    scopePillText: {
-        flexShrink: 1,
+    feedTree: {
+        flexShrink: 0,
+        alignItems: 'flex-start',
+    },
+    feedTreeRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
         minWidth: 0,
-        color: '#D2D5DA',
-        fontSize: ox(15),
+        maxWidth: '100%',
+    },
+    feedTreeRowGap: {
+        marginBottom: TREE_GAP,
+    },
+    feedTreePill: {
+        height: TREE_ROW,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(6),
+        paddingHorizontal: ox(8),
+        borderRadius: ox(15),
+        backgroundColor: 'rgba(255, 255, 255, 0.07)',
+        flexShrink: 0,
+    },
+    feedTreePillText: {
+        flexShrink: 0,
+        color: '#FFFFFF',
+        fontSize: ox(16),
         lineHeight: ox(20),
-        fontWeight: '400',
+        // Fredoka-Bold is already a bold rounded face; extra fontWeight faux-bolds it.
+        fontFamily: 'Fredoka-Bold',
+        letterSpacing: 0.15,
         includeFontPadding: false,
     },
     headerAvatar: {

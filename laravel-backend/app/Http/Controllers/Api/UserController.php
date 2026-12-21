@@ -758,7 +758,19 @@ class UserController extends Controller
                 'reclips as user_reclipped' => function ($q) use ($viewerId) {
                     $q->where('users.id', $viewerId);
                 },
-            ]);
+            ])
+                ->selectRaw(
+                    "exists(select 1 from user_follows uf where uf.following_id = posts.user_id and uf.follower_id = ? and uf.status = 'accepted') as is_following",
+                    [$viewerId]
+                )
+                ->selectRaw(
+                    "exists(select 1 from user_follows uf where uf.following_id = posts.user_id and uf.follower_id = ? and uf.status = 'pending') as has_pending_follow",
+                    [$viewerId]
+                )
+                ->selectRaw(
+                    "exists(select 1 from user_follows uf where uf.follower_id = posts.user_id and uf.following_id = ? and uf.status = 'accepted') as author_follows_you",
+                    [$viewerId]
+                );
         }
 
         $posts = $query->limit($postsLimit + 1)->get();
@@ -824,6 +836,15 @@ class UserController extends Controller
                 : false;
             $postData['user_reclipped'] = $viewer
                 ? (array_key_exists('user_reclipped', $attrs) ? (bool) $attrs['user_reclipped'] : false)
+                : false;
+            $postData['is_following'] = $viewer
+                ? (array_key_exists('is_following', $attrs) ? (bool) $attrs['is_following'] : false)
+                : false;
+            $postData['has_pending_follow'] = $viewer
+                ? (array_key_exists('has_pending_follow', $attrs) ? (bool) $attrs['has_pending_follow'] : false)
+                : false;
+            $postData['author_follows_you'] = $viewer
+                ? (array_key_exists('author_follows_you', $attrs) ? (bool) $attrs['author_follows_you'] : false)
                 : false;
 
             $postData = \App\Models\Post::applyEngagementCounts($postData, $attrs);

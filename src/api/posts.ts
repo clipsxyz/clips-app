@@ -1208,24 +1208,6 @@ function isFirstFeedPageCursor(cursor: string | number | null): boolean {
   return false;
 }
 
-/** Case-insensitive lookup so "Bob@Cork" and "bob@cork" are treated as the same user. */
-export function getFollowState(follows: Record<string, boolean>, handle: string | undefined): boolean {
-  if (handle == null || typeof handle !== 'string') return false;
-  const lower = handle.toLowerCase();
-  const key = Object.keys(follows).find(k => k.toLowerCase() === lower);
-  return key ? !!follows[key] : false;
-}
-
-/** True when this handle has an explicit local follow entry (including unfollow → false). */
-export function hasExplicitFollowState(
-  follows: Record<string, boolean>,
-  handle: string | undefined,
-): boolean {
-  if (handle == null || typeof handle !== 'string') return false;
-  const lower = handle.toLowerCase();
-  return Object.keys(follows).some((k) => k.toLowerCase() === lower);
-}
-
 function normFollowHandle(handle: string | null | undefined): string {
   if (handle == null) return '';
   return String(handle)
@@ -1234,14 +1216,40 @@ function normFollowHandle(handle: string | null | undefined): string {
     .toLowerCase();
 }
 
+/** Case-insensitive lookup so "Bob@Cork", "@bob@cork" and "bob@cork" are the same user. */
+export function getFollowState(follows: Record<string, boolean>, handle: string | undefined): boolean {
+  const want = normFollowHandle(handle);
+  if (!want) return false;
+  const key = Object.keys(follows).find((k) => normFollowHandle(k) === want);
+  return key ? !!follows[key] : false;
+}
+
+/** True when this handle has an explicit local follow entry (including unfollow → false). */
+export function hasExplicitFollowState(
+  follows: Record<string, boolean>,
+  handle: string | undefined,
+): boolean {
+  const want = normFollowHandle(handle);
+  if (!want) return false;
+  return Object.keys(follows).some((k) => normFollowHandle(k) === want);
+}
+
+/** Laravel may send booleans or SQLite 0/1. Missing/null means the payload omitted the flag. */
+function readApiFollowFlag(raw: unknown): boolean | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (raw === true || raw === 1 || raw === '1' || raw === 'true') return true;
+  if (raw === false || raw === 0 || raw === '0' || raw === 'false') return false;
+  return Boolean(raw);
+}
+
 /** When the viewer last tapped follow/unfollow. A feed response that started earlier must not undo it. */
 const followChangedAt = new Map<string, number>();
 
 /** Set follow state; merges with existing key if same handle (case-insensitive) to avoid duplicates.
  *  Unfollow stores `false` (does not delete) so decorateForUser won't fall back to a stale post.isFollowing. */
 function setFollowStateKey(follows: Record<string, boolean>, handle: string, isFollowing: boolean): void {
-  const lower = handle.toLowerCase();
-  const existingKey = Object.keys(follows).find(k => k.toLowerCase() === lower);
+  const want = normFollowHandle(handle);
+  const existingKey = Object.keys(follows).find((k) => normFollowHandle(k) === want);
   if (existingKey) {
     follows[existingKey] = isFollowing;
     return;
@@ -1411,7 +1419,10 @@ export function decorateForUser(
 ): Post {
   const s = getState(userId);
   const fromLocal = getFollowState(s.follows, p.userHandle);
-  const fromApi = p.isFollowing === true;
+  // Omitted is_following is unknown, not Follow. Profile posts used to arrive without
+  // the flag, map to false, and then wipe a real follow for that author.
+  const apiFollowKnown = typeof p.followStateFromApi === 'boolean';
+  const fromApi = apiFollowKnown ? p.followStateFromApi === true : p.isFollowing === true;
   const key = normFollowHandle(p.userHandle);
   const changedAt = key ? followChangedAt.get(key) || 0 : 0;
   const stalePayload = options?.fetchedAt != null && changedAt > options.fetchedAt;
@@ -1420,7 +1431,10 @@ export function decorateForUser(
     fromLocal && !fromApi && changedAt > 0 && Date.now() - changedAt < 20000;
   const allowDowngrade = options?.allowDowngrade !== false;
   let isFollowing = fromApi;
-  if (stalePayload || recentlyFollowed) {
+  if (!apiFollowKnown) {
+    // Payload omitted the flag: keep a stored follow, otherwise keep the post prop.
+    isFollowing = fromLocal || p.isFollowing === true;
+  } else if (stalePayload || recentlyFollowed) {
     isFollowing = fromLocal;
   } else if (key && fromApi !== fromLocal) {
     if (!fromApi && fromLocal && !allowDowngrade) {
@@ -1433,9 +1447,14 @@ export function decorateForUser(
     }
   }
   if (p.isReclipped && p.originalUserHandle) {
-    const originalFromApi = p.originalAuthorIsFollowing === true;
+    const originalApiKnown = typeof p.originalAuthorFollowStateFromApi === 'boolean';
+    const originalFromApi = originalApiKnown
+      ? p.originalAuthorFollowStateFromApi === true
+      : p.originalAuthorIsFollowing === true;
     const originalFromLocal = getFollowState(s.follows, p.originalUserHandle);
-    if (originalFromApi !== originalFromLocal) {
+    if (!originalApiKnown) {
+      // Keep the stored original-author follow when the payload omitted the flag.
+    } else if (originalFromApi !== originalFromLocal) {
       setFollowStateKey(s.follows, p.originalUserHandle, originalFromApi);
       saveFollowsToStorage(userId, s.follows);
       emitFollowStatusChanged({ handle: p.originalUserHandle, isFollowing: originalFromApi });
@@ -1452,6 +1471,12 @@ export function decorateForUser(
     userLiked: localLiked !== undefined ? localLiked : p.userLiked === true,
     isBookmarked: !!s.bookmarks[idKey] || !!s.bookmarks[p.id],
     isFollowing,
+    originalAuthorIsFollowing:
+      p.isReclipped && p.originalUserHandle
+        ? (typeof p.originalAuthorFollowStateFromApi === 'boolean'
+            ? p.originalAuthorFollowStateFromApi === true
+            : getFollowState(s.follows, p.originalUserHandle) || p.originalAuthorIsFollowing === true)
+        : p.originalAuthorIsFollowing,
     userReclipped:
       Object.prototype.hasOwnProperty.call(s.reclips, idKey) ||
       Object.prototype.hasOwnProperty.call(s.reclips, p.id)
@@ -1714,9 +1739,10 @@ export function transformLaravelPost(response: any): Post {
   if (typeof originalPrivate === 'boolean' && originalHandle && isProfilePrivate(String(originalHandle)) !== originalPrivate) {
     setProfilePrivacy(String(originalHandle), originalPrivate);
   }
-  const pendingFollow = response.has_pending_follow ?? response.hasPendingFollow;
-  const followingAuthor = Boolean(response.is_following || response.isFollowing);
-  if (mappedHandle && typeof pendingFollow === 'boolean') {
+  const pendingFollow = readApiFollowFlag(response.has_pending_follow ?? response.hasPendingFollow);
+  const followingFlag = readApiFollowFlag(response.is_following ?? response.isFollowing);
+  const followingAuthor = followingFlag ?? existing?.isFollowing === true;
+  if (mappedHandle && followingFlag !== undefined) {
     if (followingAuthor || pendingFollow === false) clearFollowRequestTo(String(mappedHandle));
     emitFollowStatusChanged({
       handle: String(mappedHandle),
@@ -1724,10 +1750,22 @@ export function transformLaravelPost(response: any): Post {
       hasPendingRequest: !followingAuthor && pendingFollow === true,
       skipStoriesRefresh: true,
     });
+  } else if (mappedHandle && pendingFollow === true) {
+    emitFollowStatusChanged({
+      handle: String(mappedHandle),
+      isFollowing: followingAuthor,
+      hasPendingRequest: !followingAuthor,
+      skipStoriesRefresh: true,
+    });
   }
-  const originalPending = response.original_author_has_pending_follow ?? response.originalAuthorHasPendingFollow;
-  const originalFollowing = Boolean(response.original_author_is_following ?? response.originalAuthorIsFollowing);
-  if (originalHandle && typeof originalPending === 'boolean') {
+  const originalPending = readApiFollowFlag(
+    response.original_author_has_pending_follow ?? response.originalAuthorHasPendingFollow,
+  );
+  const originalFollowingFlag = readApiFollowFlag(
+    response.original_author_is_following ?? response.originalAuthorIsFollowing,
+  );
+  const originalFollowing = originalFollowingFlag ?? existing?.originalAuthorIsFollowing === true;
+  if (originalHandle && originalFollowingFlag !== undefined) {
     if (originalFollowing || originalPending === false) clearFollowRequestTo(String(originalHandle));
     emitFollowStatusChanged({
       handle: String(originalHandle),
@@ -1833,13 +1871,12 @@ width: response.width ?? existing?.width,
       existing?.stats,
     ),
     isBookmarked: response.is_bookmarked || false,
-    isFollowing: Boolean(response.is_following ?? response.isFollowing),
+    isFollowing: followingAuthor,
+    followStateFromApi: followingFlag,
     authorIsPrivate: typeof authorPrivate === 'boolean' ? authorPrivate : undefined,
     originalAuthorIsPrivate: typeof originalPrivate === 'boolean' ? originalPrivate : undefined,
-    isFollowRequested: Boolean(response.has_pending_follow ?? response.hasPendingFollow),
-    originalAuthorFollowRequested: Boolean(
-      response.original_author_has_pending_follow ?? response.originalAuthorHasPendingFollow,
-    ),
+    isFollowRequested: pendingFollow === true,
+    originalAuthorFollowRequested: originalPending === true,
     allowComments: response.allow_comments ?? response.allowComments,
     commentAudience: response.comment_audience || response.commentAudience,
     authorFollowsYou: Boolean(response.author_follows_you ?? response.authorFollowsYou),
@@ -1856,9 +1893,8 @@ width: response.width ?? existing?.width,
       if (author && url) setAvatarForHandle(String(author), url);
       return url || undefined;
     })(),
-    originalAuthorIsFollowing: Boolean(
-      response.original_author_is_following ?? response.originalAuthorIsFollowing,
-    ),
+    originalAuthorIsFollowing: originalFollowing,
+    originalAuthorFollowStateFromApi: originalFollowingFlag,
     reclippedBy: response.reclipped_by || response.reclippedBy || undefined,
     reclipAttributionHandles: Array.isArray(response.reclip_attribution_handles)
       ? response.reclip_attribution_handles.filter((name: unknown) => typeof name === 'string' && name.trim())
@@ -2637,6 +2673,11 @@ export async function fetchPostsPage(
       items = unifyAuthorFollowFlags(items).map((p) =>
         decorateForUser(uid, p, { fetchedAt: feedFetchedAt, allowDowngrade: allowFollowDowngrade }),
       );
+      items = unifyLoadedFeedFollow(items, {
+        followingFeed: t === 'discover',
+        viewerHandle: _currentUserHandle,
+        userId: uid,
+      });
 
       return {
         items: items.map(normalizeCaptionFields),
@@ -2861,6 +2902,11 @@ export async function fetchPostsPage(
       }
     }
     items = dedupeItemsById(items);
+    items = unifyLoadedFeedFollow(items, {
+      followingFeed: t === 'discover',
+      viewerHandle: _currentUserHandle,
+      userId,
+    });
 
     // Final mock-path guard: location feeds never return cards tagged for another place.
     if (isCustomLocationFeed || t === 'finglas' || t === 'dublin' || t === 'ireland') {
@@ -3978,6 +4024,14 @@ export async function fetchPostsByUser(
               ...p,
               stats: mergeEngagementStats(p.stats, prev.stats),
               userLiked: p.userLiked === true || prev.userLiked === true,
+              isFollowing:
+                p.followStateFromApi === undefined && prev.isFollowing === true
+                  ? true
+                  : p.isFollowing,
+              originalAuthorIsFollowing:
+                p.originalAuthorFollowStateFromApi === undefined && prev.originalAuthorIsFollowing === true
+                  ? true
+                  : p.originalAuthorIsFollowing,
             };
           } else posts.unshift(p);
         }

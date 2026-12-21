@@ -5,6 +5,7 @@ import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import type { Post } from '../types';
 import { useAuth } from '../context/Auth';
+import { getFollowState, getState } from '../api/posts';
 import { getAvatarForHandle } from '../api/users';
 import { useMutualFollow } from '../hooks/useMutualFollow';
 import { useFollowState } from '../hooks/useFollowState';
@@ -86,12 +87,18 @@ export default function FeedPostHeader({
     );
     // Live follow state keyed on the author handle: a follow/unfollow on View Profile
     // (or a quick menu) updates this header immediately, without a feed refetch.
-    const { isFollowing, hasPendingRequest } = useFollowState({
+    const { isFollowing: liveFollowing, hasPendingRequest } = useFollowState({
         userId: isReclip ? undefined : post.user_id,
         handle: safeProfileHandle,
         isFollowing: isFollowingFromProps,
         hasPendingRequest: hasPendingRequestFromProps,
     });
+    const viewerId = user?.id != null ? String(user.id) : undefined;
+    // The Following list reads the stored follow graph. A stale Follow broadcast
+    // must not win over that graph on the feed card.
+    const storedFollowing =
+        !!viewerId && getFollowState(getState(viewerId).follows, safeProfileHandle);
+    const isFollowing = liveFollowing || storedFollowing;
 
     const viewerMatchesAuthor =
         !!viewer &&
@@ -109,8 +116,6 @@ export default function FeedPostHeader({
     // Add Yours badge border spectrum — ring only; readout stays white/readable.
     const RECLIP_BRAND = ['#22C55E', '#FFD400', '#FF4D9A'] as const;
     const reclipColor = isOverlaid ? 'rgba(255,255,255,0.95)' : '#E5E7EB';
-
-    const viewerId = user?.id != null ? String(user.id) : undefined;
 
     const showAvatar = variant === 'default' || variant === 'textOnlyChrome';
     const followLabel = isFollowing ? 'Following' : hasPendingRequest ? 'Requested' : 'Follow';

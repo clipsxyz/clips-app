@@ -465,6 +465,37 @@ class UserControllerTest extends TestCase
         $this->assertSame(1, $postsResponse->json('stats.followers'));
     }
 
+    public function test_profile_posts_include_viewer_follow_state(): void
+    {
+        $owner = User::factory()->create(['is_private' => false]);
+        $viewer = User::factory()->create(['is_private' => false]);
+        Post::factory()->create([
+            'user_id' => $owner->id,
+            'user_handle' => $owner->handle,
+            'is_reclipped' => false,
+        ]);
+        DB::table('user_follows')->insert([
+            'follower_id' => $viewer->id,
+            'following_id' => $owner->id,
+            'status' => 'accepted',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $profile = $this->actingAs($viewer, 'sanctum')
+            ->getJson('/api/users/' . $owner->handle . '?userId=' . $viewer->id);
+        $profile->assertStatus(200)
+            ->assertJsonPath('is_following', true)
+            ->assertJsonPath('posts.0.is_following', true)
+            ->assertJsonPath('posts.0.has_pending_follow', false);
+
+        $postsOnly = $this->actingAs($viewer, 'sanctum')
+            ->getJson('/api/users/' . $owner->handle . '/posts?userId=' . $viewer->id);
+        $postsOnly->assertStatus(200)
+            ->assertJsonPath('posts.0.is_following', true)
+            ->assertJsonPath('posts.0.has_pending_follow', false);
+    }
+
     public function test_following_endpoint_reports_is_following_by_me(): void
     {
         $owner = User::factory()->create(['is_private' => false]);

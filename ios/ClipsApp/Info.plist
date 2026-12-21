@@ -60,6 +60,10 @@
 	<string>Gazetteer needs camera access so you can capture photos and videos for posts.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Gazetteer needs microphone access so you can record video with sound.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Fredoka-Bold.ttf</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIRequiredDeviceCapabilities</key>

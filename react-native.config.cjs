@@ -10,6 +10,7 @@
  * works. Remove this entry if the app genuinely adopts Expo native modules.
  */
 module.exports = {
+    assets: ['./assets/fonts/'],
     dependencies: {
         'ffmpeg-kit-react-native-alt': {
             platforms: {

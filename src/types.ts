@@ -171,6 +171,13 @@ export type Post = {
   stats: { likes: number; views: number; comments: number; shares: number; reclips: number };
   isBookmarked: boolean;
   isFollowing: boolean;
+  /**
+   * Present only when the API actually sent `is_following`.
+   * Omitted profile/collection payloads must not be treated as Follow.
+   */
+  followStateFromApi?: boolean;
+  /** Present only when the API sent `original_author_is_following`. */
+  originalAuthorFollowStateFromApi?: boolean;
   /** Author's profile is private. The feed follow button uses this before the local privacy cache. */
   authorIsPrivate?: boolean;
   originalAuthorIsPrivate?: boolean;

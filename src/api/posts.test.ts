@@ -1,5 +1,13 @@
-import { describe, it, expect } from 'vitest';
-import { transformLaravelPost } from './posts';
+import { describe, it, expect, beforeEach } from 'vitest';
+import {
+  transformLaravelPost,
+  decorateForUser,
+  setFollowState,
+  unifyLoadedFeedFollow,
+  getFollowState,
+  getState,
+} from './posts';
+import { clearFollowStatusCache, emitFollowStatusChanged } from '../hooks/useFollowState';
 
 /**
  * Regression guards for the media-dimension passthrough.
@@ -119,5 +127,56 @@ describe('transformLaravelPost dominant color', () => {
     const post = transformLaravelPost({ ...base, dominant_color: null });
 
     expect(post.dominantColor).toBeUndefined();
+  });
+});
+
+describe('transformLaravelPost follow flags', () => {
+  const base = {
+    id: 'follow-p1',
+    user_handle: 'uSguy@NY',
+    media_url: 'http://localhost:8000/storage/uploads/a/b.mp4',
+    media_type: 'video',
+  };
+
+  beforeEach(() => {
+    clearFollowStatusCache();
+  });
+
+  it('maps an explicit followed author from the Following feed', () => {
+    const post = transformLaravelPost({
+      ...base,
+      is_following: true,
+      has_pending_follow: false,
+    });
+    expect(post.isFollowing).toBe(true);
+    expect(post.followStateFromApi).toBe(true);
+  });
+
+  it('does not treat an omitted is_following flag as Follow', () => {
+    const post = transformLaravelPost({ ...base });
+    expect(post.followStateFromApi).toBeUndefined();
+  });
+
+  it('keeps a stored follow when a later payload omitted is_following', () => {
+    setFollowState('viewer-1', 'uSguy@NY', true);
+    emitFollowStatusChanged({ handle: 'uSguy@NY', isFollowing: true });
+    const omitted = transformLaravelPost({ ...base, id: 'follow-p2' });
+    const decorated = decorateForUser('viewer-1', omitted);
+    expect(decorated.isFollowing).toBe(true);
+    expect(getFollowState(getState('viewer-1').follows, 'uSguy@NY')).toBe(true);
+  });
+
+  it('stamps Following-feed authors as followed even if a card mapped Follow', () => {
+    const unified = unifyLoadedFeedFollow(
+      [
+        {
+          id: 'follow-p3',
+          userHandle: 'uSguy@NY',
+          isFollowing: false,
+        } as never,
+      ],
+      { followingFeed: true, viewerHandle: 'jojo@CountyDublin', userId: 'viewer-1' },
+    );
+    expect(unified[0].isFollowing).toBe(true);
   });
 });
