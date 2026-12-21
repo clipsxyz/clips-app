@@ -55,9 +55,9 @@ import {
     resolveIntrinsicSize,
 } from '../utils/mediaAspectRatio';
 import {
-    SQUARE_COVER_FOCUS_Y,
     coverCropLayout,
-    shouldTopBiasSquareCover,
+    feedCoverFocusY,
+    shouldTopBiasCover,
     type CoverCropLayout,
 } from '../utils/newsfeedSquareFraming';
 import { mediaItemsEqual } from '../utils/feedPostCompareNative';
@@ -1781,7 +1781,8 @@ const FeedPostMedia = React.memo(
         if (
             !cropMediaSize ||
             cropMediaSize.slideIndex !== currentIndex ||
-            !shouldTopBiasSquareCover({
+            mode !== 'feed' ||
+            !shouldTopBiasCover({
                 frameWidth: width,
                 frameHeight,
                 mediaWidth: cropMediaSize.width,
@@ -1795,7 +1796,7 @@ const FeedPostMedia = React.memo(
             frameHeight,
             mediaWidth: cropMediaSize.width,
             mediaHeight: cropMediaSize.height,
-            focusY: SQUARE_COVER_FOCUS_Y,
+            focusY: feedCoverFocusY({ frameWidth: width, frameHeight }),
         });
     })();
     const viewerSurface = mode === 'detail' || immediateVideoSurface;

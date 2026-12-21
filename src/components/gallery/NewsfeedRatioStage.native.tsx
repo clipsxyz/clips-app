@@ -2,7 +2,10 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { LocalCarouselItem } from '../../utils/prepareCarouselMediaForPostNative';
-import { SQUARE_COVER_FOCUS_Y } from '../../utils/newsfeedSquareFraming';
+import {
+    COVER_FOCUS_X_CENTER,
+    SQUARE_COVER_FOCUS_Y,
+} from '../../utils/newsfeedSquareFraming';
 import { CAROUSEL_MAX_ITEMS } from '../../constants';
 import NewsfeedFramedMedia from './NewsfeedFramedMedia.native';
 
@@ -24,12 +27,15 @@ type Props = {
     item: LocalCarouselItem | undefined;
     itemCount?: number;
     ratio: NewsfeedFrameRatio;
+    focusX?: number;
     focusY?: number;
     onChangeRatio: (ratio: NewsfeedFrameRatio) => void;
+    onChangeFocus?: (focus: { focusX: number; focusY: number }) => void;
     onChangeFocusY?: (focusY: number) => void;
     onCancel: () => void;
     onDone: () => void;
     canDone?: boolean;
+    cropping?: boolean;
 };
 
 function RuleOfThirds() {
@@ -47,12 +53,15 @@ export default function NewsfeedRatioStage({
     item,
     itemCount = 1,
     ratio,
+    focusX = COVER_FOCUS_X_CENTER,
     focusY = SQUARE_COVER_FOCUS_Y,
     onChangeRatio,
+    onChangeFocus,
     onChangeFocusY,
     onCancel,
     onDone,
     canDone = true,
+    cropping = false,
 }: Props) {
     const insets = useSafeAreaInsets();
     const aspect = ratio === 'square' ? 1 : 4 / 5;
@@ -66,8 +75,10 @@ export default function NewsfeedRatioStage({
                             uri={item.uri}
                             mediaType={item.type === 'video' ? 'video' : 'image'}
                             ratio={ratio}
+                            focusX={focusX}
                             focusY={focusY}
-                            pannable={ratio === 'square'}
+                            pannable
+                            onFocusChange={onChangeFocus}
                             onFocusYChange={onChangeFocusY}
                         />
                     ) : (
@@ -131,9 +142,19 @@ export default function NewsfeedRatioStage({
                         <Text style={styles.actionText}>Cancel</Text>
                     </TouchableOpacity>
                     <Text style={styles.actionTitle}>Ratio</Text>
-                    <TouchableOpacity onPress={onDone} disabled={!canDone} accessibilityLabel="Done">
-                        <Text style={[styles.actionText, styles.actionDone, !canDone && styles.actionOff]}>
-                            Done
+                    <TouchableOpacity
+                        onPress={onDone}
+                        disabled={!canDone || cropping}
+                        accessibilityLabel="Done"
+                    >
+                        <Text
+                            style={[
+                                styles.actionText,
+                                styles.actionDone,
+                                (!canDone || cropping) && styles.actionOff,
+                            ]}
+                        >
+                            {cropping ? 'Cropping…' : 'Done'}
                         </Text>
                     </TouchableOpacity>
                 </View>

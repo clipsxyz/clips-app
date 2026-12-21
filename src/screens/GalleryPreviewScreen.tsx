@@ -25,7 +25,14 @@ import NewsfeedRatioStage, {
     applyNewsfeedFrame,
     type NewsfeedFrameRatio,
 } from '../components/gallery/NewsfeedRatioStage.native';
-import { SQUARE_COVER_FOCUS_Y } from '../utils/newsfeedSquareFraming';
+import {
+    COVER_FOCUS_X_CENTER,
+    SQUARE_COVER_FOCUS_Y,
+} from '../utils/newsfeedSquareFraming';
+import {
+    bakeNewsfeedCarouselItemsNative,
+    restoreNewsfeedOriginalSources,
+} from '../utils/bakeNewsfeedCropNative';
 import { dismissPlaceSuggestions } from '../components/PlaceAutocompleteField.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import StickerOverlayNative from '../components/StickerOverlay.native';
@@ -65,6 +72,7 @@ function assetToCarouselItem(a: ImagePicker.Asset): LocalCarouselItem | null {
     const slide: LocalCarouselItem = {
         uri: a.uri,
         type: isVideo ? 'video' : 'image',
+        originalUri: a.uri,
     };
     // Carry the picker's intrinsic size so the created post can persist width/height and
     // the feed lays the card out on first paint instead of snapping on ExoPlayer onLoad.
@@ -73,6 +81,8 @@ function assetToCarouselItem(a: ImagePicker.Asset): LocalCarouselItem | null {
     if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
         slide.width = w;
         slide.height = h;
+        slide.originalWidth = w;
+        slide.originalHeight = h;
     }
     if (isVideo) {
         slide.videoCoverTime = 0;
@@ -119,6 +129,7 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
         return [
             {
                 uri: mediaUrl,
+                originalUri: mediaUrl,
                 type: mediaType,
                 videoCoverTime: mediaType === 'video' ? Number(route.params?.videoCoverTime || 0) : undefined,
                 durationSec:
@@ -159,7 +170,9 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
         story24 || fromDraft ? 'details' : 'ratio',
     );
     const [frameRatio, setFrameRatio] = useState<NewsfeedFrameRatio>('portrait');
+    const [frameFocusX, setFrameFocusX] = useState(COVER_FOCUS_X_CENTER);
     const [frameFocusY, setFrameFocusY] = useState(SQUARE_COVER_FOCUS_Y);
+    const [isCropping, setIsCropping] = useState(false);
     const videoRef = useRef<VideoRef>(null);
     const previewCaptureRef = useRef<View>(null);
 
@@ -243,18 +256,26 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
             if (picked === 'cancel') return;
             const toAdd = assetsToCarouselItems(picked, remaining);
             if (toAdd.length === 0) return;
-            setCarouselItems((prev) => {
-                const existingUris = new Set(prev.map((item) => item.uri));
-                const merged = [
-                    ...prev,
-                    ...toAdd.filter((item) => !existingUris.has(item.uri)),
-                ];
-                const sliced = merged.slice(0, CAROUSEL_MAX);
-                return story24 ? sliced : applyNewsfeedFrame(sliced, frameRatio);
-            });
+            const existingUris = new Set(
+                carouselItems.map((item) => item.originalUri || item.uri),
+            );
+            const added = toAdd.filter((item) => !existingUris.has(item.originalUri || item.uri));
+            const room = Math.max(0, CAROUSEL_MAX - carouselItems.length);
+            const nextAdded = added.slice(0, room);
+            if (story24) {
+                setCarouselItems([...carouselItems, ...nextAdded].slice(0, CAROUSEL_MAX));
+            } else {
+                const bakedAdded = await bakeNewsfeedCarouselItemsNative(
+                    nextAdded,
+                    frameRatio,
+                    { focusX: COVER_FOCUS_X_CENTER, focusY: SQUARE_COVER_FOCUS_Y },
+                    -1,
+                );
+                setCarouselItems([...carouselItems, ...bakedAdded].slice(0, CAROUSEL_MAX));
+            }
             setCardTab('carousel');
         })();
-    }, [carouselItems.length, frameRatio, story24]);
+    }, [carouselItems, frameRatio, story24]);
 
     const applyAssets = useCallback((assets: ImagePicker.Asset[]) => {
         const next = assetsToCarouselItems(assets, CAROUSEL_MAX);
@@ -524,15 +545,38 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
                 item={carouselItems[carouselActiveIndex] || carouselItems[0]}
                 itemCount={carouselItems.length}
                 ratio={frameRatio}
+                focusX={frameFocusX}
                 focusY={frameFocusY}
                 onChangeRatio={setFrameRatio}
+                onChangeFocus={({ focusX, focusY }) => {
+                    setFrameFocusX(focusX);
+                    setFrameFocusY(focusY);
+                }}
                 onChangeFocusY={setFrameFocusY}
                 onCancel={() => navigation.goBack()}
-                canDone={carouselItems.length > 0}
+                canDone={carouselItems.length > 0 && !isCropping}
+                cropping={isCropping}
                 onDone={() => {
-                    if (carouselItems.length === 0) return;
-                    setCarouselItems((prev) => applyNewsfeedFrame(prev, frameRatio));
-                    setComposeStage('details');
+                    if (carouselItems.length === 0 || isCropping) return;
+                    setIsCropping(true);
+                    void (async () => {
+                        try {
+                            const baked = await bakeNewsfeedCarouselItemsNative(
+                                carouselItems,
+                                frameRatio,
+                                { focusX: frameFocusX, focusY: frameFocusY },
+                                carouselActiveIndex,
+                            );
+                            setCarouselItems(baked);
+                            setComposeStage('details');
+                        } catch (error) {
+                            console.warn('[Create] crop failed, keeping framed originals', error);
+                            setCarouselItems((prev) => applyNewsfeedFrame(prev, frameRatio));
+                            setComposeStage('details');
+                        } finally {
+                            setIsCropping(false);
+                        }
+                    })();
                 }}
             />
         );
@@ -557,6 +601,7 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
                     activeIndex={carouselActiveIndex}
                     onActiveIndexChange={setCarouselActiveIndex}
                     ratio={frameRatio}
+                    focusX={frameFocusX}
                     focusY={frameFocusY}
                     caption={caption}
                     onCaptionChange={onCaptionChange}
@@ -586,6 +631,7 @@ export default function GalleryPreviewScreen({ navigation, route }: any) {
                             navigation.goBack();
                             return;
                         }
+                        setCarouselItems((prev) => restoreNewsfeedOriginalSources(prev));
                         setComposeStage('ratio');
                     }}
                     onAddMedia={addCarouselFromPicker}

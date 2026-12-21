@@ -13,6 +13,10 @@ export type LocalCarouselItem = {
      */
     width?: number;
     height?: number;
+    /** Uncropped picker URI so Ratio can be reopened without baking twice. */
+    originalUri?: string;
+    originalWidth?: number;
+    originalHeight?: number;
 };
 
 export type UploadedCarouselItem = {

@@ -8,18 +8,20 @@ import {
 } from 'react-native';
 import Video from 'react-native-video';
 import {
+    COVER_FOCUS_X_CENTER,
     SQUARE_COVER_FOCUS_Y,
     coverCropLayout,
-    shouldTopBiasSquareCover,
-    squareCoverFocusFromDrag,
+    coverFocusFromDrag,
 } from '../../utils/newsfeedSquareFraming';
 
 type Props = {
     uri: string;
     mediaType: 'image' | 'video';
     ratio: 'portrait' | 'square';
+    focusX?: number;
     focusY?: number;
     pannable?: boolean;
+    onFocusChange?: (focus: { focusX: number; focusY: number }) => void;
     onFocusYChange?: (focusY: number) => void;
     muted?: boolean;
 };
@@ -27,18 +29,23 @@ type Props = {
 export default function NewsfeedFramedMedia({
     uri,
     mediaType,
-    ratio,
+    focusX = COVER_FOCUS_X_CENTER,
     focusY = SQUARE_COVER_FOCUS_Y,
     pannable = false,
+    onFocusChange,
     onFocusYChange,
     muted = true,
 }: Props) {
     const [frame, setFrame] = useState({ width: 0, height: 0 });
     const [mediaSize, setMediaSize] = useState<{ width: number; height: number } | null>(null);
-    const focusRef = useRef(focusY);
-    const overflowRef = useRef(0);
-    const dragStartFocusRef = useRef(focusY);
-    focusRef.current = focusY;
+    const focusXRef = useRef(focusX);
+    const focusYRef = useRef(focusY);
+    const overflowXRef = useRef(0);
+    const overflowYRef = useRef(0);
+    const dragStartXRef = useRef(focusX);
+    const dragStartYRef = useRef(focusY);
+    focusXRef.current = focusX;
+    focusYRef.current = focusY;
 
     useEffect(() => {
         setMediaSize(null);
@@ -61,49 +68,52 @@ export default function NewsfeedFramedMedia({
         if (width > 0 && height > 0) setFrame({ width, height });
     }, []);
 
-    const topBias =
-        ratio === 'square' &&
-        shouldTopBiasSquareCover({
-            frameWidth: frame.width,
-            frameHeight: frame.height,
-            mediaWidth: mediaSize?.width,
-            mediaHeight: mediaSize?.height,
-        });
-
     const crop = useMemo(() => {
-        if (!topBias || !mediaSize) return null;
+        if (!mediaSize || frame.width <= 0 || frame.height <= 0) return null;
         return coverCropLayout({
             frameWidth: frame.width,
             frameHeight: frame.height,
             mediaWidth: mediaSize.width,
             mediaHeight: mediaSize.height,
+            focusX,
             focusY,
         });
-    }, [focusY, frame.height, frame.width, mediaSize, topBias]);
+    }, [focusX, focusY, frame.height, frame.width, mediaSize]);
 
-    overflowRef.current = crop?.overflowY ?? 0;
+    overflowXRef.current = crop?.overflowX ?? 0;
+    overflowYRef.current = crop?.overflowY ?? 0;
 
     const panResponder = useMemo(
         () =>
             PanResponder.create({
-                onStartShouldSetPanResponder: () => pannable && overflowRef.current > 1,
+                onStartShouldSetPanResponder: () =>
+                    pannable && (overflowXRef.current > 1 || overflowYRef.current > 1),
                 onMoveShouldSetPanResponder: (_evt, gesture) =>
-                    pannable && overflowRef.current > 1 && Math.abs(gesture.dy) > 2,
+                    pannable &&
+                    (overflowXRef.current > 1 || overflowYRef.current > 1) &&
+                    (Math.abs(gesture.dx) > 2 || Math.abs(gesture.dy) > 2),
                 onPanResponderGrant: () => {
-                    dragStartFocusRef.current = focusRef.current;
+                    dragStartXRef.current = focusXRef.current;
+                    dragStartYRef.current = focusYRef.current;
                 },
                 onPanResponderMove: (_evt, gesture) => {
-                    if (!onFocusYChange) return;
-                    onFocusYChange(
-                        squareCoverFocusFromDrag({
-                            startFocusY: dragStartFocusRef.current,
-                            dy: gesture.dy,
-                            overflowY: overflowRef.current,
-                        }),
-                    );
+                    const nextX = coverFocusFromDrag({
+                        startFocus: dragStartXRef.current,
+                        delta: gesture.dx,
+                        overflow: overflowXRef.current,
+                        axis: 'x',
+                    });
+                    const nextY = coverFocusFromDrag({
+                        startFocus: dragStartYRef.current,
+                        delta: gesture.dy,
+                        overflow: overflowYRef.current,
+                        axis: 'y',
+                    });
+                    onFocusChange?.({ focusX: nextX, focusY: nextY });
+                    onFocusYChange?.(nextY);
                 },
             }),
-        [onFocusYChange, pannable],
+        [onFocusChange, onFocusYChange, pannable],
     );
 
     const mediaStyle = crop

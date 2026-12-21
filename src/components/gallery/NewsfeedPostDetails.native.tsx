@@ -41,7 +41,10 @@ import type { User } from '../../types';
 import type { NewsfeedFrameRatio } from './NewsfeedRatioStage.native';
 import NewsfeedFramedMedia from './NewsfeedFramedMedia.native';
 import CarouselSlideThumb from '../CarouselSlideThumb.native';
-import { SQUARE_COVER_FOCUS_Y } from '../../utils/newsfeedSquareFraming';
+import {
+    COVER_FOCUS_X_CENTER,
+    SQUARE_COVER_FOCUS_Y,
+} from '../../utils/newsfeedSquareFraming';
 
 type SheetKind = 'location' | 'link' | null;
 type PlacePickMode = 'location' | 'venue' | 'landmark';
@@ -78,6 +81,7 @@ type Props = {
     activeIndex: number;
     onActiveIndexChange: (index: number) => void;
     ratio: NewsfeedFrameRatio;
+    focusX?: number;
     focusY?: number;
     caption: string;
     onCaptionChange: (text: string) => void;
@@ -164,6 +168,7 @@ export default function NewsfeedPostDetails({
     activeIndex,
     onActiveIndexChange,
     ratio,
+    focusX = COVER_FOCUS_X_CENTER,
     focusY = SQUARE_COVER_FOCUS_Y,
     caption,
     onCaptionChange,
@@ -366,6 +371,7 @@ export default function NewsfeedPostDetails({
                                 uri={active.uri}
                                 mediaType={active.type === 'video' ? 'video' : 'image'}
                                 ratio={ratio}
+                                focusX={focusX}
                                 focusY={focusY}
                             />
                         ) : (
