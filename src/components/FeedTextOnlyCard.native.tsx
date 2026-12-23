@@ -25,8 +25,10 @@ import {
     editorialBodyMaxLines,
     formatEditorialCardMeta,
     isEditorialLongCopy,
+    shouldClampEditorialTextCard,
     splitEditorialTextCardCopy,
 } from '../utils/editorialTextCard';
+import { isCuratedPost } from '../utils/feedPostMeta';
 
 const DOUBLE_TAP_MS = 300;
 const BODY_COLOR = '#F1F5F9';
@@ -58,10 +60,15 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
     const text = getPostBodyText(post);
     const stickers = post.stickers;
     const linkUrl = useMemo(() => resolveTextCardLinkUrl(post), [post]);
+    const curated = isCuratedPost(post);
     const copy = useMemo(
-        () => splitEditorialTextCardCopy(text, post.sourceTitle),
-        [post.sourceTitle, text],
+        () =>
+            curated
+                ? splitEditorialTextCardCopy(text, post.sourceTitle)
+                : { headline: null, body: text },
+        [curated, post.sourceTitle, text],
     );
+    const [cardWidth, setCardWidth] = useState(0);
 
     const resolveLocalTap = (e: GestureResponderEvent): { x: number; y: number } => {
         const { locationX, locationY } = e.nativeEvent;
@@ -110,7 +117,13 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
     const longCopy = isEditorialLongCopy(copy.body, copy.headline);
     const type = feedTextCardType(copy.headline ? `${copy.headline}\n${copy.body}` : copy.body);
     const meta = formatEditorialCardMeta(post.locationLabel, post.createdAt, post.locationLocal);
+    const clampBody = shouldClampEditorialTextCard({
+        isCurated: curated,
+        sourceType: post.sourceType,
+        headline: copy.headline,
+    });
     const bodyMaxLines = editorialBodyMaxLines(Boolean(copy.headline));
+    const minCardHeight = cardWidth > 0 ? Math.round((cardWidth * 11) / 10) : undefined;
     const isReclip = Boolean(post.isReclipped && post.originalUserHandle);
     const authorHandle = String((isReclip ? post.originalUserHandle : post.userHandle) || 'User');
     const authorAvatar =
@@ -127,7 +140,7 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
 
     const body = (
         <View
-            style={styles.bodyMeasure}
+            style={[styles.bodyMeasure, clampBody ? styles.bodyMeasureClamped : styles.bodyMeasureFull]}
             onLayout={(ev) => {
                 const { width: w, height: h } = ev.nativeEvent.layout;
                 if (w > 0 && h > 0) setBodySize({ width: w, height: h });
@@ -139,7 +152,7 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
             <Text pointerEvents="none" style={[styles.quoteMark, { color: quoteColor }]}>
                 “
             </Text>
-            <View style={styles.bodyStack}>
+            <View style={[styles.bodyStack, clampBody ? styles.bodyStackClamped : styles.bodyStackFull]}>
                 {copy.headline ? (
                     <>
                         <Text
@@ -151,6 +164,7 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
                                 },
                             ]}
                             numberOfLines={4}
+                            ellipsizeMode="tail"
                         >
                             {copy.headline}
                         </Text>
@@ -166,8 +180,8 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
                                     fontFamily: Platform.select(FEED_TEXT_CARD_FONT_NATIVE),
                                 },
                             ]}
-                            numberOfLines={bodyMaxLines}
-                            ellipsizeMode="tail"
+                            numberOfLines={clampBody ? bodyMaxLines : undefined}
+                            ellipsizeMode={clampBody ? 'tail' : undefined}
                         >
                             {copy.body}
                         </Text>
@@ -184,10 +198,14 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
                                 fontFamily: Platform.select(FEED_TEXT_CARD_FONT_NATIVE),
                             },
                         ]}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.55}
-                        numberOfLines={bodyMaxLines}
-                        ellipsizeMode="tail"
+                        {...(clampBody
+                            ? {
+                                  adjustsFontSizeToFit: true,
+                                  minimumFontScale: 0.55,
+                                  numberOfLines: bodyMaxLines,
+                                  ellipsizeMode: 'tail' as const,
+                              }
+                            : null)}
                     >
                         {copy.body}
                     </Text>
@@ -233,13 +251,31 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
                 onPress={handlePress}
                 accessibilityLabel="Double tap to like"
                 style={styles.wrap}
+                onLayout={(ev) => {
+                    const w = ev.nativeEvent.layout.width;
+                    if (w > 0 && w !== cardWidth) setCardWidth(w);
+                }}
             >
                 {card && card.colors.length >= 2 ? (
-                    <LinearGradient colors={card.colors} style={styles.card}>
+                    <LinearGradient
+                        colors={card.colors}
+                        style={[
+                            styles.card,
+                            clampBody ? styles.cardClamped : styles.cardFull,
+                            !clampBody && minCardHeight ? { minHeight: minCardHeight } : null,
+                        ]}
+                    >
                         {body}
                     </LinearGradient>
                 ) : (
-                    <View style={[styles.card, { backgroundColor: card?.colors[0] || '#121721' }]}>
+                    <View
+                        style={[
+                            styles.card,
+                            clampBody ? styles.cardClamped : styles.cardFull,
+                            !clampBody && minCardHeight ? { minHeight: minCardHeight } : null,
+                            { backgroundColor: card?.colors[0] || '#121721' },
+                        ]}
+                    >
                         {body}
                     </View>
                 )}
@@ -260,19 +296,29 @@ const styles = StyleSheet.create({
     },
     card: {
         width: '100%',
-        aspectRatio: 10 / 11,
         paddingHorizontal: 24,
         paddingTop: 18,
         paddingBottom: 12,
         overflow: 'hidden',
     },
+    cardClamped: {
+        aspectRatio: 10 / 11,
+    },
+    cardFull: {
+        overflow: 'visible',
+    },
     bodyMeasure: {
         position: 'relative',
         width: '100%',
-        flex: 1,
-        height: '100%',
         flexDirection: 'column',
         justifyContent: 'space-between',
+    },
+    bodyMeasureClamped: {
+        flex: 1,
+        height: '100%',
+    },
+    bodyMeasureFull: {
+        flexGrow: 1,
     },
     accentBar: {
         position: 'absolute',
@@ -297,15 +343,21 @@ const styles = StyleSheet.create({
     },
     bodyStack: {
         width: '100%',
-        flexGrow: 1,
-        flexShrink: 1,
-        minHeight: 0,
-        overflow: 'hidden',
         alignItems: 'stretch',
         justifyContent: 'flex-start',
         paddingLeft: 10,
         paddingRight: 2,
         paddingTop: 28,
+    },
+    bodyStackClamped: {
+        flexGrow: 1,
+        flexShrink: 1,
+        minHeight: 0,
+        overflow: 'hidden',
+    },
+    bodyStackFull: {
+        flexGrow: 1,
+        flexShrink: 0,
     },
     headline: {
         fontSize: 20,

@@ -8351,7 +8351,7 @@ const styles = StyleSheet.create({
         backgroundColor: 'transparent',
         borderWidth: 0,
         borderRadius: 0,
-        overflow: 'hidden' as const,
+        overflow: 'visible' as const,
     },
     textOnlyEngagementRow: {
         flexDirection: 'row',

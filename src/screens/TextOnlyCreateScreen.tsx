@@ -40,7 +40,7 @@ import {
   composerPlaceFieldsFromSuggestion,
 } from '../utils/composerPlaceFields';
 import { warmPlaceGeocode } from '../utils/pickPlaceFeedScope';
-import { TEXT_POST_BODY_MAX_LENGTH } from '../constants';
+import { TEXT_ONLY_FEED_POST_MAX_LENGTH, TEXT_POST_BODY_MAX_LENGTH } from '../constants';
 import { consumeDraftAfterPublish, saveOrUpdateDraft } from '../api/drafts.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import GazetteerMenuSheet from '../components/GazetteerMenuSheet.native';
@@ -141,7 +141,7 @@ const TEXT_FONT_STYLES: Array<{
   },
 ];
 
-/** TikTok-like: large display type for short posts, scales down toward 500 chars.
+/** TikTok-like: large display type for short posts, scales down toward the feed cap.
  *  Coarse buckets reduce paste / focus thrashing. */
 function textDisplayFontSize(charCount: number): number {
   const n = Math.max(0, charCount);
@@ -243,8 +243,14 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
     forcedStory24 ? 'shorts' : 'feed',
   );
   const isStory24 = forcedStory24 || publishDestination === 'shorts';
+  const bodyMaxLength = isStory24 ? TEXT_POST_BODY_MAX_LENGTH : TEXT_ONLY_FEED_POST_MAX_LENGTH;
 
-  const [text, setText] = useState(String(route.params?.text || route.params?.textBody || ''));
+  const [text, setText] = useState(
+    String(route.params?.text || route.params?.textBody || '').slice(
+      0,
+      forcedStory24 || route.params?.story24 ? TEXT_POST_BODY_MAX_LENGTH : TEXT_ONLY_FEED_POST_MAX_LENGTH,
+    ),
+  );
   const [locationText, setLocationText] = useState(String(route.params?.location || ''));
   const [venueText, setVenueText] = useState(String(route.params?.venue || ''));
   const [landmarkText, setLandmarkText] = useState(String(route.params?.landmark || ''));
@@ -294,7 +300,7 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
   const draftResumeKey = route.params?.draftResumeKey as string | undefined;
   useEffect(() => {
     if (!route.params?.fromDraft && !draftResumeKey) return;
-    if (route.params?.text != null) setText(String(route.params.text));
+    if (route.params?.text != null) setText(String(route.params.text).slice(0, bodyMaxLength));
     if (route.params?.location != null) setLocationText(String(route.params.location));
     if (route.params?.venue != null) setVenueText(String(route.params.venue));
     if (route.params?.landmark != null) setLandmarkText(String(route.params.landmark));
@@ -306,6 +312,10 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftResumeKey]);
+
+  useEffect(() => {
+    setText((prev) => (prev.length > bodyMaxLength ? prev.slice(0, bodyMaxLength) : prev));
+  }, [bodyMaxLength]);
 
   useEffect(() => {
     const appears = setTimeout(() => setShowTemplateCue(true), 500);
@@ -482,7 +492,7 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
         await publishTextStory24({
           userId: user.id,
           userHandle: user.handle,
-          text: text.trim(),
+          text: text.trim().slice(0, bodyMaxLength),
           location: locationText.trim() || undefined,
           venue: venueText.trim() || undefined,
           landmark: landmarkText.trim() || undefined,
@@ -508,7 +518,7 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
       tempId,
       userId: user.id,
       userHandle: user.handle,
-      text: text.trim(),
+      text: text.trim().slice(0, bodyMaxLength),
       location: locationLabel,
       localMediaUri: null,
       localThumbUri: null,
@@ -765,7 +775,7 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
     const editor = editable ? (
       <TextInput
         value={text}
-        onChangeText={setText}
+        onChangeText={(value) => setText(value.slice(0, bodyMaxLength))}
         placeholder={
           isLinkPost ? 'Paste a YouTube, TikTok, Instagram, or web link' : 'Start writing…'
         }
@@ -778,7 +788,7 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
         multiline
         // Fill mode: scroll inside the input so paste can't push avatar/handle off-card.
         scrollEnabled={fill}
-        maxLength={TEXT_POST_BODY_MAX_LENGTH}
+        maxLength={bodyMaxLength}
         autoFocus={composeStep === 'write'}
         textAlign={textAlign}
         textAlignVertical="top"
@@ -1056,14 +1066,14 @@ export default function TextOnlyCreateScreen({ navigation, route }: any) {
                 <Text
                   style={[
                     styles.accessoryCounter,
-                    text.length > TEXT_POST_BODY_MAX_LENGTH - 50
-                      ? text.length >= TEXT_POST_BODY_MAX_LENGTH
+                    text.length > bodyMaxLength - 20
+                      ? text.length >= bodyMaxLength
                         ? styles.counterDanger
                         : styles.counterWarn
                       : null,
                   ]}
                 >
-                  {text.length}/{TEXT_POST_BODY_MAX_LENGTH}
+                  {text.length}/{bodyMaxLength}
                 </Text>
                 <View style={styles.accessorySpacer} />
                 <TouchableOpacity

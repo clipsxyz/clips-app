@@ -9,6 +9,7 @@ import {
   editorialBodyMaxLines,
   formatEditorialCardMeta,
   isEditorialLongCopy,
+  shouldClampEditorialTextCard,
   splitEditorialTextCardCopy,
 } from '../utils/editorialTextCard';
 
@@ -23,6 +24,8 @@ type Props = {
   locationLocal?: string | null;
   createdAt?: number | string | null;
   sourceTitle?: string | null;
+  sourceType?: string | null;
+  isCurated?: boolean;
   linkUrl?: string | null;
   avatarUrl?: string | null;
   authorName?: string | null;
@@ -40,6 +43,8 @@ export default function FeedTextOnlyCard({
   locationLocal,
   createdAt,
   sourceTitle,
+  sourceType,
+  isCurated,
   linkUrl,
   avatarUrl,
   authorName,
@@ -48,12 +53,17 @@ export default function FeedTextOnlyCard({
   onOpenLink,
 }: Props) {
   const bodyRef = React.useRef<HTMLDivElement>(null);
+  const cardRef = React.useRef<HTMLDivElement>(null);
   const lastTapRef = React.useRef(0);
   const [tapPosition, setTapPosition] = React.useState<{ x: number; y: number } | null>(null);
   const [bodySize, setBodySize] = React.useState({ width: 0, height: 0 });
+  const [cardWidth, setCardWidth] = React.useState(0);
   const trimmed = text.trim();
   const card = isTextCardStyleId(cardStyle) ? TEXT_CARD_STYLES[cardStyle] : null;
-  const copy = splitEditorialTextCardCopy(trimmed, sourceTitle);
+  const curated = isCurated === true || sourceType === 'rss';
+  const copy = curated
+    ? splitEditorialTextCardCopy(trimmed, sourceTitle)
+    : { headline: null, body: trimmed };
 
   React.useEffect(() => {
     const node = bodyRef.current;
@@ -63,6 +73,19 @@ export default function FeedTextOnlyCard({
       if (rect.width > 0 && rect.height > 0) {
         setBodySize({ width: rect.width, height: rect.height });
       }
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [trimmed, cardStyle]);
+
+  React.useEffect(() => {
+    const node = cardRef.current;
+    if (!node) return;
+    const update = () => {
+      const width = node.getBoundingClientRect().width;
+      if (width > 0) setCardWidth(width);
     };
     update();
     const observer = new ResizeObserver(update);
@@ -91,13 +114,20 @@ export default function FeedTextOnlyCard({
   const longCopy = isEditorialLongCopy(copy.body, copy.headline);
   const type = feedTextCardType(copy.headline ? `${copy.headline}\n${copy.body}` : copy.body);
   const meta = formatEditorialCardMeta(locationLabel, createdAt, locationLocal);
+  const clampBody = shouldClampEditorialTextCard({
+    isCurated: curated,
+    sourceType,
+    headline: copy.headline,
+  });
   const bodyMaxLines = editorialBodyMaxLines(Boolean(copy.headline));
-  const bodyClampStyle = {
-    display: '-webkit-box',
-    WebkitBoxOrient: 'vertical' as const,
-    WebkitLineClamp: bodyMaxLines,
-    overflow: 'hidden',
-  };
+  const bodyClampStyle = clampBody
+    ? {
+        display: '-webkit-box',
+        WebkitBoxOrient: 'vertical' as const,
+        WebkitLineClamp: bodyMaxLines,
+        overflow: 'hidden',
+      }
+    : {};
   const quoteColor = lightInk ? 'rgba(255,255,255,0.14)' : 'rgba(26,18,6,0.14)';
   const accentColor = lightInk ? 'rgba(255,255,255,0.35)' : 'rgba(26,18,6,0.35)';
   const metaColor = lightInk ? 'rgba(255,255,255,0.65)' : 'rgba(26,18,6,0.65)';
@@ -105,7 +135,10 @@ export default function FeedTextOnlyCard({
   const href = (linkUrl || '').trim();
 
   const body = (
-    <div ref={bodyRef} className="relative flex h-full w-full flex-col justify-between">
+    <div
+      ref={bodyRef}
+      className={`relative flex w-full flex-col justify-between ${clampBody ? 'h-full' : ''}`}
+    >
       <span
         aria-hidden
         className="pointer-events-none absolute left-0 top-2 bottom-9 w-[3px] rounded-sm"
@@ -118,7 +151,11 @@ export default function FeedTextOnlyCard({
       >
         “
       </span>
-      <div className="relative z-[1] flex min-h-0 flex-1 flex-col items-stretch justify-start overflow-hidden pl-2.5 pr-0.5 pt-7">
+      <div
+        className={`relative z-[1] flex flex-col items-stretch justify-start pl-2.5 pr-0.5 pt-7 ${
+          clampBody ? 'min-h-0 flex-1 overflow-hidden' : 'flex-1'
+        }`}
+      >
         {copy.headline ? (
           <>
             <p
@@ -245,9 +282,15 @@ export default function FeedTextOnlyCard({
       }}
     >
       <div
-        className="flex w-full flex-col overflow-hidden px-6 pb-3.5 pt-5"
+        ref={cardRef}
+        className={`flex w-full flex-col px-6 pb-3.5 pt-5 ${clampBody ? 'overflow-hidden' : ''}`}
         style={{
-          aspectRatio: '10 / 11',
+          ...(clampBody
+            ? { aspectRatio: '10 / 11' }
+            : {
+                aspectRatio: cardWidth > 0 ? undefined : '10 / 11',
+                minHeight: cardWidth > 0 ? Math.round((cardWidth * 11) / 10) : undefined,
+              }),
           background: card && isTextCardStyleId(cardStyle) ? textCardStyleBackground(cardStyle) : '#121721',
         }}
       >

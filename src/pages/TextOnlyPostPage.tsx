@@ -15,7 +15,7 @@ import { MdOutlineShareLocation } from 'react-icons/md';
 import { TEXT_ONLY_CANVAS_BG, TEXT_STORY_TEMPLATES, TextStoryTemplate } from '../textStoryTemplates';
 import { TEXT_CARD_STYLE_OPTIONS, TEXT_CARD_STYLES, textCardStyleBackground, type TextCardStyleId } from '../utils/textCardStyles';
 import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
-import { TEXT_POST_BODY_MAX_LENGTH } from '../constants';
+import { TEXT_ONLY_FEED_POST_MAX_LENGTH, TEXT_POST_BODY_MAX_LENGTH } from '../constants';
 import { showUploadOverlay } from '../utils/uploadOverlay';
 import PlaceAutocompleteField from '../components/PlaceAutocompleteField';
 import type { LocationSuggestion } from '../api/locations';
@@ -32,7 +32,12 @@ export default function TextOnlyPostPage() {
     const location = useLocation();
     const textInputRef = useRef<HTMLTextAreaElement>(null);
     const locationState = location.state as any;
-    const [text, setText] = useState<string>(locationState?.text || '');
+    const [text, setText] = useState<string>(
+        String(locationState?.text || '').slice(
+            0,
+            locationState?.isClip === true ? TEXT_POST_BODY_MAX_LENGTH : TEXT_ONLY_FEED_POST_MAX_LENGTH,
+        ),
+    );
     const [isSavingDraft, setIsSavingDraft] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [locationText, setLocationText] = useState<string>(locationState?.location || '');
@@ -54,6 +59,7 @@ export default function TextOnlyPostPage() {
         : undefined;
 
     const isClip = locationState?.isClip === true;
+    const bodyMaxLength = isClip ? TEXT_POST_BODY_MAX_LENGTH : TEXT_ONLY_FEED_POST_MAX_LENGTH;
 
     // Auto-expand textarea height as the user types, similar to Bluesky's composer
     useEffect(() => {
@@ -250,7 +256,7 @@ export default function TextOnlyPostPage() {
             const newPost = await createPost(
                 user.id,
                 user.handle,
-                text.trim(), // text
+                text.trim().slice(0, bodyMaxLength), // text
                 locationText.trim(), // location
                 undefined, // imageUrl
                 undefined, // mediaType
@@ -389,9 +395,9 @@ export default function TextOnlyPostPage() {
                             <textarea
                                 ref={textInputRef}
                                 value={text}
-                                onChange={(e) => setText(e.target.value)}
+                                onChange={(e) => setText(e.target.value.slice(0, bodyMaxLength))}
                                 placeholder="What's up?"
-                                maxLength={TEXT_POST_BODY_MAX_LENGTH}
+                                maxLength={bodyMaxLength}
                                 className="w-full bg-transparent text-[17px] leading-snug resize-none border-none outline-none min-h-[96px] py-2 placeholder:text-gray-400 focus:outline-none focus:ring-0"
                                 rows={1}
                                 autoFocus={!isClip}
@@ -471,9 +477,9 @@ export default function TextOnlyPostPage() {
                         <textarea
                             ref={textInputRef}
                             value={text}
-                            onChange={(e) => setText(e.target.value)}
+                            onChange={(e) => setText(e.target.value.slice(0, bodyMaxLength))}
                             placeholder="What's up?"
-                            maxLength={TEXT_POST_BODY_MAX_LENGTH}
+                            maxLength={bodyMaxLength}
                             className="w-full resize-none border-none bg-transparent text-center text-[16px] font-normal leading-[1.38] outline-none placeholder:text-[#9CA3AF] focus:outline-none focus:ring-0"
                             rows={3}
                             autoFocus
@@ -492,8 +498,8 @@ export default function TextOnlyPostPage() {
                 <div className="px-4 pt-2">
                     {!isClip ? <ComposerLinkPreview text={text} /> : null}
                     <div className="mt-1 flex justify-end">
-                        <span className={`text-xs ${text.length > TEXT_POST_BODY_MAX_LENGTH - 50 ? (text.length >= TEXT_POST_BODY_MAX_LENGTH ? 'text-red-400' : 'text-amber-400') : 'text-gray-500'}`}>
-                            {text.length}/{TEXT_POST_BODY_MAX_LENGTH}
+                        <span className={`text-xs ${text.length > bodyMaxLength - 20 ? (text.length >= bodyMaxLength ? 'text-red-400' : 'text-amber-400') : 'text-gray-500'}`}>
+                            {text.length}/{bodyMaxLength}
                         </span>
                     </div>
                 </div>

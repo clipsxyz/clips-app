@@ -82,7 +82,7 @@ import {
 } from './utils/feedContentPrefsWeb';
 import { normalizeFeedHandle } from './utils/feedContentPrefsCore';
 import { timeAgo } from './utils/timeAgo';
-import { getCuratedPostLabel, reclipAttributionParts } from './utils/feedPostMeta';
+import { getCuratedPostLabel, isCuratedPost, reclipAttributionParts } from './utils/feedPostMeta';
 import {
   findPlaceMatchedPosts,
   suggestedPlacesBundleKey,
@@ -5657,6 +5657,8 @@ export const FeedCard = React.memo(function FeedCard({ post, onLike, onFollow, o
                 .replace(/^@/, '')
                 .split('@')[0]}
               sourceTitle={post.sourceTitle}
+              sourceType={post.sourceType}
+              isCurated={isCuratedPost(post)}
               linkUrl={
                 normalizeHttpUrl(post.linkUrl) ||
                 normalizeHttpUrl(post.sourceUrl) ||

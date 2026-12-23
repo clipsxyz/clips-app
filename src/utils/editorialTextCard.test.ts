@@ -4,6 +4,7 @@ import {
     formatEditorialCardMeta,
     formatEditorialCardTime,
     isEditorialLongCopy,
+    shouldClampEditorialTextCard,
     splitEditorialTextCardCopy,
 } from './editorialTextCard';
 
@@ -62,8 +63,16 @@ describe('editorial card meta', () => {
         expect(isEditorialLongCopy('short', 'Headline')).toBe(true);
     });
 
-    it('clamps body copy more tightly when a headline is present', () => {
+    it('clamps curated body copy more tightly when a headline is present', () => {
         expect(editorialBodyMaxLines(true)).toBe(6);
-        expect(editorialBodyMaxLines(false)).toBe(9);
+        expect(editorialBodyMaxLines(false)).toBe(7);
+    });
+
+    it('clamps curated, RSS, and headline cards only', () => {
+        expect(shouldClampEditorialTextCard({ isCurated: true })).toBe(true);
+        expect(shouldClampEditorialTextCard({ sourceType: 'rss' })).toBe(true);
+        expect(shouldClampEditorialTextCard({ headline: 'Mayor calls for action' })).toBe(true);
+        expect(shouldClampEditorialTextCard({ headline: null })).toBe(false);
+        expect(shouldClampEditorialTextCard({})).toBe(false);
     });
 });
