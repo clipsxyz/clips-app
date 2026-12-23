@@ -81,7 +81,7 @@ export const FEED_POST_CARD_STYLE = {
     borderBottomWidth: 0,
     borderBottomColor: 'transparent',
     position: 'relative' as const,
-    overflow: 'hidden' as const,
+    overflow: 'visible' as const,
     flexDirection: 'column' as const,
 };
 

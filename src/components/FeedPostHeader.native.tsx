@@ -16,6 +16,7 @@ import { getCuratedPostLabel, getPostSocialSourceLabel, getReclipDisplay, reclip
 import { FEED_UI } from '../constants/feedUiTokens';
 import { hasPendingFollowRequest, isProfilePrivate } from '../api/privacy';
 import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
+import FeedFollowPill from './FeedFollowPill.native';
 
 /** Circular profile photo: 32×32, fully round. */
 const FEED_HEADER_AVATAR_SIZE = 32;
@@ -118,7 +119,11 @@ export default function FeedPostHeader({
     const reclipColor = isOverlaid ? 'rgba(255,255,255,0.95)' : '#E5E7EB';
 
     const showAvatar = variant === 'default' || variant === 'textOnlyChrome';
-    const followLabel = isFollowing ? 'Following' : hasPendingRequest ? 'Requested' : 'Follow';
+    const followLabel: 'Follow' | 'Following' | 'Requested' = isFollowing
+        ? 'Following'
+        : hasPendingRequest
+          ? 'Requested'
+          : 'Follow';
     const pressFollow = () => {
         if (!onFollow || followBusy) return;
         setFollowBusy(true);
@@ -265,16 +270,13 @@ export default function FeedPostHeader({
             </View>
             <View style={styles.right}>
                 {!viewerMatchesAuthor && onFollow ? (
-                    <TouchableOpacity
-                        style={styles.followPill}
+                    <FeedFollowPill
+                        label={followLabel}
+                        isFollowing={isFollowing}
+                        busy={followBusy}
+                        recycleKey={`${post.id}:${safeProfileHandle}`}
                         onPress={pressFollow}
-                        disabled={followBusy}
-                        accessibilityRole="button"
-                        accessibilityLabel={followLabel}
-                        accessibilityState={{ selected: isFollowing, disabled: followBusy }}
-                    >
-                        <Text style={styles.followPillText}>{followLabel}</Text>
-                    </TouchableOpacity>
+                    />
                 ) : null}
                 {onOverflowPress ? (
                     <GesturePressable
@@ -334,7 +336,8 @@ const styles = StyleSheet.create({
         paddingVertical: 8,
         justifyContent: 'center',
         backgroundColor: '#000000',
-        overflow: 'hidden',
+        overflow: 'visible',
+        zIndex: 12,
     },
     wrapOverlaid: {
         backgroundColor: 'transparent',
@@ -382,21 +385,6 @@ const styles = StyleSheet.create({
         justifyContent: 'flex-end',
         gap: 2,
         flexShrink: 0,
-    },
-    followPill: {
-        minHeight: 32,
-        paddingHorizontal: 14,
-        borderRadius: 8,
-        backgroundColor: 'transparent',
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.5)',
-    },
-    followPillText: {
-        color: '#FFFFFF',
-        fontSize: 14,
-        fontWeight: '600',
     },
     avatarWrap: {
         position: 'relative',

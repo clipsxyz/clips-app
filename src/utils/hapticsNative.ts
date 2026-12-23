@@ -6,8 +6,7 @@ import { Platform, Vibration } from 'react-native';
  * until the permission is present in the installed build.
  */
 function vibrateOnAndroid(ms: number): void {
-    // Intentionally no-op on Android (see manifest + rebuild note above).
-    void ms;
+    Vibration.vibrate(ms);
 }
 
 /** Light success feedback after post / save actions. */
