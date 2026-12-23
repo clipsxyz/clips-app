@@ -191,14 +191,17 @@ type PreviewProps = {
     token?: string;
     userId?: string;
     onTap: () => void;
+    /** When false, hold the loading tile and skip the post fetch until this row hydrates. */
+    enabled?: boolean;
 };
 
 /** Compact loading/preview card while shared post resolves. */
-export function DmSharedPostPreviewCard({ postId, token, userId, onTap }: PreviewProps) {
+export function DmSharedPostPreviewCard({ postId, token, userId, onTap, enabled = true }: PreviewProps) {
     const suppressTap = useDmTapSuppressed();
     const [previewPost, setPreviewPost] = useState<Post | null>(null);
 
     useEffect(() => {
+        if (!enabled) return undefined;
         let cancelled = false;
         const resolve = token
             ? loadSharedPost({ token })
@@ -213,7 +216,7 @@ export function DmSharedPostPreviewCard({ postId, token, userId, onTap }: Previe
         return () => {
             cancelled = true;
         };
-    }, [postId, token, userId]);
+    }, [enabled, postId, token, userId]);
 
     const { url: displayUrl, posterUrl, isVideo } = resolveDisplayMedia(previewPost);
     const mediaStill = isVideo ? posterUrl : displayUrl;

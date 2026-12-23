@@ -566,6 +566,8 @@ type DmMessageRowProps = {
     isSwiping: boolean;
     /** Whether this row sits inside the active message viewport (drives inline video auto-pause). */
     isActive: boolean;
+    /** Hydrate posters, images, and shared-post fetches for this row. */
+    hydrateMedia: boolean;
     /** Normalized quoted-reply data for this message, if it is a reply. */
     replyPreview: DmReplyPreview | null;
     reactionFlyEmoji: string | null;
@@ -598,6 +600,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
     isPlayingAudio,
     isSwiping,
     isActive,
+    hydrateMedia,
     replyPreview,
     reactionFlyEmoji,
     sharedPost,
@@ -825,7 +828,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
                     >
                         {withReactionOverlay(
                             <View style={[styles.storyStickerCard, isFromMe && styles.storyStickerCardMine]}>
-                                {item.imageUrl ? (
+                                {item.imageUrl && hydrateMedia ? (
                                     <Image source={{ uri: item.imageUrl }} style={styles.storyStickerThumb} />
                                 ) : (
                                     <View style={[styles.storyStickerThumb, styles.storyStickerThumbFallback]}>
@@ -859,6 +862,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
                     postId={sharedRef.postId}
                     token={sharedRef.token}
                     userId={userId}
+                    enabled={hydrateMedia}
                     onTap={() => ctx.openScenesForRef(sharedRef)}
                 />
             );
@@ -956,6 +960,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
                             <DmSharedStoryCard
                                 handle={storyShare.handle}
                                 storyId={storyShare.storyId}
+                                enabled={hydrateMedia}
                                 onPress={() =>
                                     navigation.navigate('Stories', {
                                         openUserHandle: storyShare.handle,
@@ -1002,13 +1007,18 @@ const DmMessageRow = React.memo(function DmMessageRow({
                         ]}
                         width={mediaWidth}
                         isActive={isActive}
+                        hydratePreview={hydrateMedia}
                     />
                 ) : (
                     <View style={[styles.messageImageCard, { width: mediaWidth }]}>
-                        <Image
-                            source={{ uri: rewriteMediaUrlForClient(item.imageUrl) }}
-                            style={styles.messageImage}
-                        />
+                        {hydrateMedia ? (
+                            <Image
+                                source={{ uri: rewriteMediaUrlForClient(item.imageUrl) }}
+                                style={styles.messageImage}
+                            />
+                        ) : (
+                            <View style={styles.messageImage} />
+                        )}
                     </View>
                 )
             ) : null;
@@ -1157,6 +1167,10 @@ type VoiceDraftState = {
 
 const DEBUG_MESSAGE_PAGING =
     __DEV__ && (globalThis as { __CLIPS_DEBUG_MESSAGE_PAGING__?: boolean }).__CLIPS_DEBUG_MESSAGE_PAGING__ === true;
+
+/** Chat bubbles are small, so the DM thread pages 20 at a time and still hydrates media only near the viewport. */
+const DM_THREAD_PAGE_SIZE = 20;
+const DM_THREAD_FILL_MAX_PASSES = 4;
 
 /** Voice notes / gold mic — off for now (text + images only). */
 const ENABLE_VOICE_NOTES = false;
@@ -1329,12 +1343,30 @@ export default function MessagesScreen({ route, navigation }: any) {
     const shouldAutoScrollRef = useRef(true);
     /** Inverted lists fire onEndReached on mount; ignore until the user scrolls toward older rows. */
     const allowOlderLoadRef = useRef(false);
+    const threadCursorRef = useRef<string | null>(null);
+    const threadHasMoreRef = useRef(false);
+    const loadingOlderRef = useRef(false);
+    const fillPassCountRef = useRef(0);
+    const [dmListViewportH, setDmListViewportH] = useState(0);
+    const [dmListContentH, setDmListContentH] = useState(0);
+    /** True when the inverted list is scrolled up toward older messages that may still be paging in. */
+    const [nearOlderEnd, setNearOlderEnd] = useState(false);
+    const [userScrolledOlder, setUserScrolledOlder] = useState(false);
+    const [olderLoaderVisible, setOlderLoaderVisible] = useState(false);
+    const olderLoaderShownAtRef = useRef(0);
+    const olderLoaderHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const isScreenFocused = useIsFocused();
     // Message ids currently inside the active viewport — drives inline video auto-pause.
     const [activeMessageIds, setActiveMessageIds] = useState<Set<string>>(() => new Set());
+    // Rows that have entered the hydrate window keep their posters/images after scrolling away.
+    const [hydratedMessageIds, setHydratedMessageIds] = useState<Set<string>>(() => new Set());
     const viewabilityConfig = useRef({
         itemVisiblePercentThreshold: 55,
         minimumViewTime: 120,
+    }).current;
+    const hydrateViewabilityConfig = useRef({
+        itemVisiblePercentThreshold: 8,
+        minimumViewTime: 40,
     }).current;
     const onViewableItemsChanged = useRef(
         ({ viewableItems }: { viewableItems: ViewToken[] }) => {
@@ -1358,6 +1390,26 @@ export default function MessagesScreen({ route, navigation }: any) {
             });
         },
     ).current;
+    const onHydrateViewableItemsChanged = useRef(
+        ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+            setHydratedMessageIds((prev) => {
+                let changed = false;
+                const next = new Set(prev);
+                for (const entry of viewableItems) {
+                    const id = (entry.item as ChatMessage | undefined)?.id;
+                    if (entry.isViewable && id && !next.has(id)) {
+                        next.add(id);
+                        changed = true;
+                    }
+                }
+                return changed ? next : prev;
+            });
+        },
+    ).current;
+    const viewabilityConfigCallbackPairs = useRef([
+        { viewabilityConfig, onViewableItemsChanged },
+        { viewabilityConfig: hydrateViewabilityConfig, onViewableItemsChanged: onHydrateViewableItemsChanged },
+    ]).current;
     const [swipingMessageId, setSwipingMessageId] = useState<string | null>(null);
     const audioRecorderRef = useRef(AudioRecorderPlayer);
     const communityCreatedHandledRef = useRef(false);
@@ -1614,6 +1666,18 @@ export default function MessagesScreen({ route, navigation }: any) {
         setEditingMessage(null);
         setThreadCursor(null);
         setThreadHasMore(false);
+        threadCursorRef.current = null;
+        threadHasMoreRef.current = false;
+        fillPassCountRef.current = 0;
+        setHydratedMessageIds(new Set());
+        setActiveMessageIds(new Set());
+        setNearOlderEnd(false);
+        setUserScrolledOlder(false);
+        setOlderLoaderVisible(false);
+        if (olderLoaderHideTimerRef.current) {
+            clearTimeout(olderLoaderHideTimerRef.current);
+            olderLoaderHideTimerRef.current = null;
+        }
         allowOlderLoadRef.current = false;
         shouldAutoScrollRef.current = true;
         loadMessages(true);
@@ -1946,6 +2010,7 @@ export default function MessagesScreen({ route, navigation }: any) {
         let cancelled = false;
         const refs = new Map<string, SharedPostRef>();
         for (const msg of messages) {
+            if (!hydratedMessageIds.has(msg.id) && !activeMessageIds.has(msg.id)) continue;
             const ref = getMessageSharedRef(msg);
             if (ref) refs.set(sharedPostRefKey(ref), ref);
             // Quoted parents may sit outside this page; their quote text (a
@@ -1980,7 +2045,7 @@ export default function MessagesScreen({ route, navigation }: any) {
         };
         // sharedPosts intentionally omitted — we only fetch missing refs from messages
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [messages, user?.id]);
+    }, [messages, user?.id, hydratedMessageIds, activeMessageIds]);
 
     const openScenesForPost = (post: Post) => {
         setScenesLaunchPayload({
@@ -2199,13 +2264,16 @@ export default function MessagesScreen({ route, navigation }: any) {
         if (reset) {
             setThreadCursor(null);
             setThreadHasMore(false);
+            threadCursorRef.current = null;
+            threadHasMoreRef.current = false;
+            fillPassCountRef.current = 0;
             shouldAutoScrollRef.current = true;
             setLoading(true);
         }
         try {
             const page = isGroupThread && chatGroupId
-                ? await fetchGroupThreadMessagesPage(chatGroupId, null, 50)
-                : await fetchConversationMessagesPage(user.handle, handle, null, 50);
+                ? await fetchGroupThreadMessagesPage(chatGroupId, null, DM_THREAD_PAGE_SIZE)
+                : await fetchConversationMessagesPage(user.handle, handle, null, DM_THREAD_PAGE_SIZE);
             if (DEBUG_MESSAGE_PAGING) {
                 console.info('[RN Messages][dm][initial-page]', {
                     handle: isGroupThread ? chatGroupId : handle,
@@ -2237,6 +2305,8 @@ export default function MessagesScreen({ route, navigation }: any) {
             }
             setThreadCursor(page.nextCursor);
             setThreadHasMore(page.hasMore);
+            threadCursorRef.current = page.nextCursor;
+            threadHasMoreRef.current = page.hasMore;
         } catch (error) {
             console.error('Error loading messages:', error);
         } finally {
@@ -2377,18 +2447,40 @@ export default function MessagesScreen({ route, navigation }: any) {
         });
     };
 
+    const revealOlderLoader = () => {
+        if (olderLoaderHideTimerRef.current) {
+            clearTimeout(olderLoaderHideTimerRef.current);
+            olderLoaderHideTimerRef.current = null;
+        }
+        olderLoaderShownAtRef.current = Date.now();
+        setOlderLoaderVisible(true);
+    };
+
+    const hideOlderLoader = () => {
+        const elapsed = Date.now() - olderLoaderShownAtRef.current;
+        const wait = Math.max(0, 900 - elapsed);
+        if (olderLoaderHideTimerRef.current) clearTimeout(olderLoaderHideTimerRef.current);
+        olderLoaderHideTimerRef.current = setTimeout(() => {
+            olderLoaderHideTimerRef.current = null;
+            setOlderLoaderVisible(false);
+        }, wait);
+    };
+
     const loadOlderMessages = async () => {
-        if (!user?.handle || !threadHasMore || !threadCursor || loadingOlder) return;
+        const cursor = threadCursorRef.current;
+        if (!user?.handle || !threadHasMoreRef.current || !cursor || loadingOlderRef.current) return;
+        loadingOlderRef.current = true;
         setLoadingOlder(true);
+        if (allowOlderLoadRef.current) revealOlderLoader();
         try {
             const page = isGroupThread && chatGroupId
-                ? await fetchGroupThreadMessagesPage(chatGroupId, threadCursor, 50)
-                : await fetchConversationMessagesPage(user.handle, handle, threadCursor, 50);
+                ? await fetchGroupThreadMessagesPage(chatGroupId, cursor, DM_THREAD_PAGE_SIZE)
+                : await fetchConversationMessagesPage(user.handle, handle, cursor, DM_THREAD_PAGE_SIZE);
             if (DEBUG_MESSAGE_PAGING) {
                 console.info('[RN Messages][dm][older-page]', {
                     handle: isGroupThread ? chatGroupId : handle,
                     count: page.items.length,
-                    requestCursor: threadCursor,
+                    requestCursor: cursor,
                     nextCursor: page.nextCursor,
                     hasMore: page.hasMore,
                 });
@@ -2400,14 +2492,50 @@ export default function MessagesScreen({ route, navigation }: any) {
                 setGroupName(page.groupName);
                 setGroupAvatarUrl((page as any).groupAvatarUrl || undefined);
             }
+            threadCursorRef.current = page.nextCursor;
+            threadHasMoreRef.current = page.hasMore;
             setThreadCursor(page.nextCursor);
             setThreadHasMore(page.hasMore);
+            setNearOlderEnd(false);
         } catch (error) {
             console.error('Error loading older messages:', error);
         } finally {
+            loadingOlderRef.current = false;
             setLoadingOlder(false);
+            hideOlderLoader();
         }
     };
+
+    const dmViewportFilled =
+        dmListViewportH > 0 && dmListContentH > 0 && dmListContentH + 48 >= dmListViewportH;
+
+    useEffect(() => {
+        if (messages.length === 0) return;
+        if (dmViewportFilled) return;
+        setHydratedMessageIds((prev) => {
+            let changed = false;
+            const next = new Set(prev);
+            for (const msg of messages) {
+                if (!next.has(msg.id)) {
+                    next.add(msg.id);
+                    changed = true;
+                }
+            }
+            return changed ? next : prev;
+        });
+    }, [messages, dmViewportFilled]);
+
+    useEffect(() => {
+        if (loading || loadingOlder) return;
+        if (!threadHasMore || !threadCursor) return;
+        if (dmListViewportH <= 0 || dmListContentH <= 0) return;
+        if (dmViewportFilled) return;
+        if (fillPassCountRef.current >= DM_THREAD_FILL_MAX_PASSES) return;
+        fillPassCountRef.current += 1;
+        void loadOlderMessages();
+        // loadOlderMessages reads paging refs, so the effect only needs the fill signals.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [loading, loadingOlder, threadHasMore, threadCursor, dmListViewportH, dmListContentH, dmViewportFilled, messages.length]);
 
     /** Quote context for whichever send fires next (text, image, sticker, voice). */
     const buildReplyToPayload = (): ChatMessage['replyTo'] => {
@@ -3777,6 +3905,10 @@ export default function MessagesScreen({ route, navigation }: any) {
                 isPlayingAudio={Boolean(item.audioUrl) && playingAudioId === item.audioUrl}
                 isSwiping={swipingMessageId === item.id}
                 isActive={isScreenFocused && activeMessageIds.has(item.id)}
+                hydrateMedia={
+                    isScreenFocused &&
+                    (hydratedMessageIds.has(item.id) || activeMessageIds.has(item.id))
+                }
                 replyPreview={resolveReplyPreview(item, messagesById, sharedPosts)}
                 reactionFlyEmoji={
                     reactionFly && reactionFly.messageId === item.id && !reactionFly.target
@@ -3919,6 +4051,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                 style={styles.keyboardView}
                 keyboardVerticalOffset={0}
             >
+                <View style={styles.messagesListWrap}>
                 <FlatList
                     ref={flatListRef}
                     inverted
@@ -3928,19 +4061,22 @@ export default function MessagesScreen({ route, navigation }: any) {
                     renderItem={renderMessage}
                     keyExtractor={(item) => item.id}
                     style={styles.messagesList}
-                    initialNumToRender={16}
-                    maxToRenderPerBatch={10}
-                    windowSize={11}
+                    initialNumToRender={DM_THREAD_PAGE_SIZE}
+                    maxToRenderPerBatch={4}
+                    windowSize={7}
                     updateCellsBatchingPeriod={50}
                     removeClippedSubviews={false}
                     keyboardShouldPersistTaps="handled"
-                    viewabilityConfig={viewabilityConfig}
-                    onViewableItemsChanged={onViewableItemsChanged}
+                    viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
+                    onLayout={(event) => {
+                        setDmListViewportH(event.nativeEvent.layout.height);
+                    }}
                     contentContainerStyle={[
                         styles.messagesContent,
                         listMessages.length === 0 ? styles.messagesContentEmpty : null,
                     ]}
-                    onContentSizeChange={() => {
+                    onContentSizeChange={(_width, height) => {
+                        setDmListContentH(height);
                         if (listMessages.length === 0) return;
                         if (shouldAutoScrollRef.current) {
                             scrollMessagesToBottom(false);
@@ -3948,21 +4084,36 @@ export default function MessagesScreen({ route, navigation }: any) {
                         }
                     }}
                     onScroll={(e) => {
-                        if (e.nativeEvent.contentOffset.y > 64) {
+                        const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+                        // Inverted list: y grows as the finger moves up toward older DMs.
+                        if (contentOffset.y > 64) {
                             allowOlderLoadRef.current = true;
+                            setUserScrolledOlder((prev) => (prev ? prev : true));
+                        }
+                        const remainingToOlder =
+                            contentSize.height - layoutMeasurement.height - contentOffset.y;
+                        const approachingOlder =
+                            remainingToOlder <= Math.max(layoutMeasurement.height * 0.55, 240);
+                        setNearOlderEnd((prev) => (prev === approachingOlder ? prev : approachingOlder));
+                        if (approachingOlder && allowOlderLoadRef.current && threadHasMoreRef.current) {
+                            void loadOlderMessages();
                         }
                     }}
                     onEndReached={() => {
                         if (!allowOlderLoadRef.current) return;
                         void loadOlderMessages();
                     }}
-                    onEndReachedThreshold={0.3}
+                    onEndReachedThreshold={0.6}
                     scrollEventThrottle={16}
                     ListFooterComponent={
-                        loadingOlder ? (
+                        threadHasMore ? (
                             <View style={styles.loadingOlderWrap}>
-                                <ActivityIndicator size="small" color="#8B5CF6" />
-                                <Text style={styles.loadingOlderText}>Loading older messages...</Text>
+                                {(loadingOlder || nearOlderEnd) && !olderLoaderVisible ? (
+                                    <>
+                                        <ActivityIndicator size="small" color="#8B5CF6" />
+                                        <Text style={styles.loadingOlderText}>Loading older messages...</Text>
+                                    </>
+                                ) : null}
                             </View>
                         ) : null
                     }
@@ -3974,6 +4125,15 @@ export default function MessagesScreen({ route, navigation }: any) {
                         ) : null
                     }
                 />
+                {userScrolledOlder && olderLoaderVisible ? (
+                    <View pointerEvents="none" style={styles.olderBatchLoaderOverlay}>
+                        <ActivityIndicator size="small" color="#8B5CF6" />
+                        <Text style={styles.loadingOlderText} numberOfLines={1}>
+                            Loading older messages...
+                        </Text>
+                    </View>
+                ) : null}
+                </View>
 
                 {(replyingTo || editingMessage) && (
                     <Animated.View
@@ -5091,8 +5251,24 @@ const styles = StyleSheet.create({
     keyboardView: {
         flex: 1,
     },
+    messagesListWrap: {
+        flex: 1,
+    },
     messagesList: {
         flex: 1,
+    },
+    olderBatchLoaderOverlay: {
+        position: 'absolute',
+        top: ox(10),
+        alignSelf: 'center',
+        zIndex: 4,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(8),
+        paddingHorizontal: ox(14),
+        paddingVertical: ox(8),
+        borderRadius: ox(16),
+        backgroundColor: 'rgba(17, 17, 17, 0.92)',
     },
     messagesContent: {
         flexGrow: 1,
@@ -5106,11 +5282,11 @@ const styles = StyleSheet.create({
         transform: [{ scaleY: -1 }],
     },
     loadingOlderWrap: {
+        height: ox(56),
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
         gap: ox(8),
-        paddingVertical: ox(8),
     },
     loadingOlderText: {
         color: '#9CA3AF',

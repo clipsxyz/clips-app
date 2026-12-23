@@ -17,6 +17,10 @@ import { DM_MEDIA_ASPECT_RATIO, DM_MEDIA_MAX_WIDTH, DM_MEDIA_RADIUS } from '../c
 import { isVideoMediaUri, siblingJpegFromVideoUrl } from '../utils/postMedia';
 import { useDmTapSuppressed } from './DmMessagePressable.native';
 import { useGlobalVideoMuted } from '../utils/globalVideoMuteNative';
+import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
+import { withFeedVideoCache } from '../utils/feedVideoSourceNative';
+import { androidListSafeVideoProps } from '../utils/androidSafeVideoNative';
+import { loadDmVideoPoster, peekDmVideoPoster } from '../utils/dmVideoPosterNative';
 
 type Props = {
     uri: string;
@@ -30,6 +34,11 @@ type Props = {
      * auto-paused when the bubble scrolls out of view (Instagram DM parity).
      */
     isActive?: boolean;
+    /**
+     * When false, skip JPEG poster extraction until this bubble is in the hydrate
+     * window. Defaults to `isActive` so other callers stay unchanged.
+     */
+    hydratePreview?: boolean;
     /**
      * Optional external full-screen target (e.g. Scenes). When omitted, the expand
      * affordance opens the built-in full-screen player instead.
@@ -50,8 +59,10 @@ export default function DmInlineVideoMessage({
     posterCandidates,
     width = DM_MEDIA_MAX_WIDTH,
     isActive = true,
+    hydratePreview,
     onOpenFullscreen,
 }: Props) {
+    const shouldHydratePreview = hydratePreview ?? isActive;
     const videoRef = useRef<VideoRef>(null);
     const fullscreenVideoRef = useRef<VideoRef>(null);
     const insets = useSafeAreaInsets();
@@ -62,12 +73,16 @@ export default function DmInlineVideoMessage({
     const [loading, setLoading] = useState(false);
     const [failed, setFailed] = useState(false);
     const [posterFailed, setPosterFailed] = useState(false);
+    const [builtPoster, setBuiltPoster] = useState<string | undefined>(() => peekDmVideoPoster(uri));
     const [frameReady, setFrameReady] = useState(false);
     const [duration, setDuration] = useState(0);
     const [position, setPosition] = useState(0);
     const [fullscreen, setFullscreen] = useState(false);
+    const [fullscreenReady, setFullscreenReady] = useState(false);
     const [playbackMuted, togglePlaybackMuted] = useGlobalVideoMuted();
     const audible = started && !playbackMuted;
+    const playbackUri = resolvePublicMediaUrl(uri) || uri;
+    const videoSource = withFeedVideoCache({ uri: playbackUri });
 
     useEffect(() => {
         const level = audible ? 1 : 0;
@@ -90,6 +105,8 @@ export default function DmInlineVideoMessage({
         if (suppressTap?.current) return;
         if (!started) {
             setStarted(true);
+            setFullscreenReady(false);
+            setLoading(true);
             setFullscreen(true);
             return;
         }
@@ -103,6 +120,8 @@ export default function DmInlineVideoMessage({
             return;
         }
         setStarted(true);
+        setFullscreenReady(false);
+        setLoading(true);
         setFullscreen(true);
     }, [onOpenFullscreen, suppressTap]);
 
@@ -117,8 +136,9 @@ export default function DmInlineVideoMessage({
 
     // Poster order: explicit prop → extra candidates → JPEG sitting next to the MP4.
     // Never accept a video/data:video URL — `<Image>` cannot decode it and would paint blank.
-    const poster = [posterUrl, ...(posterCandidates ?? []), siblingJpegFromVideoUrl(uri)]
+    const poster = [posterUrl, ...(posterCandidates ?? []), siblingJpegFromVideoUrl(playbackUri)]
         .map((candidate) => (typeof candidate === 'string' ? candidate.trim() : ''))
+        .map((candidate) => (candidate ? resolvePublicMediaUrl(candidate) || candidate : ''))
         .find(
             (candidate) =>
                 candidate.length > 0 &&
@@ -131,14 +151,35 @@ export default function DmInlineVideoMessage({
         setPosterFailed(false);
     }, [poster]);
 
+    React.useEffect(() => {
+        setBuiltPoster(peekDmVideoPoster(playbackUri));
+    }, [playbackUri]);
+
+    const storedPoster = poster && !posterFailed ? poster : undefined;
+    const displayPoster = storedPoster || builtPoster;
+
+    React.useEffect(() => {
+        if (storedPoster || builtPoster || started || !shouldHydratePreview || !playbackUri) return undefined;
+        let cancelled = false;
+        void loadDmVideoPoster(playbackUri).then((still) => {
+            if (!cancelled && still) setBuiltPoster(still);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [storedPoster, builtPoster, started, shouldHydratePreview, playbackUri]);
+
     if (failed) {
         return (
             <View style={[styles.frame, { width }]}>
-                {poster && !posterFailed ? (
+                {displayPoster ? (
                     <CachedImage
-                        source={{ uri: poster }}
+                        source={{ uri: displayPoster }}
                         style={styles.fill}
-                        onError={() => setPosterFailed(true)}
+                        onError={() => {
+                            if (displayPoster === poster) setPosterFailed(true);
+                            else setBuiltPoster(undefined);
+                        }}
                     />
                 ) : null}
                 <View style={styles.centerOverlay}>
@@ -149,25 +190,28 @@ export default function DmInlineVideoMessage({
         );
     }
 
-    // Without a poster, mount the (paused, muted) video so the platform renders its first
-    // frame as a thumbnail — parity with the web `<video preload="metadata">` fallback.
-    const showPosterImage = !!poster && !started && !posterFailed;
-    const mountVideo = started || !poster || posterFailed;
+    // Idle bubbles stay on a poster or extracted first frame. Mounting a paused player
+    // for every visible MP4 stampedes the media host and leaves later clips queued.
+    const showPosterImage = !!displayPoster && !started;
+    const mountInlineVideo = started && !fullscreen;
 
     return (
         <View style={[styles.frame, { width }]}>
             {showPosterImage ? (
                 <CachedImage
-                    source={{ uri: poster }}
+                    source={{ uri: displayPoster }}
                     style={styles.fill}
-                    onError={() => setPosterFailed(true)}
+                    onError={() => {
+                        if (displayPoster === poster) setPosterFailed(true);
+                        else setBuiltPoster(undefined);
+                    }}
                 />
             ) : null}
 
-            {mountVideo ? (
+            {mountInlineVideo ? (
                 <Video
                     ref={videoRef}
-                    source={{ uri }}
+                    source={videoSource}
                     style={styles.fill}
                     paused={effectivePaused}
                     muted={!audible}
@@ -176,6 +220,9 @@ export default function DmInlineVideoMessage({
                     resizeMode="cover"
                     controls={false}
                     progressUpdateInterval={250}
+                    playInBackground={false}
+                    playWhenInactive={false}
+                    {...androidListSafeVideoProps()}
                     onLoadStart={() => setLoading(true)}
                     onLoad={onLoad}
                     onReadyForDisplay={() => setFrameReady(true)}
@@ -187,7 +234,7 @@ export default function DmInlineVideoMessage({
                 />
             ) : null}
 
-            {mountVideo && !started && !frameReady ? (
+            {!showPosterImage && !mountInlineVideo ? (
                 <View style={[styles.fill, styles.posterFallback]} pointerEvents="none" />
             ) : null}
 
@@ -244,23 +291,56 @@ export default function DmInlineVideoMessage({
                 animationType="fade"
                 statusBarTranslucent
                 supportedOrientations={['portrait', 'landscape']}
-                onRequestClose={() => setFullscreen(false)}
+                onRequestClose={() => {
+                    setFullscreen(false);
+                    setFullscreenReady(false);
+                }}
             >
                 <View style={styles.fsRoot}>
                     <StatusBar barStyle="light-content" backgroundColor="#000000" />
-                    <Video
-                        ref={fullscreenVideoRef}
-                        source={{ uri }}
-                        style={styles.fsVideo}
-                        paused={false}
-                        muted={playbackMuted}
-                        volume={playbackMuted ? 0 : 1}
-                        repeat
-                        resizeMode="contain"
-                        controls={false}
-                        poster={poster}
-                        posterResizeMode="contain"
-                    />
+                    {fullscreen ? (
+                        <Video
+                            ref={fullscreenVideoRef}
+                            source={videoSource}
+                            style={styles.fsVideo}
+                            paused={false}
+                            muted={playbackMuted}
+                            volume={playbackMuted ? 0 : 1}
+                            repeat
+                            resizeMode="contain"
+                            controls={false}
+                            poster={displayPoster}
+                            posterResizeMode="contain"
+                            playInBackground={false}
+                            playWhenInactive={false}
+                            onLoadStart={() => {
+                                setFullscreenReady(false);
+                                setLoading(true);
+                            }}
+                            onLoad={onLoad}
+                            onReadyForDisplay={() => {
+                                setFullscreenReady(true);
+                                setLoading(false);
+                            }}
+                            onError={() => {
+                                setFailed(true);
+                                setLoading(false);
+                                setFullscreen(false);
+                            }}
+                        />
+                    ) : null}
+                    {fullscreen && !fullscreenReady ? (
+                        <View style={styles.fsLoader} pointerEvents="none">
+                            {displayPoster ? (
+                                <CachedImage
+                                    source={{ uri: displayPoster }}
+                                    style={styles.fsPoster}
+                                    resizeMode="contain"
+                                />
+                            ) : null}
+                            <ActivityIndicator color="#FFFFFF" size="large" />
+                        </View>
+                    ) : null}
                     <TouchableOpacity
                         style={[styles.fsMute, { top: fsChromeTop }]}
                         onPress={togglePlaybackMuted}
@@ -276,7 +356,10 @@ export default function DmInlineVideoMessage({
                     </TouchableOpacity>
                     <TouchableOpacity
                         style={[styles.fsClose, { top: fsChromeTop }]}
-                        onPress={() => setFullscreen(false)}
+                        onPress={() => {
+                            setFullscreen(false);
+                            setFullscreenReady(false);
+                        }}
                         hitSlop={12}
                         accessibilityLabel="Close full screen"
                         accessibilityRole="button"
@@ -395,6 +478,17 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     fsVideo: {
+        width: '100%',
+        height: '100%',
+    },
+    fsLoader: {
+        ...StyleSheet.absoluteFill,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#000000',
+    },
+    fsPoster: {
+        ...StyleSheet.absoluteFill,
         width: '100%',
         height: '100%',
     },

@@ -1,7 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
-import Video, { type VideoRef } from 'react-native-video';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { fetchDmSharedStory } from '../api/stories';
 import { getAvatarForHandle } from '../api/users';
@@ -21,17 +20,19 @@ type Props = {
     handle: string;
     storyId: string;
     onPress: () => void;
+    /** When false, skip the story fetch until this row is in the hydrate window. */
+    enabled?: boolean;
 };
 
 /** DM card for a Stories 24 share. Tap opens that story. */
-export default function DmSharedStoryCard({ handle, storyId, onPress }: Props) {
+export default function DmSharedStoryCard({ handle, storyId, onPress, enabled = true }: Props) {
     const [story, setStory] = useState<Story | null | undefined>(undefined);
     const [expired, setExpired] = useState(false);
     const [posterIndex, setPosterIndex] = useState(0);
-    const videoRef = useRef<VideoRef>(null);
     const name = handle.replace(/^@/, '').split('@')[0] || handle;
 
     useEffect(() => {
+        if (!enabled) return undefined;
         let cancelled = false;
         setStory(undefined);
         setExpired(false);
@@ -44,7 +45,7 @@ export default function DmSharedStoryCard({ handle, storyId, onPress }: Props) {
         return () => {
             cancelled = true;
         };
-    }, [handle, storyId]);
+    }, [enabled, handle, storyId]);
 
     const mediaUrl = story?.mediaUrl ? rewriteMediaUrlForClient(story.mediaUrl) : '';
     const isVideo = story?.mediaType === 'video' || /\.(mp4|mov|m4v|webm)(\?|#|$)/i.test(mediaUrl);
@@ -98,18 +99,7 @@ export default function DmSharedStoryCard({ handle, storyId, onPress }: Props) {
                             onError={() => setPosterIndex((index) => index + 1)}
                         />
                     ) : isVideo && mediaUrl ? (
-                        <Video
-                            ref={videoRef}
-                            source={{ uri: mediaUrl }}
-                            style={styles.photo}
-                            resizeMode="cover"
-                            paused
-                            muted
-                            repeat={false}
-                            poster={posterCandidates[0]}
-                            posterResizeMode="cover"
-                            onLoad={() => videoRef.current?.seek(0.2)}
-                        />
+                        <View style={[styles.photo, styles.videoFallback]} />
                     ) : (
                         <Avatar src={avatar} name={name} size={ox(64)} />
                     )}
@@ -170,6 +160,9 @@ const styles = StyleSheet.create({
         left: 0,
         width: '100%',
         height: '100%',
+    },
+    videoFallback: {
+        backgroundColor: 'rgba(255,255,255,0.06)',
     },
     expiredLabel: {
         color: '#FFFFFF',

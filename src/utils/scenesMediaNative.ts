@@ -1,6 +1,6 @@
 import type { Post, PostMediaItem } from '../types';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
-import { isPlayableLocalMediaUri, mockFeedVideoSource, resolveMockFeedVideoUrl } from '../constants/mockFeedVideos';
+import { isPlayableLocalMediaUri, resolveMockFeedVideoUrl } from '../constants/mockFeedVideos';
 import { decodeScenesTextSlideContent } from './scenesTextSlideNative';
 
 export type ScenesMediaSlide = {
@@ -49,7 +49,7 @@ export function resolveScenesVideoUrl(raw: string): string {
     return resolvePublicMediaUrl(resolved) || resolved;
 }
 
-/** Video source for Scenes — bundled require for mock demo paths. */
+/** Video source for Scenes — remaps stale LAN / loopback hosts onto the reachable API. */
 export function scenesVideoSource(raw: string): { uri: string } {
-    return mockFeedVideoSource(raw);
+    return { uri: resolveScenesVideoUrl(raw) };
 }
