@@ -13,6 +13,8 @@ import {
     View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import LinearGradient from 'react-native-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/Auth';
 import Avatar from './Avatar.native';
 import Flag from './Flag.native';
@@ -252,6 +254,7 @@ export default function ProfilePassportCards({
     editorsOnly = false,
 }: Props) {
     const { user, login } = useAuth();
+    const insets = useSafeAreaInsets();
     const { width: screenWidth } = useWindowDimensions();
     const cardWidth = useMemo(() => {
         const cardsAreaWidth =
@@ -848,38 +851,40 @@ export default function ProfilePassportCards({
             const invalid = !trimmed || trimmed.length > 100;
             return (
                 <>
-                    <Text style={styles.fieldLabel}>Display name</Text>
-                    <TextInput
-                        style={styles.wordInput}
-                        value={displayName}
-                        onChangeText={setDisplayName}
-                        placeholder="Your name"
-                        placeholderTextColor="#6B7280"
-                        maxLength={100}
-                        autoCapitalize="words"
-                        autoCorrect={false}
-                    />
-                    <Text style={styles.fieldHint}>
-                        Shown on your passport and across Gazetteer. Your @handle updates with this name. {trimmed.length}/100
-                    </Text>
-                    {user?.handle ? (
-                        <>
-                            <Text style={[styles.fieldLabel, styles.fieldSpaced]}>Handle preview</Text>
-                            <TextInput
-                                style={[styles.wordInput, styles.inputDisabled]}
-                                value={`@${nextHandleAfterNameChange({
-                                    displayName: trimmed || displayName,
-                                    currentHandle: user.handle,
-                                    regional: user.regional,
-                                    local: user.local,
-                                })}`}
-                                editable={false}
-                            />
-                            <Text style={styles.fieldHint}>
-                                Saving renames your handle everywhere (feed, posts, profile)
-                            </Text>
-                        </>
-                    ) : null}
+                    <View style={styles.placesSectionCard}>
+                        <Text style={styles.placesSectionTitle}>Display name</Text>
+                        <TextInput
+                            style={[styles.placesSearchInput, styles.placesEditorInput]}
+                            value={displayName}
+                            onChangeText={setDisplayName}
+                            placeholder="Your name"
+                            placeholderTextColor="#6B7280"
+                            maxLength={100}
+                            autoCapitalize="words"
+                            autoCorrect={false}
+                        />
+                        <Text style={styles.placesSectionHint}>
+                            Shown on your passport and across Gazetteer. Your @handle updates with this name. {trimmed.length}/100
+                        </Text>
+                        {user?.handle ? (
+                            <>
+                                <Text style={[styles.placesSectionTitle, styles.fieldSpaced]}>Handle preview</Text>
+                                <TextInput
+                                    style={[styles.placesSearchInput, styles.placesEditorInput, styles.inputDisabled]}
+                                    value={`@${nextHandleAfterNameChange({
+                                        displayName: trimmed || displayName,
+                                        currentHandle: user.handle,
+                                        regional: user.regional,
+                                        local: user.local,
+                                    })}`}
+                                    editable={false}
+                                />
+                                <Text style={styles.placesSectionHint}>
+                                    Saving renames your handle everywhere (feed, posts, profile)
+                                </Text>
+                            </>
+                        ) : null}
+                    </View>
                     <TouchableOpacity
                         style={[styles.saveBtn, invalid && styles.saveBtnDisabled]}
                         onPress={() => void saveDisplayName()}
@@ -898,31 +903,35 @@ export default function ProfilePassportCards({
         if (selectedCard === 'bio') {
             return (
                 <>
-                    <Text style={styles.fieldLabel}>Bio</Text>
-                    <TextInput
-                        style={[styles.wordInput, styles.textArea]}
-                        value={bio}
-                        onChangeText={setBio}
-                        placeholder="Tell us about yourself..."
-                        placeholderTextColor="#6B7280"
-                        multiline
-                        maxLength={220}
-                    />
-                    <Text style={styles.fieldHint}>This will be visible on your profile</Text>
-                    <Text style={[styles.fieldLabel, styles.fieldSpaced]}>Email</Text>
-                    <TextInput
-                        style={styles.wordInput}
-                        value={emailDraft}
-                        onChangeText={setEmailDraft}
-                        placeholder="you@email.com"
-                        placeholderTextColor="#6B7280"
-                        keyboardType="email-address"
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        autoComplete="email"
-                        textContentType="emailAddress"
-                    />
-                    <Text style={styles.fieldHint}>This is the email you use to sign in</Text>
+                    <View style={styles.placesSectionCard}>
+                        <Text style={styles.placesSectionTitle}>Bio</Text>
+                        <TextInput
+                            style={[styles.placesSearchInput, styles.placesEditorInput, styles.textArea]}
+                            value={bio}
+                            onChangeText={setBio}
+                            placeholder="Tell us about yourself..."
+                            placeholderTextColor="#6B7280"
+                            multiline
+                            maxLength={220}
+                        />
+                        <Text style={styles.placesSectionHint}>This will be visible on your profile</Text>
+                    </View>
+                    <View style={styles.placesSectionCard}>
+                        <Text style={styles.placesSectionTitle}>Email</Text>
+                        <TextInput
+                            style={[styles.placesSearchInput, styles.placesEditorInput]}
+                            value={emailDraft}
+                            onChangeText={setEmailDraft}
+                            placeholder="you@email.com"
+                            placeholderTextColor="#6B7280"
+                            keyboardType="email-address"
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            autoComplete="email"
+                            textContentType="emailAddress"
+                        />
+                        <Text style={styles.placesSectionHint}>This is the email you use to sign in</Text>
+                    </View>
                     <TouchableOpacity style={styles.saveBtn} onPress={() => void saveBio()} disabled={saving}>
                         {saving ? <ActivityIndicator color="#111827" /> : <Text style={styles.saveBtnText}>Save Bio</Text>}
                     </TouchableOpacity>
@@ -933,18 +942,20 @@ export default function ProfilePassportCards({
         if (selectedCard === 'link') {
             return (
                 <>
-                    <Text style={styles.fieldLabel}>Website</Text>
-                    <TextInput
-                        style={styles.wordInput}
-                        value={bioLink}
-                        onChangeText={setBioLink}
-                        placeholder="linktr.ee/yourname"
-                        placeholderTextColor="#6B7280"
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        keyboardType="url"
-                    />
-                    <Text style={styles.fieldHint}>Leave empty to remove the link from your profile</Text>
+                    <View style={styles.placesSectionCard}>
+                        <Text style={styles.placesSectionTitle}>Website</Text>
+                        <TextInput
+                            style={[styles.placesSearchInput, styles.placesEditorInput]}
+                            value={bioLink}
+                            onChangeText={setBioLink}
+                            placeholder="linktr.ee/yourname"
+                            placeholderTextColor="#6B7280"
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            keyboardType="url"
+                        />
+                        <Text style={styles.placesSectionHint}>Leave empty to remove the link from your profile</Text>
+                    </View>
                     <TouchableOpacity style={styles.saveBtn} onPress={() => void saveLink()} disabled={saving}>
                         {saving ? <ActivityIndicator color="#111827" /> : <Text style={styles.saveBtnText}>Save Link</Text>}
                     </TouchableOpacity>
@@ -963,10 +974,10 @@ export default function ProfilePassportCards({
             return (
                 <>
                     {fields.map((f) => (
-                        <View key={f.key} style={styles.fieldBlock}>
-                            <Text style={styles.fieldLabel}>{f.label}</Text>
+                        <View key={f.key} style={styles.placesSectionCard}>
+                            <Text style={styles.placesSectionTitle}>{f.label}</Text>
                             <TextInput
-                                style={styles.wordInput}
+                                style={[styles.placesSearchInput, styles.placesEditorInput]}
                                 value={socialLinks[f.key]}
                                 onChangeText={(v) => setSocialLinks((prev) => ({ ...prev, [f.key]: v }))}
                                 placeholder={f.placeholder}
@@ -992,15 +1003,24 @@ export default function ProfilePassportCards({
             const placeGroup = (
                 title: string,
                 hint: string,
+                icon: 'airplane-outline' | 'heart-outline',
                 query: string,
                 onQuery: (value: string) => void,
                 onPick: (suggestion: LocationSuggestion) => void,
                 items: string[],
                 onRemove: (place: string) => void,
             ) => (
-                <View style={styles.fieldBlock}>
-                    <Text style={styles.fieldLabel}>{title}</Text>
-                    <Text style={styles.fieldHint}>{hint}</Text>
+                <View style={styles.placesSectionCard}>
+                    <View style={styles.placesSectionHeader}>
+                        <View style={styles.placesSectionTitleRow}>
+                            <Icon name={icon} size={16} color="#FFFFFF" />
+                            <Text style={styles.placesSectionTitle}>{title}</Text>
+                        </View>
+                        <View style={styles.placesCountBadge}>
+                            <Text style={styles.placesCountBadgeText}>{items.length} / 12</Text>
+                        </View>
+                    </View>
+                    <Text style={styles.placesSectionHint}>{hint}</Text>
                     <PlaceAutocompleteField
                         value={query}
                         onChange={onQuery}
@@ -1008,24 +1028,24 @@ export default function ProfilePassportCards({
                         mode="location"
                         showIcon
                         placeholder="Search a city or place"
-                        inputStyle={styles.wordInput}
+                        inputStyle={styles.placesSearchInput}
                     />
                     {items.length > 0 ? (
-                        <View style={styles.chipRow}>
+                        <View style={styles.placesChipRow}>
                             {items.map((place) => (
-                                <View key={place} style={styles.chip}>
-                                    <Text style={styles.chipText}>{place}</Text>
+                                <View key={place} style={styles.placesChip}>
+                                    <Text style={styles.placesChipText}>{place}</Text>
                                     <TouchableOpacity
                                         onPress={() => onRemove(place)}
                                         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                        accessibilityLabel={`Remove ${place}`}
                                     >
-                                        <Icon name="close" size={14} color="#9CA3AF" />
+                                        <Icon name="close" size={14} color="rgba(255,255,255,0.72)" />
                                     </TouchableOpacity>
                                 </View>
                             ))}
                         </View>
                     ) : null}
-                    <Text style={styles.fieldHint}>{items.length}/12 added.</Text>
                 </View>
             );
             return (
@@ -1033,6 +1053,7 @@ export default function ProfilePassportCards({
                     {placeGroup(
                         'Places traveled',
                         'Cities and places you have been. Visitors see this list on your Places pill.',
+                        'airplane-outline',
                         preferredLocationQuery,
                         setPreferredLocationQuery,
                         addPreferredLocation,
@@ -1042,6 +1063,7 @@ export default function ProfilePassportCards({
                     {placeGroup(
                         'Favourite places',
                         'Places you want to highlight. Visitors see these under the same Places pill.',
+                        'heart-outline',
                         favouritePlaceQuery,
                         setFavouritePlaceQuery,
                         addFavouritePlace,
@@ -1067,28 +1089,30 @@ export default function ProfilePassportCards({
             ];
             return (
                 <>
-                    <Text style={styles.fieldHint}>
-                        Your tick and account chip update everywhere you appear.
-                    </Text>
-                    <View style={styles.accountChoiceList}>
-                        {choices.map((choice) => {
-                            const selected = accountType === choice.type;
-                            return (
-                                <TouchableOpacity
-                                    key={choice.type}
-                                    style={[styles.accountChoice, selected && styles.accountChoiceOn]}
-                                    onPress={() => setAccountType(choice.type)}
-                                    activeOpacity={0.85}
-                                >
-                                    <VerifiedBadge accountType={choice.type} size={22} />
-                                    <View style={styles.accountChoiceCopy}>
-                                        <Text style={styles.accountChoiceTitle}>{choice.label}</Text>
-                                        <Text style={styles.accountChoiceDetail}>{choice.detail}</Text>
-                                    </View>
-                                    {selected ? <Icon name="checkmark" size={18} color="#FFFFFF" /> : null}
-                                </TouchableOpacity>
-                            );
-                        })}
+                    <View style={styles.placesSectionCard}>
+                        <Text style={styles.placesSectionHint}>
+                            Your tick and account chip update everywhere you appear.
+                        </Text>
+                        <View style={styles.accountChoiceList}>
+                            {choices.map((choice) => {
+                                const selected = accountType === choice.type;
+                                return (
+                                    <TouchableOpacity
+                                        key={choice.type}
+                                        style={[styles.accountChoice, selected && styles.accountChoiceOn]}
+                                        onPress={() => setAccountType(choice.type)}
+                                        activeOpacity={0.85}
+                                    >
+                                        <VerifiedBadge accountType={choice.type} size={22} />
+                                        <View style={styles.accountChoiceCopy}>
+                                            <Text style={styles.accountChoiceTitle}>{choice.label}</Text>
+                                            <Text style={styles.accountChoiceDetail}>{choice.detail}</Text>
+                                        </View>
+                                        {selected ? <Icon name="checkmark" size={18} color="#FFFFFF" /> : null}
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
                     </View>
                     <TouchableOpacity style={styles.saveBtn} onPress={() => void saveAccountType()} disabled={saving}>
                         {saving ? (
@@ -1282,19 +1306,51 @@ export default function ProfilePassportCards({
 
     if (!user) return null;
 
+    const discoverEditor =
+        selectedCard === 'places' ||
+        selectedCard === 'name' ||
+        selectedCard === 'bio' ||
+        selectedCard === 'link' ||
+        selectedCard === 'social' ||
+        selectedCard === 'account';
     const editorModal = (
             <Modal visible={selectedCard !== null} animationType="slide" transparent onRequestClose={() => setSelectedCard(null)}>
                 <View style={styles.modalOverlay}>
                     <TouchableOpacity style={styles.modalBackdrop} activeOpacity={1} onPress={() => setSelectedCard(null)} />
-                    <View style={styles.modalSheet}>
-                        <View style={styles.modalHandle} />
-                        <View style={styles.modalHeader}>
-                            <Text style={styles.modalTitle}>{selectedCard ? cardTitle(selectedCard) : ''}</Text>
-                            <TouchableOpacity onPress={() => setSelectedCard(null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                                <Icon name="close" size={24} color="#FFFFFF" />
+                    <View style={discoverEditor ? styles.placesModalSheet : styles.modalSheet}>
+                        {discoverEditor ? (
+                            <LinearGradient
+                                colors={['#000000', '#060609', '#140D2E', '#1E1344']}
+                                locations={[0, 0.65, 0.84, 1]}
+                                start={{ x: 0.5, y: 0 }}
+                                end={{ x: 0.5, y: 1 }}
+                                pointerEvents="none"
+                                style={StyleSheet.absoluteFill}
+                            />
+                        ) : null}
+                        <View style={discoverEditor ? styles.placesModalHandle : styles.modalHandle} />
+                        <View style={discoverEditor ? styles.placesModalHeader : styles.modalHeader}>
+                            <Text style={discoverEditor ? styles.placesModalTitle : styles.modalTitle}>
+                                {selectedCard ? cardTitle(selectedCard) : ''}
+                            </Text>
+                            <TouchableOpacity
+                                onPress={() => setSelectedCard(null)}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                style={discoverEditor ? styles.placesModalClose : undefined}
+                                accessibilityLabel="Close"
+                            >
+                                <Icon name="close" size={discoverEditor ? 18 : 24} color="#FFFFFF" />
                             </TouchableOpacity>
                         </View>
-                        <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+                        <ScrollView
+                            style={discoverEditor ? styles.placesModalBody : styles.modalBody}
+                            contentContainerStyle={
+                                discoverEditor
+                                    ? { paddingBottom: Math.max(insets.bottom, 16) + 12 }
+                                    : undefined
+                            }
+                            keyboardShouldPersistTaps="handled"
+                        >
                             {renderSheetBody()}
                         </ScrollView>
                     </View>
@@ -1638,6 +1694,127 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(255,255,255,0.05)',
     },
     chipText: { color: '#E5E7EB', fontSize: 13 },
+    placesModalSheet: {
+        backgroundColor: '#000000',
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        maxHeight: '88%',
+        overflow: 'hidden',
+    },
+    placesModalHandle: {
+        alignSelf: 'center',
+        width: 40,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: '#555555',
+        marginTop: 10,
+        marginBottom: 8,
+    },
+    placesModalHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 16,
+        paddingBottom: 12,
+    },
+    placesModalTitle: {
+        color: '#FFFFFF',
+        fontSize: 20,
+        fontWeight: '700',
+        flex: 1,
+        paddingRight: 8,
+    },
+    placesModalClose: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(255,255,255,0.08)',
+    },
+    placesModalBody: {
+        paddingHorizontal: 16,
+        paddingTop: 4,
+    },
+    placesSectionCard: {
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 12,
+        backgroundColor: 'rgba(255,255,255,0.04)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.06)',
+    },
+    placesSectionHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+        marginBottom: 8,
+    },
+    placesSectionTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        flex: 1,
+        minWidth: 0,
+    },
+    placesSectionTitle: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '700',
+        flexShrink: 1,
+    },
+    placesCountBadge: {
+        borderRadius: 999,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        backgroundColor: 'rgba(255,255,255,0.08)',
+    },
+    placesCountBadgeText: {
+        color: 'rgba(255,255,255,0.78)',
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    placesSectionHint: {
+        color: 'rgba(255,255,255,0.5)',
+        fontSize: 12,
+        lineHeight: 16,
+        marginBottom: 12,
+    },
+    placesSearchInput: {
+        backgroundColor: 'rgba(255,255,255,0.06)',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.1)',
+        padding: 12,
+        color: '#FFFFFF',
+        fontSize: 15,
+    },
+    placesEditorInput: {
+        marginTop: 10,
+    },
+    placesChipRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+        marginTop: 12,
+    },
+    placesChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.12)',
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        backgroundColor: 'rgba(255,255,255,0.05)',
+    },
+    placesChipText: {
+        color: '#FFFFFF',
+        fontSize: 13,
+        fontWeight: '600',
+    },
     interestChip: {
         borderRadius: 999,
         paddingHorizontal: 12,
