@@ -9,20 +9,26 @@ import {
 } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import type { Post } from '../types';
+import Avatar from './Avatar.native';
 import FeedDoubleTapLikeBurst from './FeedDoubleTapLikeBurst.native';
 import FeedLearnMoreSticker from './FeedLearnMoreSticker.native';
 import FeedStickerOverlays from './FeedStickerOverlays.native';
 import InAppLinkBrowserSheet from './InAppLinkBrowserSheet.native';
+import { getAvatarForHandle } from '../api/users';
 import { hasFinitePoint, safeLayoutNumber } from '../utils/safeLayoutNative';
 import { getPostBodyText } from '../utils/effectiveTextPostStyleNative';
 import { isTextCardStyleId, TEXT_CARD_STYLES } from '../utils/textCardStyles';
 import { FEED_TEXT_CARD_FONT_NATIVE, feedTextCardType } from '../utils/textCardFeedType';
 import { extractFirstHttpUrl, normalizeHttpUrl } from '../utils/linkPreview';
+import { isLikelyLightTextColor } from '../utils/feedTextBubble';
+import {
+    formatEditorialCardMeta,
+    isEditorialLongCopy,
+    splitEditorialTextCardCopy,
+} from '../utils/editorialTextCard';
 
 const DOUBLE_TAP_MS = 300;
 const BODY_COLOR = '#F1F5F9';
-/** Reserved strip so long copy cannot clip the Learn more CTA. */
-const LEARN_MORE_RESERVE = 58;
 
 type Props = {
     post: Post;
@@ -39,7 +45,7 @@ function resolveTextCardLinkUrl(post: Post): string | null {
     return normalizeHttpUrl(extractFirstHttpUrl(body) || null);
 }
 
-/** Bluesky/Twitter-style text body — no template canvas or bubble chrome. */
+/** Editorial quote / newspaper clipping card. Canvas color stays the author's pick. */
 export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
     const [tapPosition, setTapPosition] = useState<{ x: number; y: number } | null>(null);
     const [burstKey, setBurstKey] = useState(0);
@@ -51,6 +57,10 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
     const text = getPostBodyText(post);
     const stickers = post.stickers;
     const linkUrl = useMemo(() => resolveTextCardLinkUrl(post), [post]);
+    const copy = useMemo(
+        () => splitEditorialTextCardCopy(text, post.sourceTitle),
+        [post.sourceTitle, text],
+    );
 
     const resolveLocalTap = (e: GestureResponderEvent): { x: number; y: number } => {
         const { locationX, locationY } = e.nativeEvent;
@@ -94,37 +104,90 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
     if (!text) return null;
 
     const card = isTextCardStyleId(post.cardStyle) ? TEXT_CARD_STYLES[post.cardStyle] : null;
-    const type = feedTextCardType(text);
     const textColor = card?.textColor || BODY_COLOR;
+    const lightInk = isLikelyLightTextColor(textColor);
+    const longCopy = isEditorialLongCopy(copy.body, copy.headline);
+    const type = feedTextCardType(copy.headline ? `${copy.headline}\n${copy.body}` : copy.body);
+    const meta = formatEditorialCardMeta(post.locationLabel, post.createdAt, post.locationLocal);
+    const isReclip = Boolean(post.isReclipped && post.originalUserHandle);
+    const authorHandle = String((isReclip ? post.originalUserHandle : post.userHandle) || 'User');
+    const authorAvatar =
+        (isReclip ? post.originalUserAvatarUrl : post.avatarUrl) || getAvatarForHandle(authorHandle);
+    const authorName = authorHandle.replace(/^@/, '').split('@')[0] || 'User';
+    const quoteColor = lightInk ? 'rgba(255,255,255,0.14)' : 'rgba(26,18,6,0.14)';
+    const accentColor = lightInk ? 'rgba(255,255,255,0.35)' : 'rgba(26,18,6,0.35)';
+    const metaColor = lightInk ? 'rgba(255,255,255,0.65)' : 'rgba(26,18,6,0.65)';
+    const ruleColor = lightInk ? 'rgba(255,255,255,0.16)' : 'rgba(26,18,6,0.16)';
 
     const learnMore = linkUrl ? (
-        <FeedLearnMoreSticker onPress={() => setBrowserOpen(true)} align="center" />
+        <FeedLearnMoreSticker onPress={() => setBrowserOpen(true)} align="center" size="compact" />
     ) : null;
 
     const body = (
         <View
-            style={[styles.bodyMeasure, linkUrl ? styles.bodyMeasureWithCta : null]}
+            style={styles.bodyMeasure}
             onLayout={(ev) => {
                 const { width: w, height: h } = ev.nativeEvent.layout;
                 if (w > 0 && h > 0) setBodySize({ width: w, height: h });
             }}
         >
+            <View style={styles.accentBar} pointerEvents="none">
+                <View style={[styles.accentFill, { backgroundColor: accentColor }]} />
+            </View>
+            <Text pointerEvents="none" style={[styles.quoteMark, { color: quoteColor }]}>
+                “
+            </Text>
             <View style={styles.bodyStack}>
-                <Text
-                    style={[
-                        styles.body,
-                        {
-                            fontSize: type.fontSize,
-                            color: textColor,
-                            fontFamily: Platform.select(FEED_TEXT_CARD_FONT_NATIVE),
-                        },
-                    ]}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.55}
-                    numberOfLines={type.maxLines}
-                >
-                    {text}
-                </Text>
+                {copy.headline ? (
+                    <>
+                        <Text
+                            style={[
+                                styles.headline,
+                                {
+                                    color: textColor,
+                                    fontFamily: Platform.select(FEED_TEXT_CARD_FONT_NATIVE),
+                                },
+                            ]}
+                            numberOfLines={4}
+                        >
+                            {copy.headline}
+                        </Text>
+                        <View style={[styles.rule, { backgroundColor: ruleColor }]} />
+                        <Text
+                            style={[
+                                styles.body,
+                                styles.bodyLong,
+                                {
+                                    fontSize: Math.min(type.fontSize, 17),
+                                    lineHeight: Math.round(Math.min(type.fontSize, 17) * 1.42),
+                                    color: textColor,
+                                    fontFamily: Platform.select(FEED_TEXT_CARD_FONT_NATIVE),
+                                },
+                            ]}
+                            numberOfLines={type.maxLines}
+                        >
+                            {copy.body}
+                        </Text>
+                    </>
+                ) : (
+                    <Text
+                        style={[
+                            styles.body,
+                            styles.bodyLong,
+                            {
+                                fontSize: type.fontSize,
+                                lineHeight: Math.round(type.fontSize * (longCopy ? 1.38 : 1.22)),
+                                color: textColor,
+                                fontFamily: Platform.select(FEED_TEXT_CARD_FONT_NATIVE),
+                            },
+                        ]}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.55}
+                        numberOfLines={type.maxLines}
+                    >
+                        {copy.body}
+                    </Text>
+                )}
             </View>
             {stickers && stickers.length > 0 && bodySize.width > 0 ? (
                 <FeedStickerOverlays
@@ -140,7 +203,23 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
                     y={tapPosition.y}
                 />
             ) : null}
-            {learnMore ? <View style={styles.learnMoreDock}>{learnMore}</View> : null}
+            <View style={styles.footer}>
+                <View style={styles.footerLeft}>
+                    <View style={styles.footerAvatar}>
+                        <Avatar src={authorAvatar} name={authorName} size={33} hideBorder />
+                    </View>
+                    {meta ? (
+                        <Text
+                            style={[styles.footerMeta, { color: metaColor }]}
+                            numberOfLines={1}
+                            ellipsizeMode="tail"
+                        >
+                            {meta}
+                        </Text>
+                    ) : null}
+                </View>
+                {learnMore ? <View style={styles.footerCta}>{learnMore}</View> : null}
+            </View>
         </View>
     );
 
@@ -175,43 +254,116 @@ const styles = StyleSheet.create({
         width: '100%',
         backgroundColor: 'transparent',
     },
+    card: {
+        width: '100%',
+        aspectRatio: 10 / 11,
+        paddingHorizontal: 24,
+        paddingTop: 18,
+        paddingBottom: 12,
+        overflow: 'hidden',
+    },
     bodyMeasure: {
         position: 'relative',
         width: '100%',
         flex: 1,
-        justifyContent: 'center',
     },
-    bodyMeasureWithCta: {
-        paddingBottom: LEARN_MORE_RESERVE,
+    accentBar: {
+        position: 'absolute',
+        left: 0,
+        top: 8,
+        bottom: 36,
+        width: 3,
+        zIndex: 1,
+    },
+    accentFill: {
+        flex: 1,
+        borderRadius: 2,
+    },
+    quoteMark: {
+        position: 'absolute',
+        top: -6,
+        left: 10,
+        fontSize: 78,
+        lineHeight: 78,
+        fontWeight: '700',
+        zIndex: 0,
     },
     bodyStack: {
         width: '100%',
-        flexShrink: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
+        flex: 1,
+        alignItems: 'stretch',
+        justifyContent: 'flex-start',
+        paddingLeft: 10,
+        paddingRight: 2,
+        paddingTop: 28,
+        paddingBottom: 8,
     },
-    card: {
+    headline: {
+        fontSize: 20,
+        lineHeight: 26,
+        fontWeight: '800',
+        textAlign: 'left',
+        letterSpacing: -0.3,
         width: '100%',
-        aspectRatio: 4 / 5,
-        paddingHorizontal: 28,
-        paddingVertical: 28,
-        overflow: 'hidden',
-        justifyContent: 'center',
+    },
+    rule: {
+        width: '100%',
+        height: 1,
+        marginTop: 10,
+        marginBottom: 10,
     },
     body: {
         color: BODY_COLOR,
         fontWeight: '600',
-        textAlign: 'center',
         letterSpacing: -0.3,
         width: '100%',
     },
-    learnMoreDock: {
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        bottom: 0,
+    bodyLong: {
+        textAlign: 'left',
+        fontWeight: '500',
+    },
+    footer: {
+        marginTop: 'auto',
+        paddingTop: 10,
+        flexDirection: 'row',
         alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
         zIndex: 6,
     },
+    footerLeft: {
+        flex: 1,
+        minWidth: 0,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    footerAvatar: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        borderWidth: 1.5,
+        borderColor: 'rgba(255,255,255,0.65)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(0,0,0,0.18)',
+        shadowColor: '#000',
+        shadowOpacity: 0.25,
+        shadowRadius: 6,
+        shadowOffset: { width: 0, height: 2 },
+        elevation: 4,
+        flexShrink: 0,
+        zIndex: 7,
+    },
+    footerMeta: {
+        flex: 1,
+        minWidth: 0,
+        fontSize: 11,
+        letterSpacing: 1.1,
+        fontWeight: '600',
+        textTransform: 'uppercase',
+    },
+    footerCta: {
+        flexShrink: 0,
+    },
 });
-

@@ -65,7 +65,8 @@ import { hasPendingFollowRequest } from './api/privacy';
 import { userHasUnviewedStoriesByHandle, userHasStoriesByHandle, wasEverAStory, fetchFollowedUsersStoryGroups } from './api/stories';
 import { enqueue, drain } from './utils/mutationQueue';
 import { loadFeed, saveFeed, clearFeed } from './utils/feedCache';
-import { isTextOnlyPost } from './utils/effectiveTextPostStyleNative';
+import { getPostBodyText, isTextOnlyPost } from './utils/effectiveTextPostStyleNative';
+import { extractFirstHttpUrl, normalizeHttpUrl } from './utils/linkPreview';
 import { MOCK_FEED_VIDEO_REMOTE_FALLBACK, resolveMockFeedVideoUrl } from './constants/mockFeedVideos';
 import { getStableUserId } from './utils/userId';
 import {
@@ -5636,9 +5637,32 @@ export const FeedCard = React.memo(function FeedCard({ post, onLike, onFollow, o
             }
           >
             <FeedTextOnlyCard
-              text={post.text || ''}
+              text={getPostBodyText(post)}
               cardStyle={post.cardStyle}
               stickers={post.stickers}
+              locationLabel={post.locationLabel}
+              locationLocal={post.locationLocal}
+              createdAt={post.createdAt}
+              avatarUrl={(() => {
+                const reclip = Boolean(post.isReclipped && post.originalUserHandle);
+                const raw =
+                  (reclip ? post.originalUserAvatarUrl : post.avatarUrl) ||
+                  getAvatarForHandle(reclip ? post.originalUserHandle : post.userHandle);
+                return raw ? rewriteMediaUrlForClient(raw) : undefined;
+              })()}
+              authorName={(post.isReclipped && post.originalUserHandle
+                ? post.originalUserHandle
+                : post.userHandle
+              )
+                .replace(/^@/, '')
+                .split('@')[0]}
+              sourceTitle={post.sourceTitle}
+              linkUrl={
+                normalizeHttpUrl(post.linkUrl) ||
+                normalizeHttpUrl(post.sourceUrl) ||
+                normalizeHttpUrl(post.linkPreview?.url) ||
+                normalizeHttpUrl(extractFirstHttpUrl(getPostBodyText(post)) || null)
+              }
               onDoubleLike={onLike}
               onHeartAnimation={(clientX, clientY) => {
                 setTimeout(() => {

@@ -11,8 +11,11 @@ type Props = {
     size?: 'default' | 'compact';
 };
 
+/** Same violet → purple → pink as the Shorts ring / paste-a-link canvas. */
+const LEARN_MORE_BORDER = ['#A78BFA', '#7C3AED', '#DB2777'] as const;
+
 /**
- * Shared Learn more CTA — same spectrum border as Add Yours / text-only cards.
+ * Shared Learn more CTA with a pink-purple gradient border.
  * Does not change caption or badge typography; only the sticker chrome.
  */
 export default function FeedLearnMoreSticker({
@@ -36,7 +39,7 @@ export default function FeedLearnMoreSticker({
             ]}
         >
             <LinearGradient
-                colors={['#22C55E', '#FFD400', '#FF4D9A']}
+                colors={[...LEARN_MORE_BORDER]}
                 start={{ x: 0, y: 0.5 }}
                 end={{ x: 1, y: 0.5 }}
                 style={[styles.edge, compact ? styles.edgeCompact : null]}

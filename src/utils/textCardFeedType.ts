@@ -1,6 +1,6 @@
 /**
  * Feed text-card type scale. Short lines stay large; longer posts step down
- * so they still fit a 4:5 canvas. Canvas pickers are unchanged.
+ * so they still fit the feed canvas. Canvas pickers are unchanged.
  */
 export function feedTextCardType(text: string): { fontSize: number; maxLines: number } {
     const len = text.trim().length;

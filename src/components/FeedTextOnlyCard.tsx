@@ -1,8 +1,15 @@
 import React from 'react';
 import type { StickerOverlay } from '../types';
+import Avatar from './Avatar';
 import StickerOverlayComponent from './StickerOverlay';
 import { isTextCardStyleId, TEXT_CARD_STYLES, textCardStyleBackground } from '../utils/textCardStyles';
 import { FEED_TEXT_CARD_FONT_WEB, feedTextCardType } from '../utils/textCardFeedType';
+import { isLikelyLightTextColor } from '../utils/feedTextBubble';
+import {
+  formatEditorialCardMeta,
+  isEditorialLongCopy,
+  splitEditorialTextCardCopy,
+} from '../utils/editorialTextCard';
 
 const DOUBLE_TAP_MS = 300;
 const BODY_COLOR = '#F1F5F9';
@@ -11,17 +18,33 @@ type Props = {
   text: string;
   cardStyle?: string | null;
   stickers?: StickerOverlay[];
+  locationLabel?: string | null;
+  locationLocal?: string | null;
+  createdAt?: number | string | null;
+  sourceTitle?: string | null;
+  linkUrl?: string | null;
+  avatarUrl?: string | null;
+  authorName?: string | null;
   onDoubleLike: () => Promise<void> | void;
   onHeartAnimation?: (clientX: number, clientY: number) => void;
+  onOpenLink?: (url: string) => void;
 };
 
-/** Same body as the React Native newsfeed: plain copy, or a card-style fill when one was chosen. */
+/** Editorial quote / newspaper clipping card. Canvas color stays the author's pick. */
 export default function FeedTextOnlyCard({
   text,
   cardStyle,
   stickers,
+  locationLabel,
+  locationLocal,
+  createdAt,
+  sourceTitle,
+  linkUrl,
+  avatarUrl,
+  authorName,
   onDoubleLike,
   onHeartAnimation,
+  onOpenLink,
 }: Props) {
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const lastTapRef = React.useRef(0);
@@ -29,6 +52,7 @@ export default function FeedTextOnlyCard({
   const [bodySize, setBodySize] = React.useState({ width: 0, height: 0 });
   const trimmed = text.trim();
   const card = isTextCardStyleId(cardStyle) ? TEXT_CARD_STYLES[cardStyle] : null;
+  const copy = splitEditorialTextCardCopy(trimmed, sourceTitle);
 
   React.useEffect(() => {
     const node = bodyRef.current;
@@ -61,21 +85,68 @@ export default function FeedTextOnlyCard({
     lastTapRef.current = now;
   }
 
-  const type = feedTextCardType(trimmed);
+  const textColor = card?.textColor || BODY_COLOR;
+  const lightInk = isLikelyLightTextColor(textColor);
+  const longCopy = isEditorialLongCopy(copy.body, copy.headline);
+  const type = feedTextCardType(copy.headline ? `${copy.headline}\n${copy.body}` : copy.body);
+  const meta = formatEditorialCardMeta(locationLabel, createdAt, locationLocal);
+  const quoteColor = lightInk ? 'rgba(255,255,255,0.14)' : 'rgba(26,18,6,0.14)';
+  const accentColor = lightInk ? 'rgba(255,255,255,0.35)' : 'rgba(26,18,6,0.35)';
+  const metaColor = lightInk ? 'rgba(255,255,255,0.65)' : 'rgba(26,18,6,0.65)';
+  const ruleColor = lightInk ? 'rgba(255,255,255,0.16)' : 'rgba(26,18,6,0.16)';
+  const href = (linkUrl || '').trim();
+
   const body = (
-    <div ref={bodyRef} className="relative flex w-full flex-1 items-center justify-center">
-      <p
-        className="m-0 w-full whitespace-pre-wrap break-words text-center font-semibold"
-        style={{
-          color: card?.textColor || BODY_COLOR,
-          fontFamily: FEED_TEXT_CARD_FONT_WEB,
-          fontSize: type.fontSize,
-          lineHeight: 1.25,
-          letterSpacing: '-0.02em',
-        }}
+    <div ref={bodyRef} className="relative flex h-full w-full flex-col">
+      <span
+        aria-hidden
+        className="pointer-events-none absolute left-0 top-2 bottom-9 w-[3px] rounded-sm"
+        style={{ background: accentColor }}
+      />
+      <span
+        aria-hidden
+        className="pointer-events-none absolute left-2.5 -top-1.5 text-[78px] font-bold leading-none"
+        style={{ color: quoteColor }}
       >
-        {trimmed}
-      </p>
+        “
+      </span>
+      <div className="relative z-[1] flex min-h-0 flex-1 flex-col items-stretch justify-start pl-2.5 pr-0.5 pt-7">
+        {copy.headline ? (
+          <>
+            <p
+              className="m-0 line-clamp-4 w-full text-left text-[20px] font-extrabold leading-[26px] tracking-[-0.02em]"
+              style={{ color: textColor, fontFamily: FEED_TEXT_CARD_FONT_WEB }}
+            >
+              {copy.headline}
+            </p>
+            <div className="my-2.5 h-px w-full" style={{ background: ruleColor }} />
+            <p
+              className="m-0 w-full whitespace-pre-wrap break-words text-left font-medium"
+              style={{
+                color: textColor,
+                fontFamily: FEED_TEXT_CARD_FONT_WEB,
+                fontSize: Math.min(type.fontSize, 17),
+                lineHeight: 1.42,
+              }}
+            >
+              {copy.body}
+            </p>
+          </>
+        ) : (
+          <p
+            className="m-0 w-full whitespace-pre-wrap break-words text-left font-medium"
+            style={{
+              color: textColor,
+              fontFamily: FEED_TEXT_CARD_FONT_WEB,
+              fontSize: type.fontSize,
+              lineHeight: longCopy ? 1.38 : 1.22,
+              letterSpacing: '-0.02em',
+            }}
+          >
+            {copy.body}
+          </p>
+        )}
+      </div>
       {stickers && stickers.length > 0 && bodySize.width > 0
         ? stickers.map((overlay, index) => {
             const feedScale = 0.6;
@@ -109,6 +180,43 @@ export default function FeedTextOnlyCard({
           ♥
         </span>
       ) : null}
+      <div className="relative z-[2] mt-auto flex items-center justify-between gap-2.5 pt-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span
+            className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[18px]"
+            style={{
+              border: '1.5px solid rgba(255,255,255,0.65)',
+              boxShadow: '0 2px 6px rgba(0,0,0,0.25)',
+              background: 'rgba(0,0,0,0.18)',
+            }}
+          >
+            <Avatar src={avatarUrl || undefined} name={authorName || 'User'} size={33} hideBorder />
+          </span>
+          <span
+            className="min-w-0 flex-1 truncate text-[11px] font-semibold uppercase tracking-[0.1em]"
+            style={{ color: metaColor, flex: 1 }}
+          >
+            {meta}
+          </span>
+        </div>
+        {href ? (
+          <button
+            type="button"
+            className="inline-flex shrink-0 items-center rounded-full p-px text-[11px] font-bold text-white"
+            style={{ background: 'linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777)' }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onOpenLink) onOpenLink(href);
+              else window.open(href, '_blank', 'noopener,noreferrer');
+            }}
+          >
+            <span className="inline-flex items-center gap-1 rounded-full bg-black px-2.5 py-1">
+              Learn more
+              <span aria-hidden>›</span>
+            </span>
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 
@@ -127,8 +235,9 @@ export default function FeedTextOnlyCard({
       }}
     >
       <div
-        className="flex aspect-[4/5] w-full items-center justify-center overflow-hidden px-7 py-7"
+        className="flex w-full flex-col overflow-hidden px-6 pb-3.5 pt-5"
         style={{
+          aspectRatio: '10 / 11',
           background: card && isTextCardStyleId(cardStyle) ? textCardStyleBackground(cardStyle) : '#121721',
         }}
       >
