@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+    editorialBodyMaxLines,
     formatEditorialCardMeta,
     formatEditorialCardTime,
     isEditorialLongCopy,
@@ -59,5 +60,10 @@ describe('editorial card meta', () => {
         expect(isEditorialLongCopy('short')).toBe(false);
         expect(isEditorialLongCopy('x'.repeat(91))).toBe(true);
         expect(isEditorialLongCopy('short', 'Headline')).toBe(true);
+    });
+
+    it('clamps body copy more tightly when a headline is present', () => {
+        expect(editorialBodyMaxLines(true)).toBe(6);
+        expect(editorialBodyMaxLines(false)).toBe(9);
     });
 });

@@ -6,6 +6,7 @@ import { isTextCardStyleId, TEXT_CARD_STYLES, textCardStyleBackground } from '..
 import { FEED_TEXT_CARD_FONT_WEB, feedTextCardType } from '../utils/textCardFeedType';
 import { isLikelyLightTextColor } from '../utils/feedTextBubble';
 import {
+  editorialBodyMaxLines,
   formatEditorialCardMeta,
   isEditorialLongCopy,
   splitEditorialTextCardCopy,
@@ -90,6 +91,13 @@ export default function FeedTextOnlyCard({
   const longCopy = isEditorialLongCopy(copy.body, copy.headline);
   const type = feedTextCardType(copy.headline ? `${copy.headline}\n${copy.body}` : copy.body);
   const meta = formatEditorialCardMeta(locationLabel, createdAt, locationLocal);
+  const bodyMaxLines = editorialBodyMaxLines(Boolean(copy.headline));
+  const bodyClampStyle = {
+    display: '-webkit-box',
+    WebkitBoxOrient: 'vertical' as const,
+    WebkitLineClamp: bodyMaxLines,
+    overflow: 'hidden',
+  };
   const quoteColor = lightInk ? 'rgba(255,255,255,0.14)' : 'rgba(26,18,6,0.14)';
   const accentColor = lightInk ? 'rgba(255,255,255,0.35)' : 'rgba(26,18,6,0.35)';
   const metaColor = lightInk ? 'rgba(255,255,255,0.65)' : 'rgba(26,18,6,0.65)';
@@ -97,7 +105,7 @@ export default function FeedTextOnlyCard({
   const href = (linkUrl || '').trim();
 
   const body = (
-    <div ref={bodyRef} className="relative flex h-full w-full flex-col">
+    <div ref={bodyRef} className="relative flex h-full w-full flex-col justify-between">
       <span
         aria-hidden
         className="pointer-events-none absolute left-0 top-2 bottom-9 w-[3px] rounded-sm"
@@ -110,7 +118,7 @@ export default function FeedTextOnlyCard({
       >
         “
       </span>
-      <div className="relative z-[1] flex min-h-0 flex-1 flex-col items-stretch justify-start pl-2.5 pr-0.5 pt-7">
+      <div className="relative z-[1] flex min-h-0 flex-1 flex-col items-stretch justify-start overflow-hidden pl-2.5 pr-0.5 pt-7">
         {copy.headline ? (
           <>
             <p
@@ -127,6 +135,7 @@ export default function FeedTextOnlyCard({
                 fontFamily: FEED_TEXT_CARD_FONT_WEB,
                 fontSize: Math.min(type.fontSize, 17),
                 lineHeight: 1.42,
+                ...bodyClampStyle,
               }}
             >
               {copy.body}
@@ -141,6 +150,7 @@ export default function FeedTextOnlyCard({
               fontSize: type.fontSize,
               lineHeight: longCopy ? 1.38 : 1.22,
               letterSpacing: '-0.02em',
+              ...bodyClampStyle,
             }}
           >
             {copy.body}
@@ -180,7 +190,7 @@ export default function FeedTextOnlyCard({
           ♥
         </span>
       ) : null}
-      <div className="relative z-[2] mt-auto flex items-center justify-between gap-2.5 pt-2.5">
+      <div className="relative z-[2] mt-4 flex shrink-0 items-center justify-between gap-2.5">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span
             className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[18px]"

@@ -122,3 +122,8 @@ export function isEditorialLongCopy(text: string, headline?: string | null): boo
     if (headline && headline.trim()) return true;
     return String(text || '').trim().length > EDITORIAL_TEXT_CARD_LONG_CHARS;
 }
+
+/** Body line budget so long copy ends above the card footer. */
+export function editorialBodyMaxLines(hasHeadline: boolean): number {
+    return hasHeadline ? 6 : 9;
+}

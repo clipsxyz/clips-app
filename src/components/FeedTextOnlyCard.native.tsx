@@ -22,6 +22,7 @@ import { FEED_TEXT_CARD_FONT_NATIVE, feedTextCardType } from '../utils/textCardF
 import { extractFirstHttpUrl, normalizeHttpUrl } from '../utils/linkPreview';
 import { isLikelyLightTextColor } from '../utils/feedTextBubble';
 import {
+    editorialBodyMaxLines,
     formatEditorialCardMeta,
     isEditorialLongCopy,
     splitEditorialTextCardCopy,
@@ -109,6 +110,7 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
     const longCopy = isEditorialLongCopy(copy.body, copy.headline);
     const type = feedTextCardType(copy.headline ? `${copy.headline}\n${copy.body}` : copy.body);
     const meta = formatEditorialCardMeta(post.locationLabel, post.createdAt, post.locationLocal);
+    const bodyMaxLines = editorialBodyMaxLines(Boolean(copy.headline));
     const isReclip = Boolean(post.isReclipped && post.originalUserHandle);
     const authorHandle = String((isReclip ? post.originalUserHandle : post.userHandle) || 'User');
     const authorAvatar =
@@ -164,7 +166,8 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
                                     fontFamily: Platform.select(FEED_TEXT_CARD_FONT_NATIVE),
                                 },
                             ]}
-                            numberOfLines={type.maxLines}
+                            numberOfLines={bodyMaxLines}
+                            ellipsizeMode="tail"
                         >
                             {copy.body}
                         </Text>
@@ -183,7 +186,8 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
                         ]}
                         adjustsFontSizeToFit
                         minimumFontScale={0.55}
-                        numberOfLines={type.maxLines}
+                        numberOfLines={bodyMaxLines}
+                        ellipsizeMode="tail"
                     >
                         {copy.body}
                     </Text>
@@ -266,6 +270,9 @@ const styles = StyleSheet.create({
         position: 'relative',
         width: '100%',
         flex: 1,
+        height: '100%',
+        flexDirection: 'column',
+        justifyContent: 'space-between',
     },
     accentBar: {
         position: 'absolute',
@@ -290,13 +297,15 @@ const styles = StyleSheet.create({
     },
     bodyStack: {
         width: '100%',
-        flex: 1,
+        flexGrow: 1,
+        flexShrink: 1,
+        minHeight: 0,
+        overflow: 'hidden',
         alignItems: 'stretch',
         justifyContent: 'flex-start',
         paddingLeft: 10,
         paddingRight: 2,
         paddingTop: 28,
-        paddingBottom: 8,
     },
     headline: {
         fontSize: 20,
@@ -323,13 +332,13 @@ const styles = StyleSheet.create({
         fontWeight: '500',
     },
     footer: {
-        marginTop: 'auto',
-        paddingTop: 10,
+        marginTop: 16,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 10,
         zIndex: 6,
+        flexShrink: 0,
     },
     footerLeft: {
         flex: 1,
