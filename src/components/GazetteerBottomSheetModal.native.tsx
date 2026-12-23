@@ -120,6 +120,8 @@ type Props = {
     presentDelayMs?: number;
     /** When false, the parent must call `present()` on the ref. Default true. */
     autoPresent?: boolean;
+    animationConfigs?: BottomSheetModalProps['animationConfigs'];
+    onChange?: BottomSheetModalProps['onChange'];
 };
 
 export type GazetteerBottomSheetModalHandle = {
@@ -154,6 +156,8 @@ const GazetteerBottomSheetModal = forwardRef<GazetteerBottomSheetModalHandle, Pr
             bottomInset: bottomInsetProp,
             presentDelayMs = 50,
             autoPresent = true,
+            animationConfigs,
+            onChange,
         },
         ref,
     ) {
@@ -219,8 +223,9 @@ const GazetteerBottomSheetModal = forwardRef<GazetteerBottomSheetModalHandle, Pr
                 enableDynamicSizing={enableDynamicSizing}
                 enablePanDownToClose={enablePanDownToClose}
                 onDismiss={onDismiss}
-                onChange={(index) => {
+                onChange={(index, position, type) => {
                     if (index === -1) presentStateRef.current.didPresent = false;
+                    onChange?.(index, position, type);
                 }}
                 backdropComponent={renderBackdrop}
                 backgroundStyle={backgroundStyle ?? GAZETTEER_SHEET_DISCOVER.background}
@@ -229,6 +234,7 @@ const GazetteerBottomSheetModal = forwardRef<GazetteerBottomSheetModalHandle, Pr
                 keyboardBehavior={keyboardBehavior}
                 keyboardBlurBehavior={keyboardBlurBehavior}
                 android_keyboardInputMode={android_keyboardInputMode}
+                animationConfigs={animationConfigs}
                 bottomInset={bottomInset}
                 containerStyle={[styles.container, { marginHorizontal: horizontalInset }]}
             >

@@ -7,7 +7,6 @@ import type { Post } from '../types';
 import { useAuth } from '../context/Auth';
 import { getFollowState, getState } from '../api/posts';
 import { getAvatarForHandle } from '../api/users';
-import { useMutualFollow } from '../hooks/useMutualFollow';
 import { useFollowState } from '../hooks/useFollowState';
 import Avatar from './Avatar.native';
 import StoryRingAvatar from './StoryRingAvatar.native';
@@ -20,8 +19,6 @@ import FeedFollowPill from './FeedFollowPill.native';
 
 /** Circular profile photo: 32×32, fully round. */
 const FEED_HEADER_AVATAR_SIZE = 32;
-/** Compose icon under the handle (mutual-follow DM). */
-const FEED_HEADER_DM_ICON = 15;
 
 export type FeedPostHeaderProps = {
     post: Post;
@@ -31,7 +28,6 @@ export type FeedPostHeaderProps = {
     /** Top chrome for text-only feed (avatar + handle on transparent canvas). */
     variant?: 'default' | 'textOnlyChrome';
     onFollow?: () => Promise<void>;
-    onOpenDM?: (handle: string, postId: string, isMutual?: boolean) => void;
     onProfileMenuPress?: () => void;
     /**
      * Avatar tap. Receives the live "has unviewed active stories" value so the
@@ -50,7 +46,6 @@ export default function FeedPostHeader({
     isOverlaid = false,
     variant = 'default',
     onFollow,
-    onOpenDM,
     onProfileMenuPress,
     onAvatarPress,
     onOverflowPress,
@@ -72,7 +67,6 @@ export default function FeedPostHeader({
     const reclipperAvatar = post.avatarUrl || getAvatarForHandle(reclipperHandle);
     const socialSourceLabel = getPostSocialSourceLabel(post);
     const curatedLabel = getCuratedPostLabel(post);
-    const isMutualFollow = useMutualFollow(post, isCurrentUser);
     const viewer = viewerHandle ?? user?.handle;
     const isFollowingFromProps = authorFollowing;
     const serverRequested = isReclip
@@ -129,7 +123,6 @@ export default function FeedPostHeader({
         setFollowBusy(true);
         void onFollow().finally(() => setFollowBusy(false));
     };
-
     const avatarBlock = showAvatar ? (
         <View
             style={[styles.avatarWrap, { width: FEED_HEADER_AVATAR_SIZE, height: FEED_HEADER_AVATAR_SIZE }]}
@@ -155,10 +148,8 @@ export default function FeedPostHeader({
         </View>
     ) : null;
 
-    const showDmCompose = !isReclip && !isCurrentUser && isMutualFollow && Boolean(onOpenDM);
-
     const handleRow = (
-        <View style={[styles.handleRow, !showDmCompose && styles.handleRowSolo]}>
+        <View style={[styles.handleRow, styles.handleRowSolo]}>
             <TouchableOpacity onPress={onProfileMenuPress} activeOpacity={0.85} style={styles.handleBtn}>
                 <Text style={styles.handleText} numberOfLines={1}>
                     {safeHandle}
@@ -167,21 +158,6 @@ export default function FeedPostHeader({
                     <VerifiedBadge accountType={verifiedAccountType} size={14} />
                 </View>
             </TouchableOpacity>
-            {showDmCompose ? (
-                <TouchableOpacity
-                    style={styles.dmComposeBtn}
-                    onPress={() => {
-                        const handle = (post.userHandle || safeHandle).trim();
-                        if (!handle || !onOpenDM) return;
-                        onOpenDM(handle, post.id, true);
-                    }}
-                    hitSlop={{ top: 12, bottom: 12, left: 10, right: 10 }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Message ${safeHandle}`}
-                >
-                    <Icon name="chatbubbles-outline" size={FEED_HEADER_DM_ICON} color="#FFFFFF" />
-                </TouchableOpacity>
-            ) : null}
         </View>
     );
 
@@ -370,14 +346,16 @@ const styles = StyleSheet.create({
         minWidth: 0,
         paddingRight: 8,
         gap: 2,
+        overflow: 'visible',
     },
-    /** Avatar + handle (+ optional DM) share one baseline. */
+    /** Avatar + handle share one baseline. */
     identityRow: {
         flexDirection: 'row',
         alignItems: 'center',
         minWidth: 0,
         maxWidth: '100%',
         height: FEED_HEADER_AVATAR_SIZE,
+        overflow: 'visible',
     },
     right: {
         flexDirection: 'row',
@@ -406,14 +384,6 @@ const styles = StyleSheet.create({
     },
     handleRowSolo: {
         height: FEED_HEADER_AVATAR_SIZE,
-    },
-    dmComposeBtn: {
-        marginLeft: 6,
-        minWidth: 32,
-        minHeight: 32,
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
     },
     reclipBlock: {
         maxWidth: '100%',

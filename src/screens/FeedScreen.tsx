@@ -209,6 +209,7 @@ import UploadProgressToast from '../components/UploadProgressToast.native';
 import { subscribeUploadOverlay } from '../utils/uploadOverlayNative';
 import FeedEngagementRow from '../components/FeedEngagementRow';
 import FeedPostHeader from '../components/FeedPostHeader.native';
+import FeedPostDmBadge from '../components/FeedPostDmBadge.native';
 import FeedCaptionText from '../components/FeedCaptionText.native';
 import FeedLearnMoreSticker from '../components/FeedLearnMoreSticker.native';
 import InAppLinkBrowserSheet from '../components/InAppLinkBrowserSheet.native';
@@ -1902,7 +1903,6 @@ const FeedCard = React.memo(function FeedCard({
                         viewerHandle={viewerHandle}
                         isCurrentUser={isCurrentUser}
                         onFollow={onFollow}
-                        onOpenDM={onOpenDM}
                         onProfileMenuPress={openProfileMenu}
                         onAvatarPress={(hasStory) => {
                             if (hasStory && onViewStories) {
@@ -1995,6 +1995,16 @@ const FeedCard = React.memo(function FeedCard({
                                     onSelect={chooseCarouselSlide}
                                     onShare={() => {
                                         void onShare();
+                                    }}
+                                />
+                            ) : null}
+                            {!isReclip && !isCurrentUser && isMutualFollow && onOpenDM && !isClientUploading ? (
+                                <FeedPostDmBadge
+                                    handle={String(post.userHandle || profileHandle || 'User')}
+                                    onPress={() => {
+                                        const handle = String(post.userHandle || profileHandle || '').trim();
+                                        if (!handle) return;
+                                        onOpenDM(handle, String(post.id), true);
                                     }}
                                 />
                             ) : null}

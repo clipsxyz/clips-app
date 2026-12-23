@@ -45,7 +45,6 @@ function useFeedDmComposer(viewerHandle: string | undefined) {
     const [dmSheetAnchorPostId, setDmSheetAnchorPostId] = useState<string | null>(null);
     const [dmSheetMessage, setDmSheetMessage] = useState('');
     const [dmSheetSending, setDmSheetSending] = useState(false);
-    const [dmSheetEpoch, setDmSheetEpoch] = useState(0);
     const dmSessionRef = useRef(0);
     const suppressDismissRef = useRef(false);
     const unlockDismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -105,12 +104,10 @@ function useFeedDmComposer(viewerHandle: string | undefined) {
         setDmSheetAnchorPostId(null);
         setDmSheetMessage('');
         setDmSheetSending(false);
-        setTimeout(() => setDmSheetEpoch((n) => n + 1), 0);
     }, []);
 
     return {
         dmSheetRef,
-        dmSheetEpoch,
         dmSheetOpen,
         dmSheetRecipientHandle,
         dmSheetMessage,
@@ -138,7 +135,6 @@ function FeedOverlayHost({
     );
     const {
         dmSheetRef,
-        dmSheetEpoch,
         dmSheetOpen,
         dmSheetRecipientHandle,
         dmSheetMessage,
@@ -205,7 +201,6 @@ function FeedOverlayHost({
             </Modal>
 
             <FeedDmSheet
-                key={dmSheetEpoch}
                 ref={dmSheetRef}
                 open={dmSheetOpen}
                 recipientHandle={dmSheetRecipientHandle}
