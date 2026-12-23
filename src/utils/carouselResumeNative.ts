@@ -188,3 +188,36 @@ export function subscribeFeedPostVisible(
         visibleListeners.delete(emit);
     };
 }
+
+const onScreenListeners = new Set<() => void>();
+let onScreenIds = new Set<string>();
+
+/** Any pixel on screen — used to freeze card height before the 60% autoplay threshold. */
+export function setOnScreenFeedPostIds(ids: string[]): void {
+    const next = new Set(ids.filter(Boolean));
+    if (next.size === onScreenIds.size) {
+        let same = true;
+        for (const id of next) {
+            if (!onScreenIds.has(id)) {
+                same = false;
+                break;
+            }
+        }
+        if (same) return;
+    }
+    onScreenIds = next;
+    onScreenListeners.forEach((fn) => fn());
+}
+
+export function subscribeFeedPostOnScreen(
+    postId: string,
+    listener: (onScreen: boolean) => void,
+): () => void {
+    const id = String(postId || '');
+    const emit = () => listener(onScreenIds.has(id));
+    onScreenListeners.add(emit);
+    emit();
+    return () => {
+        onScreenListeners.delete(emit);
+    };
+}

@@ -1,3 +1,5 @@
+import { syncFeedVideoBytePrefetch } from './feedVideoBytePrefetchNative';
+
 type IdListener = (postId: string | null) => void;
 
 let activePostId: string | null = null;
@@ -12,8 +14,14 @@ let activePostId: string | null = null;
  * It must NEVER drive surface mount/teardown on its own.
  */
 let audioFocusPostId: string | null = null;
+/**
+ * Paused decoder warm-up for the upcoming MP4 while the settled card is text/image.
+ * Never used while a feed video already owns the slot — that would mount two players.
+ */
+let warmPostId: string | null = null;
 const activeListeners = new Set<IdListener>();
 const audioFocusListeners = new Set<IdListener>();
+const warmListeners = new Set<IdListener>();
 
 function notify(listeners: Set<IdListener>, id: string | null): void {
     listeners.forEach((fn) => fn(id));
@@ -50,6 +58,10 @@ export function setActiveFeedVideoPostId(postId: string | null): void {
         activePostId = id;
         notify(activeListeners, id);
     }
+    if (id && warmPostId === id) {
+        warmPostId = null;
+        notify(warmListeners, null);
+    }
     setFeedAudioFocusPostId(id);
 }
 
@@ -63,6 +75,10 @@ export function forceActiveFeedVideoPostId(postId: string | null): void {
     const id = postId ? String(postId) : null;
     activePostId = id;
     notify(activeListeners, id);
+    if (id && warmPostId === id) {
+        warmPostId = null;
+        notify(warmListeners, null);
+    }
     setFeedAudioFocusPostId(id);
 }
 
@@ -77,14 +93,13 @@ export function subscribeActiveFeedVideo(listener: IdListener): () => void {
 }
 
 /**
- * Silent preload targets — the adjacent card(s) whose native Video should be mounted,
- * prepared and buffered BEFORE they become the primary player, so settling on them plays
- * instantly (codec alloc + container parse + first-segment fetch already happened while
- * they were off-primary).
+ * Byte-range prefetch targets — the landing candidate while coasting, then the next
+ * video neighbor once idle. These ids never mount a TextureView. Warming happens at
+ * the cache/byte-range layer so settling on the next clip can start from a hot HTTP
+ * path without a second ExoPlayer.
  *
- * Kept separate from `activePostId`/`audioFocusPostId` on purpose: a preload id may only
- * MOUNT a paused, muted surface. It must never claim playback/audio focus, and it never
- * moves the decoder owner. `FeedPostMedia` uses this solely to widen the mount condition.
+ * Kept separate from `activePostId`/`audioFocusPostId` on purpose: a prefetch id must
+ * never claim playback/audio focus, and it never moves the decoder owner.
  */
 let preloadPostIds: string[] = [];
 const preloadListeners = new Set<(ids: string[]) => void>();
@@ -97,6 +112,9 @@ export function setFeedPreloadPostIds(next: string[]): void {
     }
     preloadPostIds = ids;
     preloadListeners.forEach((fn) => fn(ids));
+    // The settled owner is already fetching through its own player. Warm only a
+    // different landing candidate or upcoming neighbor.
+    syncFeedVideoBytePrefetch(ids.filter((id) => id !== activePostId));
 }
 
 export function getFeedPreloadPostIds(): string[] {
@@ -111,11 +129,27 @@ export function subscribeFeedPreloadPostIds(listener: (ids: string[]) => void): 
     };
 }
 
-/** @deprecated Warm is unused with in-cell playback. Kept so call sites compile. */
-export function setWarmFeedVideoPostId(_postId: string | null): void {}
-export function getWarmFeedVideoPostId(): string | null {
-    return activePostId;
+/** Pause-mount the upcoming MP4 while no feed video currently owns the slot. */
+export function setWarmFeedVideoPostId(postId: string | null): void {
+    const id = postId ? String(postId) : null;
+    if (id && activePostId && id !== activePostId) {
+        // An active player already owns the one TextureView.
+        return;
+    }
+    const next = id && id === activePostId ? null : id;
+    if (warmPostId === next) return;
+    warmPostId = next;
+    notify(warmListeners, warmPostId);
 }
+
+export function getWarmFeedVideoPostId(): string | null {
+    return warmPostId;
+}
+
 export function subscribeWarmFeedVideo(listener: IdListener): () => void {
-    return subscribeActiveFeedVideo(listener);
+    warmListeners.add(listener);
+    listener(warmPostId);
+    return () => {
+        warmListeners.delete(listener);
+    };
 }

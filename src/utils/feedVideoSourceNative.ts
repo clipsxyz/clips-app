@@ -7,8 +7,8 @@ export const FEED_VIDEO_BUFFER_CONFIG = {
     /** Keep a healthy forward buffer so short clips do not rebuffer mid-play. */
     minBufferMs: 2500,
     maxBufferMs: 30000,
-    /** Start sooner on cold mounts (was 1200; Exo default is ~2500). */
-    bufferForPlaybackMs: 450,
+    /** Start as soon as a short playback window is buffered on cold mounts. */
+    bufferForPlaybackMs: 100,
     bufferForPlaybackAfterRebufferMs: 1100,
     /** Disk cache budget for previously loaded remote MP4s (Android SimpleCache). */
     cacheSizeMB: 256,

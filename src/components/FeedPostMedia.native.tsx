@@ -25,10 +25,10 @@ import Video, { type VideoRef } from 'react-native-video';
 import {
     getActiveFeedVideoPostId,
     getFeedAudioFocusPostId,
-    getFeedPreloadPostIds,
+    getWarmFeedVideoPostId,
     subscribeActiveFeedVideo,
     subscribeFeedAudioFocusPostId,
-    subscribeFeedPreloadPostIds,
+    subscribeWarmFeedVideo,
 } from '../utils/feedActiveVideoNative';
 import {
     getFeedOverlayBlocksPlayback,
@@ -566,14 +566,13 @@ const FeedPostMedia = React.memo(
     /** Opaque poster (or the black mask, when there is no thumbnail) is in this frame. */
     const posterCoveringRef = useRef(true);
     /**
-     * True when onReadyForDisplay fired while this card was still a paused preload (or
-     * otherwise not yet allowed to reveal). Used for a shorter poster lift on promote.
+     * True when onReadyForDisplay fired before this card was allowed to reveal.
+     * Used for a shorter poster lift once it becomes primary.
      */
     const surfacePrewarmedRef = useRef(false);
     /**
      * Whether THIS card is allowed to reveal its video over the poster — i.e. it owns the
-     * decoder or the live audio focus. A silent preload neighbor keeps the poster 100% opaque
-     * even once its surface is warm, so pre-warming can never show a frozen first frame.
+     * decoder or the live audio focus. Inactive cards keep the poster fully opaque.
      */
     const posterRevealAllowedRef = useRef(false);
     /** Feed autoplay target from FlatList viewability (store). */
@@ -588,12 +587,8 @@ const FeedPostMedia = React.memo(
     const [storeAudioFocusPostId, setStoreAudioFocusPostId] = useState<string | null>(() =>
         getFeedAudioFocusPostId(),
     );
-    /**
-     * Adjacent cards the feed is silently pre-warming (next neighbor only). A preload id may
-     * only MOUNT a paused, muted surface — it never claims audio focus or the decoder owner.
-     */
-    const [storePreloadPostIds, setStorePreloadPostIds] = useState<string[]>(() =>
-        getFeedPreloadPostIds(),
+    const [storeWarmPostId, setStoreWarmPostId] = useState<string | null>(() =>
+        getWarmFeedVideoPostId(),
     );
     /**
      * Intrinsic width/height measured at runtime, from RNV `naturalSize` (video) or
@@ -615,8 +610,7 @@ const FeedPostMedia = React.memo(
 
     const fadeOutPosterCover = useCallback(() => {
         if (!firstFrameReadyRef.current || !posterCoveringRef.current) return;
-        // A silent preload neighbor keeps its poster opaque until it becomes the primary
-        // player, so warming the surface never shows a frozen first frame.
+        // Only the audio-primary card may lift its poster.
         if (!posterRevealAllowedRef.current) return;
         // Android feed: wait for playback to actually advance before lifting the cover —
         // STATE_READY can precede the first composited frame (see progressReadyRef).
@@ -678,7 +672,7 @@ const FeedPostMedia = React.memo(
 
     useEffect(() => {
         if (mode !== 'feed') return;
-        return subscribeFeedPreloadPostIds(setStorePreloadPostIds);
+        return subscribeWarmFeedVideo(setStoreWarmPostId);
     }, [mode]);
 
     const [overlayBlocksPlayback, setOverlayBlocksPlayback] = useState(() =>
@@ -873,8 +867,9 @@ const FeedPostMedia = React.memo(
             stopEndFadeAnim();
             endFadeOpacity.setValue(0);
             endFadeStartedRef.current = false;
+            clearAndroidPosterFallback();
         };
-    }, [clearEndFadeTimer, endFadeOpacity, stopEndFadeAnim]);
+    }, [clearAndroidPosterFallback, clearEndFadeTimer, endFadeOpacity, stopEndFadeAnim]);
 
     onFeedPlaybackEndRef.current = () => {
         if (mode !== 'feed' || !isFeedAutoplayActive || feedTwoPlayHoldRef.current) return;
@@ -924,54 +919,113 @@ const FeedPostMedia = React.memo(
      */
     const feedSurfaceMounted = isViewable;
     /**
-     * Silent preload neighbor: mount a paused, muted surface EARLY so the codec alloc,
-     * container parse and first-segment fetch happen off-primary and settling on this card
-     * plays instantly. Mount-only — it never claims audio focus (see `paused`/`muted` below).
-     * Preload ids publish on finger-up/coast (landing candidate) and again when idle
-     * (next neighbor) — never while the finger is still dragging.
+     * Pause-mounted upcoming MP4 while the settled card is text/image. Lets the
+     * decoder reach a first frame before the user lands, without a second player
+     * beside an already-active feed video.
      */
-    const isPreloadNeighbor =
+    const feedVideoWarm =
         mode === 'feed' &&
         !videoSuspended &&
-        !feedSurfaceMounted &&
-        storePreloadPostIds.includes(String(post.id));
+        storeWarmPostId != null &&
+        String(storeWarmPostId) === String(post.id);
     /**
-     * Whether the native surface should exist at all: the settled decoder owner or a
-     * silent preload neighbor. Playback is gated separately on `isAudioPrimary`.
+     * Native surface: settled decoder owner, viewer hold, or the one warm upcoming
+     * MP4. Neighbor cards stay poster-only while another feed video is active.
      */
-    const feedVideoMounted = feedSurfaceMounted || isPreloadNeighbor;
+    const feedVideoMounted = feedSurfaceMounted || feedVideoWarm;
     /**
-     * The poster may only be lifted for the card that is actually the player. A silent
-     * preload keeps its poster 100% opaque even after its surface is warm — the reveal is
-     * gated on `isAudioPrimary` alone (not `isViewable`), so a warmed-but-not-yet-primary
-     * neighbor can never show a frozen first frame.
+     * The poster may only be lifted for the card that is actually the player. Reveal is
+     * gated on `isAudioPrimary` alone (not `isViewable`) so a mid-fling audio cut cannot
+     * show a frozen first frame on a card that is no longer primary.
      */
-    posterRevealAllowedRef.current = isAudioPrimary;
+    posterRevealAllowedRef.current =
+        isAudioPrimary && (mode !== 'feed' || isViewable);
+    const firstFrameSessionStartedAtRef = useRef<number | null>(null);
+    const firstFrameLoggedRef = useRef(false);
+    const androidPosterFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const noteFeedVideoFirstFrame = useCallback(() => {
+        if (mode !== 'feed' || firstFrameLoggedRef.current) return;
+        const startedAt = firstFrameSessionStartedAtRef.current;
+        if (startedAt == null) return;
+        firstFrameLoggedRef.current = true;
+        const elapsedMs = Date.now() - startedAt;
+        console.log(`[feed-video] firstFrame ${elapsedMs} postId=${post.id}`);
+    }, [mode, post.id]);
+    const clearAndroidPosterFallback = useCallback(() => {
+        if (androidPosterFallbackTimerRef.current == null) return;
+        clearTimeout(androidPosterFallbackTimerRef.current);
+        androidPosterFallbackTimerRef.current = null;
+    }, []);
+    /**
+     * Android feed: onProgress can stall even after STATE_READY. Arm this only after
+     * onReadyForDisplay so the poster cannot lift onto an unpainted TextureView.
+     */
+    const armAndroidPosterFallback = useCallback(() => {
+        if (mode !== 'feed' || Platform.OS !== 'android' || immediateVideoSurface) return;
+        clearAndroidPosterFallback();
+        androidPosterFallbackTimerRef.current = setTimeout(() => {
+            androidPosterFallbackTimerRef.current = null;
+            if (!posterRevealAllowedRef.current) return;
+            if (!firstFrameReadyRef.current) return;
+            progressReadyRef.current = true;
+            noteFeedVideoFirstFrame();
+            posterCoveringRef.current = true;
+            fadeOutPosterCover();
+        }, 320);
+    }, [
+        clearAndroidPosterFallback,
+        fadeOutPosterCover,
+        immediateVideoSurface,
+        mode,
+        noteFeedVideoFirstFrame,
+    ]);
+
+    useEffect(() => {
+        if (mode !== 'feed') return;
+        const sessionLive = feedSurfaceMounted || feedVideoHeld || feedVideoWarm;
+        if (sessionLive) {
+            if (firstFrameSessionStartedAtRef.current == null) {
+                firstFrameSessionStartedAtRef.current = Date.now();
+                firstFrameLoggedRef.current = false;
+            }
+            return;
+        }
+        firstFrameSessionStartedAtRef.current = null;
+        firstFrameLoggedRef.current = false;
+    }, [mode, feedSurfaceMounted, feedVideoHeld, feedVideoWarm, post.id]);
 
     // Reveal the warmed poster -> video swap the instant this card becomes the player.
     // Readiness stays inside `fadeOutPosterCover` (onReadyForDisplay + Android progress
-    // tick) — no double-rAF force-reveal, which could lift the cover before a real frame.
+    // tick). Do not start a force-reveal timer from audio focus: that id moves mid-fling,
+    // before this card mounts a player, and the timeout then lifts the poster onto black.
     useEffect(() => {
-        if (!isAudioPrimary) return;
+        if (!isAudioPrimary) {
+            clearAndroidPosterFallback();
+            return;
+        }
         fadeOutPosterCover();
         if (mode === 'feed' && feedDurationRef.current > 0 && !feedTwoPlayHoldRef.current) {
             scheduleEndFade(feedDurationRef.current, playbackTimeRef.current || 0);
         }
-        if (mode !== 'feed' || Platform.OS !== 'android' || immediateVideoSurface) return undefined;
-        // First feed card can decode at 30fps while onProgress never arrives, so the
-        // poster stays opaque until a remount (scroll away / fullscreen). Lift it once
-        // this card is the player even if the progress tick never comes.
-        const revealFallback = setTimeout(() => {
-            if (!posterRevealAllowedRef.current) return;
-            progressReadyRef.current = true;
-            firstFrameReadyRef.current = true;
-            // A hold-key reset can leave the poster opaque with covering stuck false.
-            // The opening card still needs this lift.
-            posterCoveringRef.current = true;
-            fadeOutPosterCover();
-        }, 480);
-        return () => clearTimeout(revealFallback);
-    }, [isAudioPrimary, fadeOutPosterCover, mode, scheduleEndFade, immediateVideoSurface, post.id]);
+        if (
+            mode === 'feed' &&
+            Platform.OS === 'android' &&
+            !immediateVideoSurface &&
+            firstFrameReadyRef.current &&
+            !progressReadyRef.current
+        ) {
+            armAndroidPosterFallback();
+        }
+    }, [
+        isAudioPrimary,
+        fadeOutPosterCover,
+        mode,
+        scheduleEndFade,
+        immediateVideoSurface,
+        post.id,
+        armAndroidPosterFallback,
+        clearAndroidPosterFallback,
+    ]);
 
     useEffect(() => {
         if (mode !== 'feed') return;
@@ -1355,10 +1409,8 @@ const FeedPostMedia = React.memo(
      * snaps back to opaque in the same commit that mounts the TextureView — an effect
      * runs after paint and leaves one black frame.
      */
-    // Keyed on the UNION of mount owners (`feedVideoMounted`), not `isViewable` alone: since
-    // the live audio focus OR a silent preload can mount this card early, the mask identity
-    // must already be "mounted" so the later settle (isViewable 0→1) and the preload→primary
-    // flip do NOT change the key and re-cover an already-painted/warmed first frame.
+    // Keyed on the settled mount owner so the poster stays opaque until this card is the
+    // active player. Neighbor cards never mount a surface, so they never leave poster-only.
     const posterHoldKey = `${post.id}|${mediaUrl ?? ''}|${currentIndex}|${feedVideoMounted ? 1 : 0}|${videoSuspended ? 1 : 0}|${playerEpoch}`;
     const [appliedPosterHoldKey, setAppliedPosterHoldKey] = useState('');
     const activePosterUriRef = useRef<string | null>(activePosterUri ?? null);
@@ -1384,6 +1436,7 @@ const FeedPostMedia = React.memo(
             setVideoSurfaceReady(true);
             setPosterPaintedForSlide(true);
         } else {
+            clearAndroidPosterFallback();
             firstFrameReadyRef.current = false;
             progressReadyRef.current = false;
             surfacePrewarmedRef.current = false;
@@ -1736,7 +1789,9 @@ const FeedPostMedia = React.memo(
         video &&
         !playFailed &&
         (mode === 'detail' ||
-            (mode === 'feed' && !videoSuspended && (feedSurfaceMounted || feedVideoHeld)));
+            (mode === 'feed' &&
+                !videoSuspended &&
+                (feedSurfaceMounted || feedVideoHeld || feedVideoWarm)));
     const showMediaPendingOverlay =
         videoSurfaceMounted && !videoSurfaceReady && !posterPaintedForSlide;
 
@@ -1799,6 +1854,10 @@ const FeedPostMedia = React.memo(
             focusY: feedCoverFocusY({ frameWidth: width, frameHeight }),
         });
     })();
+    // Android TextureView paints outside overflow clips. A 9:16 measure inside a 4:5
+    // card used to enlarge the native video view, so the frame grew as the user
+    // scrolled on and then snapped back when the clip finally took effect.
+    const feedLocksVideoToFrame = mode === 'feed';
     const viewerSurface = mode === 'detail' || immediateVideoSurface;
     const frameStyle = {
         width,
@@ -1858,11 +1917,8 @@ const FeedPostMedia = React.memo(
         // Mount the native TextureView for the ACTIVE slide only. Pre-mounting every slide's
         // surface made Android composite a neighbouring TextureView into the active page
         // (two slides visible side-by-side). One surface at a time keeps the card clean.
-        // Mount for the settled owner OR the live audio focus (so the incoming card can
-        // start playing during a fling) OR a silent preload neighbor (warmed ahead of time)
-        // OR while held for a viewer. The audio-focus / preload terms are additive only —
-        // they can mount the incoming card early but never unmount the settled card, which
-        // stays until `isViewable` clears at settle.
+        // Mount for the settled owner, or while held for a viewer. Audio focus only
+        // pauses/mutes the already-mounted player. Neighbor cards stay poster-only.
         const slideMountVideo =
             slideVideo &&
             slideIsCurrent &&
@@ -1917,9 +1973,12 @@ const FeedPostMedia = React.memo(
             if (!slideIsCurrent) return;
             markUrlLoaded(slideRawUrl);
             firstFrameReadyRef.current = true;
-            // Ready while still a paused preload / not yet allowed to reveal → warm path.
-            if (!posterRevealAllowedRef.current) {
-                surfacePrewarmedRef.current = true;
+            // iOS onReadyForDisplay is the first presented frame. Android STATE_READY can
+            // precede the composited TextureView frame, so that path logs on progress.
+            if (Platform.OS !== 'android') {
+                noteFeedVideoFirstFrame();
+            } else {
+                armAndroidPosterFallback();
             }
             fadeOutPosterCover();
         };
@@ -1938,10 +1997,8 @@ const FeedPostMedia = React.memo(
                 paused={
                     viewerSurface
                         ? paused || !propIsActive
-                        : // Preload mounts must stay paused even if mid-coast audio focus
-                          // already points here — play only once settled owner / viewable.
+                        : !isViewable ||
                           !isAudioPrimary ||
-                          isPreloadNeighbor ||
                           slideDragHeld ||
                           feedVideoHeld ||
                           feedTwoPlayHold
@@ -1949,7 +2006,8 @@ const FeedPostMedia = React.memo(
                 muted={
                     viewerSurface
                         ? muted || !propIsActive
-                        : !isAudioPrimary ||
+                        : !isViewable ||
+                          !isAudioPrimary ||
                           feedVideoHeld ||
                           !soundOn ||
                           !videoSurfaceReady
@@ -1959,14 +2017,13 @@ const FeedPostMedia = React.memo(
                 mode={mode}
                 resizeMode={slideResizeMode}
                 isViewable={feedSurfaceMounted}
-                frameWidth={squareCrop ? squareCrop.width : width}
-                frameHeight={squareCrop ? squareCrop.height : frameHeight}
-                cropTop={squareCrop ? squareCrop.top : 0}
-                cropLeft={squareCrop ? squareCrop.left : 0}
-                opaqueSurface={
-                    viewerSurface ||
-                    (Platform.OS === 'android' && mode === 'feed')
+                frameWidth={feedLocksVideoToFrame ? width : squareCrop ? squareCrop.width : width}
+                frameHeight={
+                    feedLocksVideoToFrame ? frameHeight : squareCrop ? squareCrop.height : frameHeight
                 }
+                cropTop={feedLocksVideoToFrame ? 0 : squareCrop ? squareCrop.top : 0}
+                cropLeft={feedLocksVideoToFrame ? 0 : squareCrop ? squareCrop.left : 0}
+                opaqueSurface={viewerSurface}
                 progressUpdateInterval={progressTickMs}
                 videoRef={feedVideoRef}
                 onLoadStart={() => {
@@ -2012,11 +2069,13 @@ const FeedPostMedia = React.memo(
                         // progress tick can lift the poster without a late jump/flicker.
                         if (!progressReadyRef.current && t > 0.01) {
                             progressReadyRef.current = true;
+                            clearAndroidPosterFallback();
                             // Hold-key resets clear firstFrameReady without remounting ExoPlayer,
                             // so onReadyForDisplay may never re-fire. Progress proves frames are
                             // advancing — enough to lift the Android poster cover.
                             if (Platform.OS === 'android') {
                                 firstFrameReadyRef.current = true;
+                                noteFeedVideoFirstFrame();
                             }
                             // Do not bump progressTickMs here — that re-rendered the native
                             // Video mid-reveal. Interval relaxes after the poster fade completes.
@@ -2060,7 +2119,7 @@ const FeedPostMedia = React.memo(
                             <Animated.Image
                                 source={{ uri: slidePosterUri, cache: 'force-cache' }}
                                 style={
-                                    squareCrop
+                                    squareCrop && !feedLocksVideoToFrame
                                         ? {
                                               position: 'absolute',
                                               width: squareCrop.width,
@@ -2127,7 +2186,11 @@ const FeedPostMedia = React.memo(
                         // but never paints (even after opacity→1). Keep it fully opaque under
                         // the poster cover; reveal fades the poster instead.
                         <View
-                            style={[styles.videoClip, styles.videoTopLayer]}
+                            style={[
+                                styles.videoClip,
+                                styles.videoTopLayer,
+                                { width, height: frameHeight },
+                            ]}
                             pointerEvents={mediaPointerEvents}
                             collapsable={false}
                         >
@@ -2250,6 +2313,30 @@ const FeedPostMedia = React.memo(
             ) : (
                 mediaBody
             )}
+            {mode === 'feed' &&
+            Platform.OS === 'android' &&
+            video &&
+            !immediateVideoSurface &&
+            (feedVideoMounted || feedVideoHeld) ? (
+                <Animated.View
+                    pointerEvents="none"
+                    collapsable={false}
+                    needsOffscreenAlphaCompositing
+                    style={[
+                        styles.feedShutterHold,
+                        { opacity: posterOpacity, backgroundColor: placeholderColor },
+                    ]}
+                >
+                    {activePosterUri ? (
+                        <Animated.Image
+                            source={{ uri: activePosterUri, cache: 'force-cache' }}
+                            style={StyleSheet.absoluteFill}
+                            resizeMode="cover"
+                            fadeDuration={0}
+                        />
+                    ) : null}
+                </Animated.View>
+            ) : null}
             {expandUri ? (
                 <Animated.View
                     pointerEvents="none"
@@ -2484,6 +2571,17 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
         zIndex: Platform.OS === 'android' ? 3 : 1,
         elevation: Platform.OS === 'android' ? 3 : 0,
+    },
+    /**
+     * Outer shutter hold. Android TextureView can paint above in-frame siblings, so the
+     * poster cover that hides the cold black surface lives on the card root — same
+     * layering as the end-fade overlay.
+     */
+    feedShutterHold: {
+        ...StyleSheet.absoluteFill,
+        overflow: 'hidden',
+        zIndex: 9,
+        elevation: Platform.OS === 'android' ? 11 : 0,
     },
     /**
      * End-of-clip fade-to-black on the OUTER card (sibling of mediaBody) so Android
