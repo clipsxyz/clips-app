@@ -22,6 +22,9 @@ import {
 import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
 import AccountTypeBadge from '../components/AccountTypeBadge.native';
 import { navigateMainTab } from '../navigation/mainTabs';
+import ProfilePlacesSheet from '../components/ProfilePlacesSheet.native';
+import type { PlaceCover } from '../api/profilePlacePosts';
+import { writePendingLocationFeed } from '../utils/pendingLocationNative';
 import {
     chipActiveMagenta,
     chipActiveMagentaText,
@@ -223,6 +226,56 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     };
     const openPlaces = () => {
         setPlacesSheetOpen(true);
+        if (!isLaravelApiEnabled()) return;
+        void getCurrentUser()
+            .then((me) => {
+                const mapped = mapLaravelUserToAppFields(me as Record<string, unknown>);
+                login({
+                    ...user,
+                    placesTraveled: Array.isArray(mapped.placesTraveled)
+                        ? mapped.placesTraveled
+                        : user?.placesTraveled,
+                    favouritePlaces: Array.isArray(mapped.favouritePlaces)
+                        ? mapped.favouritePlaces
+                        : user?.favouritePlaces,
+                    placeCovers: mapped.placeCovers ?? user?.placeCovers,
+                });
+            })
+            .catch(() => {});
+    };
+
+    const openPlaceNewsfeed = (place: string) => {
+        const label = place.trim();
+        if (!label) return;
+        setPlacesSheetOpen(false);
+        void (async () => {
+            await writePendingLocationFeed({
+                filter: label,
+                label,
+                scope: 'regional',
+                filterType: 'location',
+            });
+            navigateMainTab(navigation, 'Home', {
+                screen: 'Feed',
+                params: {
+                    location: label,
+                    locationLabel: label,
+                    locationScope: 'regional',
+                    filterType: 'location',
+                    resetHomeFeedAt: null,
+                },
+            });
+        })();
+    };
+
+    const openPlaceOrPost = (place: string, cover?: PlaceCover | null) => {
+        const postId = String(cover?.post_id || '').trim();
+        if (postId) {
+            setPlacesSheetOpen(false);
+            navigation.navigate('PostDetail', { postId });
+            return;
+        }
+        openPlaceNewsfeed(place);
     };
     const runMenuAction = (action: () => void) => {
         setProfileMenuOpen(false);
@@ -1639,97 +1692,22 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 </BottomSheetScrollView>
             </GazetteerBottomSheetModal>
 
-            <Modal
+            <ProfilePlacesSheet
                 visible={placesSheetOpen}
-                animationType="slide"
-                transparent
-                statusBarTranslucent
-                onRequestClose={() => setPlacesSheetOpen(false)}
-            >
-                <View style={styles.menuOverlay}>
-                    <Pressable style={styles.placesSheetBackdrop} onPress={() => setPlacesSheetOpen(false)} />
-                    <View
-                        style={[
-                            styles.placesSheet,
-                            { paddingBottom: Math.max(insets.bottom, 16), maxHeight: '78%' },
-                        ]}
-                    >
-                        <LinearGradient
-                            colors={['#000000', '#060609', '#140D2E', '#1E1344']}
-                            locations={[0, 0.65, 0.84, 1]}
-                            start={{ x: 0.5, y: 0 }}
-                            end={{ x: 0.5, y: 1 }}
-                            pointerEvents="none"
-                            style={StyleSheet.absoluteFill}
-                        />
-                        <View style={styles.placesSheetHandle} />
-                        <View style={styles.placesSheetHero}>
-                            <Avatar
-                                src={headerAvatarRaw || undefined}
-                                name={user?.name || user?.handle || 'You'}
-                                size={72}
-                                cornerRadius={12}
-                                hideBorder
-                            />
-                            <View style={styles.placesSheetHeroCopy}>
-                                <Text style={styles.placesSheetTitle}>Places</Text>
-                                <View style={styles.placesSheetHandleRow}>
-                                    <Text style={styles.placesSheetHandleText} numberOfLines={1}>
-                                        {formatProfileDisplayHandle(user?.handle || '')}
-                                    </Text>
-                                    <VerifiedBadge accountType={user?.accountType} size={14} />
-                                </View>
-                                <Text style={styles.placesSheetCount}>
-                                    {traveledPlaces.length + favouritePlaces.length === 1
-                                        ? '1 place'
-                                        : `${traveledPlaces.length + favouritePlaces.length} places`}
-                                </Text>
-                            </View>
-                            <TouchableOpacity
-                                style={styles.placesSheetEditPill}
-                                onPress={() => setOpenPassportCardRequest('places')}
-                                accessibilityRole="button"
-                                accessibilityLabel="Edit places"
-                            >
-                                <Text style={styles.placesSheetEdit}>Edit</Text>
-                            </TouchableOpacity>
-                        </View>
-                        <ScrollView contentContainerStyle={styles.placesSheetList}>
-                            {traveledPlaces.length === 0 && favouritePlaces.length === 0 ? (
-                                <Text style={styles.placesSheetEmpty}>No places yet</Text>
-                            ) : null}
-                            {traveledPlaces.map((place) => (
-                                <View key={`traveled-${place}`} style={styles.placesSheetCard}>
-                                    <View style={styles.placesSheetBadge}>
-                                        <Icon name="airplane-outline" size={22} color="#FFFFFF" />
-                                    </View>
-                                    <View style={styles.placesSheetCopy}>
-                                        <Text style={styles.placesSheetPlaceName} numberOfLines={2}>
-                                            {place}
-                                        </Text>
-                                        <Text style={styles.placesSheetPlaceSubtitle}>Traveled</Text>
-                                    </View>
-                                    <Icon name="chevron-forward" size={18} color="rgba(255,255,255,0.35)" />
-                                </View>
-                            ))}
-                            {favouritePlaces.map((place) => (
-                                <View key={`fav-${place}`} style={styles.placesSheetCard}>
-                                    <View style={styles.placesSheetBadge}>
-                                        <Icon name="heart-outline" size={22} color="#FFFFFF" />
-                                    </View>
-                                    <View style={styles.placesSheetCopy}>
-                                        <Text style={styles.placesSheetPlaceName} numberOfLines={2}>
-                                            {place}
-                                        </Text>
-                                        <Text style={styles.placesSheetPlaceSubtitle}>Favourite</Text>
-                                    </View>
-                                    <Icon name="chevron-forward" size={18} color="rgba(255,255,255,0.35)" />
-                                </View>
-                            ))}
-                        </ScrollView>
-                    </View>
-                </View>
-            </Modal>
+                traveled={traveledPlaces}
+                favourites={favouritePlaces}
+                avatarUrl={headerAvatarRaw}
+                name={user?.name || user?.handle || 'You'}
+                handle={user?.handle || ''}
+                locationHint={user?.national || user?.regional || user?.local || null}
+                placeCovers={user?.placeCovers}
+                onDismiss={() => setPlacesSheetOpen(false)}
+                onSelectPlace={openPlaceOrPost}
+                onEdit={() => {
+                    setPlacesSheetOpen(false);
+                    setOpenPassportCardRequest('places');
+                }}
+            />
 
             <ShareProfileSheet
                 visible={shareProfileOpen}

@@ -118,7 +118,7 @@ class UserController extends Controller
             }
         }
 
-        $userData = $user->toApiArray();
+        $userData = app(\App\Services\UserPlacePostService::class)->attachCovers($user->toApiArray(), $user);
         foreach (['profile_background_url', 'avatar_url'] as $mediaKey) {
             if (isset($userData[$mediaKey]) && is_string($userData[$mediaKey]) && $userData[$mediaKey] !== '') {
                 $userData[$mediaKey] = PublicMediaUrl::forClient($userData[$mediaKey]) ?? $userData[$mediaKey];

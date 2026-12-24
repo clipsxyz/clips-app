@@ -32,6 +32,7 @@ use App\Http\Controllers\Api\PostReportController;
 use App\Http\Controllers\Api\LinkPreviewController;
 use App\Http\Controllers\Api\LocationAlertController;
 use App\Http\Controllers\Api\ProfileViewController;
+use App\Http\Controllers\Api\ProfilePlacePostController;
 
 /*
 |--------------------------------------------------------------------------
@@ -283,6 +284,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\TrackLastActive::class])
     // TikTok-style profile view history (own passport).
     Route::get('/profile/views', [ProfileViewController::class, 'index']);
     Route::patch('/profile/views-settings', [ProfileViewController::class, 'updateSettings']);
+    Route::get('/profile/places/from-post/{postId}', [ProfilePlacePostController::class, 'show']);
+    Route::post('/profile/places/from-post', [ProfilePlacePostController::class, 'store']);
 
     // Link preview (composer) routes. `/v1/parse-link` is the legacy path the RN client
     // still calls for Instagram links; both return the same normalized client payload.

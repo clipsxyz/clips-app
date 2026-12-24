@@ -45,6 +45,13 @@ import {
     UCL_TEXT_SECONDARY,
 } from '../theme/gazetteerAmbientNative';
 import CollectionCoverThumb from './CollectionCoverThumb.native';
+import { useAuthOptional } from '../context/Auth';
+import {
+    fetchPlacePostStatus,
+    savePostToPlaces,
+    type PlaceListKind,
+} from '../api/profilePlacePosts';
+import { placeNameFromPost } from '../utils/postPlaceName';
 
 const DEFAULT_COLLECTION_NAME = 'All Posts';
 /** High-contrast type on the navy canvas. */
@@ -73,9 +80,25 @@ export default function SavePostModal({ post, userId, visible, onClose, onSaved 
     const [postCollectionIds, setPostCollectionIds] = useState<string[]>([]);
     const [loading, setLoading] = useState(false);
     const [savingId, setSavingId] = useState<string | null>(null);
-    const [mode, setMode] = useState<'picker' | 'create'>('picker');
+    const [mode, setMode] = useState<'picker' | 'create' | 'places'>('picker');
     const [newName, setNewName] = useState('');
     const [creating, setCreating] = useState(false);
+    const [savedPlaceList, setSavedPlaceList] = useState<PlaceListKind | null>(null);
+    const [savingPlace, setSavingPlace] = useState(false);
+    const auth = useAuthOptional();
+    const isOwnPost =
+        (!!post.user_id && String(post.user_id) === String(userId)) ||
+        (!!auth?.user?.handle &&
+            String(post.userHandle || '')
+                .replace(/^@/, '')
+                .trim()
+                .toLowerCase() ===
+                String(auth.user.handle || '')
+                    .replace(/^@/, '')
+                    .trim()
+                    .toLowerCase());
+    const postPlaceName = placeNameFromPost(post);
+    const canSaveToPlaces = Boolean(postPlaceName);
     /** Ignore backdrop presses until the open animation finishes. */
     const [backdropArmed, setBackdropArmed] = useState(false);
     const autoSavedRef = useRef(false);
@@ -100,16 +123,37 @@ export default function SavePostModal({ post, userId, visible, onClose, onSaved 
             setBackdropArmed(false);
             setMode('picker');
             setNewName('');
+            setSavedPlaceList(null);
+            setSavingPlace(false);
             return;
         }
         autoSavedRef.current = false;
         setBackdropArmed(false);
         setMode('picker');
         setNewName('');
+        setSavingPlace(false);
         const t = setTimeout(() => setBackdropArmed(true), 420);
         void load();
         return () => clearTimeout(t);
     }, [visible, userId, post.id]);
+
+    useEffect(() => {
+        if (!visible || !isOwnPost) {
+            setSavedPlaceList(null);
+            return;
+        }
+        let cancelled = false;
+        void fetchPlacePostStatus(post.id)
+            .then((status) => {
+                if (!cancelled) setSavedPlaceList(status.saved ? status.list : null);
+            })
+            .catch(() => {
+                if (!cancelled) setSavedPlaceList(null);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [visible, isOwnPost, post.id]);
 
     useEffect(() => {
         if (!visible || loading || autoSavedRef.current) return;
@@ -210,6 +254,35 @@ export default function SavePostModal({ post, userId, visible, onClose, onSaved 
     const cancelCreate = () => {
         setNewName('');
         setMode('picker');
+    };
+
+    const openSaveToPlaces = () => {
+        if (!canSaveToPlaces) {
+            gazetteerAlert('No location', 'Add a location to this post before saving it to Places.');
+            return;
+        }
+        setMode('places');
+    };
+
+    const saveToPlacesList = async (list: PlaceListKind) => {
+        if (!auth?.user || savingPlace) return;
+        setSavingPlace(true);
+        try {
+            const result = await savePostToPlaces({ post, user: auth.user, list });
+            setSavedPlaceList(result.saved ? result.list : null);
+            auth.login({
+                ...auth.user,
+                placesTraveled: result.places_traveled,
+                favouritePlaces: result.favourite_places,
+                placeCovers: result.place_covers,
+            });
+            onClose();
+        } catch (error) {
+            const detail = error instanceof Error && error.message ? error.message : 'Please try again.';
+            gazetteerAlert('Could not save to Places', detail);
+        } finally {
+            setSavingPlace(false);
+        }
     };
 
     const createNew = async () => {
@@ -321,6 +394,63 @@ export default function SavePostModal({ post, userId, visible, onClose, onSaved 
                         </Text>
                     </View>
                 </>
+            ) : mode === 'places' ? (
+                <>
+                    <View style={styles.createHeader}>
+                        <Pressable onPress={() => setMode('picker')} hitSlop={10} style={styles.headerSide}>
+                            <Text style={styles.headerAction}>Back</Text>
+                        </Pressable>
+                        <Text style={styles.createTitle}>Save to Places</Text>
+                        <View style={styles.headerSideRight} />
+                    </View>
+                    <Text style={styles.placesHint}>
+                        {postPlaceName
+                            ? `Save ${postPlaceName} to Traveled or Favourites.`
+                            : 'Add a location to this post before saving it to Places.'}
+                    </Text>
+                    <Pressable
+                        style={styles.placesRow}
+                        onPress={() => void saveToPlacesList('traveled')}
+                        disabled={savingPlace}
+                    >
+                        <View style={styles.newCollectionIcon}>
+                            <Icon
+                                name={savedPlaceList === 'traveled' ? 'location' : 'location-outline'}
+                                size={20}
+                                color={P.text}
+                            />
+                        </View>
+                        <Text style={styles.newCollectionText}>
+                            {savedPlaceList === 'traveled' ? 'Traveled · Saved' : 'Traveled'}
+                        </Text>
+                        {savingPlace ? (
+                            <ActivityIndicator size="small" color={P.accent} />
+                        ) : (
+                            <Icon name="chevron-forward" size={18} color={P.muted} />
+                        )}
+                    </Pressable>
+                    <Pressable
+                        style={styles.placesRow}
+                        onPress={() => void saveToPlacesList('favourites')}
+                        disabled={savingPlace}
+                    >
+                        <View style={styles.newCollectionIcon}>
+                            <Icon
+                                name={savedPlaceList === 'favourites' ? 'heart' : 'heart-outline'}
+                                size={20}
+                                color={P.text}
+                            />
+                        </View>
+                        <Text style={styles.newCollectionText}>
+                            {savedPlaceList === 'favourites' ? 'Favourites · Saved' : 'Favourites'}
+                        </Text>
+                        {savingPlace ? (
+                            <ActivityIndicator size="small" color={P.accent} />
+                        ) : (
+                            <Icon name="chevron-forward" size={18} color={P.muted} />
+                        )}
+                    </Pressable>
+                </>
             ) : (
                 <>
                     <View style={styles.pickerHeader}>
@@ -427,6 +557,36 @@ export default function SavePostModal({ post, userId, visible, onClose, onSaved 
                             })}
                         </ScrollView>
                     )}
+
+                    {isOwnPost ? (
+                        <Pressable
+                            style={[styles.placesSaveRow, !canSaveToPlaces && styles.placesSaveRowDisabled]}
+                            onPress={openSaveToPlaces}
+                        >
+                            <View style={styles.newCollectionIcon}>
+                                <Icon
+                                    name={savedPlaceList ? 'location' : 'location-outline'}
+                                    size={20}
+                                    color={P.text}
+                                />
+                            </View>
+                            <View style={styles.placesSaveCopy}>
+                                <Text style={styles.newCollectionText}>
+                                    {savedPlaceList === 'favourites'
+                                        ? 'Saved to Favourites'
+                                        : savedPlaceList === 'traveled'
+                                          ? 'Saved to Traveled'
+                                          : 'Save to Places'}
+                                </Text>
+                                {!canSaveToPlaces ? (
+                                    <Text style={styles.placesSaveHint}>Add a location to this post first</Text>
+                                ) : savedPlaceList ? (
+                                    <Text style={styles.placesSaveHint}>Tap to change or remove</Text>
+                                ) : null}
+                            </View>
+                            <Icon name="chevron-forward" size={18} color={P.muted} />
+                        </Pressable>
+                    ) : null}
 
                     <Pressable style={styles.newCollectionRow} onPress={openCreate}>
                         <View style={styles.newCollectionIcon}>
@@ -673,6 +833,46 @@ const styles = StyleSheet.create({
         paddingVertical: 14,
         borderTopWidth: StyleSheet.hairlineWidth,
         borderTopColor: P.border,
+        gap: 16,
+    },
+    placesSaveRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginTop: 16,
+        marginHorizontal: 16,
+        paddingVertical: 14,
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: P.border,
+        gap: 16,
+    },
+    placesSaveRowDisabled: {
+        opacity: 0.48,
+    },
+    placesSaveCopy: {
+        flex: 1,
+        minWidth: 0,
+    },
+    placesSaveHint: {
+        marginTop: 2,
+        color: P.placeholder,
+        fontSize: 12,
+        fontWeight: '500',
+    },
+    placesHint: {
+        color: P.placeholder,
+        fontSize: 13,
+        paddingHorizontal: 16,
+        paddingTop: 14,
+        paddingBottom: 6,
+        lineHeight: 18,
+    },
+    placesRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginHorizontal: 16,
+        paddingVertical: 14,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: P.border,
         gap: 16,
     },
     newCollectionIcon: {

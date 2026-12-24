@@ -44,6 +44,15 @@ import { setScenesLaunchPayload } from '../utils/scenesLaunchNative';
 import { setScenesViewerActive } from '../utils/scenesViewerActiveNative';
 import { buildShareablePostUrl } from '../utils/shareUrls';
 import { SHORTS_INDICATOR_RING_COLORS } from '../utils/storyRingNative';
+import { useAuthOptional } from '../context/Auth';
+import {
+    coverForPlace,
+    fetchPlacePostStatus,
+    normalizePlaceCovers,
+    savePostToPlaces,
+} from '../api/profilePlacePosts';
+import { placeNameFromPost } from '../utils/postPlaceName';
+import { gazetteerAlert } from '../utils/gazetteerAlertNative';
 
 export type ProfileGridTapOrigin = {
     x: number;
@@ -277,9 +286,85 @@ function ProfileGridPeekSheetBody({
     const [videoFrameReady, setVideoFrameReady] = useState(false);
     const [videoFailed, setVideoFailed] = useState(false);
     const [cardMuted, toggleCardMuted] = useGlobalVideoMuted();
+    const auth = useAuthOptional();
+    const [savedToTraveled, setSavedToTraveled] = useState(false);
+    const [savingTraveled, setSavingTraveled] = useState(false);
+    const isOwnPost =
+        (!!post.user_id && !!auth?.user?.id && String(post.user_id) === String(auth.user.id)) ||
+        (!!auth?.user?.handle &&
+            String(post.userHandle || '')
+                .replace(/^@/, '')
+                .trim()
+                .toLowerCase() ===
+                String(auth.user.handle || '')
+                    .replace(/^@/, '')
+                    .trim()
+                    .toLowerCase());
+    const postPlaceName = placeNameFromPost(post);
+    const canSaveToTraveled = Boolean(postPlaceName);
+    const showTraveledAction = !actions && isOwnPost;
+
+    useEffect(() => {
+        if (!showTraveledAction) {
+            setSavedToTraveled(false);
+            setSavingTraveled(false);
+            return;
+        }
+        const covers = normalizePlaceCovers(auth?.user?.placeCovers);
+        const cover = postPlaceName ? coverForPlace(covers, 'traveled', postPlaceName) : null;
+        const linkedHere = cover?.post_id === String(post.id);
+        setSavedToTraveled(linkedHere);
+        let cancelled = false;
+        void fetchPlacePostStatus(post.id)
+            .then((status) => {
+                if (cancelled) return;
+                setSavedToTraveled(Boolean(status.saved && status.list === 'traveled') || linkedHere);
+            })
+            .catch(() => {
+                if (!cancelled) setSavedToTraveled(linkedHere);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [auth?.user?.placeCovers, post.id, postPlaceName, showTraveledAction]);
+
+    const toggleTraveled = () => {
+        if (!auth?.user || savingTraveled) return;
+        if (!canSaveToTraveled) {
+            gazetteerAlert('No location', 'Add a location to this post before adding it to Traveled.');
+            return;
+        }
+        const viewer = auth.user;
+        setSavingTraveled(true);
+        void savePostToPlaces({ post, user: viewer, list: 'traveled' })
+            .then((result) => {
+                auth.login({
+                    ...viewer,
+                    placesTraveled: result.places_traveled,
+                    favouritePlaces: result.favourite_places,
+                    placeCovers: result.place_covers,
+                });
+                setSavedToTraveled(Boolean(result.saved && result.list === 'traveled'));
+            })
+            .catch((error) => {
+                const detail = error instanceof Error && error.message ? error.message : 'Please try again.';
+                gazetteerAlert('Could not update Traveled', detail);
+            })
+            .finally(() => setSavingTraveled(false));
+    };
+
     const actionRows = actions ?? [
         { label: 'Add to Story', icon: 'sparkles-outline', onPress: () => onAddToStory?.() },
         { label: 'Share', icon: 'paper-plane-outline', onPress: () => onShare?.() },
+        ...(showTraveledAction
+            ? [
+                  {
+                      label: savedToTraveled ? 'Remove from Traveled' : 'Add to Traveled',
+                      icon: savedToTraveled ? 'close-circle-outline' : 'location-outline',
+                      onPress: toggleTraveled,
+                  },
+              ]
+            : []),
         { label: 'View in fullscreen', icon: 'expand-outline', onPress: () => onViewFullscreen?.() },
     ];
     const target = useMemo(
@@ -495,15 +580,25 @@ function ProfileGridPeekSheetBody({
                 >
                     <FrameEdge color={borderColor} style={styles.actionsGradient}>
                     <View style={styles.actions}>
-                    {actionRows.map((action, index) => (
-                        <View key={action.label}>
+                    {actionRows.map((action, index) => {
+                        const traveledRow = showTraveledAction && action.label.includes('Traveled');
+                        return (
+                        <View key={`${action.label}-${index}`}>
                             {index > 0 ? <View style={styles.divider} /> : null}
-                            <Pressable style={styles.actionRow} onPress={action.onPress}>
+                            <Pressable
+                                style={[
+                                    styles.actionRow,
+                                    traveledRow && !canSaveToTraveled ? styles.actionRowDisabled : null,
+                                ]}
+                                onPress={action.onPress}
+                                disabled={traveledRow && savingTraveled}
+                            >
                                 <Text style={styles.actionLabel}>{action.label}</Text>
                                 <Icon name={action.icon} size={20} color="#FFFFFF" />
                             </Pressable>
                         </View>
-                    ))}
+                        );
+                    })}
                     </View>
                     </FrameEdge>
                 </Animated.View>
@@ -637,6 +732,9 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 16,
         fontWeight: '600',
+    },
+    actionRowDisabled: {
+        opacity: 0.48,
     },
     divider: {
         height: StyleSheet.hairlineWidth,

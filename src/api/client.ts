@@ -679,6 +679,7 @@ export function mapLaravelUserToAppFields(apiUser: Record<string, unknown>): Rec
         bio: apiUser.bio as string | undefined,
         placesTraveled: Array.isArray(pt) ? (pt as string[]).filter((s) => typeof s === 'string') : undefined,
         favouritePlaces: Array.isArray(fp) ? (fp as string[]).filter((s) => typeof s === 'string') : undefined,
+        placeCovers: apiUser.place_covers ?? apiUser.placeCovers,
         interests: Array.isArray(apiUser.interests)
             ? (apiUser.interests as unknown[]).filter((s) => typeof s === 'string')
             : apiUser.interests === null

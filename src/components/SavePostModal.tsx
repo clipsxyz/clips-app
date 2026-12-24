@@ -1,6 +1,6 @@
 import React from 'react';
 import { Collection, Post } from '../types';
-import { FiX, FiPlus, FiBookmark, FiCheck, FiChevronRight } from 'react-icons/fi';
+import { FiX, FiPlus, FiBookmark, FiCheck, FiChevronRight, FiMapPin, FiHeart } from 'react-icons/fi';
 import {
     createCollection,
     getUserCollections,
@@ -13,6 +13,13 @@ import { showToast } from '../utils/toast';
 import CollectionCoverThumb from './CollectionCoverThumb';
 import { resolvePostThumbnail } from '../api/collections';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
+import { useAuthOptional } from '../context/Auth';
+import {
+    fetchPlacePostStatus,
+    savePostToPlaces,
+    type PlaceListKind,
+} from '../api/profilePlacePosts';
+import { placeNameFromPost } from '../utils/postPlaceName';
 
 const SHEET_GRADIENT = 'linear-gradient(160deg, #03091B 0%, #071330 42%, #160830 78%, #0A051C 100%)';
 const DEFAULT_COLLECTION_NAME = 'All Posts';
@@ -33,7 +40,24 @@ export default function SavePostModal({ post, userId, isOpen, onClose, onSaved }
     const [isLoading, setIsLoading] = React.useState(false);
     const [isSaving, setIsSaving] = React.useState<string | null>(null); // Collection ID being saved to
     const [thumbFailed, setThumbFailed] = React.useState(false);
+    const [placesPickerOpen, setPlacesPickerOpen] = React.useState(false);
+    const [savedPlaceList, setSavedPlaceList] = React.useState<PlaceListKind | null>(null);
+    const [savingPlace, setSavingPlace] = React.useState(false);
     const autoSavedOnceRef = React.useRef(false);
+    const auth = useAuthOptional();
+    const isOwnPost =
+        (!!post.user_id && String(post.user_id) === String(userId)) ||
+        (!!auth?.user?.handle &&
+            String(post.userHandle || '')
+                .replace(/^@/, '')
+                .trim()
+                .toLowerCase() ===
+                String(auth.user.handle || '')
+                    .replace(/^@/, '')
+                    .trim()
+                    .toLowerCase());
+    const postPlaceName = placeNameFromPost(post);
+    const canSaveToPlaces = Boolean(postPlaceName);
 
     // Load collections and check which ones contain this post
     React.useEffect(() => {
@@ -41,8 +65,33 @@ export default function SavePostModal({ post, userId, isOpen, onClose, onSaved }
             loadCollections();
             autoSavedOnceRef.current = false;
             setThumbFailed(false);
+            setIsCreatingCollection(false);
+            setPlacesPickerOpen(false);
+            setSavingPlace(false);
+        } else {
+            setPlacesPickerOpen(false);
+            setSavedPlaceList(null);
+            setSavingPlace(false);
         }
     }, [isOpen, userId, post.id]);
+
+    React.useEffect(() => {
+        if (!isOpen || !isOwnPost) {
+            setSavedPlaceList(null);
+            return;
+        }
+        let cancelled = false;
+        void fetchPlacePostStatus(post.id)
+            .then((status) => {
+                if (!cancelled) setSavedPlaceList(status.saved ? status.list : null);
+            })
+            .catch(() => {
+                if (!cancelled) setSavedPlaceList(null);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [isOpen, isOwnPost, post.id]);
 
     React.useEffect(() => {
         if (!isOpen || !userId || isLoading || autoSavedOnceRef.current) return;
@@ -134,6 +183,35 @@ export default function SavePostModal({ post, userId, isOpen, onClose, onSaved }
         }
     }
 
+    const openSaveToPlaces = () => {
+        if (!canSaveToPlaces) {
+            showToast('Add a location to this post before saving it to Places.');
+            return;
+        }
+        setPlacesPickerOpen(true);
+    };
+
+    const saveToPlacesList = async (list: PlaceListKind) => {
+        if (!auth?.user || savingPlace) return;
+        setSavingPlace(true);
+        try {
+            const result = await savePostToPlaces({ post, user: auth.user, list });
+            setSavedPlaceList(result.saved ? result.list : null);
+            auth.login({
+                ...auth.user,
+                placesTraveled: result.places_traveled,
+                favouritePlaces: result.favourite_places,
+                placeCovers: result.place_covers,
+            });
+            onClose();
+        } catch (error) {
+            const detail = error instanceof Error && error.message ? error.message : 'Please try again.';
+            showToast(`Could not save to Places. ${detail}`);
+        } finally {
+            setSavingPlace(false);
+        }
+    };
+
     if (!isOpen) return null;
     const isLikelyVideoUrl = (url: string) => /\.(mp4|webm|mov)(\?.*)?$/i.test(url);
     const firstPreviewMedia =
@@ -175,13 +253,62 @@ export default function SavePostModal({ post, userId, isOpen, onClose, onSaved }
                     <div className="h-1 w-10 rounded-full bg-white/30" />
                 </div>
                 <div className="relative flex min-h-11 items-center justify-center px-4 pb-2">
-                    <h2 className="text-base font-semibold text-white">{isCreatingCollection ? 'New collection' : 'Save'}</h2>
-                    <button type="button" onClick={onClose} className="absolute right-3.5 top-0 flex h-9 w-9 items-center justify-center text-white" aria-label="Close">
-                        <FiX size={22} />
-                    </button>
+                    {placesPickerOpen ? (
+                        <button
+                            type="button"
+                            onClick={() => setPlacesPickerOpen(false)}
+                            className="absolute left-3.5 top-0 flex h-9 items-center text-sm font-semibold text-white"
+                        >
+                            Back
+                        </button>
+                    ) : null}
+                    <h2 className="text-base font-semibold text-white">
+                        {isCreatingCollection ? 'New collection' : placesPickerOpen ? 'Save to Places' : 'Save'}
+                    </h2>
+                    {placesPickerOpen ? null : (
+                        <button type="button" onClick={onClose} className="absolute right-3.5 top-0 flex h-9 w-9 items-center justify-center text-white" aria-label="Close">
+                            <FiX size={22} />
+                        </button>
+                    )}
                 </div>
 
-                {isCreatingCollection ? (
+                {placesPickerOpen ? (
+                    <div className="px-4 pb-4">
+                        <p className="mb-3 text-[13px] leading-[18px] text-[#94A3B8]">
+                            {postPlaceName
+                                ? `Save ${postPlaceName} to Traveled or Favourites.`
+                                : 'Add a location to this post before saving it to Places.'}
+                        </p>
+                        <button
+                            type="button"
+                            onClick={() => void saveToPlacesList('traveled')}
+                            disabled={savingPlace}
+                            className="flex w-full items-center gap-3 rounded-xl px-1 py-3 text-left disabled:opacity-60"
+                        >
+                            <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-[rgba(15,36,48,0.72)] text-white">
+                                <FiMapPin size={20} />
+                            </span>
+                            <span className="flex-1 text-sm font-semibold text-white">
+                                {savedPlaceList === 'traveled' ? 'Traveled · Saved' : 'Traveled'}
+                            </span>
+                            <FiChevronRight className="text-[#D1E4FF]" size={18} />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => void saveToPlacesList('favourites')}
+                            disabled={savingPlace}
+                            className="flex w-full items-center gap-3 rounded-xl px-1 py-3 text-left disabled:opacity-60"
+                        >
+                            <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-[rgba(15,36,48,0.72)] text-white">
+                                <FiHeart size={20} />
+                            </span>
+                            <span className="flex-1 text-sm font-semibold text-white">
+                                {savedPlaceList === 'favourites' ? 'Favourites · Saved' : 'Favourites'}
+                            </span>
+                            <FiChevronRight className="text-[#D1E4FF]" size={18} />
+                        </button>
+                    </div>
+                ) : isCreatingCollection ? (
                     <div className="px-4 pb-4">
                         <div className="mb-4 flex h-24 w-24 items-center justify-center overflow-hidden rounded-xl bg-[rgba(15,36,48,0.88)]">
                             {postThumb}
@@ -295,6 +422,36 @@ export default function SavePostModal({ post, userId, isOpen, onClose, onSaved }
                                 })}
                             </div>
                         )}
+                        {isOwnPost ? (
+                            <button
+                                type="button"
+                                onClick={openSaveToPlaces}
+                                className={`mx-4 mt-2 flex items-center gap-3 rounded-xl px-1 py-3 text-left ${canSaveToPlaces ? '' : 'opacity-50'}`}
+                            >
+                                <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-[rgba(15,36,48,0.72)] text-white">
+                                    <FiMapPin size={20} />
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                    <span className="block text-sm font-semibold text-white">
+                                        {savedPlaceList === 'favourites'
+                                            ? 'Saved to Favourites'
+                                            : savedPlaceList === 'traveled'
+                                              ? 'Saved to Traveled'
+                                              : 'Save to Places'}
+                                    </span>
+                                    {!canSaveToPlaces ? (
+                                        <span className="mt-0.5 block text-xs font-medium text-[#94A3B8]">
+                                            Add a location to this post first
+                                        </span>
+                                    ) : savedPlaceList ? (
+                                        <span className="mt-0.5 block text-xs font-medium text-[#94A3B8]">
+                                            Tap to change or remove
+                                        </span>
+                                    ) : null}
+                                </span>
+                                <FiChevronRight className="text-[#D1E4FF]" size={18} />
+                            </button>
+                        ) : null}
                         <button
                             type="button"
                             onClick={() => setIsCreatingCollection(true)}

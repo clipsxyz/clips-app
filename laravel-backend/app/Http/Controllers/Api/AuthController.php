@@ -364,7 +364,13 @@ class AuthController extends Controller
             $user->syncLiveAudienceCounts(true);
         }
 
-        return response()->json($user instanceof User ? $user->toApiArray() : $user);
+        if ($user instanceof User) {
+            return response()->json(
+                app(\App\Services\UserPlacePostService::class)->attachCovers($user->toApiArray(), $user)
+            );
+        }
+
+        return response()->json($user);
     }
 
     /**

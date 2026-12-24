@@ -82,6 +82,7 @@ import { isTextOnlyPost, isVideoPost } from '../utils/effectiveTextPostStyleNati
 import { getEffectivePlacesTraveled, formatProfileStatCount } from '../utils/effectivePlacesTraveled';
 import { writePendingLocationFeed } from '../utils/pendingLocationNative';
 import ProfilePlacesSheet from '../components/ProfilePlacesSheet.native';
+import type { PlaceCover } from '../api/profilePlacePosts';
 import { navigateMainTab } from '../navigation/mainTabs';
 import { getStableUserId } from '../utils/userId';
 import type { ProfilePostNotifyLevel } from '../utils/profilePostNotifyPrefs';
@@ -1007,6 +1008,16 @@ const result = await followOrRequest({
         })();
     };
 
+    const openPlaceOrPost = (place: string, cover?: PlaceCover | null) => {
+        const postId = String(cover?.post_id || '').trim();
+        if (postId) {
+            setShowTraveledModal(false);
+            navigation.navigate('PostDetail', { postId });
+            return;
+        }
+        openPlaceNewsfeed(place);
+    };
+
     const renderProfileGridItem = useCallback(
         ({ item }: { item: Post }) => (
             <ProfileGridTapCell post={item} style={styles.gridTile} onOpen={openGridTap}>
@@ -1486,8 +1497,19 @@ const result = await followOrRequest({
                 visible={showTraveledModal}
                 traveled={effectivePlaces}
                 favourites={favouritePlaces}
+                avatarUrl={profileUser?.avatarUrl || getAvatarForHandle(decodedHandle)}
+                name={profileDisplayName}
+                handle={profileUser?.handle || decodedHandle}
+                locationHint={
+                    profileUser?.national || profileUser?.regional || profileUser?.local || null
+                }
+                placeCovers={
+                    (profileUser as { placeCovers?: unknown; place_covers?: unknown } | null)?.placeCovers ||
+                    (profileUser as { place_covers?: unknown } | null)?.place_covers ||
+                    (isOwnProfile ? user?.placeCovers : undefined)
+                }
                 onDismiss={() => setShowTraveledModal(false)}
-                onSelectPlace={openPlaceNewsfeed}
+                onSelectPlace={openPlaceOrPost}
                 refreshing={loading}
                 onRefresh={() => {
                     void loadProfile();

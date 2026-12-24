@@ -14,6 +14,13 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import type { Post } from '../types';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { buildShareablePostUrl } from '../utils/shareUrls';
+import { useAuthOptional } from '../context/Auth';
+import {
+    fetchPlacePostStatus,
+    savePostToPlaces,
+    type PlaceListKind,
+} from '../api/profilePlacePosts';
+import { placeNameFromPost } from '../utils/postPlaceName';
 import {
     UCL_CANVAS_NAVY,
     UCL_SHEET_GRADIENT,
@@ -87,6 +94,9 @@ export default function PostOverflowMenuModal({
     onBlock,
 }: PostOverflowMenuModalProps) {
     const [busy, setBusy] = React.useState(false);
+    const [placesPickerOpen, setPlacesPickerOpen] = React.useState(false);
+    const [savedPlaceList, setSavedPlaceList] = React.useState<PlaceListKind | null>(null);
+    const auth = useAuthOptional();
 
     const isOwn =
         !!viewerHandle &&
@@ -116,6 +126,56 @@ export default function PostOverflowMenuModal({
             gazetteerAlert('Link copied', 'Post link copied to clipboard.');
         } catch {
             gazetteerAlert('Could not copy', 'Please try again.');
+        }
+    };
+
+    React.useEffect(() => {
+        if (!visible || !post || !isOwn) {
+            setPlacesPickerOpen(false);
+            setSavedPlaceList(null);
+            return;
+        }
+        let cancelled = false;
+        void fetchPlacePostStatus(post.id)
+            .then((status) => {
+                if (!cancelled) setSavedPlaceList(status.saved ? status.list : null);
+            })
+            .catch(() => {
+                if (!cancelled) setSavedPlaceList(null);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [visible, post, isOwn]);
+
+    const openSaveToPlaces = () => {
+        if (!post) return;
+        if (!placeNameFromPost(post)) {
+            gazetteerAlert('No location', 'Add a location to this post before saving it to Places.');
+            return;
+        }
+        setPlacesPickerOpen(true);
+    };
+
+    const saveToPlacesList = async (list: PlaceListKind) => {
+        if (!post || !auth?.user) return;
+        setBusy(true);
+        try {
+            const result = await savePostToPlaces({ post, user: auth.user, list });
+            setSavedPlaceList(result.saved ? result.list : null);
+            auth.login({
+                ...auth.user,
+                placesTraveled: result.places_traveled,
+                favouritePlaces: result.favourite_places,
+                placeCovers: result.place_covers,
+            });
+            setPlacesPickerOpen(false);
+            onClose();
+        } catch (error) {
+            const detail = error instanceof Error && error.message ? error.message : 'Please try again.';
+            gazetteerAlert('Could not save to Places', detail);
+        } finally {
+            setBusy(false);
         }
     };
 
@@ -165,11 +225,32 @@ export default function PostOverflowMenuModal({
                         style={styles.sheetCanvas}
                     >
                     <View style={styles.grabber} />
-                    <Text style={styles.title}>Post options</Text>
+                    <Text style={styles.title}>{placesPickerOpen ? 'Save to Places' : 'Post options'}</Text>
                     {busy ? (
                         <ActivityIndicator color={UCL_TEXT_PRIMARY} style={{ marginVertical: 12 }} />
                     ) : null}
                     <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
+                        {placesPickerOpen ? (
+                            <>
+                                <Row
+                                    icon={savedPlaceList === 'traveled' ? 'location' : 'location-outline'}
+                                    label={savedPlaceList === 'traveled' ? 'Traveled · Saved' : 'Traveled'}
+                                    onPress={() => void saveToPlacesList('traveled')}
+                                />
+                                <Row
+                                    icon={savedPlaceList === 'favourites' ? 'heart' : 'heart-outline'}
+                                    label={savedPlaceList === 'favourites' ? 'Favourites · Saved' : 'Favourites'}
+                                    onPress={() => void saveToPlacesList('favourites')}
+                                />
+                                <TouchableOpacity
+                                    style={styles.cancelBtn}
+                                    onPress={() => setPlacesPickerOpen(false)}
+                                >
+                                    <Text style={styles.cancelText}>Back</Text>
+                                </TouchableOpacity>
+                            </>
+                        ) : (
+                        <>
                         {isOwn && onCreateGroup ? (
                             <Row
                                 icon="people-outline"
@@ -182,6 +263,20 @@ export default function PostOverflowMenuModal({
                         ) : null}
 
                         <Row icon="link-outline" label="Copy link" onPress={() => run(async () => { await copyLink(); onClose(); })} />
+
+                        {isOwn ? (
+                            <Row
+                                icon={savedPlaceList ? 'location' : 'location-outline'}
+                                label={
+                                    savedPlaceList === 'favourites'
+                                        ? 'Saved to Favourites'
+                                        : savedPlaceList === 'traveled'
+                                          ? 'Saved to Traveled'
+                                          : 'Save to Places'
+                                }
+                                onPress={openSaveToPlaces}
+                            />
+                        ) : null}
 
                         <Row
                             icon={isSaved ? 'bookmark' : 'bookmark-outline'}
@@ -373,6 +468,8 @@ export default function PostOverflowMenuModal({
                         <TouchableOpacity style={styles.cancelBtn} onPress={onClose}>
                             <Text style={styles.cancelText}>Cancel</Text>
                         </TouchableOpacity>
+                        </>
+                        )}
                     </ScrollView>
                     </LinearGradient>
                 </TouchableOpacity>

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FiMaximize2, FiShare2, FiVolume2, FiVolumeX } from 'react-icons/fi';
+import { FiMapPin, FiMaximize2, FiShare2, FiVolume2, FiVolumeX, FiX } from 'react-icons/fi';
 import type { Post } from '../types';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import { resolvePostThumbnail } from '../api/collections';
@@ -14,6 +14,15 @@ import {
 import { isTextCardStyleId, TEXT_CARD_STYLES } from '../utils/textCardStyles';
 import { formatProfileDisplayHandle } from '../utils/profileShareUrl';
 import { SHORTS_INDICATOR_RING_COLORS } from '../utils/storyRingNative';
+import { useAuthOptional } from '../context/Auth';
+import {
+  coverForPlace,
+  fetchPlacePostStatus,
+  normalizePlaceCovers,
+  savePostToPlaces,
+} from '../api/profilePlacePosts';
+import { placeNameFromPost } from '../utils/postPlaceName';
+import { showToast } from '../utils/toast';
 
 const SHORTS_EDGE = `linear-gradient(135deg, ${SHORTS_INDICATOR_RING_COLORS.join(', ')})`;
 
@@ -82,8 +91,25 @@ export default function ProfileGridTapCard({
   const [closing, setClosing] = useState(false);
   const [textFull, setTextFull] = useState(false);
   const [muted, setMuted] = useState(true);
+  const [savedToTraveled, setSavedToTraveled] = useState(false);
+  const [savingTraveled, setSavingTraveled] = useState(false);
   const videoEl = useRef<HTMLVideoElement>(null);
-  const actionCount = actions?.length || 3;
+  const auth = useAuthOptional();
+  const isOwnPost =
+    (!!post.user_id && !!auth?.user?.id && String(post.user_id) === String(auth.user.id)) ||
+    (!!auth?.user?.handle &&
+      String(post.userHandle || '')
+        .replace(/^@/, '')
+        .trim()
+        .toLowerCase() ===
+        String(auth.user.handle || '')
+          .replace(/^@/, '')
+          .trim()
+          .toLowerCase());
+  const postPlaceName = placeNameFromPost(post);
+  const canSaveToTraveled = Boolean(postPlaceName);
+  const showTraveledAction = !actions && isOwnPost;
+  const actionCount = actions?.length || (showTraveledAction ? 4 : 3);
   const frame = useMemo(
     () => profileGridCardFrame(window.innerWidth, window.innerHeight, actionCount),
     [post.id, actionCount],
@@ -104,6 +130,55 @@ export default function ProfileGridTapCard({
     });
     return () => window.cancelAnimationFrame(id);
   }, [post.id]);
+
+  useEffect(() => {
+    if (!showTraveledAction) {
+      setSavedToTraveled(false);
+      setSavingTraveled(false);
+      return;
+    }
+    const covers = normalizePlaceCovers(auth?.user?.placeCovers);
+    const cover = postPlaceName ? coverForPlace(covers, 'traveled', postPlaceName) : null;
+    const linkedHere = cover?.post_id === String(post.id);
+    setSavedToTraveled(linkedHere);
+    let cancelled = false;
+    void fetchPlacePostStatus(post.id)
+      .then((status) => {
+        if (cancelled) return;
+        setSavedToTraveled(Boolean(status.saved && status.list === 'traveled') || linkedHere);
+      })
+      .catch(() => {
+        if (!cancelled) setSavedToTraveled(linkedHere);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [auth?.user?.placeCovers, post.id, postPlaceName, showTraveledAction]);
+
+  const toggleTraveled = () => {
+    if (!auth?.user || savingTraveled) return;
+    if (!canSaveToTraveled) {
+      showToast('Add a location to this post before adding it to Traveled.');
+      return;
+    }
+    const viewer = auth.user;
+    setSavingTraveled(true);
+    void savePostToPlaces({ post, user: viewer, list: 'traveled' })
+      .then((result) => {
+        auth.login({
+          ...viewer,
+          placesTraveled: result.places_traveled,
+          favouritePlaces: result.favourite_places,
+          placeCovers: result.place_covers,
+        });
+        setSavedToTraveled(Boolean(result.saved && result.list === 'traveled'));
+      })
+      .catch((error) => {
+        const detail = error instanceof Error && error.message ? error.message : 'Please try again.';
+        showToast(`Could not update Traveled. ${detail}`);
+      })
+      .finally(() => setSavingTraveled(false));
+  };
 
   useEffect(() => {
     const node = videoEl.current;
@@ -261,6 +336,20 @@ export default function ProfileGridTapCard({
                 Share
                 <FiShare2 className="h-5 w-5" />
               </button>
+              {showTraveledAction ? (
+                <>
+                  <div className="ml-4 h-px bg-white/15" />
+                  <button
+                    type="button"
+                    className={`flex min-h-[52px] w-full items-center justify-between px-4 text-left text-[16px] font-semibold ${canSaveToTraveled ? '' : 'opacity-50'}`}
+                    onClick={toggleTraveled}
+                    disabled={savingTraveled}
+                  >
+                    {savedToTraveled ? 'Remove from Traveled' : 'Add to Traveled'}
+                    {savedToTraveled ? <FiX className="h-5 w-5" /> : <FiMapPin className="h-5 w-5" />}
+                  </button>
+                </>
+              ) : null}
               <div className="ml-4 h-px bg-white/15" />
               <button
                 type="button"

@@ -23,6 +23,10 @@ export type User = {
   };
   placesTraveled?: string[]; // Places the user has traveled to
   favouritePlaces?: string[]; // Places the user marks as favourites
+  placeCovers?: {
+    traveled?: Record<string, { post_id: string; thumbnail_url: string | null; video_url?: string | null; media_type?: string | null; saved_at?: string | null }>;
+    favourites?: Record<string, { post_id: string; thumbnail_url: string | null; video_url?: string | null; media_type?: string | null; saved_at?: string | null }>;
+  };
   is_verified?: boolean; // Backend field
   is_private?: boolean; // Backend field - profile privacy setting
   emailDigestEnabled?: boolean; // Inactive "what you missed" digest emails
