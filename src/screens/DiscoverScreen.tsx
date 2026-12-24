@@ -38,7 +38,9 @@ import Reanimated, {
     withTiming,
 } from 'react-native-reanimated';
 import { useAuth } from '../context/Auth';
-import { fetchPostsPage } from '../api/client';
+import { fetchFollowing, fetchPostsPage } from '../api/client';
+import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
+import { resolvePostThumbnail } from '../api/collections';
 import {
     isVideoMediaUri,
     postHasVideoMedia,
@@ -164,14 +166,20 @@ function DiscoverLocationRailCard({
     index = 0,
     previewVideoUri = null,
     screenFocused = true,
+    icon = null,
+    hint = null,
+    accessibilityLabel,
 }: {
     destination: DiscoverDestination;
     coverUri: string;
     onPress: () => void;
     index?: number;
-    /** Optional muted looping MP4 (national / 2nd card only). */
+    /** Optional muted looping MP4 preview. */
     previewVideoUri?: string | null;
     screenFocused?: boolean;
+    icon?: string | null;
+    hint?: string | null;
+    accessibilityLabel?: string;
 }) {
     const [failed, setFailed] = useState(false);
     const [videoFailed, setVideoFailed] = useState(false);
@@ -183,6 +191,8 @@ function DiscoverLocationRailCard({
     const reducedMotion = useReducedMotion();
     const kenBurns = useSharedValue(0);
     const panDir = index % 2 === 0 ? -1 : 1;
+    const showHint = Boolean(String(hint || '').trim());
+    const showIcon = Boolean(String(icon || '').trim());
 
     useEffect(() => {
         setFailed(false);
@@ -235,7 +245,7 @@ function DiscoverLocationRailCard({
             activeOpacity={0.88}
             style={styles.waLocationCard}
             accessibilityRole="button"
-            accessibilityLabel={`Open ${destination.city} newsfeed`}
+            accessibilityLabel={accessibilityLabel || `Open ${destination.city} newsfeed`}
         >
             <LinearGradient
                 colors={[fallback[0], fallback[1]]}
@@ -288,14 +298,36 @@ function DiscoverLocationRailCard({
                 </View>
             ) : null}
             <LinearGradient
-                colors={['transparent', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.78)']}
+                colors={
+                    showHint
+                        ? ['rgba(0,0,0,0.18)', 'rgba(0,0,0,0.42)', 'rgba(0,0,0,0.62)']
+                        : ['transparent', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.78)']
+                }
                 locations={[0.35, 0.72, 1]}
                 style={styles.waLocationScrim}
                 pointerEvents="none"
             />
-            <Text style={styles.waLocationLabel} numberOfLines={1}>
-                {destination.city}
-            </Text>
+            {showHint ? (
+                <View style={styles.waLocationHintWrap} pointerEvents="none">
+                    {showIcon ? (
+                        <Icon name={String(icon)} size={ox(22)} color="#FFFFFF" />
+                    ) : null}
+                    <Text style={styles.waLocationHint} numberOfLines={4}>
+                        {hint}
+                    </Text>
+                </View>
+            ) : (
+                <>
+                    {showIcon ? (
+                        <View style={styles.waLocationBadge} pointerEvents="none">
+                            <Icon name={String(icon)} size={ox(14)} color="#FFFFFF" />
+                        </View>
+                    ) : null}
+                    <Text style={styles.waLocationLabel} numberOfLines={1}>
+                        {destination.city}
+                    </Text>
+                </>
+            )}
             {/* TextureView ignores pointerEvents — catch taps above the surface. */}
             <View style={styles.waLocationTapCatcher} pointerEvents="box-only" />
         </TouchableOpacity>
@@ -364,8 +396,13 @@ export default function DiscoverScreen({ navigation }: any) {
         localSpots: [],
         sampleCounts: {},
     });
-    /** Latest national-feed MP4 for the 2nd rail card preview. */
+    /** Latest national-feed MP4 for the national rail card preview. */
     const [nationalPreviewVideoUri, setNationalPreviewVideoUri] = useState<string | null>(null);
+    /** Following-feed still/MP4 for the first rail card. */
+    const [followingPreviewCoverUri, setFollowingPreviewCoverUri] = useState<string | null>(null);
+    const [followingPreviewVideoUri, setFollowingPreviewVideoUri] = useState<string | null>(null);
+    /** null until the following list is checked. */
+    const [followsAnyone, setFollowsAnyone] = useState<boolean | null>(null);
     const [searchModalOpen, setSearchModalOpen] = useState(false);
     const [whereExpanded, setWhereExpanded] = useState(false);
     const whereExpandProgress = useSharedValue(0);
@@ -400,6 +437,11 @@ export default function DiscoverScreen({ navigation }: any) {
             }),
         [activePlaces, user?.local, user?.regional, user?.national],
     );
+    const regionalRailKey = discoverRegionalPillLabel(user?.regional, '').toLowerCase();
+    const railDestinations = useMemo(() => {
+        if (!regionalRailKey) return destinations;
+        return destinations.filter((destination) => destination.city.toLowerCase() !== regionalRailKey);
+    }, [destinations, regionalRailKey]);
 
     useFocusEffect(
         React.useCallback(() => {
@@ -456,6 +498,73 @@ export default function DiscoverScreen({ navigation }: any) {
             cancelled = true;
         };
     }, [isDiscoverFocused, user?.id, user?.national]);
+
+    /** Following-feed preview for the first rail card; empty prompt if you follow nobody. */
+    useEffect(() => {
+        if (!isDiscoverFocused) return;
+        const handle = String(user?.handle || '').trim();
+        const userId = user?.id ? String(user.id) : undefined;
+        if (!handle) {
+            setFollowsAnyone(false);
+            setFollowingPreviewCoverUri(null);
+            setFollowingPreviewVideoUri(null);
+            return;
+        }
+        let cancelled = false;
+        void (async () => {
+            try {
+                const followingRes = (await fetchFollowing(handle, 0, 1)) as { items?: unknown[] };
+                const followingItems = Array.isArray(followingRes?.items) ? followingRes.items : [];
+                const hasFollows = followingItems.length > 0;
+                if (cancelled) return;
+                setFollowsAnyone(hasFollows);
+                if (!hasFollows) {
+                    setFollowingPreviewCoverUri(null);
+                    setFollowingPreviewVideoUri(null);
+                    return;
+                }
+                const response = (await fetchPostsPage(0, 24, 'Following', userId)) as { items?: Post[] };
+                const items = Array.isArray(response?.items) ? response.items : [];
+                let cover: string | null = null;
+                let video: string | null = null;
+                const ownHandle = handle.replace(/^@/, '').toLowerCase();
+                for (const post of items) {
+                    if (!post) continue;
+                    if (post.user_id && userId && String(post.user_id) === userId) continue;
+                    const author = String(
+                        post.userHandle
+                        || (post as Post & { user_handle?: string; handle?: string }).user_handle
+                        || (post as Post & { handle?: string }).handle
+                        || '',
+                    )
+                        .replace(/^@/, '')
+                        .toLowerCase();
+                    if (author && author === ownHandle) continue;
+                    if (postHasVideoMedia(post)) {
+                        const playback = resolvePostPlaybackUri(post);
+                        if (playback && isVideoMediaUri(playback)) {
+                            video = resolvePublicMediaUrl(playback) || playback;
+                        }
+                    }
+                    const thumb = resolvePostThumbnail(post);
+                    if (thumb) cover = resolvePublicMediaUrl(thumb) || thumb;
+                    if (video || cover) break;
+                }
+                if (!cancelled) {
+                    setFollowingPreviewCoverUri(cover);
+                    setFollowingPreviewVideoUri(video);
+                }
+            } catch {
+                if (!cancelled) {
+                    setFollowingPreviewCoverUri(null);
+                    setFollowingPreviewVideoUri(null);
+                }
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [isDiscoverFocused, user?.handle, user?.id]);
 
     useEffect(() => {
         const showSub = Keyboard.addListener(
@@ -1022,30 +1131,41 @@ export default function DiscoverScreen({ navigation }: any) {
                         style={styles.waLocationRail}
                         decelerationRate="fast"
                     >
-                        {destinations.map((destination, index) => {
+                        <DiscoverLocationRailCard
+                            destination={{ city: 'Following', country: '', sampleCount: 0 }}
+                            coverUri={followsAnyone === false ? '' : followingPreviewCoverUri || ''}
+                            index={0}
+                            previewVideoUri={followsAnyone ? followingPreviewVideoUri : null}
+                            screenFocused={isDiscoverFocused}
+                            icon="people"
+                            hint={
+                                followsAnyone === false
+                                    ? 'Follow people to see their posts here'
+                                    : null
+                            }
+                            accessibilityLabel="Open Following feed"
+                            onPress={openFollowingFeed}
+                        />
+                        {railDestinations.map((destination, index) => {
                             const coverUri = resolveDiscoverDestinationCover(
                                 destination.city,
                                 activePlaces.covers,
                                 destination.country,
                             );
                             const proxy = discoverPlacePhotoUri(destination.city);
-                            // Second rail card only (national) — muted looping national MP4.
-                            const previewVideoUri =
-                                index === 1 ? nationalPreviewVideoUri : null;
+                            const isNationalCard =
+                                Boolean(nationalPlace) &&
+                                destination.city.toLowerCase() === nationalPlace.toLowerCase();
                             return (
                                 <DiscoverLocationRailCard
                                     key={destination.city}
                                     destination={destination}
                                     coverUri={proxy || coverUri}
-                                    index={index}
-                                    previewVideoUri={previewVideoUri}
+                                    index={index + 1}
+                                    previewVideoUri={isNationalCard ? nationalPreviewVideoUri : null}
                                     screenFocused={isDiscoverFocused}
                                     onPress={() => {
-                                        if (index === 0 && regionalPlace) {
-                                            openScopedFeed('regional', regionalPlace);
-                                            return;
-                                        }
-                                        if (index === 1 && nationalPlace) {
+                                        if (isNationalCard) {
                                             openScopedFeed('national', nationalPlace);
                                             return;
                                         }
@@ -1073,9 +1193,14 @@ export default function DiscoverScreen({ navigation }: any) {
                             onPress={openSearchModal}
                         />
                         <DiscoverWaActionPill
-                            label="Following"
-                            icon="people-outline"
-                            onPress={openFollowingFeed}
+                            label="Inbox"
+                            icon="paper-plane-outline"
+                            onPress={() =>
+                                navigateMainTab(navigation, 'Inbox', {
+                                    screen: 'InboxMain',
+                                    params: { initialTab: 'notifications' },
+                                })
+                            }
                         />
                         <DiscoverWaActionPill
                             label="Search"
@@ -1743,6 +1868,35 @@ const styles = StyleSheet.create({
         fontSize: ox(12),
         lineHeight: ox(15),
         fontWeight: '600',
+        includeFontPadding: false,
+    },
+    waLocationBadge: {
+        position: 'absolute',
+        top: ox(8),
+        left: ox(8),
+        zIndex: 3,
+        width: ox(24),
+        height: ox(24),
+        borderRadius: ox(12),
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(0,0,0,0.42)',
+    },
+    waLocationHintWrap: {
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 3,
+        paddingHorizontal: ox(8),
+        paddingVertical: ox(10),
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: ox(6),
+    },
+    waLocationHint: {
+        color: '#FFFFFF',
+        fontSize: ox(11),
+        lineHeight: ox(14),
+        fontWeight: '600',
+        textAlign: 'center',
         includeFontPadding: false,
     },
     waPillRow: {
