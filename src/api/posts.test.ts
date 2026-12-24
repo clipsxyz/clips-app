@@ -166,6 +166,34 @@ describe('transformLaravelPost follow flags', () => {
     expect(getFollowState(getState('viewer-1').follows, 'uSguy@NY')).toBe(true);
   });
 
+  it('does not let a stale Follow flag undo a just-saved follow', () => {
+    setFollowState('viewer-1', 'FollowKeep@NY', true);
+    const stale = transformLaravelPost({
+      ...base,
+      id: 'follow-p-stale',
+      user_handle: 'FollowKeep@NY',
+      is_following: false,
+      has_pending_follow: false,
+    });
+    const decorated = decorateForUser('viewer-1', stale);
+    expect(decorated.isFollowing).toBe(true);
+    expect(getFollowState(getState('viewer-1').follows, 'FollowKeep@NY')).toBe(true);
+  });
+
+  it('does not let a stale Following flag undo a just-saved unfollow', () => {
+    setFollowState('viewer-1', 'UnfollowKeep@NY', false);
+    const stale = transformLaravelPost({
+      ...base,
+      id: 'follow-p-unfollow',
+      user_handle: 'UnfollowKeep@NY',
+      is_following: true,
+      has_pending_follow: false,
+    });
+    const decorated = decorateForUser('viewer-1', stale);
+    expect(decorated.isFollowing).toBe(false);
+    expect(getFollowState(getState('viewer-1').follows, 'UnfollowKeep@NY')).toBe(false);
+  });
+
   it('stamps Following-feed authors as followed even if a card mapped Follow', () => {
     const unified = unifyLoadedFeedFollow(
       [

@@ -31,7 +31,7 @@ import {
   setProfilePrivacy,
 } from './privacy';
 import { setAvatarForHandle } from './users';
-import { emitFollowStatusChanged } from '../hooks/useFollowState';
+import { emitFollowStatusChanged, getFollowStatusCache } from '../hooks/useFollowState';
 
 /**
  * MOCK API - TO SWAP WITH REAL BACKEND
@@ -1275,6 +1275,26 @@ export function setFollowState(userId: string, handle: string, isFollowing: bool
   emitFollowStatusChanged({ handle, isFollowing });
 }
 
+function stampStoredPostFollowFlags(handle: string, following: boolean): void {
+  const handleKey = String(handle || '')
+    .trim()
+    .toLowerCase();
+  if (!handleKey) return;
+  for (const post of posts) {
+    if (typeof post.userHandle === 'string' && post.userHandle.toLowerCase() === handleKey) {
+      post.isFollowing = following;
+      post.followStateFromApi = following;
+    }
+    if (
+      typeof post.originalUserHandle === 'string' &&
+      post.originalUserHandle.toLowerCase() === handleKey
+    ) {
+      post.originalAuthorIsFollowing = following;
+      post.originalAuthorFollowStateFromApi = following;
+    }
+  }
+}
+
 /** Set whether the user has reclipped a post (so decorateForUser shows green). Used for optimistic UI. */
 export function setReclipState(userId: string, postId: string, reclipped: boolean): void {
   const s = getState(userId);
@@ -1426,15 +1446,16 @@ export function decorateForUser(
   const key = normFollowHandle(p.userHandle);
   const changedAt = key ? followChangedAt.get(key) || 0 : 0;
   const stalePayload = options?.fetchedAt != null && changedAt > options.fetchedAt;
-  // A feed page fetched right after the tap can still say Follow. Keep the tap.
-  const recentlyFollowed =
-    fromLocal && !fromApi && changedAt > 0 && Date.now() - changedAt < 20000;
+  // A tap stamps followChangedAt. The in-memory post can still carry the previous
+  // is_following flag, and decorateForUser after follow/unfollow must not write
+  // that stale flag back over the tap — that made Unfollow look like a no-op.
+  const recentLocalChange = changedAt > 0 && Date.now() - changedAt < 20000;
   const allowDowngrade = options?.allowDowngrade !== false;
   let isFollowing = fromApi;
   if (!apiFollowKnown) {
     // Payload omitted the flag: keep a stored follow, otherwise keep the post prop.
     isFollowing = fromLocal || p.isFollowing === true;
-  } else if (stalePayload || recentlyFollowed) {
+  } else if (stalePayload || recentLocalChange) {
     isFollowing = fromLocal;
   } else if (key && fromApi !== fromLocal) {
     if (!fromApi && fromLocal && !allowDowngrade) {
@@ -1446,18 +1467,29 @@ export function decorateForUser(
       isFollowing = fromApi;
     }
   }
+  let originalAuthorIsFollowing = p.originalAuthorIsFollowing;
   if (p.isReclipped && p.originalUserHandle) {
     const originalApiKnown = typeof p.originalAuthorFollowStateFromApi === 'boolean';
     const originalFromApi = originalApiKnown
       ? p.originalAuthorFollowStateFromApi === true
       : p.originalAuthorIsFollowing === true;
     const originalFromLocal = getFollowState(s.follows, p.originalUserHandle);
+    const originalKey = normFollowHandle(p.originalUserHandle);
+    const originalChangedAt = originalKey ? followChangedAt.get(originalKey) || 0 : 0;
+    const originalRecentChange = originalChangedAt > 0 && Date.now() - originalChangedAt < 20000;
     if (!originalApiKnown) {
       // Keep the stored original-author follow when the payload omitted the flag.
+      originalAuthorIsFollowing =
+        originalFromLocal || p.originalAuthorIsFollowing === true;
+    } else if (originalRecentChange) {
+      originalAuthorIsFollowing = originalFromLocal;
     } else if (originalFromApi !== originalFromLocal) {
       setFollowStateKey(s.follows, p.originalUserHandle, originalFromApi);
       saveFollowsToStorage(userId, s.follows);
       emitFollowStatusChanged({ handle: p.originalUserHandle, isFollowing: originalFromApi });
+      originalAuthorIsFollowing = originalFromApi;
+    } else {
+      originalAuthorIsFollowing = originalFromApi;
     }
   }
   const idKey = String(p.id);
@@ -1471,12 +1503,7 @@ export function decorateForUser(
     userLiked: localLiked !== undefined ? localLiked : p.userLiked === true,
     isBookmarked: !!s.bookmarks[idKey] || !!s.bookmarks[p.id],
     isFollowing,
-    originalAuthorIsFollowing:
-      p.isReclipped && p.originalUserHandle
-        ? (typeof p.originalAuthorFollowStateFromApi === 'boolean'
-            ? p.originalAuthorFollowStateFromApi === true
-            : getFollowState(s.follows, p.originalUserHandle) || p.originalAuthorIsFollowing === true)
-        : p.originalAuthorIsFollowing,
+    originalAuthorIsFollowing,
     userReclipped:
       Object.prototype.hasOwnProperty.call(s.reclips, idKey) ||
       Object.prototype.hasOwnProperty.call(s.reclips, p.id)
@@ -3142,21 +3169,30 @@ export async function toggleFollowForPost(
   }
   const s = getState(userId);
   const handleLower = handle.toLowerCase();
-  const wasFollowing = hasExplicitFollowState(s.follows, handle)
-    ? getFollowState(s.follows, handle)
-    : p && String(p.originalUserHandle || '').trim().toLowerCase() === handleLower
+  const cachedFollow = getFollowStatusCache(handle);
+  const storedFollowing = getFollowState(s.follows, handle);
+  const postFollowing =
+    p && String(p.originalUserHandle || '').trim().toLowerCase() === handleLower
       ? p.originalAuthorIsFollowing === true
       : p && String(p.userHandle || '').trim().toLowerCase() === handleLower
         ? p.isFollowing === true
         : false;
+  // Match the feed pill: live cache, then the stored graph, then the post flag.
+  // An explicit local `false` left behind by a stale decorate must not turn an
+  // Unfollow tap into another Follow (the server toggle would unfollow+retry).
+  const liveFollowing = cachedFollow
+    ? cachedFollow.isFollowing === true
+    : hasExplicitFollowState(s.follows, handle)
+      ? storedFollowing
+      : postFollowing;
+  const wasFollowing = liveFollowing || storedFollowing;
   const viewer = typeof viewerHandle === 'string' ? viewerHandle.trim() : '';
 
   // Private accounts: follow → request (not instant follow). Matches View Profile / Scenes.
   if (!wasFollowing && isProfilePrivate(handle)) {
     // Without a viewer handle we must not silently auto-follow private accounts.
     if (!viewer) {
-      setFollowStateKey(s.follows, handle, false);
-      saveFollowsToStorage(userId, s.follows);
+      setFollowState(userId, handle, false);
       if (p) return { ...decorateForUser(userId, p), isFollowing: false };
       return {
         id,
@@ -3174,8 +3210,7 @@ export async function toggleFollowForPost(
     // Second tap on a pending request cancels it (matches View Profile / Search / Stories).
     if (hasPendingFollowRequest(viewer, handle)) {
       removeFollowRequest(viewer, handle);
-      setFollowStateKey(s.follows, handle, false);
-      saveFollowsToStorage(userId, s.follows);
+      setFollowState(userId, handle, false);
       if (isLaravelApiEnabled()) {
         await apiClient.toggleFollow(handle);
       }
@@ -3205,8 +3240,7 @@ export async function toggleFollowForPost(
         if (result?.status === 'pending') {
           setProfilePrivacy(handle, true);
           if (viewer) createFollowRequest(viewer, handle);
-          setFollowStateKey(s.follows, handle, false);
-          saveFollowsToStorage(userId, s.follows);
+          setFollowState(userId, handle, false);
           emitFollowStatusChanged({
             handle,
             isFollowing: false,
@@ -3226,9 +3260,9 @@ export async function toggleFollowForPost(
           } as Post;
         }
         if (result?.status === 'accepted' || result?.following === true) {
-          setFollowStateKey(s.follows, handle, true);
-          saveFollowsToStorage(userId, s.follows);
+          setFollowState(userId, handle, true);
           removeFollowRequest(viewer, handle);
+          stampStoredPostFollowFlags(handle, true);
           if (p) return decorateForUser(userId, p);
           return {
             id,
@@ -3248,8 +3282,7 @@ export async function toggleFollowForPost(
     }
 
     createFollowRequest(viewer, handle);
-    setFollowStateKey(s.follows, handle, false);
-    saveFollowsToStorage(userId, s.follows);
+    setFollowState(userId, handle, false);
     if (p) return { ...decorateForUser(userId, p), isFollowing: false };
     return {
       id,
@@ -3269,14 +3302,21 @@ export async function toggleFollowForPost(
   // Follow is per-author: keep every in-memory post for this handle aligned
   // and return the post/minimal shape reflecting the resolved follow state.
   const applyFollowState = (following: boolean): Post => {
-    const handleLower = handle.toLowerCase();
-    for (const post of posts) {
-      if (typeof post.userHandle === 'string' && post.userHandle.toLowerCase() === handleLower) {
-        post.isFollowing = following;
-      }
-    }
+    const handleKey = handle.toLowerCase();
+    stampStoredPostFollowFlags(handle, following);
 
-    if (p) return { ...decorateForUser(userId, p), isFollowing: following };
+    if (p) {
+      p.isFollowing = following;
+      p.followStateFromApi = following;
+      if (
+        typeof p.originalUserHandle === 'string' &&
+        p.originalUserHandle.toLowerCase() === handleKey
+      ) {
+        p.originalAuthorIsFollowing = following;
+        p.originalAuthorFollowStateFromApi = following;
+      }
+      return { ...decorateForUser(userId, p), isFollowing: following };
+    }
     // Post not in global list (e.g. from cache or API-only) – return minimal shape so UI stays in sync
     return {
       id,
@@ -3304,8 +3344,7 @@ export async function toggleFollowForPost(
       if (result?.status === 'pending') {
         setProfilePrivacy(handle, true);
         if (viewer) createFollowRequest(viewer, handle);
-        setFollowStateKey(s.follows, handle, false);
-        saveFollowsToStorage(userId, s.follows);
+        setFollowState(userId, handle, false);
         emitFollowStatusChanged({
           handle,
           isFollowing: false,
@@ -3315,8 +3354,7 @@ export async function toggleFollowForPost(
         return { ...requested, isFollowRequested: true };
       }
       if (typeof result?.following === 'boolean') {
-        setFollowStateKey(s.follows, handle, result.following);
-        saveFollowsToStorage(userId, s.follows);
+        setFollowState(userId, handle, result.following);
         if (viewer) removeFollowRequest(viewer, handle);
         return applyFollowState(result.following);
       }
@@ -3325,8 +3363,7 @@ export async function toggleFollowForPost(
     }
   }
 
-  setFollowStateKey(s.follows, handle, nextFollowing);
-  saveFollowsToStorage(userId, s.follows);
+  setFollowState(userId, handle, nextFollowing);
   if (!nextFollowing && viewer) {
     removeFollowRequest(viewer, handle);
   }

@@ -83,6 +83,12 @@ export function clearFollowStatusCache(): void {
     cache.clear();
 }
 
+/** Latest broadcast for a handle, if any. Used so follow toggles match the pill. */
+export function getFollowStatusCache(handle: string): FollowStatusPayload | undefined {
+    const key = normalizeHandle(handle);
+    return key ? cache.get(key) : undefined;
+}
+
 export function getFollowStatusViewerForTests(): string {
     return activeViewerId;
 }
