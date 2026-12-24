@@ -1,20 +1,43 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { fetchDmSharedStory } from '../api/stories';
-import { getAvatarForHandle } from '../api/users';
 import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
-import Avatar from './Avatar.native';
 import CachedImage from './CachedImage.native';
-import StoryLinkCard from './stories/StoryLinkCard.native';
 import { useLinkPreview } from '../hooks/useLinkPreview';
 import { siblingJpegFromVideoUrl } from '../utils/postMedia';
 import { captionWithoutLinkUrl, extractFirstHttpUrl, fallbackLinkPreview } from '../utils/linkPreview';
-import { storyLinkBrandForUrl } from '../utils/storyLinkBrand';
 import { ox } from '../constants/nativeOpticalScale';
-import { DM_MEDIA_ASPECT_RATIO, DM_MEDIA_MAX_WIDTH, DM_MEDIA_RADIUS } from '../constants/dmMedia.native';
+import {
+    DM_EMBED_CARD_GRADIENT,
+    DM_EMBED_CARD_GRADIENT_END,
+    DM_EMBED_CARD_GRADIENT_START,
+} from '../constants/dmImessageTheme.native';
 import type { Story } from '../types';
+
+const CARD_WIDTH = ox(228);
+const THUMB_WIDTH = ox(68);
+const THUMB_HEIGHT = ox(86);
+
+type StoryCardCache = { story: Story | null; expired: boolean };
+
+const dmSharedStoryByKey = new Map<string, StoryCardCache>();
+
+function storyCacheKey(handle: string, storyId: string): string {
+    return `${handle.trim().toLowerCase()}:${storyId.trim()}`;
+}
+
+function peekDmSharedStory(handle: string, storyId: string): StoryCardCache | null {
+    const key = storyCacheKey(handle, storyId);
+    return key === ':' ? null : dmSharedStoryByKey.get(key) || null;
+}
+
+function rememberDmSharedStory(handle: string, storyId: string, result: StoryCardCache): void {
+    const key = storyCacheKey(handle, storyId);
+    if (key === ':') return;
+    dmSharedStoryByKey.set(key, result);
+}
 
 type Props = {
     handle: string;
@@ -24,21 +47,27 @@ type Props = {
     enabled?: boolean;
 };
 
-/** DM card for a Stories 24 share. Tap opens that story. */
+/** Compact DM card for a Stories 24 share. Tap opens that story. */
 export default function DmSharedStoryCard({ handle, storyId, onPress, enabled = true }: Props) {
-    const [story, setStory] = useState<Story | null | undefined>(undefined);
-    const [expired, setExpired] = useState(false);
+    const cached = peekDmSharedStory(handle, storyId);
+    const [story, setStory] = useState<Story | null | undefined>(cached ? cached.story : undefined);
+    const [expired, setExpired] = useState(() => cached?.expired ?? (!handle.trim() || !storyId.trim()));
     const [posterIndex, setPosterIndex] = useState(0);
     const name = handle.replace(/^@/, '').split('@')[0] || handle;
+    const unavailable = expired || (!handle.trim() || !storyId.trim());
 
     useEffect(() => {
+        const known = peekDmSharedStory(handle, storyId);
+        if (known) {
+            setStory(known.story);
+            setExpired(known.expired);
+        }
         if (!enabled) return undefined;
         let cancelled = false;
-        setStory(undefined);
-        setExpired(false);
         setPosterIndex(0);
         void fetchDmSharedStory(handle, storyId).then((result) => {
             if (cancelled) return;
+            rememberDmSharedStory(handle, storyId, result);
             setExpired(result.expired);
             setStory(result.story);
         });
@@ -53,73 +82,65 @@ export default function DmSharedStoryCard({ handle, storyId, onPress, enabled = 
         rewriteMediaUrlForClient(story?.videoPosterUrl || ''),
         siblingJpegFromVideoUrl(mediaUrl) || '',
     ].filter((url, index, all) => url && all.indexOf(url) === index);
-    const still = !isVideo ? mediaUrl : posterCandidates[posterIndex] || '';
     const storyText = (story?.text || '').trim();
     const pastedLink = !mediaUrl ? extractFirstHttpUrl(storyText) : undefined;
-    const { preview: fetchedPreview, loading: previewLoading } = useLinkPreview(pastedLink || '', { debounceMs: 0 });
+    const { preview: fetchedPreview } = useLinkPreview(pastedLink || '', { debounceMs: 0 });
     const linkPreview = pastedLink ? fetchedPreview || fallbackLinkPreview(pastedLink) : null;
-    const avatar = getAvatarForHandle(story?.userHandle || handle);
-    const canvas = pastedLink ? storyLinkBrandForUrl(pastedLink).canvas : null;
     const caption = pastedLink ? captionWithoutLinkUrl(storyText, pastedLink) : '';
+    const still = linkPreview?.image
+        ? rewriteMediaUrlForClient(linkPreview.image) || linkPreview.image
+        : !isVideo
+          ? mediaUrl
+          : posterCandidates[posterIndex] || '';
+    const title = unavailable
+        ? 'Story no longer available'
+        : caption || storyText || (pastedLink ? 'Shared link' : 'Story');
 
     return (
-        <TouchableOpacity activeOpacity={expired ? 1 : 0.92} onPress={expired ? undefined : onPress} disabled={expired} style={styles.wrap}>
+        <TouchableOpacity
+            activeOpacity={unavailable ? 1 : 0.92}
+            onPress={unavailable ? undefined : onPress}
+            disabled={unavailable}
+            style={styles.wrap}
+        >
             <LinearGradient
-                colors={canvas ? [...canvas] : ['#1a1040', '#0b0618']}
-                start={{ x: 0.15, y: 0 }}
-                end={{ x: 0.85, y: 1 }}
+                colors={[...DM_EMBED_CARD_GRADIENT]}
+                start={DM_EMBED_CARD_GRADIENT_START}
+                end={DM_EMBED_CARD_GRADIENT_END}
                 style={styles.card}
             >
-                {expired ? (
-                    <View style={styles.media}>
-                        <Icon name="time-outline" size={ox(28)} color="rgba(255,255,255,0.75)" />
-                        <Text style={styles.expiredLabel}>Story no longer available</Text>
-                    </View>
-                ) : linkPreview ? (
-                    <View style={styles.linkPad}>
-                        {caption ? (
-                            <Text style={styles.linkCaption} numberOfLines={3}>{caption}</Text>
-                        ) : null}
-                        <StoryLinkCard
-                            preview={linkPreview}
-                            loading={previewLoading && !fetchedPreview}
-                            authorAvatar={avatar}
-                            authorName={name}
-                        />
-                    </View>
-                ) : (
-                <View style={styles.media}>
-                    {story === undefined ? (
-                        <ActivityIndicator color="#E5E7EB" />
-                    ) : still ? (
+                <View style={styles.thumb}>
+                    {unavailable ? (
+                        <View style={styles.thumbUnavailable}>
+                            <Icon name="ellipse-outline" size={ox(18)} color="rgba(255,255,255,0.72)" />
+                        </View>
+                    ) : enabled && still ? (
                         <CachedImage
                             source={{ uri: still }}
-                            style={styles.photo}
+                            style={styles.thumbImage}
                             resizeMode="cover"
                             onError={() => setPosterIndex((index) => index + 1)}
                         />
-                    ) : isVideo && mediaUrl ? (
-                        <View style={[styles.photo, styles.videoFallback]} />
                     ) : (
-                        <Avatar src={avatar} name={name} size={ox(64)} />
+                        <View style={styles.thumbPlaceholder} />
                     )}
-                    {isVideo && (still || mediaUrl) ? (
-                        <View style={styles.play} pointerEvents="none">
-                            <View style={styles.playCircle}>
-                                <Icon name="play" size={ox(22)} color="#FFFFFF" />
-                            </View>
+                    {!unavailable && isVideo ? (
+                        <View style={styles.thumbPlay} pointerEvents="none">
+                            <Icon name="play" size={ox(12)} color="#FFFFFF" />
                         </View>
                     ) : null}
                 </View>
-                )}
-                <View style={styles.footer}>
-                    <Avatar src={avatar} name={name} size={ox(28)} />
-                    <View style={styles.footerText}>
-                        <Text style={styles.name} numberOfLines={1}>{name}</Text>
-                        <Text style={styles.cta}>
-                            {expired ? 'Story no longer available' : story === null ? 'Story unavailable' : 'Tap to view story'}
-                        </Text>
+                <View style={styles.meta}>
+                    <View style={styles.pill}>
+                        <Icon name={pastedLink && !unavailable ? 'link-outline' : 'ellipse-outline'} size={ox(11)} color="#E9D5FF" />
+                        <Text style={styles.pillText}>{pastedLink && !unavailable ? 'Link' : 'Story'}</Text>
                     </View>
+                    <Text style={styles.title} numberOfLines={unavailable ? 2 : 1}>
+                        {title}
+                    </Text>
+                    <Text style={styles.subtitle} numberOfLines={1}>
+                        {unavailable ? 'Unavailable' : name}
+                    </Text>
                 </View>
             </LinearGradient>
         </TouchableOpacity>
@@ -128,76 +149,84 @@ export default function DmSharedStoryCard({ handle, storyId, onPress, enabled = 
 
 const styles = StyleSheet.create({
     wrap: {
-        width: DM_MEDIA_MAX_WIDTH,
+        width: CARD_WIDTH,
         maxWidth: '100%',
     },
     card: {
-        borderRadius: DM_MEDIA_RADIUS,
+        width: CARD_WIDTH,
+        maxWidth: '100%',
+        minHeight: THUMB_HEIGHT + ox(16),
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(10),
+        padding: ox(8),
+        borderRadius: ox(14),
         overflow: 'hidden',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255, 255, 255, 0.08)',
     },
-    media: {
-        aspectRatio: DM_MEDIA_ASPECT_RATIO,
+    thumb: {
+        width: THUMB_WIDTH,
+        height: THUMB_HEIGHT,
+        borderRadius: ox(10),
+        overflow: 'hidden',
+        backgroundColor: 'rgba(139, 92, 246, 0.22)',
+    },
+    thumbPlaceholder: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: 'rgba(139, 92, 246, 0.28)',
+    },
+    thumbUnavailable: {
+        ...StyleSheet.absoluteFillObject,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'rgba(0,0,0,0.25)',
+        backgroundColor: 'rgba(15, 8, 28, 0.35)',
     },
-    linkPad: {
-        paddingHorizontal: ox(10),
-        paddingTop: ox(10),
+    thumbImage: {
+        width: THUMB_WIDTH,
+        height: THUMB_HEIGHT,
     },
-    linkCaption: {
-        color: '#FFFFFF',
-        fontSize: ox(13),
-        fontWeight: '700',
-        textAlign: 'center',
-        marginBottom: ox(8),
-    },
-    photo: {
+    thumbPlay: {
         position: 'absolute',
-        top: 0,
-        right: 0,
-        bottom: 0,
-        left: 0,
-        width: '100%',
-        height: '100%',
-    },
-    videoFallback: {
-        backgroundColor: 'rgba(255,255,255,0.06)',
-    },
-    expiredLabel: {
-        color: '#FFFFFF',
-        fontSize: ox(14),
-        fontWeight: '700',
-        textAlign: 'center',
-        marginTop: ox(10),
-        paddingHorizontal: ox(16),
-    },
-    play: {
-        position: 'absolute',
-        top: 0,
-        right: 0,
-        bottom: 0,
-        left: 0,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'transparent',
-    },
-    playCircle: {
-        width: ox(48),
-        height: ox(48),
-        borderRadius: ox(24),
+        right: ox(5),
+        bottom: ox(5),
+        width: ox(18),
+        height: ox(18),
+        borderRadius: ox(9),
         backgroundColor: 'rgba(0,0,0,0.55)',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    footer: {
+    meta: {
+        flex: 1,
+        minWidth: 0,
+        justifyContent: 'center',
+        gap: ox(4),
+    },
+    pill: {
+        alignSelf: 'flex-start',
         flexDirection: 'row',
         alignItems: 'center',
-        gap: ox(8),
-        paddingHorizontal: ox(12),
-        paddingVertical: ox(10),
+        gap: ox(4),
+        paddingHorizontal: ox(7),
+        paddingVertical: ox(3),
+        borderRadius: ox(999),
+        backgroundColor: 'rgba(255, 255, 255, 0.14)',
     },
-    footerText: { flex: 1, minWidth: 0 },
-    name: { color: '#FFFFFF', fontSize: ox(14), fontWeight: '700' },
-    cta: { color: 'rgba(255,255,255,0.7)', fontSize: ox(12), marginTop: 2 },
+    pillText: {
+        color: '#F5F3FF',
+        fontSize: ox(10),
+        fontWeight: '700',
+        letterSpacing: 0.2,
+    },
+    title: {
+        color: '#F8FAFC',
+        fontSize: ox(13),
+        fontWeight: '600',
+        lineHeight: ox(17),
+    },
+    subtitle: {
+        color: '#F5D0FE',
+        fontSize: ox(11),
+    },
 });

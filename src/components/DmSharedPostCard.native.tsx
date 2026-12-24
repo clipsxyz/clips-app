@@ -1,24 +1,61 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, Image, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { Modal, View, Text, TouchableOpacity, StyleSheet, StatusBar } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
+import Video from 'react-native-video';
 import CachedImage from './CachedImage.native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { androidListSafeVideoProps } from '../utils/androidSafeVideoNative';
+import { withFeedVideoCache } from '../utils/feedVideoSourceNative';
 import type { Post } from '../types';
 import { getPostById, loadSharedPost } from '../api/posts';
-import { getAvatarForHandle } from '../api/users';
-import Avatar from './Avatar';
-import VerifiedBadge from './VerifiedBadge.native';
-import { useAuth } from '../context/Auth';
-import { accountTypeShownForHandle } from '../utils/verifiedBadge';
-import { timeAgo } from '../utils/timeAgo';
+import { rewriteMediaUrlForClient } from '../api/apiBaseUrl';
 import { ox } from '../constants/nativeOpticalScale';
-import { DM_MEDIA_ASPECT_RATIO, DM_MEDIA_MAX_WIDTH, DM_MEDIA_RADIUS } from '../constants/dmMedia.native';
 import {
-    UEFA_PASSPORT_GRADIENT,
-    UEFA_PASSPORT_GRADIENT_LOCATIONS,
-} from '../theme/gazetteerAmbientNative';
+    DM_EMBED_CARD_GRADIENT,
+    DM_EMBED_CARD_GRADIENT_END,
+    DM_EMBED_CARD_GRADIENT_START,
+} from '../constants/dmImessageTheme.native';
 import { isVideoMediaUri, siblingJpegFromVideoUrl } from '../utils/postMedia';
+import { loadDmVideoPoster, peekDmVideoPoster } from '../utils/dmVideoPosterNative';
+import {
+    hasDmSceneThumbLoaded,
+    markDmSceneThumbLoaded,
+    peekDmSceneThumb,
+    prefetchDmSceneThumb,
+    rememberDmSceneThumb,
+} from '../utils/dmSceneThumbNative';
 import { useDmTapSuppressed } from './DmMessagePressable.native';
+
+/** Compact Scene preview: ~60% of a typical phone bubble column, short horizontal row. */
+const SCENE_CARD_WIDTH = ox(228);
+const SCENE_THUMB_WIDTH = ox(68);
+const SCENE_THUMB_HEIGHT = ox(86);
+const SCENE_CARD_RADIUS = ox(14);
+const SCENE_THUMB_RADIUS = ox(10);
+
+const resolvedPostByKey = new Map<string, Post>();
+
+function shareCacheKey(postId?: string, token?: string): string {
+    if (token) return `token:${token}`;
+    if (postId) return `post:${postId}`;
+    return '';
+}
+
+function rememberResolvedPost(post: Post, token?: string): void {
+    if (post.id) resolvedPostByKey.set(`post:${post.id}`, post);
+    if (token) resolvedPostByKey.set(`token:${token}`, post);
+}
+
+function peekResolvedPost(postId?: string, token?: string): Post | null {
+    if (token && resolvedPostByKey.has(`token:${token}`)) {
+        return resolvedPostByKey.get(`token:${token}`) || null;
+    }
+    if (postId && resolvedPostByKey.has(`post:${postId}`)) {
+        return resolvedPostByKey.get(`post:${postId}`) || null;
+    }
+    return null;
+}
 
 function resolveDisplayMedia(post: Post | null | undefined): {
     url: string;
@@ -37,8 +74,9 @@ function resolveDisplayMedia(post: Post | null | undefined): {
           }
         | undefined;
     const firstUrl = first?.url ?? firstAny?.media_url;
-    const url = (post.mediaUrl?.trim() || (typeof firstUrl === 'string' ? firstUrl.trim() : '') || '').trim();
-    const isVideo = post.mediaType === 'video' || first?.type === 'video';
+    const rawUrl = (post.mediaUrl?.trim() || (typeof firstUrl === 'string' ? firstUrl.trim() : '') || '').trim();
+    const url = rewriteMediaUrlForClient(rawUrl) || rawUrl;
+    const isVideo = post.mediaType === 'video' || first?.type === 'video' || isVideoMediaUri(url);
     const posterCandidates = [
         post.videoPosterUrl,
         post.thumbnailUrl,
@@ -46,181 +84,132 @@ function resolveDisplayMedia(post: Post | null | undefined): {
         firstAny?.poster_url,
         firstAny?.thumbnailUrl,
         firstAny?.thumbnail_url,
+        siblingJpegFromVideoUrl(url),
     ];
-    const explicitPoster = posterCandidates
-        .find(
-            (candidate): candidate is string =>
-                typeof candidate === 'string' &&
-                candidate.trim().length > 0 &&
-                !isVideoMediaUri(candidate) &&
-                !/^data:video\//i.test(candidate),
-        )
-        ?.trim();
     const posterUrl =
-        explicitPoster || (isVideo ? siblingJpegFromVideoUrl(url) : undefined) || '';
+        posterCandidates
+            .map((candidate) => (typeof candidate === 'string' ? rewriteMediaUrlForClient(candidate) || candidate.trim() : ''))
+            .find(
+                (candidate) =>
+                    candidate.length > 0 &&
+                    !isVideoMediaUri(candidate) &&
+                    !/^data:video\//i.test(candidate),
+            ) || '';
     return { url, posterUrl, isVideo };
 }
 
-/** Glass post meta line — location + relative time (used in both card branches). */
-function PostMeta({ post, light }: { post: Post; light?: boolean }) {
-    const iconColor = light ? '#CBD5E1' : '#4B5563';
-    const textColor = light ? '#CBD5E1' : '#4B5563';
-    const mutedColor = light ? '#94A3B8' : '#9CA3AF';
-    if (!post.locationLabel && !post.createdAt) return null;
-    return (
-        <View style={styles.metaRow}>
-            {post.locationLabel ? (
-                <>
-                    <Icon name="location-outline" size={ox(11)} color={iconColor} />
-                    <Text style={[styles.metaText, { color: textColor }]} numberOfLines={1}>
-                        {post.locationLabel}
-                    </Text>
-                    {post.createdAt ? <Text style={[styles.metaText, { color: mutedColor }]}> · </Text> : null}
-                </>
-            ) : null}
-            {post.createdAt ? (
-                <Text style={[styles.metaText, { color: mutedColor }]}>{timeAgo(post.createdAt)}</Text>
-            ) : null}
-        </View>
-    );
+function sceneCaption(post: Post | null): string {
+    const text = String(post?.text || post?.caption || '').trim();
+    if (text && !/^https?:\/\/\S+$/i.test(text)) return text;
+    const location = String(post?.locationLabel || '').trim();
+    if (location) return location;
+    return 'Shared Scene';
 }
 
-type SharedPostCardProps = {
-    post: Post;
-    onTap?: (post: Post) => void;
-};
-
-/** Glass (frosted dark) shared post card — native DM parity with web MessagesPage. */
-export function DmSharedPostCard({ post, onTap }: SharedPostCardProps) {
-    const { user } = useAuth();
+function CompactSceneEmbed({
+    post,
+    shareKey,
+    loading,
+    onTap,
+}: {
+    post: Post | null;
+    shareKey: string;
+    loading?: boolean;
+    onTap?: () => void;
+}) {
     const suppressTap = useDmTapSuppressed();
-    const { url: displayUrl, posterUrl, isVideo } = resolveDisplayMedia(post);
-    const mediaStill = isVideo ? posterUrl : displayUrl;
-    const hasDisplayMedia = displayUrl.length > 0;
-    const isTextOnly = !hasDisplayMedia;
+    const media = resolveDisplayMedia(post);
+    const cachedThumb = peekDmSceneThumb(shareKey) || (post?.id ? peekDmSceneThumb(`post:${post.id}`) : '');
+    const initialStill = media.isVideo
+        ? cachedThumb || media.posterUrl || peekDmVideoPoster(media.url) || ''
+        : cachedThumb || media.posterUrl || media.url;
+    const [still, setStill] = useState(initialStill);
+    const [imageReady, setImageReady] = useState(() => hasDmSceneThumbLoaded(initialStill));
+
+    useEffect(() => {
+        const nextStill = media.isVideo
+            ? media.posterUrl || peekDmVideoPoster(media.url) || peekDmSceneThumb(shareKey) || ''
+            : media.posterUrl || media.url;
+        if (nextStill) {
+            const canonical = rememberDmSceneThumb(shareKey || (post?.id ? `post:${post.id}` : nextStill), nextStill);
+            if (post?.id) rememberDmSceneThumb(`post:${post.id}`, canonical);
+            setStill(canonical);
+            setImageReady(hasDmSceneThumbLoaded(canonical));
+            prefetchDmSceneThumb(canonical);
+            return;
+        }
+        if (!media.isVideo || !media.url) {
+            setStill('');
+            return;
+        }
+        let cancelled = false;
+        void loadDmVideoPoster(media.url).then((poster) => {
+            if (cancelled || !poster) return;
+            const canonical = rememberDmSceneThumb(shareKey || media.url, poster);
+            setStill(canonical);
+            setImageReady(hasDmSceneThumbLoaded(canonical));
+            prefetchDmSceneThumb(canonical);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [media.isVideo, media.posterUrl, media.url, post?.id, shareKey]);
+
+    const title = sceneCaption(post);
+    const location = String(post?.locationLabel || '').trim();
+    const showPlaceholder = !still || !imageReady;
 
     const card = (
         <LinearGradient
-            colors={[...UEFA_PASSPORT_GRADIENT]}
-            locations={[...UEFA_PASSPORT_GRADIENT_LOCATIONS]}
-            start={{ x: 0.5, y: 0 }}
-            end={{ x: 0.5, y: 1 }}
-            style={styles.glassCard}
+            colors={[...DM_EMBED_CARD_GRADIENT]}
+            start={DM_EMBED_CARD_GRADIENT_START}
+            end={DM_EMBED_CARD_GRADIENT_END}
+            style={styles.card}
         >
-            <View style={styles.headerRow}>
-                <Avatar
-                    src={getAvatarForHandle(post.userHandle)}
-                    name={post.userHandle.split('@')[0]}
-                    size={ox(28)}
-                />
-                <View style={styles.headerText}>
-                    <View style={styles.handleRow}>
-                        <Text style={styles.handleLight} numberOfLines={1}>
-                            {post.userHandle}
-                        </Text>
-                        <VerifiedBadge
-                            accountType={accountTypeShownForHandle(post.userHandle, post.userAccountType, user)}
-                            size={ox(12)}
-                        />
+            <View style={styles.thumb}>
+                {showPlaceholder ? <View style={styles.thumbPlaceholder} /> : null}
+                {still ? (
+                    <CachedImage
+                        source={{ uri: still }}
+                        style={styles.thumbImage}
+                        resizeMode="cover"
+                        onLoad={() => {
+                            markDmSceneThumbLoaded(still);
+                            setImageReady(true);
+                        }}
+                    />
+                ) : null}
+                {media.isVideo ? (
+                    <View style={styles.thumbPlay} pointerEvents="none">
+                        <Icon name="play" size={ox(12)} color="#FFFFFF" />
                     </View>
-                    <PostMeta post={post} light />
-                </View>
+                ) : !post && loading ? (
+                    <View style={styles.thumbPlay} pointerEvents="none">
+                        <Icon name="images-outline" size={ox(14)} color="rgba(255,255,255,0.7)" />
+                    </View>
+                ) : null}
             </View>
-
-            {isTextOnly ? (
-                <View style={styles.textOnlyPad}>
-                    <View style={styles.textOnlyBox}>
-                        <Text style={styles.textOnlyBody}>{post.text}</Text>
-                    </View>
+            <View style={styles.meta}>
+                <View style={styles.scenesPill}>
+                    <Icon name="images-outline" size={ox(11)} color="#E9D5FF" />
+                    <Text style={styles.scenesPillText}>Scenes</Text>
                 </View>
-            ) : (
-                <View style={styles.mediaCardPad}>
-                    {post.text ? (
-                        <Text style={styles.captionLight} numberOfLines={2}>
-                            {post.text}
+                <Text style={styles.title} numberOfLines={1}>
+                    {post ? title : loading ? 'Loading Scene…' : 'Shared Scene'}
+                </Text>
+                {location && location !== title ? (
+                    <View style={styles.locationRow}>
+                        <Icon name="location-outline" size={ox(11)} color="#C4B5FD" />
+                        <Text style={styles.location} numberOfLines={1}>
+                            {location}
                         </Text>
-                    ) : null}
-                    {hasDisplayMedia ? (
-                        <View style={styles.mediaWrap}>
-                            {mediaStill ? (
-                                <CachedImage source={{ uri: mediaStill }} style={styles.mediaImage} />
-                            ) : (
-                                <View style={[styles.mediaImage, styles.mediaFallback]}>
-                                    <Icon name="videocam" size={ox(26)} color="#E5E7EB" />
-                                </View>
-                            )}
-                            {isVideo ? (
-                                <View style={styles.playOverlay}>
-                                    <View style={styles.playCircle}>
-                                        <Icon name="play" size={ox(22)} color="#FFFFFF" />
-                                    </View>
-                                </View>
-                            ) : null}
-                        </View>
-                    ) : null}
-                </View>
-            )}
-
-            {onTap ? (
-                <View style={styles.scenesCta}>
-                    <Icon name="images-outline" size={ox(13)} color="#E5E7EB" />
-                    <Text style={styles.scenesCtaText}>Tap to view in Scenes</Text>
-                </View>
-            ) : null}
+                    </View>
+                ) : null}
+            </View>
         </LinearGradient>
     );
 
     if (!onTap) return card;
-
-    return (
-        <TouchableOpacity
-            activeOpacity={0.92}
-            onPress={() => {
-                if (suppressTap?.current) return;
-                onTap(post);
-            }}
-            style={styles.tapWrap}
-        >
-            {card}
-        </TouchableOpacity>
-    );
-}
-
-type PreviewProps = {
-    postId?: string;
-    token?: string;
-    userId?: string;
-    onTap: () => void;
-    /** When false, hold the loading tile and skip the post fetch until this row hydrates. */
-    enabled?: boolean;
-};
-
-/** Compact loading/preview card while shared post resolves. */
-export function DmSharedPostPreviewCard({ postId, token, userId, onTap, enabled = true }: PreviewProps) {
-    const suppressTap = useDmTapSuppressed();
-    const [previewPost, setPreviewPost] = useState<Post | null>(null);
-
-    useEffect(() => {
-        if (!enabled) return undefined;
-        let cancelled = false;
-        const resolve = token
-            ? loadSharedPost({ token })
-            : postId
-              ? getPostById(postId, userId)
-              : Promise.resolve(null);
-        resolve
-            .then((post) => {
-                if (!cancelled && post) setPreviewPost(post);
-            })
-            .catch(() => {});
-        return () => {
-            cancelled = true;
-        };
-    }, [enabled, postId, token, userId]);
-
-    const { url: displayUrl, posterUrl, isVideo } = resolveDisplayMedia(previewPost);
-    const mediaStill = isVideo ? posterUrl : displayUrl;
-    const hasMedia = mediaStill.length > 0;
 
     return (
         <TouchableOpacity
@@ -231,191 +220,334 @@ export function DmSharedPostPreviewCard({ postId, token, userId, onTap, enabled 
             }}
             style={styles.tapWrap}
         >
-            <LinearGradient
-                colors={[...UEFA_PASSPORT_GRADIENT]}
-                locations={[...UEFA_PASSPORT_GRADIENT_LOCATIONS]}
-                start={{ x: 0.5, y: 0 }}
-                end={{ x: 0.5, y: 1 }}
-                style={styles.previewCard}
+            {card}
+        </TouchableOpacity>
+    );
+}
+
+type SharedPostCardProps = {
+    post: Post;
+    onTap?: (post: Post) => void;
+};
+
+/** Compact Scene embed for the native DM thread. Poster only; tap opens Scenes. */
+export function DmSharedPostCard({ post, onTap }: SharedPostCardProps) {
+    rememberResolvedPost(post);
+    const shareKey = shareCacheKey(post.id);
+    return (
+        <CompactSceneEmbed
+            post={post}
+            shareKey={shareKey}
+            onTap={onTap ? () => onTap(post) : undefined}
+        />
+    );
+}
+
+type PreviewProps = {
+    postId?: string;
+    token?: string;
+    userId?: string;
+    onTap: () => void;
+    /** When false, hold the compact tile and skip the post fetch until this row hydrates. */
+    enabled?: boolean;
+};
+
+/** Compact loading/preview Scene card while the shared post resolves. */
+export function DmSharedPostPreviewCard({ postId, token, userId, onTap, enabled = true }: PreviewProps) {
+    const cacheKey = shareCacheKey(postId, token);
+    const [previewPost, setPreviewPost] = useState<Post | null>(() => peekResolvedPost(postId, token));
+
+    useEffect(() => {
+        const cached = peekResolvedPost(postId, token);
+        if (cached) {
+            setPreviewPost(cached);
+            return undefined;
+        }
+        if (!enabled) return undefined;
+        let cancelled = false;
+        const resolve = token
+            ? loadSharedPost({ token })
+            : postId
+              ? getPostById(postId, userId)
+              : Promise.resolve(null);
+        resolve
+            .then((post) => {
+                if (!cancelled && post) {
+                    rememberResolvedPost(post, token);
+                    setPreviewPost(post);
+                }
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [enabled, postId, token, userId]);
+
+    return (
+        <CompactSceneEmbed
+            post={previewPost}
+            shareKey={cacheKey || shareCacheKey(previewPost?.id)}
+            loading={!previewPost}
+            onTap={onTap}
+        />
+    );
+}
+
+type CompactMediaProps = {
+    uri: string;
+    isVideo?: boolean;
+    caption?: string;
+    hydrate?: boolean;
+};
+
+/** Compact raw photo/video tile matching the Scene embed frame. */
+export function DmCompactMediaCard({ uri, isVideo = false, caption, hydrate = true }: CompactMediaProps) {
+    const suppressTap = useDmTapSuppressed();
+    const insets = useSafeAreaInsets();
+    const mediaUri = rewriteMediaUrlForClient(uri) || uri;
+    const siblingPoster = isVideo ? siblingJpegFromVideoUrl(mediaUri) || '' : '';
+    const initialStill = isVideo
+        ? peekDmVideoPoster(mediaUri) || siblingPoster || ''
+        : mediaUri;
+    const [still, setStill] = useState(initialStill);
+    const [imageReady, setImageReady] = useState(() => hasDmSceneThumbLoaded(initialStill));
+    const [viewerOpen, setViewerOpen] = useState(false);
+
+    const applyStill = (uri: string) => {
+        const next = String(uri || '').trim();
+        if (!next) return;
+        setStill(next);
+        setImageReady(hasDmSceneThumbLoaded(next));
+        prefetchDmSceneThumb(next);
+    };
+
+    useEffect(() => {
+        if (!hydrate) return undefined;
+        if (!isVideo) {
+            applyStill(mediaUri);
+            return undefined;
+        }
+        const extracted = peekDmVideoPoster(mediaUri) || '';
+        if (extracted) {
+            applyStill(extracted);
+            return undefined;
+        }
+        if (siblingPoster) applyStill(siblingPoster);
+        let cancelled = false;
+        void loadDmVideoPoster(mediaUri).then((poster) => {
+            if (cancelled || !poster) return;
+            applyStill(poster);
+        });
+        return () => {
+            cancelled = true;
+        };
+        // applyStill is stable enough for this uri.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hydrate, isVideo, mediaUri, siblingPoster]);
+
+    const title = (caption || '').trim() || (isVideo ? 'Video' : 'Photo');
+    const showPlaceholder = !still || !imageReady;
+    const fsTop = Math.max(insets.top, ox(24)) + ox(12);
+
+    return (
+        <>
+            <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={() => {
+                    if (suppressTap?.current) return;
+                    setViewerOpen(true);
+                }}
+                style={styles.tapWrap}
             >
-            {hasMedia ? (
-                <View style={styles.previewMediaBlock}>
-                    <View style={styles.previewAspect}>
-                        <CachedImage source={{ uri: mediaStill }} style={styles.mediaImage} />
+                <LinearGradient
+                    colors={[...DM_EMBED_CARD_GRADIENT]}
+                    start={DM_EMBED_CARD_GRADIENT_START}
+                    end={DM_EMBED_CARD_GRADIENT_END}
+                    style={styles.card}
+                >
+                    <View style={styles.thumb}>
+                        {showPlaceholder ? <View style={styles.thumbPlaceholder} /> : null}
+                        {still && hydrate ? (
+                            <CachedImage
+                                source={{ uri: still }}
+                                style={styles.thumbImage}
+                                resizeMode="cover"
+                                onLoad={() => {
+                                    markDmSceneThumbLoaded(still);
+                                    setImageReady(true);
+                                }}
+                                onError={() => {
+                                    setImageReady(false);
+                                    if (!isVideo) return;
+                                    void loadDmVideoPoster(mediaUri).then((poster) => {
+                                        if (poster) applyStill(poster);
+                                    });
+                                }}
+                            />
+                        ) : null}
                         {isVideo ? (
-                            <View style={styles.playOverlay}>
-                                <View style={styles.playCircle}>
-                                    <Icon name="play" size={ox(22)} color="#FFFFFF" />
-                                </View>
+                            <View style={styles.thumbPlay} pointerEvents="none">
+                                <Icon name="play" size={ox(12)} color="#FFFFFF" />
                             </View>
                         ) : null}
                     </View>
-                    <View style={styles.scenesCta}>
-                        <Icon name="images-outline" size={ox(13)} color="#E5E7EB" />
-                        <Text style={styles.scenesCtaText}>Tap to view in Scenes</Text>
+                    <View style={styles.meta}>
+                        <View style={styles.scenesPill}>
+                            <Icon
+                                name={isVideo ? 'videocam-outline' : 'image-outline'}
+                                size={ox(11)}
+                                color="#E9D5FF"
+                            />
+                            <Text style={styles.scenesPillText}>{isVideo ? 'Video' : 'Photo'}</Text>
+                        </View>
+                        <Text style={styles.title} numberOfLines={1}>
+                            {title}
+                        </Text>
                     </View>
-                </View>
-            ) : (
-                <View style={styles.previewEmpty}>
-                    {previewPost ? (
-                        <Icon name="play-circle-outline" size={ox(36)} color="#9CA3AF" />
+                </LinearGradient>
+            </TouchableOpacity>
+            <Modal
+                visible={viewerOpen}
+                animationType="fade"
+                statusBarTranslucent
+                onRequestClose={() => setViewerOpen(false)}
+            >
+                <View style={styles.viewerRoot}>
+                    <StatusBar barStyle="light-content" backgroundColor="#000000" />
+                    {isVideo ? (
+                        <Video
+                            source={withFeedVideoCache({ uri: mediaUri })}
+                            style={styles.viewerMedia}
+                            paused={!viewerOpen}
+                            muted={false}
+                            repeat
+                            resizeMode="contain"
+                            controls={false}
+                            playInBackground={false}
+                            playWhenInactive={false}
+                            {...androidListSafeVideoProps()}
+                        />
                     ) : (
-                        <ActivityIndicator color="#9CA3AF" />
+                        <CachedImage
+                            source={{ uri: mediaUri }}
+                            style={styles.viewerMedia}
+                            resizeMode="contain"
+                        />
                     )}
-                    <Text style={styles.previewEmptyText}>Tap to view in Scenes</Text>
+                    <TouchableOpacity
+                        style={[styles.viewerClose, { top: fsTop }]}
+                        onPress={() => setViewerOpen(false)}
+                        hitSlop={12}
+                        accessibilityLabel="Close media"
+                    >
+                        <Icon name="close" size={ox(24)} color="#FFFFFF" />
+                    </TouchableOpacity>
                 </View>
-            )}
-            </LinearGradient>
-        </TouchableOpacity>
+            </Modal>
+        </>
     );
 }
 
 const styles = StyleSheet.create({
     tapWrap: {
-        width: DM_MEDIA_MAX_WIDTH,
+        width: SCENE_CARD_WIDTH,
         maxWidth: '100%',
     },
-    glassCard: {
-        width: DM_MEDIA_MAX_WIDTH,
+    card: {
+        width: SCENE_CARD_WIDTH,
         maxWidth: '100%',
-        borderRadius: ox(18),
-        overflow: 'hidden',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.14)',
-    },
-    headerRow: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: ox(10),
-        paddingHorizontal: ox(14),
-        paddingTop: ox(12),
-        paddingBottom: ox(10),
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: 'rgba(255,255,255,0.08)',
-    },
-    headerText: {
-        flex: 1,
-        minWidth: 0,
-    },
-    handleRow: {
+        minHeight: SCENE_THUMB_HEIGHT + ox(16),
         flexDirection: 'row',
         alignItems: 'center',
-        gap: ox(6),
+        gap: ox(10),
+        padding: ox(8),
+        borderRadius: SCENE_CARD_RADIUS,
+        overflow: 'hidden',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255, 255, 255, 0.08)',
     },
-    handleLight: {
+    thumb: {
+        width: SCENE_THUMB_WIDTH,
+        height: SCENE_THUMB_HEIGHT,
+        borderRadius: SCENE_THUMB_RADIUS,
+        overflow: 'hidden',
+        backgroundColor: 'rgba(139, 92, 246, 0.22)',
+    },
+    thumbPlaceholder: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: 'rgba(139, 92, 246, 0.28)',
+    },
+    thumbImage: {
+        width: SCENE_THUMB_WIDTH,
+        height: SCENE_THUMB_HEIGHT,
+    },
+    thumbPlay: {
+        position: 'absolute',
+        right: ox(5),
+        bottom: ox(5),
+        width: ox(18),
+        height: ox(18),
+        borderRadius: ox(9),
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    meta: {
+        flex: 1,
+        minWidth: 0,
+        justifyContent: 'center',
+        gap: ox(4),
+    },
+    scenesPill: {
+        alignSelf: 'flex-start',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(4),
+        paddingHorizontal: ox(7),
+        paddingVertical: ox(3),
+        borderRadius: ox(999),
+        backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    },
+    scenesPillText: {
+        color: '#F5F3FF',
+        fontSize: ox(10),
+        fontWeight: '700',
+        letterSpacing: 0.2,
+    },
+    title: {
         color: '#F8FAFC',
         fontSize: ox(13),
-        fontWeight: '700',
-        flexShrink: 1,
+        fontWeight: '600',
+        lineHeight: ox(17),
     },
-    metaRow: {
+    locationRow: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: ox(3),
-        flexWrap: 'wrap',
-        marginTop: ox(3),
     },
-    metaText: {
+    location: {
+        flex: 1,
+        color: '#C4B5FD',
         fontSize: ox(11),
     },
-    textOnlyPad: {
-        padding: ox(14),
-    },
-    textOnlyBox: {
-        backgroundColor: 'rgba(255,255,255,0.06)',
-        borderRadius: ox(12),
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.08)',
-        padding: ox(14),
-    },
-    textOnlyBody: {
-        color: '#F1F5F9',
-        fontSize: ox(15),
-        lineHeight: ox(22),
-    },
-    mediaCardPad: {
-        padding: ox(14),
-    },
-    captionLight: {
-        color: '#E2E8F0',
-        fontSize: ox(13),
-        marginBottom: ox(8),
-    },
-    mediaWrap: {
-        marginTop: ox(4),
-        borderRadius: ox(12),
-        overflow: 'hidden',
+    viewerRoot: {
+        flex: 1,
         backgroundColor: '#000000',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
-    mediaImage: {
+    viewerMedia: {
         width: '100%',
-        aspectRatio: DM_MEDIA_ASPECT_RATIO,
-        resizeMode: 'cover',
+        height: '100%',
     },
-    mediaFallback: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(255,255,255,0.04)',
-    },
-    playOverlay: {
-        ...StyleSheet.absoluteFill,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(0,0,0,0.18)',
-    },
-    playCircle: {
-        width: ox(48),
-        height: ox(48),
-        borderRadius: ox(24),
-        backgroundColor: 'rgba(0,0,0,0.55)',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.35)',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    scenesCta: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: ox(6),
-        paddingVertical: ox(10),
-        backgroundColor: 'rgba(255,255,255,0.07)',
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: 'rgba(255,255,255,0.1)',
-    },
-    scenesCtaText: {
-        color: '#E5E7EB',
-        fontSize: ox(13),
-        fontWeight: '700',
-    },
-    previewCard: {
-        width: DM_MEDIA_MAX_WIDTH,
-        maxWidth: '100%',
+    viewerClose: {
+        position: 'absolute',
+        right: ox(16),
+        width: ox(36),
+        height: ox(36),
         borderRadius: ox(18),
-        overflow: 'hidden',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.14)',
-        minHeight: ox(100),
-    },
-    previewMediaBlock: {
-        width: '100%',
-    },
-    previewAspect: {
-        width: '100%',
-        aspectRatio: DM_MEDIA_ASPECT_RATIO,
-        backgroundColor: '#000000',
-        position: 'relative',
-    },
-    previewEmpty: {
-        paddingVertical: ox(28),
-        paddingHorizontal: ox(16),
+        backgroundColor: 'rgba(0,0,0,0.55)',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: ox(10),
-    },
-    previewEmptyText: {
-        color: '#FFFFFF',
-        fontSize: ox(14),
-        fontWeight: '600',
     },
 });

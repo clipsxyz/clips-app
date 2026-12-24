@@ -86,13 +86,13 @@ import { getFollowedUsers, getState, getFollowState, loadSharedPost } from '../a
 import { fetchUserProfile } from '../api/client';
 import { parsePlacesFromBio } from '../utils/suggestedPlaces';
 import { writePendingLocationFeed } from '../utils/pendingLocationNative';
-import ProfilePlacesSheet from '../components/ProfilePlacesSheet.native';
+import ProfilePlacesCardSheet from '../components/ProfilePlacesCardSheet.native';
 import {
     extractSharedPostRef,
     sharedPostRefKey,
     type SharedPostRef,
 } from '../utils/extractPostId';
-import { DmSharedPostCard, DmSharedPostPreviewCard } from '../components/DmSharedPostCard.native';
+import { DmCompactMediaCard, DmSharedPostCard, DmSharedPostPreviewCard } from '../components/DmSharedPostCard.native';
 import { hasPendingFollowRequest } from '../api/privacy';
 import { followOrRequest } from '../utils/followOrRequest';
 import type { Post } from '../types';
@@ -104,7 +104,6 @@ import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import PassportSheetCanvas from '../components/PassportSheetCanvas.native';
 import {
     UCL_CANVAS_NAVY,
-    UCL_PURPLE,
     UCL_SHEET_BORDER,
     UCL_SHEET_SURFACE,
     UCL_TEXT_PLACEHOLDER,
@@ -116,7 +115,6 @@ import DmReactionFlyOverlay, {
     type ReactionFlyTarget,
 } from '../components/DmReactionFlyOverlay.native';
 import DmMessagePressable from '../components/DmMessagePressable.native';
-import DmInlineVideoMessage from '../components/DmInlineVideoMessage.native';
 import DmSharedStoryCard from '../components/DmSharedStoryCard.native';
 import { storyShareFromMessageText } from '../utils/dmStoryShare';
 import IMessageDmBubbleShell from '../components/IMessageDmBubbleShell.native';
@@ -459,8 +457,8 @@ function quoteStillUri(preview: DmReplyPreview): string | undefined {
 }
 
 /**
- * Quoted reply card shared by thread bubbles and the composer strip:
- * CL purple→gold accent, tinted surface, text snippet, and a media thumb when present.
+ * Slim quoted reply shared by thread bubbles and the composer strip:
+ * thin left accent, compact author line, 2-line snippet, optional small thumb.
  */
 function DmQuotedReply({
     preview,
@@ -490,12 +488,15 @@ function DmQuotedReply({
             ]}
             testID="dm-quoted-reply"
         >
-            <LinearGradient
-                colors={[UCL_PURPLE, DM_SENT_BRASS]}
-                start={{ x: 0.5, y: 0 }}
-                end={{ x: 0.5, y: 1 }}
-                style={styles.quotedReplyAccent}
-            />
+            <View style={styles.quotedReplyAccent} />
+            <View style={styles.quotedReplyBody}>
+                <Text style={styles.quotedReplySender} numberOfLines={1} ellipsizeMode="tail">
+                    {senderLabel}
+                </Text>
+                <Text style={styles.quotedReplyText} numberOfLines={2} ellipsizeMode="tail">
+                    {snippet}
+                </Text>
+            </View>
             {hasMedia ? (
                 <View
                     style={[
@@ -513,28 +514,13 @@ function DmQuotedReply({
                         <View style={styles.quotedReplyThumbFallback}>
                             <Icon
                                 name={preview.isVideo ? 'play' : 'image'}
-                                size={ox(isComposer ? 18 : 16)}
+                                size={ox(12)}
                                 color="#FFFFFF"
                             />
                         </View>
                     )}
-                    <View style={styles.quotedReplyMediaBadge}>
-                        <Icon
-                            name={preview.isVideo ? 'videocam' : 'image-outline'}
-                            size={ox(10)}
-                            color="#FFFFFF"
-                        />
-                    </View>
                 </View>
             ) : null}
-            <View style={styles.quotedReplyBody}>
-                <Text style={styles.quotedReplySender} numberOfLines={1}>
-                    {senderLabel}
-                </Text>
-                <Text style={styles.quotedReplyText} numberOfLines={2} ellipsizeMode="tail">
-                    {snippet}
-                </Text>
-            </View>
         </View>
     );
 }
@@ -583,6 +569,123 @@ type DmMessageRowProps = {
     mediaWidth: number;
 };
 
+function dmReactionsEqual(a?: DmReaction[], b?: DmReaction[]): boolean {
+    if (a === b) return true;
+    const left = a ?? [];
+    const right = b ?? [];
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+        if (left[i].emoji !== right[i].emoji) return false;
+        const leftUsers = left[i].users;
+        const rightUsers = right[i].users;
+        if (leftUsers.length !== rightUsers.length) return false;
+        for (let j = 0; j < leftUsers.length; j += 1) {
+            if (leftUsers[j] !== rightUsers[j]) return false;
+        }
+    }
+    return true;
+}
+
+function dmReplyToEqual(a?: ChatMessage['replyTo'], b?: ChatMessage['replyTo']): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return (
+        a.messageId === b.messageId &&
+        a.text === b.text &&
+        a.senderHandle === b.senderHandle &&
+        a.imageUrl === b.imageUrl &&
+        a.thumbUrl === b.thumbUrl &&
+        a.mediaType === b.mediaType
+    );
+}
+
+function dmReplyPreviewEqual(a: DmReplyPreview | null, b: DmReplyPreview | null): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return (
+        a.senderHandle === b.senderHandle &&
+        a.text === b.text &&
+        a.thumbUrl === b.thumbUrl &&
+        a.imageUrl === b.imageUrl &&
+        a.isVideo === b.isVideo
+    );
+}
+
+function dmSharedPostEqual(a: Post | null, b: Post | null): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return (
+        a.id === b.id &&
+        a.text === b.text &&
+        a.locationLabel === b.locationLabel &&
+        a.mediaUrl === b.mediaUrl &&
+        a.mediaType === b.mediaType &&
+        a.videoPosterUrl === b.videoPosterUrl &&
+        a.thumbnailUrl === b.thumbnailUrl &&
+        a.userHandle === b.userHandle
+    );
+}
+
+function dmMessageContentEqual(a: ChatMessage, b: ChatMessage): boolean {
+    if (a === b) return true;
+    return (
+        a.id === b.id &&
+        a.senderHandle === b.senderHandle &&
+        a.text === b.text &&
+        a.imageUrl === b.imageUrl &&
+        a.audioUrl === b.audioUrl &&
+        a.timestamp === b.timestamp &&
+        a.read === b.read &&
+        a.isSystemMessage === b.isSystemMessage &&
+        a.storyId === b.storyId &&
+        a.storyContextText === b.storyContextText &&
+        a.storyContextOwner === b.storyContextOwner &&
+        a.sourcePostId === b.sourcePostId &&
+        dmReplyToEqual(a.replyTo, b.replyTo)
+    );
+}
+
+/** Skip re-rendering a DM row unless its visible content or viewport state changed. */
+function dmMessageRowPropsEqual(prev: DmMessageRowProps, next: DmMessageRowProps): boolean {
+    return (
+        dmMessageContentEqual(prev.message, next.message) &&
+        prev.userHandle === next.userHandle &&
+        prev.userId === next.userId &&
+        prev.threadHandle === next.threadHandle &&
+        prev.isGroupThread === next.isGroupThread &&
+        prev.showGroupSenderName === next.showGroupSenderName &&
+        prev.showIncomingAvatar === next.showIncomingAvatar &&
+        prev.dmSentStyle === next.dmSentStyle &&
+        dmReactionsEqual(prev.reactions, next.reactions) &&
+        prev.isPlayingAudio === next.isPlayingAudio &&
+        prev.isSwiping === next.isSwiping &&
+        prev.isActive === next.isActive &&
+        prev.hydrateMedia === next.hydrateMedia &&
+        dmReplyPreviewEqual(prev.replyPreview, next.replyPreview) &&
+        prev.reactionFlyEmoji === next.reactionFlyEmoji &&
+        dmSharedPostEqual(prev.sharedPost, next.sharedPost) &&
+        prev.mediaWidth === next.mediaWidth
+    );
+}
+
+const senderNameColorStyles = new Map<string, { color: string }>();
+function senderNameColorStyle(color: string): { color: string } {
+    const cached = senderNameColorStyles.get(color);
+    if (cached) return cached;
+    const next = { color };
+    senderNameColorStyles.set(color, next);
+    return next;
+}
+
+const mediaWidthStyles = new Map<number, { width: number }>();
+function mediaWidthStyle(width: number): { width: number } {
+    const cached = mediaWidthStyles.get(width);
+    if (cached) return cached;
+    const next = { width };
+    mediaWidthStyles.set(width, next);
+    return next;
+}
+
 /**
  * Memoized DM thread row. Callbacks/refs arrive through `handlers` (a stable ref)
  * so only rows whose visible data changed re-render during thread updates.
@@ -612,7 +715,6 @@ const DmMessageRow = React.memo(function DmMessageRow({
     swipeMessageIdRef,
     reactionPillRefs,
     handlers,
-    mediaWidth,
 }: DmMessageRowProps) {
     const ctx = handlers.current;
     const suppressTapRef = useRef(false);
@@ -624,7 +726,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
             onPress={() => navigation.navigate('ViewProfile', { handle: item.senderHandle })}
             hitSlop={6}
         >
-            <Text style={[styles.groupSenderName, { color: senderColor }]} numberOfLines={1}>
+            <Text style={[styles.groupSenderName, senderNameColorStyle(senderColor)]} numberOfLines={1}>
                 {groupSenderLabel(item.senderHandle)}
             </Text>
         </TouchableOpacity>
@@ -836,7 +938,9 @@ const DmMessageRow = React.memo(function DmMessageRow({
                                     </View>
                                 )}
                                 <View style={styles.storyStickerMeta}>
-                                    <Text style={styles.storyStickerLabel}>{label}</Text>
+                                    <Text style={styles.storyStickerLabel} numberOfLines={1} ellipsizeMode="tail">
+                                        {label}
+                                    </Text>
                                     {bodyText ? (
                                         <Text style={styles.storyStickerBody} numberOfLines={3}>
                                             {bodyText}
@@ -997,30 +1101,11 @@ const DmMessageRow = React.memo(function DmMessageRow({
             const bubbleFill = isFromMe ? sentBubbleColor : DM_RECEIVED;
 
             const mediaBlock = item.imageUrl ? (
-                ctx.isLikelyVideoUrl(item.imageUrl) ? (
-                    <DmInlineVideoMessage
-                        uri={rewriteMediaUrlForClient(item.imageUrl)}
-                        posterUrl={sharedPost?.videoPosterUrl ?? sharedPost?.thumbnailUrl}
-                        posterCandidates={[
-                            sharedPost?.mediaItems?.[0]?.posterUrl,
-                            sharedPost?.mediaItems?.[0]?.thumbnailUrl,
-                        ]}
-                        width={mediaWidth}
-                        isActive={isActive}
-                        hydratePreview={hydrateMedia}
-                    />
-                ) : (
-                    <View style={[styles.messageImageCard, { width: mediaWidth }]}>
-                        {hydrateMedia ? (
-                            <Image
-                                source={{ uri: rewriteMediaUrlForClient(item.imageUrl) }}
-                                style={styles.messageImage}
-                            />
-                        ) : (
-                            <View style={styles.messageImage} />
-                        )}
-                    </View>
-                )
+                <DmCompactMediaCard
+                    uri={item.imageUrl}
+                    isVideo={ctx.isLikelyVideoUrl(item.imageUrl)}
+                    hydrate={hydrateMedia}
+                />
             ) : null;
 
             const bubbleContent = (
@@ -1064,8 +1149,8 @@ const DmMessageRow = React.memo(function DmMessageRow({
                     {isFromMe && !isGroupThread ? (
                         <Icon
                             name="checkmark-done"
-                            size={ox(13)}
-                            color={item.read ? dmSentBubbleColor(dmSentStyle) : '#8E8E93'}
+                            size={ox(11)}
+                            color={item.read ? 'rgba(255,255,255,0.42)' : 'rgba(142,142,147,0.72)'}
                         />
                     ) : null}
                 </View>
@@ -1077,9 +1162,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
                     tailBackgroundColor={bubbleFill}
                     showTail={false}
                     gradientColors={isFromMe ? [...sentGradient] : undefined}
-                    bubbleStyle={[
-                        replyPreview ? { alignSelf: 'stretch', minWidth: ox(196) } : null,
-                    ]}
+                    bubbleStyle={replyPreview ? styles.replyBubbleStretch : null}
                 >
                     {bubbleContent}
                 </IMessageDmBubbleShell>
@@ -1154,7 +1237,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
             {inner}
         </Animated.View>
     );
-});
+}, dmMessageRowPropsEqual);
 
 
 type VoiceDraftSegment = { audioUrl: string; durationSeconds: number };
@@ -1171,6 +1254,9 @@ const DEBUG_MESSAGE_PAGING =
 /** Chat bubbles are small, so the DM thread pages 20 at a time and still hydrates media only near the viewport. */
 const DM_THREAD_PAGE_SIZE = 20;
 const DM_THREAD_FILL_MAX_PASSES = 4;
+const DM_THREAD_INITIAL_RENDER = 14;
+const DM_THREAD_RENDER_BATCH = 8;
+const DM_THREAD_WINDOW_SIZE = 8;
 
 /** Voice notes / gold mic — off for now (text + images only). */
 const ENABLE_VOICE_NOTES = false;
@@ -1213,6 +1299,9 @@ export default function MessagesScreen({ route, navigation }: any) {
         ) ||
         '';
     const insets = useSafeAreaInsets();
+    const [keyboardOpen, setKeyboardOpen] = useState(false);
+    const navBottomInsetRef = useRef(Math.max(insets.bottom, 8));
+    const composerBottomPad = keyboardOpen ? 8 : Math.max(navBottomInsetRef.current, insets.bottom, 8);
     const { width: windowWidth } = useWindowDimensions();
     const imageComposeSheetWidth = Math.min(windowWidth - 32, 400);
     const imageComposeSheetMargin = Math.max(16, Math.floor((windowWidth - imageComposeSheetWidth) / 2));
@@ -1318,6 +1407,9 @@ export default function MessagesScreen({ route, navigation }: any) {
         undefined,
     );
     const [otherUserFavouritePlaces, setOtherUserFavouritePlaces] = useState<string[]>([]);
+    const [otherUserPlacesName, setOtherUserPlacesName] = useState('');
+    const [otherUserAccountType, setOtherUserAccountType] = useState<string | null>(null);
+    const [otherUserAvatarUrl, setOtherUserAvatarUrl] = useState<string | null>(null);
     const [placesSheetOpen, setPlacesSheetOpen] = useState(false);
 
     useEffect(() => {
@@ -1425,6 +1517,23 @@ export default function MessagesScreen({ route, navigation }: any) {
     useEffect(() => {
         voiceDraftRef.current = voiceDraft;
     }, [voiceDraft]);
+
+    useEffect(() => {
+        if (!keyboardOpen) {
+            navBottomInsetRef.current = Math.max(insets.bottom, 8);
+        }
+    }, [insets.bottom, keyboardOpen]);
+
+    useEffect(() => {
+        const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+        const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+        const showSub = Keyboard.addListener(showEvent, () => setKeyboardOpen(true));
+        const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
+        return () => {
+            showSub.remove();
+            hideSub.remove();
+        };
+    }, []);
 
     const showAlert = useCallback((opts: SheetAlertState) => {
         setSheetAlert(opts);
@@ -1648,11 +1757,11 @@ export default function MessagesScreen({ route, navigation }: any) {
         });
     };
 
-    const isLikelyVideoUrl = (url?: string) => {
+    const isLikelyVideoUrl = useCallback((url?: string) => {
         if (!url) return false;
         const trimmed = url.trim();
         return /^data:video\//i.test(trimmed) || /\.(mp4|webm|m4v|mov)(\?|#|$)/i.test(trimmed);
-    };
+    }, []);
 
     useEffect(() => {
         if (!isGroupThread) {
@@ -1899,9 +2008,17 @@ export default function MessagesScreen({ route, navigation }: any) {
                 if (!cancelled) {
                     setOtherUserPlacesTraveled(undefined);
                     setOtherUserFavouritePlaces([]);
+                    setOtherUserPlacesName('');
+                    setOtherUserAccountType(null);
+                    setOtherUserAvatarUrl(null);
                     setOtherUserLastActiveAt(null);
                 }
                 return;
+            }
+            if (!cancelled) {
+                setOtherUserPlacesName('');
+                setOtherUserAccountType(null);
+                setOtherUserAvatarUrl(null);
             }
             try {
                 let places: string[] = [];
@@ -1911,7 +2028,24 @@ export default function MessagesScreen({ route, navigation }: any) {
                         const profile = await fetchUserProfile(handle, user.id);
                         const lastActive =
                             (profile as any)?.last_active_at ?? (profile as any)?.lastActiveAt ?? null;
-                        if (!cancelled) setOtherUserLastActiveAt(lastActive);
+                        if (!cancelled) {
+                            setOtherUserLastActiveAt(lastActive);
+                            const displayName = String(
+                                (profile as any).display_name ||
+                                    (profile as any).name ||
+                                    handle.split('@')[0] ||
+                                    '',
+                            ).trim();
+                            setOtherUserPlacesName(displayName);
+                            const accountType = String(
+                                (profile as any).account_type || (profile as any).accountType || '',
+                            ).trim();
+                            setOtherUserAccountType(accountType || null);
+                            const avatar = String(
+                                (profile as any).avatar_url || (profile as any).avatarUrl || '',
+                            ).trim();
+                            setOtherUserAvatarUrl(avatar || null);
+                        }
                         const apiPlaces =
                             (profile as any).places_traveled || (profile as any).placesTraveled;
                         if (Array.isArray(apiPlaces) && apiPlaces.length > 0) {
@@ -1941,6 +2075,9 @@ export default function MessagesScreen({ route, navigation }: any) {
                 if (!cancelled) {
                     setOtherUserPlacesTraveled([]);
                     setOtherUserFavouritePlaces([]);
+                    setOtherUserPlacesName('');
+                    setOtherUserAccountType(null);
+                    setOtherUserAvatarUrl(null);
                     setOtherUserLastActiveAt(null);
                 }
             }
@@ -2047,7 +2184,7 @@ export default function MessagesScreen({ route, navigation }: any) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [messages, user?.id, hydratedMessageIds, activeMessageIds]);
 
-    const openScenesForPost = (post: Post) => {
+    const openScenesForPost = useCallback((post: Post) => {
         setScenesLaunchPayload({
             initialPostId: post.id,
             posts: [post],
@@ -2057,9 +2194,9 @@ export default function MessagesScreen({ route, navigation }: any) {
             initialPostId: post.id,
             feedLabel: 'Messages',
         });
-    };
+    }, [navigation]);
 
-    const openScenesForRef = (ref: SharedPostRef) => {
+    const openScenesForRef = useCallback((ref: SharedPostRef) => {
         const key = sharedPostRefKey(ref);
         loadSharedPost({ token: ref.token, postId: ref.postId, userId: user?.id })
             .then((post) => {
@@ -2081,7 +2218,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                     confirmButtonText: 'OK',
                 });
             });
-    };
+    }, [openScenesForPost, showAlert, user?.id]);
 
     const openPlacesTraveled = () => {
         if (!handle) return;
@@ -2662,9 +2799,9 @@ export default function MessagesScreen({ route, navigation }: any) {
         }
     };
 
-    const openMessageActions = (item: ChatMessage) => {
+    const openMessageActions = useCallback((item: ChatMessage) => {
         setMessageActionsTarget(item);
-    };
+    }, []);
 
     const closeMessageActions = () => setMessageActionsTarget(null);
 
@@ -2899,7 +3036,7 @@ export default function MessagesScreen({ route, navigation }: any) {
         });
     };
 
-    const handleToggleReaction = (messageId: string, emoji: string) => {
+    const handleToggleReaction = useCallback((messageId: string, emoji: string) => {
         if (!user?.handle) return;
         const previous = messageReactions;
         setMessageReactions((prev) => {
@@ -2934,10 +3071,10 @@ export default function MessagesScreen({ route, navigation }: any) {
                 console.error('Reaction failed:', error);
                 setMessageReactions(previous);
             });
-    };
+    }, [messageReactions, user?.handle]);
 
     /** Instagram-style: add reaction, then pop → fly into the pill on the bubble. */
-    const handleReactWithAnimation = (messageId: string, emoji: string) => {
+    const handleReactWithAnimation = useCallback((messageId: string, emoji: string) => {
         if (!user?.handle) return;
         const existing = messageReactions[messageId] || [];
         const reaction = existing.find((r) => r.emoji === emoji);
@@ -2945,7 +3082,7 @@ export default function MessagesScreen({ route, navigation }: any) {
         handleToggleReaction(messageId, emoji);
         if (removing) return;
         setReactionFly({ messageId, emoji, target: null });
-    };
+    }, [handleToggleReaction, messageReactions, user?.handle]);
 
     const pickGroupAvatar = () => {
         launchImageLibrary(
@@ -3105,13 +3242,13 @@ export default function MessagesScreen({ route, navigation }: any) {
         setShowChatInfo(true);
     };
 
-    const formatMessageClock = (ts: number) => {
+    const formatMessageClock = useCallback((ts: number) => {
         try {
             return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         } catch {
             return timeAgo(ts);
         }
-    };
+    }, []);
 
     const handleToggleDmBubbleStyle = async (style: DmSentBubbleStyle) => {
         setDmSentStyle(style);
@@ -3822,7 +3959,7 @@ export default function MessagesScreen({ route, navigation }: any) {
         cancelVoiceRecording,
     };
 
-    const handlePlayAudioMessage = async (audioUrl?: string) => {
+    const handlePlayAudioMessage = useCallback(async (audioUrl?: string) => {
         if (!audioUrl) return;
         try {
             await audioRecorderRef.current.stopPlayer();
@@ -3858,9 +3995,9 @@ export default function MessagesScreen({ route, navigation }: any) {
                 });
             }
         }
-    };
+    }, [showAlert]);
 
-    const renderMessage = ({ item, index }: { item: ChatMessage; index: number }) => {
+    const renderMessage = useCallback(({ item, index }: { item: ChatMessage; index: number }) => {
         const sharedRef = getMessageSharedRef(item);
         const sharedKey = sharedRef ? sharedPostRefKey(sharedRef) : null;
         const older = listMessages[index + 1];
@@ -3927,7 +4064,53 @@ export default function MessagesScreen({ route, navigation }: any) {
                 mediaWidth={dmMediaCardWidth(windowWidth)}
             />
         );
-    };
+    }, [
+        activeMessageIds,
+        dmSentStyle,
+        handle,
+        hydratedMessageIds,
+        isGroupThread,
+        isScreenFocused,
+        listMessages,
+        messageReactions,
+        messagesById,
+        navigation,
+        playingAudioId,
+        reactionFly,
+        reactionPillRefs,
+        rowHandlersRef,
+        sharedPosts,
+        swipeAnim,
+        swipeMessageIdRef,
+        swipingMessageId,
+        user?.handle,
+        user?.id,
+        windowWidth,
+    ]);
+
+    const keyExtractor = useCallback((item: ChatMessage) => item.id, []);
+    const dmListExtraData = useMemo(
+        () => ({
+            activeMessageIds,
+            hydratedMessageIds,
+            isScreenFocused,
+            messageReactions,
+            playingAudioId,
+            reactionFly,
+            sharedPosts,
+            swipingMessageId,
+        }),
+        [
+            activeMessageIds,
+            hydratedMessageIds,
+            isScreenFocused,
+            messageReactions,
+            playingAudioId,
+            reactionFly,
+            sharedPosts,
+            swipingMessageId,
+        ],
+    );
 
     rowHandlersRef.current = {
         openMessageActions,
@@ -4057,13 +4240,13 @@ export default function MessagesScreen({ route, navigation }: any) {
                     inverted
                     key={`dm-${isGroupThread ? String(chatGroupId || '') : String(handle || '')}`}
                     data={listMessages}
-                    extraData={messageReactions}
+                    extraData={dmListExtraData}
                     renderItem={renderMessage}
-                    keyExtractor={(item) => item.id}
+                    keyExtractor={keyExtractor}
                     style={styles.messagesList}
-                    initialNumToRender={DM_THREAD_PAGE_SIZE}
-                    maxToRenderPerBatch={4}
-                    windowSize={7}
+                    initialNumToRender={DM_THREAD_INITIAL_RENDER}
+                    maxToRenderPerBatch={DM_THREAD_RENDER_BATCH}
+                    windowSize={DM_THREAD_WINDOW_SIZE}
                     updateCellsBatchingPeriod={50}
                     removeClippedSubviews={false}
                     keyboardShouldPersistTaps="handled"
@@ -4257,7 +4440,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                 <View
                     style={[
                         styles.inputContainer,
-                        { paddingBottom: Math.max(insets.bottom, 6) },
+                        { paddingBottom: composerBottomPad },
                     ]}
                 >
                     <View style={styles.inputRow}>
@@ -5067,10 +5250,14 @@ export default function MessagesScreen({ route, navigation }: any) {
                     </View>
                 </KeyboardAvoidingView>
             </Modal>
-            <ProfilePlacesSheet
+            <ProfilePlacesCardSheet
                 visible={placesSheetOpen}
                 traveled={otherUserPlacesTraveled ?? []}
                 favourites={otherUserFavouritePlaces}
+                avatarUrl={otherUserAvatarUrl || getAvatarForHandle(handle)}
+                name={otherUserPlacesName || handle?.split('@')[0] || 'User'}
+                handle={handle || ''}
+                accountType={otherUserAccountType}
                 onDismiss={() => setPlacesSheetOpen(false)}
                 onSelectPlace={openPlaceNewsfeedFromDm}
             />
@@ -5348,11 +5535,15 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(255,255,255,0.08)',
         overflow: 'hidden',
     },
+    replyBubbleStretch: {
+        alignSelf: 'stretch',
+        minWidth: ox(168),
+    },
     messageMetaRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: ox(4),
-        paddingTop: ox(4),
+        gap: ox(3),
+        paddingTop: ox(2),
         paddingHorizontal: ox(2),
     },
     messageMetaRowMe: {
@@ -5363,7 +5554,8 @@ const styles = StyleSheet.create({
     },
     messageTimeOutside: {
         fontSize: ox(10),
-        color: '#8E8E93',
+        color: 'rgba(142, 142, 147, 0.72)',
+        letterSpacing: 0.1,
     },
     messageTextPlain: {
         fontSize: ox(15),
@@ -5376,10 +5568,10 @@ const styles = StyleSheet.create({
         paddingVertical: ox(8),
     },
     groupNoticeText: {
-        color: '#E2E8F0',
-        fontSize: ox(13),
+        color: 'rgba(142, 142, 147, 0.88)',
+        fontSize: ox(12),
         textAlign: 'center',
-        lineHeight: ox(18),
+        lineHeight: ox(16),
     },
     groupSenderName: {
         fontSize: ox(13),
@@ -5415,9 +5607,9 @@ const styles = StyleSheet.create({
         height: 120,
         borderRadius: ox(12),
         marginTop: ox(8),
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.24)',
-        backgroundColor: '#111827',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255,255,255,0.08)',
+        backgroundColor: '#161616',
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
@@ -5431,9 +5623,9 @@ const styles = StyleSheet.create({
     audioMessagePill: {
         marginTop: ox(8),
         borderRadius: ox(999),
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.24)',
-        backgroundColor: 'rgba(0,0,0,0.25)',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255,255,255,0.08)',
+        backgroundColor: 'rgba(255,255,255,0.06)',
         paddingHorizontal: ox(10),
         paddingVertical: ox(6),
         flexDirection: 'row',
@@ -5488,16 +5680,16 @@ const styles = StyleSheet.create({
         gap: ox(10),
         width: ox(260),
         maxWidth: '100%',
-        backgroundColor: '#111827',
+        backgroundColor: '#161616',
         borderRadius: ox(16),
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.12)',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255,255,255,0.08)',
         padding: ox(8),
         marginVertical: ox(4),
     },
     storyStickerCardMine: {
-        backgroundColor: '#0f172a',
-        borderColor: 'rgba(96,165,250,0.35)',
+        backgroundColor: '#1A1A1A',
+        borderColor: 'rgba(255,255,255,0.1)',
     },
     storyStickerThumb: {
         width: ox(56),
@@ -5534,9 +5726,11 @@ const styles = StyleSheet.create({
     },
     inputContainer: {
         paddingHorizontal: 10,
-        paddingTop: 8,
+        paddingTop: 6,
         paddingBottom: 0,
         backgroundColor: '#000000',
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: 'rgba(255,255,255,0.08)',
     },
     inputRow: {
         flexDirection: 'row',
@@ -5547,11 +5741,11 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: ox(10),
-        paddingHorizontal: ox(16),
-        paddingTop: ox(10),
-        paddingBottom: ox(8),
+        paddingHorizontal: ox(14),
+        paddingTop: ox(8),
+        paddingBottom: ox(6),
         borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: 'rgba(255, 255, 255, 0.1)',
+        borderTopColor: 'rgba(255, 255, 255, 0.08)',
         backgroundColor: '#000000',
     },
     composerEditingBody: {
@@ -5575,11 +5769,12 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'flex-end',
         backgroundColor: '#1C1C1E',
-        borderRadius: 22,
-        paddingLeft: 16,
-        paddingRight: 6,
-        paddingVertical: 6,
-        minHeight: 44,
+        borderRadius: 20,
+        paddingLeft: 14,
+        paddingRight: 5,
+        paddingVertical: 4,
+        minHeight: 40,
+        maxHeight: 96,
     },
     composerCameraBtn: {
         width: 44,
@@ -5612,8 +5807,8 @@ const styles = StyleSheet.create({
         width: 40,
         height: 40,
         borderRadius: 12,
-        padding: 2,
-        backgroundColor: '#FFFFFF',
+        padding: 1,
+        backgroundColor: 'rgba(255,255,255,0.16)',
     },
     composerClipFace: {
         flex: 1,
@@ -5747,15 +5942,17 @@ const styles = StyleSheet.create({
     input: {
         flex: 1,
         minWidth: 0,
-        minHeight: 32,
-        paddingVertical: 6,
+        minHeight: 28,
+        paddingVertical: 4,
         paddingHorizontal: 0,
         margin: 0,
         backgroundColor: 'transparent',
         borderWidth: 0,
         color: '#FFFFFF',
         fontSize: 16,
-        maxHeight: 108,
+        maxHeight: 84,
+        textAlignVertical: 'top',
+        includeFontPadding: false,
     },
     composerMicButton: {
         width: ox(40),
@@ -5951,45 +6148,44 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         alignSelf: 'stretch',
         width: '100%',
-        minWidth: ox(168),
-        minHeight: ox(56),
-        borderRadius: ox(12),
-        backgroundColor: 'rgba(35, 16, 79, 0.55)',
-        borderWidth: 1,
-        borderColor: 'rgba(112, 0, 255, 0.32)',
-        paddingVertical: ox(8),
-        paddingLeft: ox(14),
-        paddingRight: ox(10),
+        minWidth: ox(148),
+        borderRadius: ox(8),
+        backgroundColor: 'rgba(0, 0, 0, 0.18)',
+        paddingVertical: ox(4),
+        paddingLeft: ox(8),
+        paddingRight: ox(6),
         overflow: 'hidden',
+        gap: ox(8),
     },
     quotedReplyBubble: {
-        marginBottom: ox(8),
+        marginBottom: ox(6),
     },
     quotedReplyComposer: {
         flex: 1,
         minWidth: 0,
-        paddingVertical: ox(8),
+        backgroundColor: 'transparent',
+        paddingVertical: ox(2),
+        paddingLeft: ox(4),
     },
     quotedReplyAccent: {
-        position: 'absolute',
-        left: 0,
-        top: 0,
-        bottom: 0,
-        width: 3,
+        width: 2.5,
+        alignSelf: 'stretch',
+        borderRadius: 2,
+        backgroundColor: 'rgba(255, 255, 255, 0.42)',
+        flexShrink: 0,
     },
     quotedReplyThumb: {
-        width: ox(48),
-        height: ox(48),
-        borderRadius: ox(8),
+        width: ox(32),
+        height: ox(32),
+        borderRadius: ox(6),
         overflow: 'hidden',
-        backgroundColor: '#000000',
-        marginRight: ox(10),
+        backgroundColor: '#111111',
         flexShrink: 0,
     },
     quotedReplyThumbComposer: {
-        width: ox(52),
-        height: ox(52),
-        borderRadius: ox(9),
+        width: ox(34),
+        height: ox(34),
+        borderRadius: ox(7),
     },
     quotedReplyThumbImage: {
         width: '100%',
@@ -5999,45 +6195,33 @@ const styles = StyleSheet.create({
         ...StyleSheet.absoluteFill,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    },
-    quotedReplyMediaBadge: {
-        position: 'absolute',
-        right: ox(3),
-        bottom: ox(3),
-        width: ox(18),
-        height: ox(18),
-        borderRadius: ox(9),
-        backgroundColor: 'rgba(0, 0, 0, 0.62)',
-        borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.28)',
-        alignItems: 'center',
-        justifyContent: 'center',
+        backgroundColor: 'rgba(255, 255, 255, 0.08)',
     },
     quotedReplyBody: {
         flexGrow: 1,
         flexShrink: 1,
-        minWidth: ox(96),
+        minWidth: 0,
         justifyContent: 'center',
+        paddingRight: ox(8),
     },
     quotedReplySender: {
-        color: DM_SENT_BRASS,
+        color: 'rgba(255, 255, 255, 0.62)',
         fontSize: ox(11),
-        fontWeight: '700',
-        marginBottom: ox(2),
+        fontWeight: '600',
+        marginBottom: ox(1),
     },
     quotedReplyText: {
-        color: 'rgba(255,255,255,0.86)',
-        fontSize: ox(13),
-        lineHeight: ox(17),
+        color: 'rgba(255,255,255,0.78)',
+        fontSize: ox(12),
+        lineHeight: ox(16),
     },
     swipeReplyCue: {
         width: ox(22),
         height: ox(22),
         borderRadius: ox(11),
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.25)',
-        backgroundColor: '#0F172A',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255,255,255,0.12)',
+        backgroundColor: '#161616',
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -6065,22 +6249,22 @@ const styles = StyleSheet.create({
     },
     reactionPill: {
         borderRadius: ox(999),
-        paddingHorizontal: ox(7),
-        paddingVertical: ox(3),
-        backgroundColor: '#0B1220',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.16)',
+        paddingHorizontal: ox(6),
+        paddingVertical: ox(2),
+        backgroundColor: 'rgba(22, 22, 22, 0.92)',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(255,255,255,0.1)',
         flexDirection: 'row',
         alignItems: 'center',
-        gap: ox(4),
+        gap: ox(3),
     },
     reactionEmoji: {
-        fontSize: ox(12),
+        fontSize: ox(11),
     },
     reactionCount: {
-        color: '#FFFFFF',
+        color: 'rgba(255,255,255,0.72)',
         fontSize: ox(10),
-        fontWeight: '700',
+        fontWeight: '600',
     },
     stickerPicker: {
         marginHorizontal: ox(16),

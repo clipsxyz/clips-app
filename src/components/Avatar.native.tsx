@@ -50,6 +50,7 @@ export default function Avatar({
     const { dim, fontSize } = resolveAvatarDimensions(size);
     const initials = getAvatarInitials(name);
     const [imageFailed, setImageFailed] = useState(false);
+    const [imageLoaded, setImageLoaded] = useState(false);
     const [reduceMotion, setReduceMotion] = useState(false);
 
     const preset = getAvatarPreset(src);
@@ -78,6 +79,7 @@ export default function Avatar({
     })();
     useEffect(() => {
         setImageFailed(false);
+        setImageLoaded(false);
     }, [resolvedSrc]);
     const showImage = !!resolvedSrc && !imageFailed;
     const playPresetIdle =
@@ -107,11 +109,12 @@ export default function Avatar({
             source={{ uri: resolvedSrc }}
             style={StyleSheet.absoluteFill}
             resizeMode="cover"
+            onLoad={() => setImageLoaded(true)}
             onError={() => setImageFailed(true)}
         />
     ) : null;
 
-    const showInitials = !preset && !showImage;
+    const showInitials = !preset && (!showImage || !imageLoaded);
 
     const inner = (
         <View
@@ -201,12 +204,12 @@ const styles = StyleSheet.create({
     },
     innerClip: {
         overflow: 'hidden',
-        backgroundColor: '#000000',
+        backgroundColor: '#3A3344',
         alignItems: 'center',
         justifyContent: 'center',
     },
     initialsWrap: {
-        backgroundColor: '#000000',
+        backgroundColor: '#3A3344',
         alignItems: 'center',
         justifyContent: 'center',
     },
