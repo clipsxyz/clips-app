@@ -13,6 +13,7 @@ import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.clipsapp.billing.GazetteerStoreBillingPackage
 import com.clipsapp.dm.DmDeviceFilesPackage
+import com.clipsapp.ime.ImeInsetsPackage
 import com.clipsapp.leave.UserLeaveHintPackage
 import com.reactnativecompressor.CompressorPackage
 
@@ -43,6 +44,9 @@ class MainApplication : Application(), ReactApplication {
           }
           if (none { it is UserLeaveHintPackage }) {
             add(UserLeaveHintPackage())
+          }
+          if (none { it is ImeInsetsPackage }) {
+            add(ImeInsetsPackage())
           }
         },
     )

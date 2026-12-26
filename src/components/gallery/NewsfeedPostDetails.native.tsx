@@ -34,6 +34,7 @@ import {
 import { warmPlaceGeocode } from '../../utils/pickPlaceFeedScope';
 import { TEXT_POST_BODY_MAX_LENGTH, CAROUSEL_MAX_ITEMS } from '../../constants';
 import { normalizeHttpUrl } from '../../utils/linkPreview';
+import { readAndroidImeHeight } from '../../utils/imeInsetsNative';
 import { gazetteerAlert } from '../../utils/gazetteerAlertNative';
 import { getVisitedFeedPlaces } from '../../utils/visitedFeedPlaces';
 import type { LocalCarouselItem } from '../../utils/prepareCarouselMediaForPostNative';
@@ -199,8 +200,14 @@ export default function NewsfeedPostDetails({
     const insets = useSafeAreaInsets();
     const { width: windowW, height: windowH } = useWindowDimensions();
     const [sheet, setSheet] = useState<SheetKind>(null);
+    const [keyboardOpen, setKeyboardOpen] = useState(false);
     const [keyboardHeight, setKeyboardHeight] = useState(0);
-    const restingWindowHeight = useRef(Dimensions.get('window').height);
+    const [rootHeight, setRootHeight] = useState(windowH);
+    const restingWindowHeight = useRef(Math.max(windowH, Dimensions.get('window').height));
+    const restRootHeight = useRef(windowH);
+    const keyboardVisibleRef = useRef(false);
+    const [captionDraft, setCaptionDraft] = useState(caption);
+    const lastEmittedCaption = useRef(caption);
     const [linkError, setLinkError] = useState<string | null>(null);
     const [locationQuery, setLocationQuery] = useState('');
     const [locationResults, setLocationResults] = useState<LocationSuggestion[]>([]);
@@ -208,25 +215,84 @@ export default function NewsfeedPostDetails({
     const [placeMode, setPlaceMode] = useState<PlacePickMode>('location');
     const active = items[activeIndex] || items[0];
     const aspect = ratio === 'square' ? 1 : 4 / 5;
-    const previewHeight = Math.round(windowH * 0.34);
+    const layoutHeight = Math.max(restingWindowHeight.current, windowH);
+    const previewHeight = keyboardOpen
+        ? 96
+        : Math.round(layoutHeight * 0.34);
     const previewWidth = Math.min(windowW - 72, Math.round(previewHeight * aspect));
+
+    useEffect(() => {
+        if (caption === lastEmittedCaption.current) return;
+        lastEmittedCaption.current = caption;
+        setCaptionDraft(caption);
+    }, [caption]);
+
+    const emitCaption = (text: string) => {
+        const next = text.slice(0, TEXT_POST_BODY_MAX_LENGTH);
+        lastEmittedCaption.current = next;
+        setCaptionDraft(next);
+        onCaptionChange(next);
+    };
+
+    const flushCaption = () => {
+        emitCaption(captionDraft);
+    };
 
     useEffect(() => {
         const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
         const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+        const pollTimers: Array<ReturnType<typeof setTimeout>> = [];
+        const clearPolls = () => {
+            while (pollTimers.length) {
+                const timer = pollTimers.pop();
+                if (timer) clearTimeout(timer);
+            }
+        };
+        const applyKeyboardHeight = (height: number) => {
+            if (height < 40) return false;
+            keyboardVisibleRef.current = true;
+            setKeyboardOpen(true);
+            setKeyboardHeight(height);
+            return true;
+        };
+        const syncAndroidImeHeight = () => {
+            if (Platform.OS !== 'android' || !keyboardVisibleRef.current) return;
+            void readAndroidImeHeight().then((height) => {
+                if (!keyboardVisibleRef.current) return;
+                applyKeyboardHeight(height);
+            });
+        };
+        const applyKeyboardFrame = (coords?: { height?: number } | null) => {
+            const height = Math.round(Number(coords?.height || Keyboard.metrics()?.height || 0));
+            keyboardVisibleRef.current = true;
+            setKeyboardOpen(true);
+            if (applyKeyboardHeight(height)) return;
+            // Android 11+ can emit the first show with height 0 and never follow up.
+            syncAndroidImeHeight();
+            [50, 120, 240, 400].forEach((delay) => {
+                pollTimers.push(setTimeout(syncAndroidImeHeight, delay));
+            });
+        };
         const show = Keyboard.addListener(showEvent, (event) => {
-            const kb = event.endCoordinates?.height ?? 0;
-            const windowH = Dimensions.get('window').height;
-            const shrunkBy = restingWindowHeight.current - windowH;
-            // If the activity already resized, Share is above the keyboard.
-            setKeyboardHeight(shrunkBy > 80 ? 0 : kb);
+            applyKeyboardFrame(event?.endCoordinates);
+        });
+        const change = Keyboard.addListener('keyboardDidChangeFrame', (event) => {
+            applyKeyboardFrame(event?.endCoordinates);
         });
         const hide = Keyboard.addListener(hideEvent, () => {
+            clearPolls();
+            keyboardVisibleRef.current = false;
+            setKeyboardOpen(false);
             setKeyboardHeight(0);
-            restingWindowHeight.current = Dimensions.get('window').height;
+            restingWindowHeight.current = Math.max(
+                restingWindowHeight.current,
+                Dimensions.get('window').height,
+            );
         });
         return () => {
+            clearPolls();
             show.remove();
+            change.remove();
             hide.remove();
         };
     }, []);
@@ -328,12 +394,29 @@ export default function NewsfeedPostDetails({
         };
     }, [locationQuery, placeMode, sheet]);
 
-    const sharePad =
-        keyboardHeight > 0 ? keyboardHeight + 8 : Math.max(insets.bottom, 12);
+    // One bottom inset only: iOS KeyboardAvoidingView, Android adjustResize,
+    // or the leftover IME overlap when the window itself did not shrink.
+    const resizedByKeyboard = Math.max(0, restRootHeight.current - rootHeight);
+    const overlayPad =
+        Platform.OS === 'android' && keyboardHeight > 0
+            ? Math.max(0, keyboardHeight - resizedByKeyboard)
+            : 0;
+    const sharePad = Math.max(insets.bottom, 12);
+    const scrollBottomPad = keyboardOpen ? 28 : 20;
 
     return (
-        <KeyboardAvoidingView
+        <View
             style={styles.root}
+            onLayout={(event) => {
+                const nextHeight = event.nativeEvent.layout.height;
+                setRootHeight(nextHeight);
+                if (!keyboardVisibleRef.current) {
+                    restRootHeight.current = nextHeight;
+                }
+            }}
+        >
+        <KeyboardAvoidingView
+            style={[styles.root, overlayPad > 0 ? { paddingBottom: overlayPad } : null]}
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             keyboardVerticalOffset={0}
         >
@@ -349,79 +432,82 @@ export default function NewsfeedPostDetails({
                 <View style={styles.headerSpacer} />
             </View>
 
-            <ScrollView
-                style={styles.scroll}
-                contentContainerStyle={styles.scrollContent}
-                keyboardShouldPersistTaps="handled"
-                keyboardDismissMode="on-drag"
-                onScrollBeginDrag={() => {
-                    dismissPlaceSuggestions();
-                    Keyboard.dismiss();
-                }}
-            >
-                <Pressable onPress={() => Keyboard.dismiss()} style={styles.previewWrap}>
-                    <View
-                        style={[
-                            styles.previewFrame,
-                            { width: previewWidth, height: previewHeight },
-                        ]}
-                    >
-                        {active?.uri ? (
-                            <NewsfeedFramedMedia
-                                uri={active.uri}
-                                mediaType={active.type === 'video' ? 'video' : 'image'}
-                                ratio={ratio}
-                                focusX={focusX}
-                                focusY={focusY}
-                            />
-                        ) : (
-                            <TouchableOpacity style={styles.emptyPick} onPress={onAddMedia}>
-                                <Icon name="images-outline" size={32} color="#9CA3AF" />
-                            </TouchableOpacity>
-                        )}
-                    </View>
+            <Pressable onPress={() => Keyboard.dismiss()} style={styles.previewWrap}>
+                <View
+                    style={[
+                        styles.previewFrame,
+                        { width: previewWidth, height: previewHeight },
+                    ]}
+                >
+                    {active?.uri ? (
+                        <NewsfeedFramedMedia
+                            uri={active.uri}
+                            mediaType={active.type === 'video' ? 'video' : 'image'}
+                            ratio={ratio}
+                            focusX={focusX}
+                            focusY={focusY}
+                        />
+                    ) : (
+                        <TouchableOpacity style={styles.emptyPick} onPress={onAddMedia}>
+                            <Icon name="images-outline" size={32} color="#9CA3AF" />
+                        </TouchableOpacity>
+                    )}
+                </View>
+                {keyboardOpen ? null : (
                     <Text style={styles.limitCopy}>
                         {items.length >= CAROUSEL_MAX_ITEMS
                             ? `Carousel full · ${CAROUSEL_MAX_ITEMS} of ${CAROUSEL_MAX_ITEMS}`
                             : `${items.length} of ${CAROUSEL_MAX_ITEMS} · you can add up to ${CAROUSEL_MAX_ITEMS}`}
                     </Text>
-                    <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        contentContainerStyle={styles.carouselRow}
-                    >
-                        {items.map((item, index) => (
-                            <TouchableOpacity
-                                key={`${item.uri}-${index}`}
-                                onPress={() => onActiveIndexChange(index)}
-                                style={[
-                                    styles.thumb,
-                                    index === activeIndex && styles.thumbOn,
-                                ]}
-                            >
-                                <CarouselSlideThumb
-                                    size={30}
-                                    uri={item.uri}
-                                    type={item.type === 'video' ? 'video' : 'image'}
-                                />
-                            </TouchableOpacity>
-                        ))}
-                        {items.length < CAROUSEL_MAX_ITEMS ? (
-                            <TouchableOpacity
-                                style={styles.thumbAdd}
-                                onPress={onAddMedia}
-                                accessibilityLabel={`Add photos or videos, ${items.length} of ${CAROUSEL_MAX_ITEMS}`}
-                            >
-                                <Icon name="add" size={16} color="#FFFFFF" />
-                            </TouchableOpacity>
-                        ) : null}
-                    </ScrollView>
-                </Pressable>
+                )}
+                <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.carouselRow}
+                    keyboardShouldPersistTaps="handled"
+                >
+                    {items.map((item, index) => (
+                        <TouchableOpacity
+                            key={`${item.uri}-${index}`}
+                            onPress={() => onActiveIndexChange(index)}
+                            style={[
+                                styles.thumb,
+                                index === activeIndex && styles.thumbOn,
+                            ]}
+                        >
+                            <CarouselSlideThumb
+                                size={30}
+                                uri={item.uri}
+                                type={item.type === 'video' ? 'video' : 'image'}
+                            />
+                        </TouchableOpacity>
+                    ))}
+                    {items.length < CAROUSEL_MAX_ITEMS ? (
+                        <TouchableOpacity
+                            style={styles.thumbAdd}
+                            onPress={onAddMedia}
+                            accessibilityLabel={`Add photos or videos, ${items.length} of ${CAROUSEL_MAX_ITEMS}`}
+                        >
+                            <Icon name="add" size={16} color="#FFFFFF" />
+                        </TouchableOpacity>
+                    ) : null}
+                </ScrollView>
+            </Pressable>
 
+            <ScrollView
+                style={styles.scroll}
+                contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPad }]}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                onScrollBeginDrag={() => {
+                    dismissPlaceSuggestions();
+                }}
+            >
                 <View style={styles.captionBlock}>
                     <TextInput
-                        value={caption}
-                        onChangeText={onCaptionChange}
+                        value={captionDraft}
+                        onChangeText={(text) => emitCaption(text)}
+                        onBlur={flushCaption}
                         placeholder="Add a caption..."
                         placeholderTextColor="rgba(255,255,255,0.42)"
                         style={styles.captionInput}
@@ -433,7 +519,10 @@ export default function NewsfeedPostDetails({
                             {mentionSuggestions.map((h) => (
                                 <TouchableOpacity
                                     key={h}
-                                    onPress={() => onInsertMention(h.startsWith('@') ? h : `@${h}`)}
+                                    onPress={() => {
+                                        flushCaption();
+                                        onInsertMention(h.startsWith('@') ? h : `@${h}`);
+                                    }}
                                     style={styles.mentionRow}
                                 >
                                     <Text style={styles.mentionText}>{h}</Text>
@@ -442,7 +531,7 @@ export default function NewsfeedPostDetails({
                         </View>
                     ) : null}
                     <Text style={styles.charCount}>
-                        {caption.length}/{TEXT_POST_BODY_MAX_LENGTH}
+                        {captionDraft.length}/{TEXT_POST_BODY_MAX_LENGTH}
                     </Text>
                 </View>
 
@@ -560,43 +649,47 @@ export default function NewsfeedPostDetails({
                 </TouchableOpacity>
             </ScrollView>
 
-            <View style={[styles.shareBar, { paddingBottom: sharePad }]}>
-                <TouchableOpacity
-                    style={[
-                        styles.draftBtn,
-                        (isSavingDraft || items.length === 0) && styles.shareBtnOff,
-                    ]}
-                    onPress={() => {
-                        Keyboard.dismiss();
-                        onSaveDraft();
-                    }}
-                    disabled={isSavingDraft || items.length === 0}
-                    accessibilityRole="button"
-                    accessibilityLabel={isSavingDraft ? 'Saving draft' : 'Save draft'}
-                >
-                    {isSavingDraft ? (
-                        <ActivityIndicator color="#FFFFFF" />
-                    ) : (
-                        <Text style={styles.draftText}>Save draft</Text>
-                    )}
-                </TouchableOpacity>
-                <TouchableOpacity
-                    style={[styles.shareBtn, (isUploading || items.length === 0) && styles.shareBtnOff]}
-                    onPress={() => {
-                        Keyboard.dismiss();
-                        onShare();
-                    }}
-                    disabled={isUploading || items.length === 0}
-                    accessibilityRole="button"
-                    accessibilityLabel={scheduledLabel ? 'Schedule' : 'Share'}
-                >
-                    {isUploading ? (
-                        <ActivityIndicator color="#111111" />
-                    ) : (
-                        <Text style={styles.shareText}>{scheduledLabel ? 'Schedule' : 'Share'}</Text>
-                    )}
-                </TouchableOpacity>
-            </View>
+            {keyboardOpen ? null : (
+                <View style={[styles.shareBar, { paddingBottom: sharePad }]}>
+                    <TouchableOpacity
+                        style={[
+                            styles.draftBtn,
+                            (isSavingDraft || items.length === 0) && styles.shareBtnOff,
+                        ]}
+                        onPress={() => {
+                            flushCaption();
+                            Keyboard.dismiss();
+                            onSaveDraft();
+                        }}
+                        disabled={isSavingDraft || items.length === 0}
+                        accessibilityRole="button"
+                        accessibilityLabel={isSavingDraft ? 'Saving draft' : 'Save draft'}
+                    >
+                        {isSavingDraft ? (
+                            <ActivityIndicator color="#FFFFFF" />
+                        ) : (
+                            <Text style={styles.draftText}>Save draft</Text>
+                        )}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={[styles.shareBtn, (isUploading || items.length === 0) && styles.shareBtnOff]}
+                        onPress={() => {
+                            flushCaption();
+                            Keyboard.dismiss();
+                            onShare();
+                        }}
+                        disabled={isUploading || items.length === 0}
+                        accessibilityRole="button"
+                        accessibilityLabel={scheduledLabel ? 'Schedule' : 'Share'}
+                    >
+                        {isUploading ? (
+                            <ActivityIndicator color="#111111" />
+                        ) : (
+                            <Text style={styles.shareText}>{scheduledLabel ? 'Schedule' : 'Share'}</Text>
+                        )}
+                    </TouchableOpacity>
+                </View>
+            )}
 
             <Modal
                 visible={sheet === 'location'}
@@ -859,6 +952,7 @@ export default function NewsfeedPostDetails({
                 </View>
             </MatteSheet>
         </KeyboardAvoidingView>
+        </View>
     );
 }
 
@@ -893,14 +987,16 @@ const styles = StyleSheet.create({
     },
     scroll: {
         flex: 1,
+        minHeight: 132,
     },
     scrollContent: {
-        paddingBottom: 16,
+        paddingBottom: 20,
     },
     previewWrap: {
         alignItems: 'center',
         paddingHorizontal: 28,
         paddingTop: 4,
+        flexShrink: 0,
     },
     previewFrame: {
         backgroundColor: '#111111',
@@ -947,8 +1043,8 @@ const styles = StyleSheet.create({
     },
     captionBlock: {
         paddingHorizontal: 16,
-        paddingTop: 10,
-        paddingBottom: 4,
+        paddingTop: 14,
+        paddingBottom: 8,
     },
     captionInput: {
         color: '#FFFFFF',
