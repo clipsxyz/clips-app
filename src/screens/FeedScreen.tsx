@@ -2167,7 +2167,9 @@ const FeedCard = React.memo(function FeedCard({
                               const target = (handle || profileHandle || post.userHandle || '').trim();
                               closeProfileMenu();
                               if (!target) return;
-                              onOpenDM(target, String(post.id), true);
+                              // Let the Quick Actions modal unmount before the docked
+                              // composer animates in, so the two layers never stack.
+                              setTimeout(() => onOpenDM(target, String(post.id), true), 180);
                           }
                         : undefined
                 }

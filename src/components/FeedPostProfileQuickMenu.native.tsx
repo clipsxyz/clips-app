@@ -150,10 +150,10 @@ export default function FeedPostProfileQuickMenu({
             {!isCurrentUser && isMutualFollow && liveIsFollowing && onMessage ? (
                 <TouchableOpacity
                     style={styles.item}
+                    activeOpacity={0.72}
                     onPress={() => {
                         const handle = profileHandle.trim();
-                        // Dismiss this RN Modal first. FeedScreen stashes `pendingDmUser`
-                        // and presents FeedDmSheet after 250ms so gorhom is not dropped.
+                        // Close this modal first so the docked composer can animate in alone.
                         onClose();
                         if (handle) onMessage(handle);
                     }}

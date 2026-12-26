@@ -76,8 +76,8 @@ function useFeedDmComposer(viewerHandle: string | undefined) {
         [],
     );
 
-    const sendDmFromSheet = useCallback(async () => {
-        const text = dmSheetMessage.trim();
+    const sendDmFromSheet = useCallback(async (overrideText?: string) => {
+        const text = (overrideText ?? dmSheetMessage).trim();
         const recipient = dmSheetRecipientHandle;
         if (!text || !viewerHandle || !recipient || dmSheetSending) return;
         setDmSheetSending(true);
@@ -207,8 +207,8 @@ function FeedOverlayHost({
                 message={dmSheetMessage}
                 onChangeMessage={setDmSheetMessage}
                 onClose={closeDmSheet}
-                onSend={() => {
-                    void sendDmFromSheet();
+                onSend={(text) => {
+                    void sendDmFromSheet(text);
                 }}
                 sending={dmSheetSending}
             />
