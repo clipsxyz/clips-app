@@ -48,7 +48,11 @@ import StoryShareSheet from '../components/stories/StoryShareSheet.native';
 import StoryInsightsSheet from '../components/stories/StoryInsightsSheet.native';
 import StoryBottomBar from '../components/stories/StoryBottomBar.native';
 import StoryViewerHeader from '../components/stories/StoryViewerHeader.native';
-import StoryTextOverlay from '../components/stories/StoryTextOverlay.native';
+import StoryCaptionCard, {
+    resolveStoryCaptionKicker,
+    storyCaptionFooterHandle,
+} from '../components/stories/StoryCaptionCard.native';
+import { storyCaptionLookFromOverlay } from '../utils/storyCaptionStyleNative';
 import { firstUnviewedStoryIndex } from '../utils/storyViewerNav';
 import {
     gazetteerHeader,
@@ -101,7 +105,6 @@ import {
     storyPostedAgo,
 } from '../utils/storyViewerMeta';
 import { getTextStoryStyle, storyPrefersTextCanvas } from '../utils/storyTextStyleNative';
-import { storyCaptionLookFromOverlay, storyCaptionPaint } from '../utils/storyCaptionStyleNative';
 import {
     getGlobalVideoMutedNative,
     setGlobalVideoMutedNative,
@@ -2317,19 +2320,22 @@ export default function StoriesScreen({ route, navigation }: any) {
                     {/* Never stack a caption card on text-only canvases — StoryViewerMedia
                         already paints the body (a second layer was the overlapping text). */}
                     {showMediaTextOverlay && !textOnlyCurrentSlide ? (
-                        <View style={styles.mediaTextCard}>
-                            <StoryTextOverlay
-                                key={`caption-${currentStory.id}`}
-                                embedded
+                        <View style={styles.mediaTextCard} pointerEvents="none">
+                            <StoryCaptionCard
+                                key={currentStory.id}
+                                storyId={currentStory.id}
                                 text={currentStoryText}
-                                taggedUsers={currentStory.taggedUsers}
-                                textColor={currentStory.textColor || '#fff'}
-                                onMentionPress={(handle) => {
-                                    closeStories();
-                                    setTimeout(() => {
-                                        navigation.navigate('ViewProfile', { handle });
-                                    }, 100);
-                                }}
+                                kicker={resolveStoryCaptionKicker({
+                                    location: currentStory.location,
+                                    venue: currentStory.venue,
+                                    locationSticker: (currentStory.stickers || [])
+                                        .filter((item) => item?.sticker?.category === 'Location')
+                                        .map((item) =>
+                                            String(item.textContent || item.sticker?.name || '').trim(),
+                                        )
+                                        .find(Boolean),
+                                })}
+                                footer={storyCaptionFooterHandle(currentGroup.userHandle)}
                             />
                         </View>
                     ) : null}
@@ -2439,19 +2445,6 @@ export default function StoriesScreen({ route, navigation }: any) {
                             ) {
                                 return null;
                             }
-                            const look = storyCaptionLookFromOverlay(overlay);
-                            const bubble = look.fontStyle === 'bubble';
-                            const fontSize =
-                                overlay.fontSize === 'small'
-                                    ? ox(15)
-                                    : overlay.fontSize === 'large'
-                                      ? bubble
-                                          ? ox(22)
-                                          : ox(26)
-                                      : bubble
-                                        ? ox(18)
-                                        : ox(20);
-                            const paint = storyCaptionPaint(look, { compact: true });
                             return (
                                 <View
                                     key={`${currentStory.id}-txt-${overlay.id}`}
@@ -2471,21 +2464,25 @@ export default function StoriesScreen({ route, navigation }: any) {
                                         },
                                     ]}
                                 >
-                                    <View style={paint.pill}>
-                                        <Text
-                                            numberOfLines={4}
-                                            style={[
-                                                styles.storyTextStickerLabel,
-                                                paint.text,
-                                                {
-                                                    fontSize,
-                                                    lineHeight: Math.round(fontSize * 1.25),
-                                                },
-                                            ]}
-                                        >
-                                            {caption}
-                                        </Text>
-                                    </View>
+                                    <StoryCaptionCard
+                                        key={currentStory.id}
+                                        storyId={currentStory.id}
+                                        text={caption}
+                                        look={storyCaptionLookFromOverlay(overlay)}
+                                        kicker={resolveStoryCaptionKicker({
+                                            captionKicker: overlay.captionKicker,
+                                            location: currentStory.location,
+                                            venue: currentStory.venue,
+                                            locationSticker: (currentStory.stickers || [])
+                                                .filter((item) => item?.sticker?.category === 'Location')
+                                                .map((item) =>
+                                                    String(item.textContent || item.sticker?.name || '').trim(),
+                                                )
+                                                .find(Boolean),
+                                            category: overlay.sticker?.category,
+                                        })}
+                                        footer={storyCaptionFooterHandle(currentGroup.userHandle)}
+                                    />
                                 </View>
                             );
                         })
@@ -3070,14 +3067,9 @@ const styles = StyleSheet.create({
         right: 16,
         bottom: 128,
         zIndex: 55,
-        borderRadius: ox(16),
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.1)',
-        backgroundColor: 'rgba(0,0,0,0.3)',
-        paddingHorizontal: ox(16),
-        paddingVertical: ox(12),
         maxWidth: 400,
         alignSelf: 'center',
+        alignItems: 'center',
     },
     sharedCredit: {
         position: 'absolute',
@@ -3255,13 +3247,6 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         overflow: 'visible',
-    },
-    storyTextStickerLabel: {
-        fontWeight: '700',
-        textAlign: 'center',
-        letterSpacing: -0.2,
-        paddingHorizontal: ox(2),
-        flexShrink: 0,
     },
     storyLocationPill: {
         flexDirection: 'row',

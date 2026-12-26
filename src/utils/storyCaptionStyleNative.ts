@@ -115,6 +115,69 @@ function contrastInk(background: string): string {
     return hexLuminance(background) > 0.62 ? '#111111' : '#FFFFFF';
 }
 
+const SKY_CARD_HEADLINE_NAVY = '#1F238E';
+
+/**
+ * Paint create-time caption choices onto the white Shorts card.
+ * Near-white ink falls back to the Sky navy so the default create color stays readable.
+ */
+export function storyCaptionCardHeadlinePaint(look: StoryCaptionLook): {
+    text: TextStyle;
+    pill: ViewStyle | null;
+} {
+    const font = storyCaptionFontTextStyle(look.fontStyle);
+    const align: TextStyle = { textAlign: look.textAlign };
+    const bubble = look.fontStyle === 'bubble';
+    const pillRadius = bubble ? 999 : 8;
+    const pillPadH = bubble ? 12 : 8;
+    const pillPadV = bubble ? 6 : 4;
+    const showSolid = look.textBackground === 'solid' || (bubble && look.textBackground === 'none');
+    const showTranslucent = look.textBackground === 'translucent';
+
+    if (showSolid) {
+        return {
+            text: {
+                ...font,
+                ...align,
+                color: contrastInk(look.textColor),
+            },
+            pill: {
+                backgroundColor: look.textColor,
+                paddingHorizontal: pillPadH,
+                paddingVertical: pillPadV,
+                borderRadius: pillRadius,
+                maxWidth: '100%',
+            },
+        };
+    }
+    if (showTranslucent) {
+        const ink = hexLuminance(look.textColor) < 0.35 ? '#FFFFFF' : look.textColor;
+        return {
+            text: {
+                ...font,
+                ...align,
+                color: ink,
+            },
+            pill: {
+                backgroundColor: 'rgba(17,17,17,0.78)',
+                paddingHorizontal: pillPadH,
+                paddingVertical: pillPadV,
+                borderRadius: pillRadius,
+                maxWidth: '100%',
+            },
+        };
+    }
+    const ink = hexLuminance(look.textColor) > 0.82 ? SKY_CARD_HEADLINE_NAVY : look.textColor;
+    return {
+        text: {
+            ...font,
+            ...align,
+            color: ink,
+        },
+        pill: null,
+    };
+}
+
 export function storyCaptionFontTextStyle(fontStyle: StoryCaptionFontStyle): TextStyle {
     if (fontStyle === 'poster') {
         return { fontWeight: '800', letterSpacing: 0.4 };

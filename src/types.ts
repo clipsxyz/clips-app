@@ -508,6 +508,8 @@ export type StickerOverlay = {
   textBackground?: 'none' | 'solid' | 'translucent';
   /** Caption alignment. Optional for older payloads. */
   textAlign?: 'left' | 'center' | 'right';
+  /** Optional Sky Sports-style kicker above the caption headline. */
+  captionKicker?: string;
   linkUrl?: string; // URL for link stickers
   linkName?: string; // Display name/description for link stickers
   linkStyle?: 'light' | 'dark' | 'gradient'; // Visual style for link stickers

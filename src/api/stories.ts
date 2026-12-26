@@ -696,6 +696,7 @@ function normalizeStickerOverlay(sticker: any): StickerOverlay {
         fontStyle: sticker?.fontStyle ?? sticker?.font_style ?? undefined,
         textBackground: sticker?.textBackground ?? sticker?.text_background ?? undefined,
         textAlign: sticker?.textAlign ?? sticker?.text_align ?? undefined,
+        captionKicker: sticker?.captionKicker ?? sticker?.caption_kicker ?? undefined,
         linkUrl: sticker?.linkUrl ?? sticker?.link_url ?? undefined,
         linkName: sticker?.linkName ?? sticker?.link_name ?? undefined,
         linkStyle: sticker?.linkStyle ?? sticker?.link_style ?? undefined,
