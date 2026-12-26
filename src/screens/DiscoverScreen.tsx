@@ -169,6 +169,8 @@ function DiscoverLocationRailCard({
     icon = null,
     hint = null,
     accessibilityLabel,
+    strongLabelScrim = false,
+    faceSafeCrop = false,
 }: {
     destination: DiscoverDestination;
     coverUri: string;
@@ -180,6 +182,9 @@ function DiscoverLocationRailCard({
     icon?: string | null;
     hint?: string | null;
     accessibilityLabel?: string;
+    strongLabelScrim?: boolean;
+    /** Top-align portrait stills so faces stay in the square tile. */
+    faceSafeCrop?: boolean;
 }) {
     const [failed, setFailed] = useState(false);
     const [videoFailed, setVideoFailed] = useState(false);
@@ -207,7 +212,7 @@ function DiscoverLocationRailCard({
         cancelAnimation(kenBurns);
         kenBurns.value = 0;
         // Still Ken Burns only when we are not showing a live video preview.
-        if (reducedMotion || !uri || playVideo) return;
+        if (reducedMotion || !uri || playVideo || faceSafeCrop) return;
         const delayMs = (index % 5) * 320;
         const duration = KEN_BURNS_MS + (index % 3) * 450;
         kenBurns.value = withDelay(
@@ -224,7 +229,7 @@ function DiscoverLocationRailCard({
         return () => {
             cancelAnimation(kenBurns);
         };
-    }, [index, kenBurns, playVideo, reducedMotion, uri]);
+    }, [faceSafeCrop, index, kenBurns, playVideo, reducedMotion, uri]);
 
     const kenBurnsStyle = useAnimatedStyle(() => {
         if (reducedMotion || playVideo) {
@@ -256,25 +261,29 @@ function DiscoverLocationRailCard({
             {uri && !failed ? (
                 <Reanimated.View
                     style={[
-                        styles.waLocationKenBurns,
-                        kenBurnsStyle,
+                        faceSafeCrop ? styles.waLocationFaceSafeFrame : styles.waLocationKenBurns,
+                        faceSafeCrop ? null : kenBurnsStyle,
                         playVideo && videoReady ? styles.waLocationStillHidden : null,
                     ]}
                     pointerEvents="none"
                 >
                     <Image
                         source={{ uri, cache: 'force-cache' }}
-                        style={styles.waLocationImage}
+                        style={faceSafeCrop ? styles.waLocationFaceSafeImage : styles.waLocationImage}
                         resizeMode="cover"
                         onError={() => setFailed(true)}
                     />
                 </Reanimated.View>
             ) : null}
             {playVideo ? (
-                <View style={styles.waLocationVideo} pointerEvents="none" collapsable={false}>
+                <View
+                    style={faceSafeCrop ? styles.waLocationFaceSafeFrame : styles.waLocationVideo}
+                    pointerEvents="none"
+                    collapsable={false}
+                >
                     <Video
                         source={withFeedVideoCache({ uri: videoUri })}
-                        style={StyleSheet.absoluteFill}
+                        style={faceSafeCrop ? styles.waLocationFaceSafeImage : StyleSheet.absoluteFill}
                         resizeMode="cover"
                         muted
                         volume={0}
@@ -301,9 +310,11 @@ function DiscoverLocationRailCard({
                 colors={
                     showHint
                         ? ['rgba(0,0,0,0.18)', 'rgba(0,0,0,0.42)', 'rgba(0,0,0,0.62)']
-                        : ['transparent', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.78)']
+                        : strongLabelScrim
+                          ? ['transparent', 'rgba(0,0,0,0.72)', 'rgba(0,0,0,0.92)']
+                          : ['transparent', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.78)']
                 }
-                locations={[0.35, 0.72, 1]}
+                locations={strongLabelScrim && !showHint ? [0.28, 0.62, 1] : [0.35, 0.72, 1]}
                 style={styles.waLocationScrim}
                 pointerEvents="none"
             />
@@ -332,6 +343,186 @@ function DiscoverLocationRailCard({
             <View style={styles.waLocationTapCatcher} pointerEvents="box-only" />
         </TouchableOpacity>
     );
+}
+
+type DiscoverTilePreview = {
+    postId: string | null;
+    coverUri: string | null;
+    videoUri: string | null;
+    mediaKeys: string[];
+    faceSafeCrop: boolean;
+};
+
+function normalizeDiscoverMediaKey(url?: string | null): string {
+    const raw = String(url || '').trim();
+    if (!raw) return '';
+    const resolved = resolvePublicMediaUrl(raw) || raw;
+    return resolved.split('#')[0].split('?')[0].replace(/\/+$/, '').toLowerCase();
+}
+
+function discoverPostId(post: Post | null | undefined): string {
+    if (!post) return '';
+    const extra = post as Post & { post_id?: string | number };
+    return String(post.id || extra.post_id || '').trim();
+}
+
+function discoverPostAspectRatio(post: Post): number | null {
+    const extra = post as Post & {
+        aspect_ratio?: number;
+        media_items?: Array<{ width?: number; height?: number; aspect_ratio?: number; aspectRatio?: number }>;
+    };
+    const width = Number(post.width);
+    const height = Number(post.height);
+    if (width > 0 && height > 0) return width / height;
+    const direct = Number(post.aspectRatio ?? extra.aspect_ratio);
+    if (direct > 0) return direct;
+    const items = post.mediaItems || extra.media_items || [];
+    const first = Array.isArray(items) ? items[0] : null;
+    if (first) {
+        const itemWidth = Number(first.width);
+        const itemHeight = Number(first.height);
+        if (itemWidth > 0 && itemHeight > 0) return itemWidth / itemHeight;
+        const itemAspect = Number(first.aspectRatio ?? first.aspect_ratio);
+        if (itemAspect > 0) return itemAspect;
+    }
+    return null;
+}
+
+/** Higher is safer in a square tile. Null means skip: missing size or overly tall crop. */
+function discoverPreviewFrameScore(aspect: number | null): number | null {
+    if (aspect == null || !Number.isFinite(aspect) || aspect <= 0) return null;
+    if (aspect < 0.5) return null;
+    if (aspect >= 0.95) return 2;
+    return 1;
+}
+
+function discoverPostPreviewMedia(post: Post): {
+    coverUri: string | null;
+    videoUri: string | null;
+    mediaKeys: string[];
+} {
+    let videoUri: string | null = null;
+    if (postHasVideoMedia(post)) {
+        const playback = resolvePostPlaybackUri(post);
+        if (playback && isVideoMediaUri(playback)) {
+            videoUri = resolvePublicMediaUrl(playback) || playback;
+        }
+    }
+    const thumb = resolvePostThumbnail(post);
+    const coverUri = thumb ? resolvePublicMediaUrl(thumb) || thumb : null;
+    const mediaKeys = [coverUri, videoUri]
+        .map((uri) => normalizeDiscoverMediaKey(uri))
+        .filter(Boolean);
+    return { coverUri, videoUri, mediaKeys };
+}
+
+function discoverPostAvatarUri(post: Post): string | null {
+    const extra = post as Post & {
+        avatar_url?: string;
+        user?: { avatar_url?: string; avatarUrl?: string };
+    };
+    const raw = String(
+        post.avatarUrl
+        || extra.avatar_url
+        || extra.user?.avatarUrl
+        || extra.user?.avatar_url
+        || '',
+    ).trim();
+    if (!raw) return null;
+    return resolvePublicMediaUrl(raw) || raw;
+}
+
+function isOwnDiscoverPreviewPost(
+    post: Post,
+    ownHandle: string,
+    userId?: string,
+): boolean {
+    if (post.user_id && userId && String(post.user_id) === userId) return true;
+    const author = String(
+        post.userHandle
+        || (post as Post & { user_handle?: string; handle?: string }).user_handle
+        || (post as Post & { handle?: string }).handle
+        || '',
+    )
+        .replace(/^@/, '')
+        .toLowerCase();
+    return Boolean(author && ownHandle && author === ownHandle);
+}
+
+function previewCollides(
+    postId: string,
+    mediaKeys: string[],
+    usedPostIds: Set<string>,
+    usedMediaKeys: Set<string>,
+): boolean {
+    if (postId && usedPostIds.has(postId)) return true;
+    return mediaKeys.some((key) => usedMediaKeys.has(key));
+}
+
+/** Ireland / national tile keeps first pick so Following can skip the same post. */
+function pickNationalDiscoverPreview(items: Post[]): DiscoverTilePreview {
+    for (const post of items) {
+        if (!post || !postHasVideoMedia(post)) continue;
+        const media = discoverPostPreviewMedia(post);
+        if (!media.videoUri) continue;
+        const aspect = discoverPostAspectRatio(post);
+        return {
+            postId: discoverPostId(post) || null,
+            coverUri: media.coverUri,
+            videoUri: media.videoUri,
+            mediaKeys: media.mediaKeys,
+            faceSafeCrop: aspect != null && aspect < 0.95,
+        };
+    }
+    return { postId: null, coverUri: null, videoUri: null, mediaKeys: [], faceSafeCrop: false };
+}
+
+function pickFollowingDiscoverPreview(
+    items: Post[],
+    usedPostIds: Set<string>,
+    usedMediaKeys: Set<string>,
+    ownHandleRaw?: string | null,
+    userId?: string,
+): DiscoverTilePreview {
+    const ownHandle = String(ownHandleRaw || '')
+        .replace(/^@/, '')
+        .toLowerCase();
+    let best: { score: number; preview: DiscoverTilePreview } | null = null;
+    for (const post of items) {
+        if (!post || isOwnDiscoverPreviewPost(post, ownHandle, userId)) continue;
+        const media = discoverPostPreviewMedia(post);
+        if (!media.coverUri && !media.videoUri) continue;
+        const postId = discoverPostId(post);
+        if (previewCollides(postId, media.mediaKeys, usedPostIds, usedMediaKeys)) continue;
+        const aspect = discoverPostAspectRatio(post);
+        const score = discoverPreviewFrameScore(aspect);
+        if (score == null) continue;
+        const portrait = (aspect || 1) < 0.95;
+        const preview: DiscoverTilePreview = {
+            postId: postId || null,
+            coverUri: media.coverUri,
+            videoUri: media.videoUri,
+            mediaKeys: media.mediaKeys,
+            faceSafeCrop: portrait,
+        };
+        if (!best || score > best.score) best = { score, preview };
+        if (score >= 2) break;
+    }
+    if (best) return best.preview;
+    for (const post of items) {
+        if (!post || isOwnDiscoverPreviewPost(post, ownHandle, userId)) continue;
+        const avatarUri = discoverPostAvatarUri(post);
+        const avatarKey = normalizeDiscoverMediaKey(avatarUri);
+        if (!avatarUri || !avatarKey || usedMediaKeys.has(avatarKey)) continue;
+        return {
+            postId: discoverPostId(post) || null,
+            coverUri: avatarUri,
+            videoUri: null,
+            mediaKeys: [avatarKey],
+            faceSafeCrop: false,
+        };
+    }
+    return { postId: null, coverUri: null, videoUri: null, mediaKeys: [], faceSafeCrop: false };
 }
 
 function DiscoverWaActionPill({
@@ -396,11 +587,10 @@ export default function DiscoverScreen({ navigation }: any) {
         localSpots: [],
         sampleCounts: {},
     });
-    /** Latest national-feed MP4 for the national rail card preview. */
-    const [nationalPreviewVideoUri, setNationalPreviewVideoUri] = useState<string | null>(null);
-    /** Following-feed still/MP4 for the first rail card. */
-    const [followingPreviewCoverUri, setFollowingPreviewCoverUri] = useState<string | null>(null);
-    const [followingPreviewVideoUri, setFollowingPreviewVideoUri] = useState<string | null>(null);
+    /** National-feed posts used to pick the Ireland tile preview. */
+    const [nationalPreviewFeed, setNationalPreviewFeed] = useState<Post[]>([]);
+    /** Following-feed posts used to pick the Following tile preview. */
+    const [followingPreviewFeed, setFollowingPreviewFeed] = useState<Post[]>([]);
     /** null until the following list is checked. */
     const [followsAnyone, setFollowsAnyone] = useState<boolean | null>(null);
     const [searchModalOpen, setSearchModalOpen] = useState(false);
@@ -462,12 +652,12 @@ export default function DiscoverScreen({ navigation }: any) {
         }, []),
     );
 
-    /** Pull latest playable MP4 from the national newsfeed for card #2. */
+    /** Pull national newsfeed posts for the Ireland rail card preview. */
     useEffect(() => {
         if (!isDiscoverFocused) return;
         const filter = String(user?.national || '').trim();
         if (!filter) {
-            setNationalPreviewVideoUri(null);
+            setNationalPreviewFeed([]);
             return;
         }
         let cancelled = false;
@@ -480,18 +670,9 @@ export default function DiscoverScreen({ navigation }: any) {
                     user?.id ? String(user.id) : undefined,
                 )) as { items?: Post[] };
                 const items = Array.isArray(response?.items) ? response.items : [];
-                let found: string | null = null;
-                for (const post of items) {
-                    if (!post || !postHasVideoMedia(post)) continue;
-                    const playback = resolvePostPlaybackUri(post);
-                    if (playback && isVideoMediaUri(playback)) {
-                        found = playback;
-                        break;
-                    }
-                }
-                if (!cancelled) setNationalPreviewVideoUri(found);
+                if (!cancelled) setNationalPreviewFeed(items);
             } catch {
-                if (!cancelled) setNationalPreviewVideoUri(null);
+                if (!cancelled) setNationalPreviewFeed([]);
             }
         })();
         return () => {
@@ -499,15 +680,14 @@ export default function DiscoverScreen({ navigation }: any) {
         };
     }, [isDiscoverFocused, user?.id, user?.national]);
 
-    /** Following-feed preview for the first rail card; empty prompt if you follow nobody. */
+    /** Following-feed posts for the first rail card; empty prompt if you follow nobody. */
     useEffect(() => {
         if (!isDiscoverFocused) return;
         const handle = String(user?.handle || '').trim();
         const userId = user?.id ? String(user.id) : undefined;
         if (!handle) {
             setFollowsAnyone(false);
-            setFollowingPreviewCoverUri(null);
-            setFollowingPreviewVideoUri(null);
+            setFollowingPreviewFeed([]);
             return;
         }
         let cancelled = false;
@@ -519,52 +699,47 @@ export default function DiscoverScreen({ navigation }: any) {
                 if (cancelled) return;
                 setFollowsAnyone(hasFollows);
                 if (!hasFollows) {
-                    setFollowingPreviewCoverUri(null);
-                    setFollowingPreviewVideoUri(null);
+                    setFollowingPreviewFeed([]);
                     return;
                 }
                 const response = (await fetchPostsPage(0, 24, 'Following', userId)) as { items?: Post[] };
                 const items = Array.isArray(response?.items) ? response.items : [];
-                let cover: string | null = null;
-                let video: string | null = null;
-                const ownHandle = handle.replace(/^@/, '').toLowerCase();
-                for (const post of items) {
-                    if (!post) continue;
-                    if (post.user_id && userId && String(post.user_id) === userId) continue;
-                    const author = String(
-                        post.userHandle
-                        || (post as Post & { user_handle?: string; handle?: string }).user_handle
-                        || (post as Post & { handle?: string }).handle
-                        || '',
-                    )
-                        .replace(/^@/, '')
-                        .toLowerCase();
-                    if (author && author === ownHandle) continue;
-                    if (postHasVideoMedia(post)) {
-                        const playback = resolvePostPlaybackUri(post);
-                        if (playback && isVideoMediaUri(playback)) {
-                            video = resolvePublicMediaUrl(playback) || playback;
-                        }
-                    }
-                    const thumb = resolvePostThumbnail(post);
-                    if (thumb) cover = resolvePublicMediaUrl(thumb) || thumb;
-                    if (video || cover) break;
-                }
-                if (!cancelled) {
-                    setFollowingPreviewCoverUri(cover);
-                    setFollowingPreviewVideoUri(video);
-                }
+                if (!cancelled) setFollowingPreviewFeed(items);
             } catch {
-                if (!cancelled) {
-                    setFollowingPreviewCoverUri(null);
-                    setFollowingPreviewVideoUri(null);
-                }
+                if (!cancelled) setFollowingPreviewFeed([]);
             }
         })();
         return () => {
             cancelled = true;
         };
     }, [isDiscoverFocused, user?.handle, user?.id]);
+
+    const nationalPreviewFeedKey = `${nationalPreviewFeed.length}:${nationalPreviewFeed
+        .map((post) => discoverPostId(post))
+        .join(',')}`;
+    const followingPreviewFeedKey = `${followingPreviewFeed.length}:${followingPreviewFeed
+        .map((post) => discoverPostId(post))
+        .join(',')}`;
+    const tilePreviewMap = useMemo(() => {
+        const usedPostIds = new Set<string>();
+        const usedMediaKeys = new Set<string>();
+        // Priority order: Ireland first, then Following.
+        const ireland = pickNationalDiscoverPreview(nationalPreviewFeed);
+        if (ireland.postId) usedPostIds.add(ireland.postId);
+        ireland.mediaKeys.forEach((key) => usedMediaKeys.add(key));
+        const following = followsAnyone
+            ? pickFollowingDiscoverPreview(
+                  followingPreviewFeed,
+                  usedPostIds,
+                  usedMediaKeys,
+                  user?.handle,
+                  user?.id ? String(user.id) : undefined,
+              )
+            : { postId: null, coverUri: null, videoUri: null, mediaKeys: [], faceSafeCrop: false };
+        return { ireland, following };
+        // Feed arrays are tracked through ID/length keys so preview picks stay stable across re-renders.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [nationalPreviewFeedKey, followingPreviewFeedKey, followsAnyone, user?.handle, user?.id]);
 
     useEffect(() => {
         const showSub = Keyboard.addListener(
@@ -1133,10 +1308,11 @@ export default function DiscoverScreen({ navigation }: any) {
                     >
                         <DiscoverLocationRailCard
                             destination={{ city: 'Following', country: '', sampleCount: 0 }}
-                            coverUri={followsAnyone === false ? '' : followingPreviewCoverUri || ''}
+                            coverUri={followsAnyone === false ? '' : tilePreviewMap.following.coverUri || ''}
                             index={0}
-                            previewVideoUri={followsAnyone ? followingPreviewVideoUri : null}
+                            previewVideoUri={followsAnyone ? tilePreviewMap.following.videoUri : null}
                             screenFocused={isDiscoverFocused}
+                            faceSafeCrop={Boolean(followsAnyone && tilePreviewMap.following.faceSafeCrop)}
                             icon="people"
                             hint={
                                 followsAnyone === false
@@ -1144,6 +1320,7 @@ export default function DiscoverScreen({ navigation }: any) {
                                     : null
                             }
                             accessibilityLabel="Open Following feed"
+                            strongLabelScrim
                             onPress={openFollowingFeed}
                         />
                         {railDestinations.map((destination, index) => {
@@ -1160,10 +1337,16 @@ export default function DiscoverScreen({ navigation }: any) {
                                 <DiscoverLocationRailCard
                                     key={destination.city}
                                     destination={destination}
-                                    coverUri={proxy || coverUri}
+                                    coverUri={
+                                        isNationalCard
+                                            ? tilePreviewMap.ireland.coverUri || proxy || coverUri
+                                            : proxy || coverUri
+                                    }
                                     index={index + 1}
-                                    previewVideoUri={isNationalCard ? nationalPreviewVideoUri : null}
+                                    previewVideoUri={isNationalCard ? tilePreviewMap.ireland.videoUri : null}
                                     screenFocused={isDiscoverFocused}
+                                    faceSafeCrop={Boolean(isNationalCard && tilePreviewMap.ireland.faceSafeCrop)}
+                                    strongLabelScrim={isNationalCard}
                                     onPress={() => {
                                         if (isNationalCard) {
                                             openScopedFeed('national', nationalPlace);
@@ -1843,6 +2026,21 @@ const styles = StyleSheet.create({
     waLocationImage: {
         width: '100%',
         height: '100%',
+    },
+    waLocationFaceSafeFrame: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        width: WA_LOCATION_CARD,
+        height: WA_LOCATION_CARD,
+        overflow: 'hidden',
+    },
+    waLocationFaceSafeImage: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        width: WA_LOCATION_CARD,
+        height: Math.round(WA_LOCATION_CARD * 1.6),
     },
     waLocationVideo: {
         ...StyleSheet.absoluteFillObject,
