@@ -397,19 +397,21 @@ export function railCoverFromStories(
         usablePoster(sharedPost?.mediaType === 'image' ? sharedPost.mediaUrl : undefined) ||
         (latestMediaType === 'video' || isVideoUrl(latestMediaUrl)
             ? undefined
-            : usablePoster(latestMediaUrl)) ||
-        jpegBesideVideo(latestMediaUrl);
+            : usablePoster(latestMediaUrl));
     const previewVideoUrl =
         latestMediaType === 'video' || isVideoUrl(latestMediaUrl)
             ? resolveStoryVideoPlaybackUrl(latestMediaUrl)
             : sharedPost?.mediaType === 'video'
               ? resolveStoryVideoPlaybackUrl(sharedPost.mediaUrl)
               : undefined;
+    // A sibling .jpg beside the clip is often a black leader frame. When the
+    // video itself can paint, leave the still empty so the card uses the first frame.
+    const stillOrSibling = still || (previewVideoUrl ? undefined : jpegBesideVideo(latestMediaUrl));
     const words = wordsFromStory(latest);
     const coverColors =
-        !still && !previewVideoUrl && words ? coverColorsFromBackground(latest.textStyle?.background) : undefined;
+        !stillOrSibling && !previewVideoUrl && words ? coverColorsFromBackground(latest.textStyle?.background) : undefined;
     return {
-        thumb: still,
+        thumb: stillOrSibling,
         previewVideoUrl,
         words,
         coverColors,

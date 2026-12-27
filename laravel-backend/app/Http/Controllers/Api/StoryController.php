@@ -1176,11 +1176,8 @@ class StoryController extends Controller
             return;
         }
 
-        $poster = is_string($story->video_poster_url) ? trim($story->video_poster_url) : '';
-        if ($poster !== '' && preg_match('#^https?://#i', $poster)) {
-            return;
-        }
-
+        // A stored https poster can still be a black leader frame. ensureForStory
+        // keeps a real still and replaces a blank one with a later video frame.
         app(VideoThumbnailService::class)->ensureForStory($story);
         $story->refresh();
     }

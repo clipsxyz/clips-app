@@ -31,6 +31,7 @@ import {
 import {
   isStories24AddYoursHandle,
   orderStories24RailItems,
+  railCoverFromStories,
   rankStories24RailItems,
   resolveStories24OpenTarget,
   STORIES24_RAIL_MAX_CARDS,
@@ -144,7 +145,6 @@ import {
 import { GLOBAL_VIDEO_MUTED_EVENT, getGlobalVideoMuted, setGlobalVideoMuted } from './utils/globalVideoMute';
 import { FEED_AUDIO_HOLD_EVENT, isFeedAudioHeld } from './utils/feedAudioHold';
 import { postHasVideoMedia, siblingJpegFromVideoUrl } from './utils/postMedia';
-import { isVideoUrl, pickStoryPosterUri, resolveStoryMediaUrl } from './utils/storyMediaNative';
 
 // Global map to store video playback times per post ID for seamless transitions
 const videoTimesMap = new Map<string, number>();
@@ -6186,6 +6186,11 @@ type Stories24RailItem = {
   subtitle?: string;
   thumb?: string;
   previewVideoUrl?: string;
+  coverColors?: string[];
+  avatarUrl?: string;
+  storyId?: string;
+  storyIds?: string[];
+  hasViewed?: boolean;
 };
 
 const STORIES24_RAIL_RETURN_KEY = 'clips:stories24RailReturn';
@@ -6403,6 +6408,56 @@ const STORIES24_CARD_BORDER =
 /** Front-slot card only — purple Shorts spectrum. */
 const STORIES24_LIT_BORDER =
   `linear-gradient(#03091B, #03091B) padding-box, ${STORIES24_OWN_SHORTS_RING} border-box`;
+
+/** Full-bleed still, then the video first frame, then text-card colors. Independent of caption. */
+function Stories24RailCardWash({
+  still,
+  previewSrc,
+  coverColors,
+}: {
+  still: string;
+  previewSrc: string;
+  coverColors?: string[];
+}) {
+  const [stillFailed, setStillFailed] = React.useState(false);
+  React.useEffect(() => {
+    setStillFailed(false);
+  }, [still]);
+  const showStill = !!still && !stillFailed;
+  if (showStill) {
+    return (
+      <img
+        src={still}
+        alt=""
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        onError={() => setStillFailed(true)}
+      />
+    );
+  }
+  if (previewSrc) {
+    return (
+      <video
+        src={previewSrc}
+        muted
+        playsInline
+        preload="metadata"
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+      />
+    );
+  }
+  if (coverColors && coverColors.length >= 2) {
+    return (
+      <span
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background: `linear-gradient(135deg, ${coverColors[0]}, ${coverColors[coverColors.length - 1]})`,
+        }}
+        aria-hidden
+      />
+    );
+  }
+  return null;
+}
 
 /** Horizontal Stories 24 strip — short cards and a spectrum border on the front card. */
 function Stories24FeedRail({
@@ -6626,7 +6681,7 @@ function Stories24FeedRail({
               </span>
             </button>
           ) : null}
-          {displayCards.map(({ item }, slot) => {
+          {displayCards.map(({ item }) => {
             const seen = stories24RailItemIsSeen(item);
             const avatarRaw = item.avatarUrl || getAvatarForHandle(item.handle);
             const avatarSrc = avatarRaw ? rewriteMediaUrlForClient(avatarRaw) : undefined;
@@ -6653,48 +6708,44 @@ function Stories24FeedRail({
                   ? stillRaw
                   : rewriteMediaUrlForClient(stillRaw)
                 : '';
-            const isLit = slot === litCardIndex;
+            const previewRaw = (item.previewVideoUrl || '').trim();
+            const previewSrc = previewRaw ? rewriteMediaUrlForClient(previewRaw) || previewRaw : '';
             return (
               <div key={item.handle} className="flex shrink-0 items-center">
                 <button
                   type="button"
                   data-stories24-card={encodeURIComponent(item.handle)}
                   onClick={(e) => handleStoryCardTap(e, item)}
-                  className="relative flex h-[72px] w-[220px] items-center overflow-hidden rounded-xl border-2 border-transparent bg-[#03091B] px-2.5 py-2 text-left"
-                  style={{ background: isLit ? STORIES24_LIT_BORDER : STORIES24_CARD_BORDER }}
+                  className="relative flex h-[72px] w-[220px] items-center overflow-hidden rounded-xl border border-[rgba(255,255,255,0.12)] bg-[#03091B] px-2.5 py-2 text-left"
                 >
+                  <Stories24RailCardWash still={still} previewSrc={previewSrc} coverColors={item.coverColors} />
                   <span
                     className="pointer-events-none absolute inset-0"
-                    style={{ background: 'linear-gradient(90deg, #03091B 0%, #071330 42%, #160830 78%, #0A051C 100%)' }}
+                    style={{ background: 'linear-gradient(90deg, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.46) 52%, rgba(0,0,0,0.16) 100%)' }}
                     aria-hidden
                   />
-                  {still ? (
-                    <img
-                      src={still}
-                      alt=""
-                      className="pointer-events-none absolute inset-y-0 right-0 w-[108px] object-cover opacity-90"
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                      }}
-                    />
-                  ) : null}
                   <span
-                    className="pointer-events-none absolute inset-0"
-                    style={{ background: 'linear-gradient(90deg, #03091B 0%, rgba(3,9,27,0.82) 46%, rgba(3,9,27,0.2) 100%)' }}
-                    aria-hidden
-                  />
-                  <span className="relative z-[1] shrink-0">
-                    <Avatar
-                      src={avatarSrc}
-                      name={displayHandle.replace(/^@/, '').split('@')[0] || 'User'}
-                      size={36}
-                      hasStory={!seen}
-                    />
+                    className="relative z-[1] flex shrink-0 items-center justify-center rounded-full"
+                    style={{
+                      padding: 1.5,
+                      background: seen
+                        ? 'rgba(255,255,255,0.28)'
+                        : 'linear-gradient(135deg, #A78BFA, #7C3AED, #DB2777)',
+                    }}
+                  >
+                    <span className="flex items-center justify-center rounded-full bg-[#03091B] p-[2px]">
+                      <Avatar
+                        src={avatarSrc}
+                        name={displayHandle.replace(/^@/, '').split('@')[0] || 'User'}
+                        size={36}
+                        hideBorder
+                      />
+                    </span>
                   </span>
-                  <span className="relative z-[1] ml-2.5 min-w-0 flex-1">
-                    <span className="block text-[13px] font-bold leading-4 text-white line-clamp-2">{cardLabel}</span>
+                  <span className={`relative z-[1] ml-2.5 min-w-0 flex-1 ${caption ? '' : 'flex flex-col justify-center'}`}>
+                    <span className="block text-[13px] font-semibold leading-4 text-white line-clamp-2">{cardLabel}</span>
                     {cardMeta ? (
-                      <span className="mt-0.5 block truncate text-[11px] font-semibold leading-[13px] text-[#D1E4FF]">
+                      <span className="mt-0.5 block truncate text-[11px] font-medium leading-[13px] text-[rgba(255,255,255,0.6)]">
                         {cardMeta}
                       </span>
                     ) : null}
@@ -9027,36 +9078,19 @@ function FeedPageWrapper() {
           const latest = sortedStories[0];
           if (!latest) continue;
 
-          const latestMediaUrl = resolveStoryMediaUrl(latest.mediaUrl) || latest.mediaUrl;
           const latestMediaType = latest.mediaType;
-          const firstImage = resolveStoryMediaUrl(
-            sortedStories.find((s) => s.mediaType === 'image' && !!s.mediaUrl)?.mediaUrl,
-          );
-          const posterRaw = pickStoryPosterUri(latest) || '';
-          const posterStill =
-            posterRaw &&
-            posterRaw !== 'public' &&
-            posterRaw !== 'close_friends' &&
-            posterRaw !== 'only_me' &&
-            !isVideoUrl(posterRaw)
-              ? posterRaw
-              : undefined;
-          const siblingStill = siblingJpegFromVideoUrl(latestMediaUrl);
-          let thumb =
-            posterStill ||
-            firstImage ||
-            siblingStill ||
-            (latestMediaType !== 'video' && !isVideoUrl(latestMediaUrl) ? latestMediaUrl : undefined);
+          const cover = railCoverFromStories(sortedStories);
+          let thumb = cover.thumb;
           const text =
-            (latest.text || (latest as any).text_content || '').trim()
-            || (latest.sharedFromPost ? 'Shared a post' : 'New story');
+            cover.words
+            || (latest.sharedFromPost ? 'Shared a post' : '');
           const linkLabel = storyRailLinkLabel(text);
           const titleSource = linkLabel || text;
           const title = titleSource.length > 42 ? `${titleSource.slice(0, 40)}…` : titleSource;
           const subtitle = formatTextOnlyFeedByline(group.userHandle, latest.location);
 
           // A pasted link stays a short site name. Painting the address on the card is what spilled the URL across the rail.
-          if (!thumb && latestMediaType !== 'video' && !linkLabel) {
+          if (!thumb && latestMediaType !== 'video' && !linkLabel && text) {
             thumb = await generateTextStoryPreview(text, {
               textStyle: {
                 color: latest.textStyle?.color ?? latest.textColor,
@@ -9086,7 +9120,8 @@ function FeedPageWrapper() {
             subtitle,
             thumb,
             avatarUrl,
-            previewVideoUrl: latestMediaType === 'video' ? latestMediaUrl : undefined,
+            previewVideoUrl: cover.previewVideoUrl,
+            coverColors: cover.coverColors,
             storyId: latest.id,
             storyIds,
             hasViewed: sortedStories.length > 0 && sortedStories.every((story) => story.hasViewed),

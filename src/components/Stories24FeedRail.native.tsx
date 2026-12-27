@@ -17,8 +17,6 @@ import {
     Modal,
     AppState,
     useWindowDimensions,
-    type NativeScrollEvent,
-    type NativeSyntheticEvent,
 } from 'react-native';
 import Animated, {
     Easing,
@@ -30,6 +28,7 @@ import Animated, {
     withTiming,
 } from 'react-native-reanimated';
 import CachedImage from './CachedImage.native';
+import StorySafeVideo from './stories/StorySafeVideo.native';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import Avatar from './Avatar.native';
@@ -54,12 +53,6 @@ import {
     rankStories24RailItems,
 } from '../utils/stories24Rail';
 import {
-    STORY_GRADIENT_RING_COLORS,
-    STORY_GRADIENT_RING_END,
-    STORY_GRADIENT_RING_START,
-    STORY_RING_SEEN_COLOR,
-} from '../utils/storyRingNative';
-import {
     OWN_SHORTS_CANVAS_SIZE,
     OWN_SHORTS_CHIP_SIZE,
 } from '../utils/ownShortsCurvedLabel';
@@ -72,11 +65,8 @@ const CARD_H = 72;
 const CARD_RADIUS = 12;
 /** Same violet → purple → pink ring as the Your Shorts chip. */
 const OWN_SHORTS_RING_COLORS = ['#A78BFA', '#7C3AED', '#DB2777'] as const;
-/** Front-slot card only — purple Shorts spectrum. */
-const STORY_RAIL_LIT_BORDER = OWN_SHORTS_RING_COLORS;
-/** Idle cards stay quiet until scrolled into the front slot. */
-const STORY_RAIL_CARD_BORDER = ['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.22)'] as const;
-const CARD_RING_WIDTH = 1;
+const CARD_HAIRLINE_BORDER = 'rgba(255,255,255,0.12)';
+const CARD_RING_WIDTH = 1.5;
 const CARD_RING_GAP = 2;
 const CARD_AVATAR_PHOTO = 36;
 const CARD_AVATAR_RING = CARD_AVATAR_PHOTO + (CARD_RING_WIDTH + CARD_RING_GAP) * 2;
@@ -85,8 +75,6 @@ const OWN_SHORTS_CHIP = OWN_SHORTS_CHIP_SIZE;
 const OWN_SHORTS_SLOT_W = OWN_SHORTS_CANVAS_SIZE + 4;
 const UEFA_GLASS_BG = 'rgba(255,255,255,0.08)';
 const UEFA_GLASS_BORDER = 'rgba(255,255,255,0.18)';
-/** Card width plus the gap before the next card. Used to follow the front card while dragging. */
-const RAIL_CARD_STRIDE = CARD_W + 10;
 /** Placeholders written when a story has no caption. Show the handle instead. */
 const RAIL_CAPTION_PLACEHOLDERS = new Set(['shared a post', 'new story', 'add yours']);
 /** Idle / missing poster — never the old BBB rainbow test card. */
@@ -256,7 +244,6 @@ function StoryCard({
     registerCardRef,
     /** Hide while the shared-element clone is flying (avoids double-image ghost). */
     morphHidden = false,
-    lit = false,
 }: {
     item: Stories24RailItem;
     /** 0-based story index; the card paints `index + 1`. Null/omit for Add yours. */
@@ -266,8 +253,6 @@ function StoryCard({
     playPreviewVideo?: boolean;
     previewVideosPaused?: boolean;
     morphHidden?: boolean;
-    /** White border for the card sitting in the front slot of the rail. */
-    lit?: boolean;
 }) {
     const cardRef = useRef<View>(null);
     const { user } = useAuth();
@@ -323,16 +308,17 @@ function StoryCard({
     // Organic meta still needs a caption; Promoted always shows via PromotedBadge.
     const cardMeta = !isPromoted && caption ? item.subtitle || displayHandle : '';
     const stillUri = railStill(item.thumb);
+    const previewVideoUri = String(item.previewVideoUrl || '').trim() || undefined;
+    const [stillFailed, setStillFailed] = React.useState(false);
+    React.useEffect(() => {
+        setStillFailed(false);
+    }, [stillUri]);
+    const showStill = !!stillUri && !stillFailed;
     const avatarName = displayHandle.replace(/^@/, '').split('@')[0] || 'User';
 
     return (
         <View ref={setCardRef} collapsable={false} style={morphHidden ? styles.cardMorphHidden : undefined}>
-            <LinearGradient
-                colors={lit ? [...STORY_RAIL_LIT_BORDER] : [...STORY_RAIL_CARD_BORDER]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.cardFrame}
-            >
+            <View style={styles.cardFrame}>
             <TouchableOpacity
                 style={styles.card}
                 onPress={measureAndPress}
@@ -345,12 +331,22 @@ function StoryCard({
                     end={{ x: 1, y: 0.5 }}
                     style={StyleSheet.absoluteFill}
                 />
-                {stillUri ? (
+                {showStill ? (
                     <CachedImage
                         source={{ uri: stillUri }}
                         style={styles.cardWash}
                         resizeMode="cover"
                         pointerEvents="none"
+                        onError={() => setStillFailed(true)}
+                    />
+                ) : previewVideoUri ? (
+                    <StorySafeVideo
+                        source={{ uri: previewVideoUri }}
+                        style={StyleSheet.absoluteFill}
+                        muted
+                        repeat={false}
+                        paused
+                        resizeMode="cover"
                     />
                 ) : item.coverColors && item.coverColors.length >= 2 ? (
                     <LinearGradient
@@ -362,8 +358,8 @@ function StoryCard({
                     />
                 ) : null}
                 <LinearGradient
-                    colors={['rgba(3,9,27,0.88)', 'rgba(3,9,27,0.45)', 'rgba(3,9,27,0.2)']}
-                    locations={[0, 0.48, 1]}
+                    colors={['rgba(0,0,0,0.78)', 'rgba(0,0,0,0.46)', 'rgba(0,0,0,0.16)']}
+                    locations={[0, 0.52, 1]}
                     start={{ x: 0, y: 0.5 }}
                     end={{ x: 1, y: 0.5 }}
                     style={StyleSheet.absoluteFill}
@@ -382,9 +378,9 @@ function StoryCard({
                     </View>
                 ) : (
                     <LinearGradient
-                        colors={[...STORY_GRADIENT_RING_COLORS]}
-                        start={STORY_GRADIENT_RING_START}
-                        end={STORY_GRADIENT_RING_END}
+                        colors={[...OWN_SHORTS_RING_COLORS]}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
                         style={styles.cardAvatarRing}
                     >
                         <View style={styles.cardAvatarRingInner}>
@@ -397,8 +393,8 @@ function StoryCard({
                         </View>
                     </LinearGradient>
                 )}
-                <View style={styles.cardCopy}>
-                    <Text style={styles.cardLabel} numberOfLines={2}>
+                <View style={[styles.cardCopy, !caption ? styles.cardCopyHandleOnly : null]}>
+                    <Text style={styles.cardLabel} numberOfLines={2} ellipsizeMode="tail">
                         {cardLabel}
                     </Text>
                     {isPromoted ? (
@@ -406,13 +402,13 @@ function StoryCard({
                             <PromotedBadge />
                         </View>
                     ) : cardMeta ? (
-                        <Text style={styles.cardMeta} numberOfLines={1}>
+                        <Text style={styles.cardMeta} numberOfLines={1} ellipsizeMode="tail">
                             {cardMeta}
                         </Text>
                     ) : null}
                 </View>
             </TouchableOpacity>
-            </LinearGradient>
+            </View>
         </View>
     );
 }
@@ -919,26 +915,6 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
             }).length > STORIES24_RAIL_MAX_CARDS,
         [orderedItems, viewerHandleKey],
     );
-    const railSlotCount = displayCards.length + (hasMoreStories ? 1 : 0);
-    const [focusedCardIndex, setFocusedCardIndex] = useState(0);
-    const focusedCardIndexRef = useRef(0);
-    const onRailScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-        if (railSlotCount <= 0) return;
-        // Own Shorts chip sits before the followed cards — subtract its slot width.
-        const adjustedX = Math.max(0, event.nativeEvent.contentOffset.x - OWN_SHORTS_SLOT_W);
-        const next = Math.max(
-            0,
-            Math.min(
-                railSlotCount - 1,
-                Math.round(adjustedX / RAIL_CARD_STRIDE),
-            ),
-        );
-        if (next === focusedCardIndexRef.current) return;
-        focusedCardIndexRef.current = next;
-        setFocusedCardIndex(next);
-    }, [railSlotCount]);
-    const litCardIndex = Math.min(focusedCardIndex, Math.max(0, railSlotCount - 1));
-
     const firstStoryPreviewHandle = useMemo(
         () =>
             orderedItems.find((i) => {
@@ -1050,8 +1026,6 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.scrollContent}
-                scrollEventThrottle={16}
-                onScroll={onRailScroll}
                 onScrollBeginDrag={() => setRailScrolling(true)}
                 onScrollEndDrag={() => setRailScrolling(false)}
                 onMomentumScrollEnd={() => setRailScrolling(false)}
@@ -1066,7 +1040,7 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                 {displayCards.length === 0 ? (
                     <FollowedShortsEmptyCard onPress={onFindPeople} />
                 ) : null}
-                {displayCards.map(({ item }, slot) => {
+                {displayCards.map(({ item }) => {
                     const handleKey = normalizeStories24Handle(item.handle);
                     // Keep the source card visible until the morph clone has a paintable frame.
                     const morphHidden =
@@ -1086,7 +1060,6 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                                     !!item.previewVideoUrl && item.handle === firstStoryPreviewHandle
                                 }
                                 previewVideosPaused={previewsPaused || morphHidden}
-                                lit={slot === litCardIndex}
                                 onPress={(rect) => handleStoryCardPress(item, rect)}
                             />
                         </View>
@@ -1094,16 +1067,7 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                 })}
                 {hasMoreStories ? (
                     <View style={styles.cardWithRank}>
-                        <LinearGradient
-                            colors={
-                                displayCards.length === litCardIndex
-                                    ? [...STORY_RAIL_LIT_BORDER]
-                                    : [...STORY_RAIL_CARD_BORDER]
-                            }
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={styles.cardFrame}
-                        >
+                        <View style={styles.cardFrame}>
                         <TouchableOpacity
                             style={styles.card}
                             onPress={openViewAll}
@@ -1120,7 +1084,7 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                             />
                             <Text style={styles.viewAllLabel}>View all</Text>
                         </TouchableOpacity>
-                        </LinearGradient>
+                        </View>
                     </View>
                 ) : null}
             </ScrollView>
@@ -1224,8 +1188,10 @@ const styles = StyleSheet.create({
         zIndex: 2,
     },
     cardWithRank: {
+        height: Math.max(CARD_H, OWN_SHORTS_CANVAS_SIZE),
         flexDirection: 'row',
         alignItems: 'center',
+        justifyContent: 'center',
     },
     emptyFollowedCard: {
         width: CARD_W,
@@ -1268,11 +1234,13 @@ const styles = StyleSheet.create({
         width: CARD_W,
         height: CARD_H,
         borderRadius: CARD_RADIUS,
-        padding: 2,
+        borderWidth: 1,
+        borderColor: CARD_HAIRLINE_BORDER,
+        overflow: 'hidden',
     },
     card: {
         flex: 1,
-        borderRadius: CARD_RADIUS - 1,
+        borderRadius: CARD_RADIUS,
         overflow: 'hidden',
         flexDirection: 'row',
         alignItems: 'center',
@@ -1292,7 +1260,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     cardAvatarSeen: {
-        backgroundColor: STORY_RING_SEEN_COLOR,
+        backgroundColor: 'rgba(255,255,255,0.28)',
     },
     cardAvatarRingInner: {
         width: '100%',
@@ -1309,10 +1277,13 @@ const styles = StyleSheet.create({
         marginLeft: 10,
         zIndex: 1,
     },
+    cardCopyHandleOnly: {
+        justifyContent: 'center',
+    },
     cardLabel: {
         color: '#FFFFFF',
         fontSize: 13,
-        fontWeight: '700',
+        fontWeight: '600',
         lineHeight: 16,
     },
     cardPromotedWrap: {
@@ -1322,9 +1293,9 @@ const styles = StyleSheet.create({
     },
     cardMeta: {
         marginTop: 2,
-        color: '#D1E4FF',
+        color: 'rgba(255,255,255,0.6)',
         fontSize: 11,
-        fontWeight: '600',
+        fontWeight: '500',
         lineHeight: 13,
     },
     expandModalRoot: {

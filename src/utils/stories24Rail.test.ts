@@ -176,6 +176,33 @@ describe('railCoverFromStories', () => {
         expect(cover.previewVideoUrl).toContain('clip.mp4');
         expect(cover.words).toBe('Watch this');
     });
+
+    it('keeps the video poster on a captionless Short so the rail card is never blank', () => {
+        const cover = railCoverFromStories([
+            {
+                mediaUrl: 'https://cdn.example/silent.mp4',
+                mediaType: 'video',
+                videoPosterUrl: 'https://cdn.example/silent.jpg',
+                text: '',
+            },
+        ]);
+        expect(cover.thumb).toBe('https://cdn.example/silent.jpg');
+        expect(cover.previewVideoUrl).toContain('silent.mp4');
+        expect(cover.words).toBe('');
+    });
+
+    it('uses the video itself when a captionless Short has no poster', () => {
+        const cover = railCoverFromStories([
+            {
+                mediaUrl: 'https://cdn.example/silent.mp4',
+                mediaType: 'video',
+                text: '',
+            },
+        ]);
+        expect(cover.thumb).toBeUndefined();
+        expect(cover.previewVideoUrl).toContain('silent.mp4');
+        expect(cover.words).toBe('');
+    });
 });
 
 describe('orderStoryGroupsLikeRail', () => {
