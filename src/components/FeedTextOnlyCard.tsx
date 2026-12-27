@@ -1,6 +1,9 @@
 import React from 'react';
 import type { StickerOverlay } from '../types';
 import Avatar from './Avatar';
+import FeedDoubleTapLikeBurst, {
+  FEED_LIKE_LOCATION_BURST_MS,
+} from './FeedDoubleTapLikeBurst';
 import StickerOverlayComponent from './StickerOverlay';
 import { isTextCardStyleId, TEXT_CARD_STYLES, textCardStyleBackground } from '../utils/textCardStyles';
 import { FEED_TEXT_CARD_FONT_WEB, feedTextCardType } from '../utils/textCardFeedType';
@@ -104,7 +107,7 @@ export default function FeedTextOnlyCard({
       }
       onHeartAnimation?.(e.clientX, e.clientY);
       void Promise.resolve(onDoubleLike()).catch(() => {});
-      window.setTimeout(() => setTapPosition(null), 500);
+      window.setTimeout(() => setTapPosition(null), FEED_LIKE_LOCATION_BURST_MS + 80);
     }
     lastTapRef.current = now;
   }
@@ -218,15 +221,7 @@ export default function FeedTextOnlyCard({
             );
           })
         : null}
-      {tapPosition ? (
-        <span
-          className="pointer-events-none absolute z-10 text-2xl"
-          style={{ left: tapPosition.x, top: tapPosition.y, transform: 'translate(-50%, -50%)' }}
-          aria-hidden
-        >
-          ♥
-        </span>
-      ) : null}
+      {tapPosition ? <FeedDoubleTapLikeBurst x={tapPosition.x} y={tapPosition.y} /> : null}
       <div className="relative z-[2] mt-4 flex shrink-0 items-center justify-between gap-2.5">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span

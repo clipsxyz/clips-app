@@ -107,7 +107,9 @@ import FeedPostMedia, {
     type FeedPostMediaHandle,
     resolveFeedVideoPosterUri,
 } from '../components/FeedPostMedia.native';
-import FeedDoubleTapLikeBurst from '../components/FeedDoubleTapLikeBurst.native';
+import FeedDoubleTapLikeBurst, {
+    FEED_LIKE_LOCATION_BURST_MS,
+} from '../components/FeedDoubleTapLikeBurst.native';
 import {
     type ImageFullscreenOrigin,
 } from '../components/ImageFullscreenModal.native';
@@ -116,6 +118,7 @@ import { postHasVideoMedia, currentFeedSlideIsVideo } from '../utils/postMedia';
 import {
     feedMediaHeight,
     intrinsicRatio,
+    orientationOf,
     RATIO_FALLBACK,
     resolveIntrinsicSize,
 } from '../utils/mediaAspectRatio';
@@ -161,6 +164,7 @@ import FeedPageLayout, {
     FEED_CARD_BODY,
     FEED_CARD_CAPTION_PADDING,
     FEED_CARD_ENGAGEMENT_BAR_DIMMED,
+    FEED_CARD_HEADER_OVERLAY,
     FEED_CARD_MEDIA_WRAP,
     FEED_CARD_UPLOAD_OVERLAY,
     FEED_CARD_UPLOAD_SUBTITLE,
@@ -209,7 +213,6 @@ import UploadProgressToast from '../components/UploadProgressToast.native';
 import { subscribeUploadOverlay } from '../utils/uploadOverlayNative';
 import FeedEngagementRow from '../components/FeedEngagementRow';
 import FeedPostHeader from '../components/FeedPostHeader.native';
-import FeedPostDmBadge from '../components/FeedPostDmBadge.native';
 import FeedCaptionText from '../components/FeedCaptionText.native';
 import FeedLearnMoreSticker from '../components/FeedLearnMoreSticker.native';
 import InAppLinkBrowserSheet from '../components/InAppLinkBrowserSheet.native';
@@ -1538,6 +1541,14 @@ const FeedCard = React.memo(function FeedCard({
     const hasFeedMedia = !textOnlyPost && Boolean(post.mediaUrl || (post.mediaItems && post.mediaItems.length > 0));
     const hasTaggedUsers = Boolean(post.taggedUsers && post.taggedUsers.length > 0);
     const showVideoMuteOnMedia = hasFeedMedia && postHasVideoMedia(post);
+    const slideIsVideo = currentFeedSlideIsVideo(post, carouselIndex);
+    const mediaOrientation = orientationOf(intrinsicMedia?.width, intrinsicMedia?.height);
+    // Instagram-style overlay header is only for portrait MP4s. Unknown video
+    // seeds as portrait 4:5, so it gets the overlay until a landscape size arrives.
+    const overlayVideoHeader =
+        hasFeedMedia &&
+        slideIsVideo &&
+        (mediaOrientation === 'portrait' || mediaOrientation == null);
     const carouselThumbItems = React.useMemo(
         () =>
             (post.mediaItems || []).filter(
@@ -1897,7 +1908,7 @@ const FeedCard = React.memo(function FeedCard({
                 </>
             ) : (
                 <>
-                {hasFeedMedia ? (
+                {hasFeedMedia && !overlayVideoHeader ? (
                     <FeedPostHeader
                         post={post}
                         viewerHandle={viewerHandle}
@@ -1957,13 +1968,42 @@ const FeedCard = React.memo(function FeedCard({
                                 muted={feedVideoMuted}
                             />
                             )}
+                            {overlayVideoHeader ? (
+                                <View
+                                    style={styles.videoHeaderOverlay}
+                                    pointerEvents="box-none"
+                                    collapsable={false}
+                                >
+                                    <FeedPostHeader
+                                        post={post}
+                                        viewerHandle={viewerHandle}
+                                        isCurrentUser={isCurrentUser}
+                                        isOverlaid
+                                        onFollow={onFollow}
+                                        onProfileMenuPress={openProfileMenu}
+                                        onAvatarPress={(hasStory) => {
+                                            if (hasStory && onViewStories) {
+                                                onViewStories();
+                                                return;
+                                            }
+                                            if (onVisitHandle) onVisitHandle(profileHandle);
+                                            else onVisitProfile?.();
+                                        }}
+                                        onHasStoryChange={setHeaderHasStory}
+                                        onOverflowPress={onOverflowPress}
+                                        menuAnchorRef={profileMenuAnchorRef}
+                                    />
+                                </View>
+                            ) : (
                             <LinearGradient
                                 pointerEvents="none"
+                                collapsable={false}
                                 colors={['#000000', 'rgba(0, 0, 0, 0)']}
                                 start={{ x: 0.5, y: 0 }}
                                 end={{ x: 0.5, y: 1 }}
                                 style={styles.postcardHeaderFade}
                             />
+                            )}
                             {isClientUploading ? (
                                 <View style={FEED_CARD_UPLOAD_OVERLAY} pointerEvents="none">
                                     <ActivityIndicator size="large" color="#FFFFFF" />
@@ -1995,16 +2035,6 @@ const FeedCard = React.memo(function FeedCard({
                                     onSelect={chooseCarouselSlide}
                                     onShare={() => {
                                         void onShare();
-                                    }}
-                                />
-                            ) : null}
-                            {!isReclip && !isCurrentUser && isMutualFollow && onOpenDM && !isClientUploading ? (
-                                <FeedPostDmBadge
-                                    handle={String(post.userHandle || profileHandle || 'User')}
-                                    onPress={() => {
-                                        const handle = String(post.userHandle || profileHandle || '').trim();
-                                        if (!handle) return;
-                                        onOpenDM(handle, String(post.id), true);
                                     }}
                                 />
                             ) : null}
@@ -2806,7 +2836,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             setFeedLikeBurst(null);
             pinFeedScrollSoon(pinY);
             feedLikeBurstClearRef.current = null;
-        }, 750);
+        }, FEED_LIKE_LOCATION_BURST_MS + 80);
     }, [pinFeedScrollSoon]);
     useEffect(
         () => () => {
@@ -8294,6 +8324,12 @@ const styles = StyleSheet.create({
         zIndex: 6,
         elevation: 6,
     },
+    videoHeaderOverlay: {
+        ...FEED_CARD_HEADER_OVERLAY,
+        // Above the Android TextureView so the Instagram-style MP4 header stays visible.
+        zIndex: 75,
+        elevation: Platform.OS === 'android' ? 75 : 0,
+    },
     /** Outside TextureView — sibling of FeedPostMedia so mute stays visible on Android. */
     feedMuteButton: {
         position: 'absolute',
@@ -8384,6 +8420,7 @@ const styles = StyleSheet.create({
         right: 0,
         top: 0,
         bottom: 0,
+        overflow: 'visible',
     },
     container: {
         flex: 1,

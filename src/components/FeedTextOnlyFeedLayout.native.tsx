@@ -2,11 +2,8 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { Post } from '../types';
 import FeedPostHeader from './FeedPostHeader.native';
-import FeedPostDmBadge from './FeedPostDmBadge.native';
 import FeedTextOnlyCard from './FeedTextOnlyCard.native';
 import TaggedAvatars from './TaggedAvatars.native';
-import { useMutualFollow } from '../hooks/useMutualFollow';
-import { getReclipDisplay } from '../utils/feedPostMeta';
 
 type Props = {
     post: Post;
@@ -29,7 +26,6 @@ export default function FeedTextOnlyFeedLayout({
     viewerHandle,
     isCurrentUser,
     onFollow,
-    onOpenDM,
     onProfileMenuPress,
     onAvatarPress,
     onOverflowPress,
@@ -37,11 +33,6 @@ export default function FeedTextOnlyFeedLayout({
     onShowTaggedUsers,
     menuAnchorRef,
 }: Props) {
-    const { isReclip, profileHandle } = getReclipDisplay(post, viewerHandle);
-    const isMutualFollow = useMutualFollow(post, isCurrentUser);
-    const showDmCompose = !isReclip && !isCurrentUser && isMutualFollow && Boolean(onOpenDM);
-    const dmHandle = String(post.userHandle || profileHandle || 'User');
-
     return (
         <View style={styles.root}>
             <FeedPostHeader
@@ -59,16 +50,6 @@ export default function FeedTextOnlyFeedLayout({
 
             <View style={styles.postStage}>
                 <FeedTextOnlyCard post={post} onDoubleLike={onDoubleLike} />
-                {showDmCompose ? (
-                    <FeedPostDmBadge
-                        handle={dmHandle}
-                        onPress={() => {
-                            const handle = dmHandle.trim();
-                            if (!handle || !onOpenDM) return;
-                            onOpenDM(handle, String(post.id), true);
-                        }}
-                    />
-                ) : null}
             </View>
 
             {post.taggedUsers && post.taggedUsers.length > 0 ? (

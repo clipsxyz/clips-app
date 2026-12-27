@@ -1,44 +1,71 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Animated, Platform, StyleSheet, View } from 'react-native';
-import Svg, { G, Path } from 'react-native-svg';
+import Reanimated, {
+    Easing,
+    type SharedValue,
+    useAnimatedStyle,
+    useSharedValue,
+    withTiming,
+} from 'react-native-reanimated';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { hasFinitePoint, safeLayoutNumber } from '../utils/safeLayoutNative';
 
-const LINE_COUNT = 36;
-const BURST_SIZE = 200;
+/** Same duration as the Follow pill location-pin burst. */
+export const FEED_LIKE_LOCATION_BURST_MS = 2400;
 const THUMB_SIZE = 96;
+/** Real box so Android does not clip pins that fly out of a 0×0 root. */
+const BURST_SIZE = 220;
+/** Start at the thumb rim so the Follow-sized flight is visible beside the icon. */
+const PIN_ORIGIN = 40;
+const PINS = [
+    { angle: -150, radius: 34, size: 13, tilt: -16 },
+    { angle: -95, radius: 38, size: 14, tilt: -6 },
+    { angle: -40, radius: 32, size: 12, tilt: 14 },
+    { angle: 25, radius: 34, size: 13, tilt: 18 },
+    { angle: 95, radius: 30, size: 11, tilt: -12 },
+    { angle: 155, radius: 40, size: 15, tilt: 8 },
+] as const;
 
-/** Radiating lines — web ShortsLikeBurstLines parity. */
-function BurstLines() {
-    // One <Path> per stroke color keeps the same radiating spokes at 2 native
-    // views instead of 36, so mounting the burst can't jank the TextureView video.
-    const { green, gold, pink } = useMemo(() => {
-        const cx = 50;
-        const cy = 50;
-        let green = '';
-        let gold = '';
-        let pink = '';
-        for (let i = 0; i < LINE_COUNT; i++) {
-            const angle = ((i * 360) / LINE_COUNT) * (Math.PI / 180);
-            const r = 38 + (i % 3) * 4;
-            const x2 = (cx + r * Math.cos(angle)).toFixed(3);
-            const y2 = (cy + r * Math.sin(angle)).toFixed(3);
-            const segment = `M50,50L${x2},${y2}`;
-            if (i % 3 === 0) green += segment;
-            else if (i % 3 === 1) gold += segment;
-            else pink += segment;
-        }
-        return { green, gold, pink };
-    }, []);
+function LikePinBurst({
+    progress,
+    angle,
+    radius,
+    size,
+    tilt,
+}: {
+    progress: SharedValue<number>;
+    angle: number;
+    radius: number;
+    size: number;
+    tilt: number;
+}) {
+    const style = useAnimatedStyle(() => {
+        const t = progress.value;
+        const rad = (angle * Math.PI) / 180;
+        const arc = Math.sin(Math.PI * t) * 8;
+        const dist = PIN_ORIGIN + radius * t;
+        return {
+            opacity: t <= 0 ? 0 : t < 0.06 ? t / 0.06 : t < 0.82 ? 1 : 1 - (t - 0.82) / 0.18,
+            transform: [
+                { translateX: Math.cos(rad) * dist },
+                { translateY: Math.sin(rad) * dist - arc },
+                { rotate: `${tilt * t}deg` },
+                { scale: 0.55 + t * 0.55 },
+            ],
+        };
+    });
 
     return (
-        <Svg width={BURST_SIZE} height={BURST_SIZE} viewBox="0 0 100 100">
-            <G strokeLinecap="round" fill="none">
-                <Path d={green} stroke="#22C55E" strokeWidth={2.2} />
-                <Path d={gold} stroke="#FFD400" strokeWidth={2} />
-                <Path d={pink} stroke="#FF4D9A" strokeWidth={1.8} />
-            </G>
-        </Svg>
+        <Reanimated.View
+            pointerEvents="none"
+            style={[
+                styles.pin,
+                { width: size, height: size, marginLeft: -size / 2, marginTop: -size / 2 },
+                style,
+            ]}
+        >
+            <Icon name="location" size={size} color="#FFFFFF" />
+        </Reanimated.View>
     );
 }
 
@@ -48,12 +75,11 @@ type Props = {
     onDone?: () => void;
 };
 
-/** YouTube Shorts-style double-tap burst at the tap point (same as text-only cards). */
+/** Double-tap like: white thumb plus the Follow location-pin burst. */
 export default function FeedDoubleTapLikeBurst({ x, y, onDone }: Props) {
-    const glowScale = useRef(new Animated.Value(0.4)).current;
-    const glowOpacity = useRef(new Animated.Value(0)).current;
     const thumbScale = useRef(new Animated.Value(0.3)).current;
     const thumbOpacity = useRef(new Animated.Value(0)).current;
+    const pinProgress = useSharedValue(0);
 
     const left = safeLayoutNumber(x, 0);
     const top = safeLayoutNumber(y, 0);
@@ -64,18 +90,15 @@ export default function FeedDoubleTapLikeBurst({ x, y, onDone }: Props) {
             onDone?.();
             return;
         }
-        // Reset so remounts (new key) always animate from hidden → visible.
-        glowOpacity.setValue(0);
-        glowScale.setValue(0.4);
         thumbOpacity.setValue(0);
         thumbScale.setValue(0.3);
+        pinProgress.value = 0;
+        pinProgress.value = withTiming(1, {
+            duration: FEED_LIKE_LOCATION_BURST_MS,
+            easing: Easing.linear,
+        });
 
         Animated.parallel([
-            Animated.sequence([
-                Animated.timing(glowOpacity, { toValue: 1, duration: 90, useNativeDriver: true }),
-                Animated.timing(glowOpacity, { toValue: 0, duration: 410, useNativeDriver: true }),
-            ]),
-            Animated.timing(glowScale, { toValue: 1.15, duration: 500, useNativeDriver: true }),
             Animated.sequence([
                 Animated.timing(thumbOpacity, { toValue: 1, duration: 60, useNativeDriver: true }),
                 Animated.delay(280),
@@ -91,24 +114,32 @@ export default function FeedDoubleTapLikeBurst({ x, y, onDone }: Props) {
                 Animated.delay(280),
                 Animated.timing(thumbScale, { toValue: 0.95, duration: 190, useNativeDriver: true }),
             ]),
-        ]).start(({ finished }) => {
-            if (finished) onDone?.();
-        });
-    }, [canPlace, glowOpacity, glowScale, onDone, thumbOpacity, thumbScale]);
+        ]).start();
+
+        const doneTimer = setTimeout(() => {
+            onDone?.();
+        }, FEED_LIKE_LOCATION_BURST_MS);
+        return () => clearTimeout(doneTimer);
+    }, [canPlace, onDone, pinProgress, thumbOpacity, thumbScale]);
 
     if (!canPlace) return null;
 
     return (
-        <View style={[styles.root, { left, top }]} pointerEvents="none" collapsable={false}>
-            <Animated.View
-                style={[
-                    styles.glowWrap,
-                    { opacity: glowOpacity, transform: [{ scale: glowScale }] },
-                ]}
-                pointerEvents="none"
-            >
-                <BurstLines />
-            </Animated.View>
+        <View
+            style={[styles.root, { left: left - BURST_SIZE / 2, top: top - BURST_SIZE / 2 }]}
+            pointerEvents="none"
+            collapsable={false}
+        >
+            {PINS.map((pin, index) => (
+                <LikePinBurst
+                    key={index}
+                    progress={pinProgress}
+                    angle={pin.angle}
+                    radius={pin.radius}
+                    size={pin.size}
+                    tilt={pin.tilt}
+                />
+            ))}
             <Animated.View
                 style={[
                     styles.thumbWrap,
@@ -116,7 +147,6 @@ export default function FeedDoubleTapLikeBurst({ x, y, onDone }: Props) {
                 ]}
                 pointerEvents="none"
             >
-                {/* Ionicons thumbs-up — same glyph path text-only cards use successfully. */}
                 <Icon
                     name="thumbs-up"
                     size={64}
@@ -133,24 +163,27 @@ const styles = StyleSheet.create({
         position: 'absolute',
         zIndex: 1000,
         elevation: Platform.OS === 'android' ? 1000 : 0,
-        width: 0,
-        height: 0,
-    },
-    glowWrap: {
-        position: 'absolute',
         width: BURST_SIZE,
         height: BURST_SIZE,
-        left: -BURST_SIZE / 2,
-        top: -BURST_SIZE / 2,
+        overflow: 'visible',
+    },
+    pin: {
+        position: 'absolute',
+        left: '50%',
+        top: '50%',
+        zIndex: 30,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     thumbWrap: {
         position: 'absolute',
         width: THUMB_SIZE,
         height: THUMB_SIZE,
-        left: -THUMB_SIZE / 2,
-        top: -THUMB_SIZE / 2,
+        left: (BURST_SIZE - THUMB_SIZE) / 2,
+        top: (BURST_SIZE - THUMB_SIZE) / 2,
         alignItems: 'center',
         justifyContent: 'center',
+        zIndex: 40,
     },
     thumbAndroid: {
         textShadowColor: 'rgba(0,0,0,0.55)',

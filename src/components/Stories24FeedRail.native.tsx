@@ -1257,7 +1257,8 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: 10,
+        paddingLeft: 4,
+        paddingRight: 1,
         paddingVertical: 8,
         backgroundColor: '#03091B',
     },
@@ -1266,7 +1267,8 @@ const styles = StyleSheet.create({
     },
     cardCopy: {
         flex: 1,
-        marginLeft: 10,
+        minWidth: 0,
+        marginLeft: 4,
         zIndex: 1,
     },
     cardCopyHandleOnly: {
@@ -1274,9 +1276,9 @@ const styles = StyleSheet.create({
     },
     cardLabel: {
         color: '#FFFFFF',
-        fontSize: 13,
+        fontSize: 14,
         fontWeight: '700',
-        lineHeight: 16,
+        lineHeight: 18,
     },
     cardPromotedWrap: {
         marginTop: 2,

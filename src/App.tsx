@@ -12,6 +12,9 @@ import GazetteerMenuSheet from './components/GazetteerMenuSheet';
 import ProfileGridTapCard, { type ProfileGridTapOrigin } from './components/ProfileGridTapCard';
 import FeedPostNewsTicker from './components/FeedPostNewsTicker';
 import FeedTextOnlyCard from './components/FeedTextOnlyCard';
+import FeedDoubleTapLikeBurst, {
+  FEED_LIKE_LOCATION_BURST_MS,
+} from './components/FeedDoubleTapLikeBurst';
 import { DOUBLE_TAP_THRESHOLD, ANIMATION_DURATIONS } from './constants';
 import TopBar from './components/TopBar';
 import CommentsModal from './components/CommentsModal';
@@ -2304,7 +2307,7 @@ function TextCard({
       onDoubleLike().catch(() => {});
       window.setTimeout(() => {
         setTapPosition(null);
-      }, 500);
+      }, FEED_LIKE_LOCATION_BURST_MS + 80);
     }
     lastTap.current = now;
   }
@@ -2430,51 +2433,7 @@ function TextCard({
             </>
           )}
 
-          {tapPosition && (
-            <div
-              className="absolute pointer-events-none z-50"
-              style={{
-                left: `${tapPosition.x}px`,
-                top: `${tapPosition.y}px`,
-                transform: 'translate(-50%, -50%)',
-                width: 0,
-                height: 0,
-              }}
-            >
-              <div
-                className="absolute z-0"
-                style={{
-                  left: '50%',
-                  top: '50%',
-                  width: '200px',
-                  height: '200px',
-                  transform: 'translate(-50%, -50%)',
-                  animation: 'shortsThumbGlow 0.5s ease-out forwards',
-                }}
-              >
-                <ShortsLikeBurstLines />
-              </div>
-              <div
-                className="absolute flex items-center justify-center z-10"
-                style={{
-                  left: '50%',
-                  top: '50%',
-                  width: '96px',
-                  height: '96px',
-                  marginLeft: '-48px',
-                  marginTop: '-48px',
-                  animation: 'heartPopUp 0.5s cubic-bezier(0.34, 1.4, 0.64, 1) forwards',
-                }}
-              >
-                <svg className="w-full h-full flex-shrink-0" viewBox="0 0 24 24" fill="none" style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.4))' }}>
-                  <path
-                    fill="#ffffff"
-                    d="M2 9H5V21H2C1.45 21 1 20.55 1 20V10C1 9.45 1.45 9 2 9ZM7.29 7.71L13.69 1.31C13.87 1.13 14.15 1.11 14.35 1.26L15.2 1.9C15.68 2.26 15.9 2.88 15.75 3.47L14.6 8H21C22.1 8 23 8.9 23 10V12.1C23 12.36 22.95 12.62 22.85 12.87L19.76 20.38C19.6 20.76 19.24 21 18.83 21H8C7.45 21 7 20.55 7 20V8.41C7 8.15 7.11 7.89 7.29 7.71Z"
-                  />
-                </svg>
-              </div>
-            </div>
-          )}
+          {tapPosition && <FeedDoubleTapLikeBurst x={tapPosition.x} y={tapPosition.y} />}
         </IMessageDmBubbleShell>
         </div>
       </div>
@@ -2657,41 +2616,6 @@ function BottomCaptionOverlay({ caption, onExpand }: { caption: string; onExpand
         </div>
       </div>
     </div>
-  );
-}
-
-/** Radiating green, gold, and pink lines for the double-tap like burst. */
-function ShortsLikeBurstLines() {
-  const cx = 50;
-  const cy = 50;
-  const count = 36;
-  const strokes = ['#22C55E', '#FFD400', '#FF4D9A'];
-  const widths = [2.2, 2, 1.8];
-  const lines = React.useMemo(() => {
-    return Array.from({ length: count }, (_, i) => {
-      const angle = (i * 360) / count * (Math.PI / 180);
-      const r = 38 + (i % 3) * 4;
-      const x2 = cx + r * Math.cos(angle);
-      const y2 = cy + r * Math.sin(angle);
-      return { x2, y2, stroke: strokes[i % 3], strokeWidth: widths[i % 3] };
-    });
-  }, []);
-  return (
-    <svg className="w-full h-full" viewBox="0 0 100 100" fill="none">
-      <g strokeLinecap="round">
-        {lines.map((l, i) => (
-          <line
-            key={i}
-            x1={cx}
-            y1={cy}
-            x2={l.x2}
-            y2={l.y2}
-            stroke={l.stroke}
-            strokeWidth={l.strokeWidth}
-          />
-        ))}
-      </g>
-    </svg>
   );
 }
 
@@ -3482,7 +3406,7 @@ function Media({ url, mediaType, text, imageText, stickers, mediaItems, onDouble
       setTimeout(() => {
         setTapPosition(null);
         isProcessingDoubleTap.current = false;
-      }, ANIMATION_DURATIONS.HEART_POPUP);
+      }, FEED_LIKE_LOCATION_BURST_MS + 80);
     } else {
       // Single tap - wait to see if it's actually a double tap
       singleTapTimer.current = setTimeout(() => {
@@ -4296,55 +4220,8 @@ function Media({ url, mediaType, text, imageText, stickers, mediaItems, onDouble
             </div>
           </div>
         )}
-        {/* Double-tap like pop-up - white thumb with green, gold, and pink lines */}
-        {tapPosition && (
-          <div
-            className="absolute pointer-events-none z-50"
-            style={{
-              left: `${tapPosition.x}px`,
-              top: `${tapPosition.y}px`,
-              transform: 'translate(-50%, -50%)',
-              width: 0,
-              height: 0,
-            }}
-          >
-            {/* Radiating lines burst (red & pink) from center - behind thumb */}
-            <div
-              className="absolute z-0"
-              style={{
-                left: '50%',
-                top: '50%',
-                width: '200px',
-                height: '200px',
-                transform: 'translate(-50%, -50%)',
-                animation: 'shortsThumbGlow 0.5s ease-out forwards',
-              }}
-            >
-              <ShortsLikeBurstLines />
-            </div>
-            {/* Big white thumbs-up icon (center) - on top, always visible */}
-            <div
-              className="absolute flex items-center justify-center z-10"
-              style={{
-                left: '50%',
-                top: '50%',
-                width: '96px',
-                height: '96px',
-                marginLeft: '-48px',
-                marginTop: '-48px',
-                animation: 'heartPopUp 0.5s cubic-bezier(0.34, 1.4, 0.64, 1) forwards',
-              }}
-            >
-              <svg className="w-full h-full flex-shrink-0" viewBox="0 0 24 24" fill="none" style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.4))' }}>
-                {/* Material-style thumbs up: arm + thumb/fist so it reads clearly */}
-                <path
-                  fill="#ffffff"
-                  d="M2 9H5V21H2C1.45 21 1 20.55 1 20V10C1 9.45 1.45 9 2 9ZM7.29 7.71L13.69 1.31C13.87 1.13 14.15 1.11 14.35 1.26L15.2 1.9C15.68 2.26 15.9 2.88 15.75 3.47L14.6 8H21C22.1 8 23 8.9 23 10V12.1C23 12.36 22.95 12.62 22.85 12.87L19.76 20.38C19.6 20.76 19.24 21 18.83 21H8C7.45 21 7 20.55 7 20V8.41C7 8.15 7.11 7.89 7.29 7.71Z"
-                />
-              </svg>
-            </div>
-          </div>
-        )}
+        {/* Double-tap like pop-up - white thumb with Follow location pins */}
+        {tapPosition && <FeedDoubleTapLikeBurst x={tapPosition.x} y={tapPosition.y} />}
       </div>
     </div>
   );
@@ -6714,7 +6591,7 @@ function Stories24FeedRail({
                   type="button"
                   data-stories24-card={encodeURIComponent(item.handle)}
                   onClick={(e) => handleStoryCardTap(e, item)}
-                  className="relative flex h-[72px] items-center overflow-hidden rounded-xl border border-[rgba(255,255,255,0.12)] bg-[#03091B] px-2.5 py-2 text-left"
+                  className="relative flex h-[72px] items-center overflow-hidden rounded-xl border border-[rgba(255,255,255,0.12)] bg-[#03091B] pl-1 pr-px py-2 text-left"
                   style={{ width: cardW }}
                 >
                   <Stories24RailCardWash still={still} previewSrc={previewSrc} coverColors={item.coverColors} />
@@ -6732,8 +6609,8 @@ function Stories24FeedRail({
                       gapColor={STORY_RING_GAP_COLOR}
                     />
                   </span>
-                  <span className={`relative z-[1] ml-2.5 min-w-0 flex-1 ${caption ? '' : 'flex flex-col justify-center'}`}>
-                    <span className="block text-[13px] font-bold leading-4 text-white line-clamp-2">{cardLabel}</span>
+                  <span className={`relative z-[1] ml-1 min-w-0 flex-1 ${caption ? '' : 'flex flex-col justify-center'}`}>
+                    <span className="block text-[14px] font-bold leading-[18px] text-white line-clamp-2">{cardLabel}</span>
                     {cardMeta ? (
                       <span className="mt-0.5 block truncate text-[11px] font-medium leading-[13px] text-[rgba(255,255,255,0.6)]">
                         {cardMeta}

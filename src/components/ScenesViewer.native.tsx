@@ -46,7 +46,9 @@ import FeedShareModal from './FeedShareModal';
 import PostCommentsSheet from './PostCommentsSheet';
 import PostOverflowMenuModal from './PostOverflowMenuModal';
 import DeletePostConfirmSheet from './DeletePostConfirmSheet.native';
-import FeedDoubleTapLikeBurst from './FeedDoubleTapLikeBurst.native';
+import FeedDoubleTapLikeBurst, {
+    FEED_LIKE_LOCATION_BURST_MS,
+} from './FeedDoubleTapLikeBurst.native';
 import SavePostModal from './SavePostModal.native';
 import ScenesFooterBar from './ScenesFooterBar.native';
 /** Match feed card double-tap window (FeedScreen uses 260ms). */
@@ -802,7 +804,7 @@ export default function ScenesViewer({
             burstClearTimerRef.current = setTimeout(() => {
                 setBurstAt(null);
                 burstClearTimerRef.current = null;
-            }, 700);
+            }, FEED_LIKE_LOCATION_BURST_MS + 80);
             if (!activePost?.userLiked) {
                 void handleLike();
             }
@@ -1599,6 +1601,7 @@ const styles = StyleSheet.create({
     fxLayer: {
         ...StyleSheet.absoluteFill,
         zIndex: 60,
+        overflow: 'visible',
     },
     page: { width: '100%', backgroundColor: '#000' },
     fallback: { ...StyleSheet.absoluteFill, backgroundColor: '#111' },

@@ -252,6 +252,7 @@ export default function FeedPostHeader({
                         busy={followBusy}
                         recycleKey={`${post.id}:${safeProfileHandle}`}
                         onPress={pressFollow}
+                        isOverlaid={isOverlaid && variant !== 'textOnlyChrome'}
                     />
                 ) : null}
                 {onOverflowPress ? (
@@ -290,10 +291,10 @@ export default function FeedPostHeader({
         >
             {isOverlaid ? (
                 <LinearGradient
-                    colors={['rgba(0,0,0,0.55)', 'rgba(0,0,0,0.35)', 'transparent']}
+                    colors={['rgba(0,0,0,0.62)', 'rgba(0,0,0,0.28)', 'transparent']}
                     start={{ x: 0.5, y: 0 }}
                     end={{ x: 0.5, y: 1 }}
-                    style={StyleSheet.absoluteFill}
+                    style={styles.overlayScrim}
                     pointerEvents="none"
                 />
             ) : null}
@@ -318,6 +319,13 @@ const styles = StyleSheet.create({
     wrapOverlaid: {
         backgroundColor: 'transparent',
         // No elevation — elevated full-width headers steal media taps on Android even with box-none.
+    },
+    overlayScrim: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        height: 108,
     },
     content: {
         zIndex: 1,
@@ -444,6 +452,9 @@ const styles = StyleSheet.create({
         includeFontPadding: false,
         textAlignVertical: 'center',
         lineHeight: 18,
+        textShadowColor: 'rgba(0,0,0,0.45)',
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 3,
     },
     verifiedBadge: {
         marginLeft: 4,

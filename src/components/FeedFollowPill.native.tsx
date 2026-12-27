@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
     cancelAnimation,
     Easing,
@@ -14,8 +14,14 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import { hapticLight } from '../utils/hapticsNative';
 
 const PIN_MS = 2400;
-/** Fits Following so the pill width stays stable and the handle never jumps. */
-const PILL_MIN_WIDTH = 96;
+/** Instagram Follow chip on this phone: 227×96px at 480dpi. */
+const PILL_MIN_WIDTH = 76;
+const PILL_HEIGHT = 32;
+const PILL_RADIUS = 8;
+const PILL_PAD_H = 16;
+/** Measured Instagram filled Follow on a dark feed header. */
+const IG_FOLLOW_FILL = '#2B3036';
+const IG_FOLLOWING_FILL = '#262626';
 const PINS = [
     { angle: -150, radius: 34, size: 13, tilt: -16 },
     { angle: -95, radius: 38, size: 14, tilt: -6 },
@@ -31,6 +37,8 @@ type Props = {
     busy: boolean;
     recycleKey: string;
     onPress: () => void;
+    /** Portrait MP4 overlay header — Instagram video Follow button. */
+    isOverlaid?: boolean;
 };
 
 function PinBurst({
@@ -78,6 +86,7 @@ export default function FeedFollowPill({
     busy,
     recycleKey,
     onPress,
+    isOverlaid = false,
 }: Props) {
     const scale = useSharedValue(1);
     const pulse = useSharedValue(0);
@@ -163,18 +172,33 @@ export default function FeedFollowPill({
                 />
             ))}
             <Animated.View style={pillMotion}>
-                <TouchableOpacity
-                    style={[styles.pill, following && styles.pillFollowing]}
+                <Pressable
                     onPress={handlePress}
                     disabled={busy}
                     accessibilityRole="button"
                     accessibilityLabel={label}
                     accessibilityState={{ selected: isFollowing, disabled: busy }}
-                    activeOpacity={0.88}
+                    style={({ pressed }) => [{ opacity: pressed ? 0.88 : 1 }]}
                 >
-                    <Animated.View pointerEvents="none" style={[styles.pulse, pulseStyle]} />
-                    <Text style={[styles.label, following && styles.labelFollowing]}>{label}</Text>
-                </TouchableOpacity>
+                    <View
+                        collapsable={false}
+                        style={[
+                            styles.pill,
+                            isOverlaid ? styles.pillOverlay : styles.pillDefault,
+                            following && (isOverlaid ? styles.pillOverlayFollowing : styles.pillFollowing),
+                        ]}
+                    >
+                        <Animated.View pointerEvents="none" style={[styles.pulse, pulseStyle]} />
+                        <Text
+                            style={[
+                                styles.label,
+                                following && (isOverlaid ? styles.labelOverlayFollowing : styles.labelFollowing),
+                            ]}
+                        >
+                            {label}
+                        </Text>
+                    </View>
+                </Pressable>
             </Animated.View>
         </View>
     );
@@ -191,20 +215,31 @@ const styles = StyleSheet.create({
     },
     pill: {
         minWidth: PILL_MIN_WIDTH,
-        minHeight: 32,
-        paddingHorizontal: 10,
-        borderRadius: 8,
-        backgroundColor: 'transparent',
+        height: PILL_HEIGHT,
+        paddingHorizontal: PILL_PAD_H,
+        borderRadius: PILL_RADIUS,
         alignItems: 'center',
         justifyContent: 'center',
         flexDirection: 'row',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.5)',
         overflow: 'hidden',
     },
+    /** Instagram photo-header Follow: filled charcoal rounded rectangle. */
+    pillDefault: {
+        backgroundColor: IG_FOLLOW_FILL,
+        borderWidth: 0,
+    },
     pillFollowing: {
-        backgroundColor: 'rgba(17,24,39,0.88)',
-        borderColor: 'rgba(255,255,255,0.22)',
+        backgroundColor: IG_FOLLOWING_FILL,
+    },
+    /** Instagram video overlay Follow: white outline, translucent fill. */
+    pillOverlay: {
+        backgroundColor: 'rgba(0,0,0,0.22)',
+        borderWidth: 1,
+        borderColor: '#FFFFFF',
+    },
+    pillOverlayFollowing: {
+        backgroundColor: 'rgba(0,0,0,0.28)',
+        borderColor: 'rgba(255,255,255,0.86)',
     },
     pulse: {
         ...StyleSheet.absoluteFillObject,
@@ -212,11 +247,15 @@ const styles = StyleSheet.create({
     },
     label: {
         color: '#FFFFFF',
-        fontSize: 13,
+        fontSize: 14,
         fontWeight: '600',
+        includeFontPadding: false,
     },
     labelFollowing: {
-        color: 'rgba(255,255,255,0.86)',
+        color: 'rgba(255,255,255,0.92)',
+    },
+    labelOverlayFollowing: {
+        color: 'rgba(255,255,255,0.9)',
     },
     pin: {
         position: 'absolute',

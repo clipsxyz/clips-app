@@ -72,7 +72,9 @@ import {
 import { FEED_CARD_MEDIA_SCRIM, FEED_CARD_MEDIA_TAP_LAYER } from './FeedPageLayout.native';
 import LinearGradient from 'react-native-linear-gradient';
 import FeedVideoCaptionOverlay from './FeedVideoCaptionOverlay.native';
-import FeedDoubleTapLikeBurst from './FeedDoubleTapLikeBurst.native';
+import FeedDoubleTapLikeBurst, {
+    FEED_LIKE_LOCATION_BURST_MS,
+} from './FeedDoubleTapLikeBurst.native';
 import { getAvatarForHandle } from '../api/users';
 
 function clipPassportPlace(post: Post): string {
@@ -1481,7 +1483,7 @@ const FeedPostMedia = React.memo(
         clearBurstTimerRef.current = setTimeout(() => {
             setBurstAt(null);
             clearBurstTimerRef.current = null;
-        }, 700);
+        }, FEED_LIKE_LOCATION_BURST_MS + 80);
     }, []);
 
     useImperativeHandle(
@@ -2612,8 +2614,9 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: 'rgba(0, 0, 0, 0.42)',
-        zIndex: 30,
-        elevation: 6,
+        zIndex: 90,
+        // Above the overlaid MP4 header so Watch Full Screen / Replay stay tappable.
+        elevation: Platform.OS === 'android' ? 90 : 0,
         paddingHorizontal: 24,
     },
     twoPlayCardEdge: {
@@ -2746,6 +2749,7 @@ const styles = StyleSheet.create({
         ...StyleSheet.absoluteFill,
         zIndex: 50,
         elevation: Platform.OS === 'android' ? 50 : 0,
+        overflow: 'visible',
     },
     videoErrorTitle: {
         marginTop: 8,

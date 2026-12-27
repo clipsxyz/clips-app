@@ -10,7 +10,9 @@ import {
 import LinearGradient from 'react-native-linear-gradient';
 import type { Post } from '../types';
 import Avatar from './Avatar.native';
-import FeedDoubleTapLikeBurst from './FeedDoubleTapLikeBurst.native';
+import FeedDoubleTapLikeBurst, {
+    FEED_LIKE_LOCATION_BURST_MS,
+} from './FeedDoubleTapLikeBurst.native';
 import FeedLearnMoreSticker from './FeedLearnMoreSticker.native';
 import FeedStickerOverlays from './FeedStickerOverlays.native';
 import InAppLinkBrowserSheet from './InAppLinkBrowserSheet.native';
@@ -103,7 +105,7 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
             clearBurstTimerRef.current = setTimeout(() => {
                 setTapPosition(null);
                 clearBurstTimerRef.current = null;
-            }, 500);
+            }, FEED_LIKE_LOCATION_BURST_MS + 80);
         }
 
         lastTapRef.current = now;

@@ -36,33 +36,9 @@ import { DOUBLE_TAP_THRESHOLD, ANIMATION_DURATIONS } from '../constants';
 import { showToast } from '../utils/toast';
 import { TEXT_STORY_TEMPLATES } from '../textStoryTemplates';
 import { GLOBAL_VIDEO_MUTED_EVENT, getGlobalVideoMuted, setGlobalVideoMuted } from '../utils/globalVideoMute';
-
-/** Radiating green, gold, and pink lines for the double-tap like burst. */
-function ShortsLikeBurstLines() {
-    const cx = 50;
-    const cy = 50;
-    const count = 36;
-    const strokes = ['#22C55E', '#FFD400', '#FF4D9A'];
-    const widths = [2.2, 2, 1.8];
-    const lines = React.useMemo(() => {
-        return Array.from({ length: count }, (_, i) => {
-            const angle = (i * 360) / count * (Math.PI / 180);
-            const r = 38 + (i % 3) * 4;
-            const x2 = cx + r * Math.cos(angle);
-            const y2 = cy + r * Math.sin(angle);
-            return { x2, y2, stroke: strokes[i % 3], strokeWidth: widths[i % 3] };
-        });
-    }, []);
-    return (
-        <svg className="w-full h-full" viewBox="0 0 100 100" fill="none">
-            <g strokeLinecap="round">
-                {lines.map((l, i) => (
-                    <line key={i} x1={cx} y1={cy} x2={l.x2} y2={l.y2} stroke={l.stroke} strokeWidth={l.strokeWidth} />
-                ))}
-            </g>
-        </svg>
-    );
-}
+import FeedDoubleTapLikeBurst, {
+    FEED_LIKE_LOCATION_BURST_MS,
+} from './FeedDoubleTapLikeBurst';
 
 // Thumb drop animation - animates from tap position to like button (YouTube Shorts-style white thumb)
 function HeartDropAnimation({ startX, startY, targetElement, onComplete }: { startX: number; startY: number; targetElement: HTMLElement; onComplete: () => void }) {
@@ -1016,20 +992,11 @@ export default function ScenesModal({
             // Show heart burst animation (big purple heart at tap position)
             setHeartBurst(true);
 
-            // Clear tap position and burst after pop-up animation completes (400ms)
-            // Add a fade-out before clearing to ensure smooth transition
+            // Keep the Follow pin burst mounted for its full flight.
             setTimeout(() => {
                 setHeartBurst(false);
-                // Clear tap position after fade-out completes
-                setTimeout(() => {
-                    setTapPosition(null);
-                    // Double-check to ensure it's cleared
-            setTimeout(() => {
                 setTapPosition(null);
-                setHeartBurst(false);
-                    }, 100);
-                }, 300); // Wait for fade-out transition
-            }, 400);
+            }, FEED_LIKE_LOCATION_BURST_MS + 80);
 
             // Reset processing flag after all animations complete (pop-up 400ms + drop 800ms = 1200ms)
             setTimeout(() => {
@@ -2082,51 +2049,9 @@ export default function ScenesModal({
                             </>
                         )}
 
-                        {/* Double-tap: thumbs-up with green, gold, and pink burst */}
+                        {/* Double-tap: thumbs-up with Follow location pins */}
                         {tapPosition && heartBurst && (
-                            <div
-                                className="absolute pointer-events-none z-50"
-                                style={{
-                                    left: `${tapPosition.x}px`,
-                                    top: `${tapPosition.y}px`,
-                                    transform: 'translate(-50%, -50%)',
-                                    width: 0,
-                                    height: 0,
-                                }}
-                            >
-                                <div
-                                    className="absolute z-0"
-                                    style={{
-                                        left: '50%',
-                                        top: '50%',
-                                        width: '200px',
-                                        height: '200px',
-                                        transform: 'translate(-50%, -50%)',
-                                        animation: 'shortsThumbGlow 0.5s ease-out forwards',
-                                    }}
-                                >
-                                    <ShortsLikeBurstLines />
-                                </div>
-                                <div
-                                    className="absolute flex items-center justify-center z-10"
-                                    style={{
-                                        left: '50%',
-                                        top: '50%',
-                                        width: '96px',
-                                        height: '96px',
-                                        marginLeft: '-48px',
-                                        marginTop: '-48px',
-                                        animation: 'heartPopUp 0.5s cubic-bezier(0.34, 1.4, 0.64, 1) forwards',
-                                    }}
-                                >
-                                    <svg className="w-full h-full flex-shrink-0" viewBox="0 0 24 24" fill="none" style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.4))' }}>
-                                        <path
-                                            fill="#ffffff"
-                                            d="M2 9H5V21H2C1.45 21 1 20.55 1 20V10C1 9.45 1.45 9 2 9ZM7.29 7.71L13.69 1.31C13.87 1.13 14.15 1.11 14.35 1.26L15.2 1.9C15.68 2.26 15.9 2.88 15.75 3.47L14.6 8H21C22.1 8 23 8.9 23 10V12.1C23 12.36 22.95 12.62 22.85 12.87L19.76 20.38C19.6 20.76 19.24 21 18.83 21H8C7.45 21 7 20.55 7 20V8.41C7 8.15 7.11 7.89 7.29 7.71Z"
-                                        />
-                                    </svg>
-                                </div>
-                            </div>
+                            <FeedDoubleTapLikeBurst x={tapPosition.x} y={tapPosition.y} />
                         )}
 
                         {/* Paused Overlay - subtle center play affordance (Reels-style) */}
