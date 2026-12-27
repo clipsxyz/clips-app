@@ -43,13 +43,19 @@ import type { Stories24RailItem, Stories24RailReturnPayload } from '../utils/sto
 import {
     STORIES24_ADD_YOURS_HANDLE,
     STORIES24_COLLAPSE_MS,
+    STORIES24_RAIL_CARD_GAP,
     STORIES24_RAIL_MAX_CARDS,
+    STORIES24_RAIL_OWN_SHORTS_PULL,
+    STORIES24_RAIL_PAD,
     STORIES24_EXPAND_MS,
     isStories24AddYoursHandle,
     normalizeStories24Handle,
     orderStories24RailItems,
     pickFirstStories24RailStory,
+    stories24RailCardWidth,
+    stories24RailEndPadding,
     stories24RailItemIsSeen,
+    stories24RailSnapInterval,
     rankStories24RailItems,
 } from '../utils/stories24Rail';
 import {
@@ -65,7 +71,6 @@ import {
     STORY_RING_WIDTH,
 } from '../utils/storyRingNative';
 /** Horizontal story chip: avatar left, caption or handle on the right. */
-const CARD_W = 220;
 const CARD_H = 72;
 const CARD_RADIUS = 12;
 /** Same violet → purple → pink ring as the Your Shorts chip. */
@@ -243,12 +248,14 @@ function OwnShortsRailChip({
 
 function StoryCard({
     item,
+    cardWidth,
     onPress,
     registerCardRef,
     /** Hide while the shared-element clone is flying (avoids double-image ghost). */
     morphHidden = false,
 }: {
     item: Stories24RailItem;
+    cardWidth: number;
     /** 0-based story index; the card paints `index + 1`. Null/omit for Add yours. */
     index?: number | null;
     onPress: (rect: CardRect) => void;
@@ -277,7 +284,7 @@ function StoryCard({
     const hasViewed = stories24RailItemIsSeen(item);
 
     const measureAndPress = () => {
-        const fallback: CardRect = { x: 0, y: 0, width: CARD_W, height: CARD_H };
+        const fallback: CardRect = { x: 0, y: 0, width: cardWidth, height: CARD_H };
         const node = cardRef.current;
         if (!node) {
             onPress(fallback);
@@ -321,7 +328,7 @@ function StoryCard({
 
     return (
         <View ref={setCardRef} collapsable={false} style={morphHidden ? styles.cardMorphHidden : undefined}>
-            <View style={styles.cardFrame}>
+            <View style={[styles.cardFrame, { width: cardWidth }]}>
             <TouchableOpacity
                 style={styles.card}
                 onPress={measureAndPress}
@@ -649,9 +656,17 @@ function Stories24CollapseOverlay({
     );
 }
 
-function FollowedShortsEmptyCard({ onPress }: { onPress?: () => void }) {
+function FollowedShortsEmptyCard({
+    cardWidth,
+    onPress,
+    pullTowardOwnShorts = false,
+}: {
+    cardWidth: number;
+    onPress?: () => void;
+    pullTowardOwnShorts?: boolean;
+}) {
     const body = (
-        <View style={styles.emptyFollowedCard}>
+        <View style={[styles.emptyFollowedCard, { width: cardWidth }]}>
             <View style={styles.emptyFollowedIconWrap}>
                 <Icon name="people-outline" size={18} color="rgba(196, 181, 253, 0.7)" />
             </View>
@@ -660,11 +675,12 @@ function FollowedShortsEmptyCard({ onPress }: { onPress?: () => void }) {
             </Text>
         </View>
     );
+    const wrapStyle = [styles.cardWithRank, pullTowardOwnShorts ? styles.afterOwnShorts : null];
     if (!onPress) {
-        return <View style={styles.cardWithRank}>{body}</View>;
+        return <View style={wrapStyle}>{body}</View>;
     }
     return (
-        <View style={styles.cardWithRank}>
+        <View style={wrapStyle}>
             <TouchableOpacity
                 onPress={onPress}
                 activeOpacity={0.85}
@@ -691,6 +707,10 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
     ref,
 ) {
     const { user } = useAuth();
+    const { width: screenW } = useWindowDimensions();
+    const cardW = stories24RailCardWidth(screenW, OWN_SHORTS_SLOT_W);
+    const snapInterval = stories24RailSnapInterval(cardW);
+    const railEndPad = stories24RailEndPadding(screenW, cardW, OWN_SHORTS_SLOT_W);
     const viewedVersion = useSyncExternalStore(subscribeStoryViewed, getStoryViewedVersion);
     const orderedItems = useMemo(
         () => orderStories24RailItems(items, user?.handle),
@@ -956,7 +976,7 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
         });
         const next = stories[STORIES24_RAIL_MAX_CARDS] || stories[0];
         if (!next) return;
-        handleStoryCardPress(next, { x: 0, y: 0, width: CARD_W, height: CARD_H });
+        handleStoryCardPress(next, { x: 0, y: 0, width: cardW, height: CARD_H });
     };
 
     const finishExpand = () => {
@@ -1007,7 +1027,10 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
             <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.scrollContent}
+                contentContainerStyle={[styles.scrollContent, { paddingRight: railEndPad }]}
+                snapToInterval={snapInterval}
+                decelerationRate="fast"
+                disableIntervalMomentum
                 onScrollBeginDrag={() => setRailScrolling(true)}
                 onScrollEndDrag={() => setRailScrolling(false)}
                 onMomentumScrollEnd={() => setRailScrolling(false)}
@@ -1020,9 +1043,13 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                     onPress={handleOwnShortsPress}
                 />
                 {displayCards.length === 0 ? (
-                    <FollowedShortsEmptyCard onPress={onFindPeople} />
+                    <FollowedShortsEmptyCard
+                        cardWidth={cardW}
+                        pullTowardOwnShorts
+                        onPress={onFindPeople}
+                    />
                 ) : null}
-                {displayCards.map(({ item }) => {
+                {displayCards.map(({ item }, index) => {
                     const handleKey = normalizeStories24Handle(item.handle);
                     // Keep the source card visible until the morph clone has a paintable frame.
                     const morphHidden =
@@ -1033,9 +1060,13 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                             collapseHideSource &&
                             normalizeStories24Handle(collapsing.payload.handle) === handleKey);
                     return (
-                        <View key={item.handle} style={styles.cardWithRank}>
+                        <View
+                            key={item.handle}
+                            style={[styles.cardWithRank, index === 0 ? styles.afterOwnShorts : null]}
+                        >
                             <StoryCard
                                 item={item}
+                                cardWidth={cardW}
                                 registerCardRef={registerCardRef}
                                 morphHidden={morphHidden}
                                 playPreviewVideo={
@@ -1049,7 +1080,7 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                 })}
                 {hasMoreStories ? (
                     <View style={styles.cardWithRank}>
-                        <View style={styles.cardFrame}>
+                        <View style={[styles.cardFrame, { width: cardW }]}>
                         <TouchableOpacity
                             style={styles.card}
                             onPress={openViewAll}
@@ -1103,10 +1134,9 @@ const styles = StyleSheet.create({
         paddingVertical: 4,
     },
     scrollContent: {
-        paddingLeft: 12,
-        paddingRight: 16,
-        gap: 10,
-        columnGap: 10,
+        paddingLeft: STORIES24_RAIL_PAD,
+        gap: STORIES24_RAIL_CARD_GAP,
+        columnGap: STORIES24_RAIL_CARD_GAP,
         alignItems: 'center',
         overflow: 'visible',
     },
@@ -1175,8 +1205,10 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
+    afterOwnShorts: {
+        marginLeft: -STORIES24_RAIL_OWN_SHORTS_PULL,
+    },
     emptyFollowedCard: {
-        width: CARD_W,
         height: CARD_H,
         borderRadius: CARD_RADIUS,
         borderWidth: StyleSheet.hairlineWidth,
@@ -1213,7 +1245,6 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     cardFrame: {
-        width: CARD_W,
         height: CARD_H,
         borderRadius: CARD_RADIUS,
         borderWidth: 1,

@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
     STORIES24_ADD_YOURS_HANDLE,
+    STORIES24_RAIL_CARD_GAP,
+    STORIES24_RAIL_CARD_MAX_WIDTH,
     STORIES24_RAIL_MAX_CARDS,
+    STORIES24_RAIL_MIN_PEEK,
+    STORIES24_RAIL_OWN_SHORTS_PULL,
+    STORIES24_RAIL_PAD,
     orderStories24RailItems,
     orderStoryGroupsLikeRail,
     railCoverFromStories,
     rankStories24RailItems,
+    stories24RailCardWidth,
+    stories24RailEndPadding,
+    stories24RailOwnShortsGap,
+    stories24RailRemainingWidth,
+    stories24RailSnapInterval,
     type Stories24RailItem,
 } from './stories24Rail';
 import { markStoryAsViewed, resetStoryViewedStore } from './storyViewedStore';
@@ -224,5 +234,42 @@ describe('orderStoryGroupsLikeRail', () => {
             'ann',
             'cara',
         ]);
+    });
+});
+
+describe('stories24 rail card geometry', () => {
+    const leadingSlot = 92;
+
+    it('shortens phone cards so the next Short peeks at rest', () => {
+        const screen = 360;
+        const remaining = stories24RailRemainingWidth(screen, leadingSlot);
+        const card = stories24RailCardWidth(screen, leadingSlot);
+        const peek = remaining - card - STORIES24_RAIL_CARD_GAP;
+        expect(card).toBeLessThan(192);
+        expect(card / remaining).toBeGreaterThanOrEqual(0.64);
+        expect(card / remaining).toBeLessThanOrEqual(0.72);
+        expect(peek).toBeGreaterThanOrEqual(STORIES24_RAIL_MIN_PEEK);
+        expect(stories24RailSnapInterval(card)).toBe(card + STORIES24_RAIL_CARD_GAP);
+    });
+
+    it('caps wide screens and keeps enough trailing pad for the last snap', () => {
+        const screen = 768;
+        const card = stories24RailCardWidth(screen, leadingSlot);
+        expect(card).toBe(STORIES24_RAIL_CARD_MAX_WIDTH);
+        expect(stories24RailEndPadding(screen, card, leadingSlot)).toBeGreaterThanOrEqual(
+            STORIES24_RAIL_PAD,
+        );
+        const phoneCard = stories24RailCardWidth(360, leadingSlot);
+        expect(stories24RailEndPadding(360, phoneCard, leadingSlot)).toBeGreaterThanOrEqual(
+            STORIES24_RAIL_PAD,
+        );
+    });
+
+    it('pulls the first card closer to Your Shorts than the gap between cards', () => {
+        expect(STORIES24_RAIL_OWN_SHORTS_PULL).toBeGreaterThan(STORIES24_RAIL_CARD_GAP);
+        expect(stories24RailOwnShortsGap()).toBe(
+            STORIES24_RAIL_CARD_GAP - STORIES24_RAIL_OWN_SHORTS_PULL,
+        );
+        expect(stories24RailOwnShortsGap()).toBeLessThan(STORIES24_RAIL_CARD_GAP);
     });
 });

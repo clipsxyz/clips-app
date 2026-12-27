@@ -217,6 +217,75 @@ export function orderStoryGroupsLikeRail<T extends OrderableStoryGroup>(
 /** Ranked cards shown in the horizontal rail. 1–10, then a View all card when more remain. */
 export const STORIES24_RAIL_MAX_CARDS = 10;
 
+/** Balanced rail inset so the first/last cards don't clip against the screen edge. */
+export const STORIES24_RAIL_PAD = 12;
+/** Space between Shorts header cards — snap interval is card width + this gap. */
+export const STORIES24_RAIL_CARD_GAP = 10;
+/**
+ * Pull the first card into the empty right pad of the Your Shorts canvas.
+ * The curved label sits on the left of the chip, so that pad otherwise reads as a wide hole.
+ */
+export const STORIES24_RAIL_OWN_SHORTS_PULL = 18;
+
+/** Layout gap between the Your Shorts slot and the first card. */
+export function stories24RailOwnShortsGap(): number {
+    return STORIES24_RAIL_CARD_GAP - STORIES24_RAIL_OWN_SHORTS_PULL;
+}
+/** Card occupies ~68% of the remaining rail so the next Short peeks more clearly. */
+export const STORIES24_RAIL_CARD_WIDTH_RATIO = 0.68;
+export const STORIES24_RAIL_CARD_MIN_WIDTH = 168;
+export const STORIES24_RAIL_CARD_MAX_WIDTH = 275;
+/** Minimum visible slice of the next card at rest. */
+export const STORIES24_RAIL_MIN_PEEK = 36;
+
+/**
+ * Width of the remaining rail after the Your Shorts chip and the first gap.
+ * `leadingSlotWidth` is the chip slot, not the cards.
+ */
+export function stories24RailRemainingWidth(screenWidth: number, leadingSlotWidth: number): number {
+    return Math.max(
+        0,
+        screenWidth - STORIES24_RAIL_PAD - leadingSlotWidth - stories24RailOwnShortsGap(),
+    );
+}
+
+/** Compact card width that leaves a clear peek of the next Short at rest. */
+export function stories24RailCardWidth(screenWidth: number, leadingSlotWidth: number): number {
+    const remaining = stories24RailRemainingWidth(screenWidth, leadingSlotWidth);
+    const preferred = Math.round(remaining * STORIES24_RAIL_CARD_WIDTH_RATIO);
+    const maxForPeek = remaining - STORIES24_RAIL_CARD_GAP - STORIES24_RAIL_MIN_PEEK;
+    const clamped = Math.min(
+        STORIES24_RAIL_CARD_MAX_WIDTH,
+        Math.max(STORIES24_RAIL_CARD_MIN_WIDTH, preferred),
+    );
+    return Math.max(
+        STORIES24_RAIL_CARD_MIN_WIDTH,
+        Math.min(clamped, Math.max(STORIES24_RAIL_CARD_MIN_WIDTH, maxForPeek)),
+    );
+}
+
+export function stories24RailSnapInterval(cardWidth: number): number {
+    return cardWidth + STORIES24_RAIL_CARD_GAP;
+}
+
+/**
+ * Trailing pad so the last card can snap into the first card's rest position.
+ * Extra space sits off-screen at rest, so left/right insets still look balanced.
+ */
+export function stories24RailEndPadding(
+    screenWidth: number,
+    cardWidth: number,
+    leadingSlotWidth: number,
+): number {
+    const needed =
+        screenWidth -
+        STORIES24_RAIL_PAD -
+        leadingSlotWidth -
+        stories24RailOwnShortsGap() -
+        cardWidth;
+    return Math.max(STORIES24_RAIL_PAD, Math.ceil(needed));
+}
+
 export type Stories24RailDisplayItem = {
     item: Stories24RailItem;
     /** 0-based story index; the card paints `index + 1`. `null` for the Add yours CTA. */

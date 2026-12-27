@@ -34,8 +34,15 @@ import {
   railCoverFromStories,
   rankStories24RailItems,
   resolveStories24OpenTarget,
+  STORIES24_RAIL_CARD_GAP,
   STORIES24_RAIL_MAX_CARDS,
+  STORIES24_RAIL_OWN_SHORTS_PULL,
+  STORIES24_RAIL_PAD,
+  stories24RailCardWidth,
+  stories24RailEndPadding,
   stories24RailItemIsSeen,
+  stories24RailOwnShortsGap,
+  stories24RailSnapInterval,
 } from './utils/stories24Rail';
 import { STORY_RING_GAP, STORY_RING_GAP_COLOR, STORY_RING_WIDTH } from './utils/storyRingNative';
 import { storyRailLinkLabel } from './utils/storyLinkBrand';
@@ -6494,6 +6501,14 @@ function Stories24FeedRail({
   const { user } = useAuth();
   const [addToStoryOpen, setAddToStoryOpen] = React.useState(false);
   const [ownShortsMenuOpen, setOwnShortsMenuOpen] = React.useState(false);
+  const [railScreenW, setRailScreenW] = React.useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 360,
+  );
+  React.useEffect(() => {
+    const onResize = () => setRailScreenW(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const viewerHandleKey = (user?.handle || '').trim().toLowerCase();
   const orderedItems = React.useMemo(
     () => orderStories24RailItems(stories24Items, user?.handle),
@@ -6523,7 +6538,10 @@ function Stories24FeedRail({
       return true;
     }).length > STORIES24_RAIL_MAX_CARDS;
   const railSlotCount = displayCards.length + (hasMoreStories ? 1 : 0);
-  const OWN_SHORTS_SLOT_W = OWN_SHORTS_CANVAS_SIZE + 4;
+  const OWN_SHORTS_SLOT_W = OWN_SHORTS_CANVAS_SIZE;
+  const cardW = stories24RailCardWidth(railScreenW, OWN_SHORTS_SLOT_W);
+  const snapInterval = stories24RailSnapInterval(cardW);
+  const railEndPad = stories24RailEndPadding(railScreenW, cardW, OWN_SHORTS_SLOT_W);
   const [focusedCardIndex, setFocusedCardIndex] = React.useState(0);
   const focusedCardIndexRef = React.useRef(0);
   const onRailScroll = React.useCallback(
@@ -6532,13 +6550,13 @@ function Stories24FeedRail({
       const adjustedX = Math.max(0, event.currentTarget.scrollLeft - OWN_SHORTS_SLOT_W);
       const next = Math.max(
         0,
-        Math.min(railSlotCount - 1, Math.round(adjustedX / 230)),
+        Math.min(railSlotCount - 1, Math.round(adjustedX / snapInterval)),
       );
       if (next === focusedCardIndexRef.current) return;
       focusedCardIndexRef.current = next;
       setFocusedCardIndex(next);
     },
-    [railSlotCount],
+    [railSlotCount, snapInterval, OWN_SHORTS_SLOT_W],
   );
   const litCardIndex = Math.min(focusedCardIndex, Math.max(0, railSlotCount - 1));
 
@@ -6594,7 +6612,13 @@ function Stories24FeedRail({
         ]}
       />
       <div
-        className="flex items-center gap-2.5 overflow-x-auto scrollbar-hide pl-3 pr-4"
+        className="flex items-center gap-2.5 overflow-x-auto scrollbar-hide snap-x snap-mandatory"
+        style={{
+          paddingLeft: STORIES24_RAIL_PAD,
+          paddingRight: railEndPad,
+          scrollPaddingLeft:
+            STORIES24_RAIL_PAD + OWN_SHORTS_SLOT_W + stories24RailOwnShortsGap(),
+        }}
         onScroll={onRailScroll}
       >
           <button
@@ -6638,7 +6662,8 @@ function Stories24FeedRail({
             <button
               type="button"
               onClick={() => navigate('/discover')}
-              className="flex h-[72px] w-[220px] shrink-0 items-center gap-2.5 rounded-xl border border-[rgba(168,85,247,0.25)] bg-white/[0.03] px-3 py-2.5 text-left"
+              className="flex h-[72px] shrink-0 snap-start items-center gap-2.5 rounded-xl border border-[rgba(168,85,247,0.25)] bg-white/[0.03] px-3 py-2.5 text-left"
+              style={{ width: cardW, marginLeft: -STORIES24_RAIL_OWN_SHORTS_PULL }}
               aria-label="Shorts from people you follow appear here. Find people to follow."
               title="Find people to follow"
             >
@@ -6650,7 +6675,7 @@ function Stories24FeedRail({
               </span>
             </button>
           ) : null}
-          {displayCards.map(({ item }) => {
+          {displayCards.map(({ item }, index) => {
             const seen = stories24RailItemIsSeen(item);
             const avatarRaw = item.avatarUrl || getAvatarForHandle(item.handle);
             const avatarSrc = avatarRaw ? rewriteMediaUrlForClient(avatarRaw) : undefined;
@@ -6680,12 +6705,17 @@ function Stories24FeedRail({
             const previewRaw = (item.previewVideoUrl || '').trim();
             const previewSrc = previewRaw ? rewriteMediaUrlForClient(previewRaw) || previewRaw : '';
             return (
-              <div key={item.handle} className="flex shrink-0 items-center">
+              <div
+                key={item.handle}
+                className="flex shrink-0 snap-start items-center"
+                style={index === 0 ? { marginLeft: -STORIES24_RAIL_OWN_SHORTS_PULL } : undefined}
+              >
                 <button
                   type="button"
                   data-stories24-card={encodeURIComponent(item.handle)}
                   onClick={(e) => handleStoryCardTap(e, item)}
-                  className="relative flex h-[72px] w-[220px] items-center overflow-hidden rounded-xl border border-[rgba(255,255,255,0.12)] bg-[#03091B] px-2.5 py-2 text-left"
+                  className="relative flex h-[72px] items-center overflow-hidden rounded-xl border border-[rgba(255,255,255,0.12)] bg-[#03091B] px-2.5 py-2 text-left"
+                  style={{ width: cardW }}
                 >
                   <Stories24RailCardWash still={still} previewSrc={previewSrc} coverColors={item.coverColors} />
                   <span
@@ -6715,12 +6745,13 @@ function Stories24FeedRail({
             );
           })}
           {hasMoreStories ? (
-            <div className="flex shrink-0 items-center">
+            <div className="flex shrink-0 snap-start items-center">
               <button
                 type="button"
                 onClick={openViewAll}
-                className="flex h-[72px] w-[220px] items-center justify-center overflow-hidden rounded-xl border-2 border-transparent bg-[#03091B] text-[15px] font-bold text-white"
+                className="flex h-[72px] items-center justify-center overflow-hidden rounded-xl border-2 border-transparent bg-[#03091B] text-[15px] font-bold text-white"
                 style={{
+                  width: cardW,
                   background:
                     displayCards.length === litCardIndex
                       ? STORIES24_LIT_BORDER
