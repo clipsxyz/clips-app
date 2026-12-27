@@ -561,7 +561,8 @@ const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 
 const AVATAR = 96;
 const AVATAR_RING_COLOR = 'rgba(255, 255, 255, 0.22)';
-const TREE_ROW = ox(30);
+/** Paris Match board pill mark: pink at the top, purple at the bottom. */
+const BOARD_PILL_ICON_COLORS = ['#F472B6', '#A78BFA'] as const;
 const TREE_GAP = ox(8);
 /** Airbnb-style sheet: distance (px) that maps a full expand / collapse drag. */
 const WHERE_EXPAND_DRAG_PX = 200;
@@ -1214,14 +1215,14 @@ export default function DiscoverScreen({ navigation }: any) {
         ...scopePills.map((pill) => ({
             key: pill.key,
             label: pill.label,
-            icon: pill.icon,
+            icon: pill.key === 'nearby' ? 'locate' : pill.key === 'regional' ? 'business' : 'globe',
             accessibilityLabel: `Open ${pill.label} feed`,
             onPress: () => openScopedFeed(pill.scope, pill.place),
         })),
         {
             key: 'following',
             label: 'Following',
-            icon: 'people-outline',
+            icon: 'people',
             accessibilityLabel: 'Open Following feed',
             onPress: () => openFollowingFeed(),
         },
@@ -1433,7 +1434,14 @@ export default function DiscoverScreen({ navigation }: any) {
                                                     accessibilityLabel={item.accessibilityLabel}
                                                     activeOpacity={0.8}
                                                 >
-                                                    <Icon name={item.icon} size={ox(16)} color="#C4C7C5" />
+                                                    <LinearGradient
+                                                        colors={[...BOARD_PILL_ICON_COLORS]}
+                                                        start={{ x: 0.5, y: 0 }}
+                                                        end={{ x: 0.5, y: 1 }}
+                                                        style={styles.feedTreePillIcon}
+                                                    >
+                                                        <Icon name={item.icon} size={ox(11)} color="#FFFFFF" />
+                                                    </LinearGradient>
                                                     <Text style={styles.feedTreePillText}>{item.label}</Text>
                                                 </TouchableOpacity>
                                             </View>
@@ -1873,23 +1881,32 @@ const styles = StyleSheet.create({
         marginBottom: TREE_GAP,
     },
     feedTreePill: {
-        height: TREE_ROW,
         flexDirection: 'row',
         alignItems: 'center',
         gap: ox(6),
-        paddingHorizontal: ox(8),
-        borderRadius: ox(15),
-        backgroundColor: 'rgba(255, 255, 255, 0.07)',
+        paddingLeft: ox(6),
+        paddingRight: ox(12),
+        paddingVertical: ox(6),
+        borderRadius: 999,
+        backgroundColor: 'rgba(255, 255, 255, 0.04)',
+        borderWidth: 1,
+        borderColor: 'rgba(255, 255, 255, 0.18)',
         flexShrink: 0,
+    },
+    feedTreePillIcon: {
+        width: ox(18),
+        height: ox(18),
+        borderRadius: ox(9),
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
     },
     feedTreePillText: {
         flexShrink: 0,
         color: '#FFFFFF',
-        fontSize: ox(16),
-        lineHeight: ox(20),
-        // Fredoka-Bold is already a bold rounded face; extra fontWeight faux-bolds it.
-        fontFamily: 'Fredoka-Bold',
-        letterSpacing: 0.15,
+        fontSize: ox(14),
+        lineHeight: ox(18),
+        fontWeight: '600',
         includeFontPadding: false,
     },
     headerAvatar: {

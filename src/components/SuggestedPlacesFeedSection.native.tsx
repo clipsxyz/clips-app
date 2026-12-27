@@ -54,6 +54,7 @@ export default function SuggestedPlacesFeedSection({
   onAdjust,
 }: SuggestedPlacesFeedSectionProps) {
   const [followBusyId, setFollowBusyId] = React.useState<string | null>(null);
+  const [followedAuthorKeys, setFollowedAuthorKeys] = React.useState<Set<string>>(new Set());
   const [hiddenAuthorKeys, setHiddenAuthorKeys] = React.useState<Set<string>>(new Set());
   const [expandedWhyAuthorKey, setExpandedWhyAuthorKey] = React.useState<string | null>(null);
   const [lastHidden, setLastHidden] = React.useState<{
@@ -91,7 +92,7 @@ export default function SuggestedPlacesFeedSection({
       const authorKey = suggestedAuthorKey(row.post);
       if (!authorKey || authorKey === 'handle:') continue;
       if (seenAuthors.has(authorKey) || hiddenAuthorKeys.has(authorKey)) continue;
-      if (row.post.isFollowing) continue;
+      if (row.post.isFollowing && !followedAuthorKeys.has(authorKey)) continue;
       if (
         viewerHandle &&
         normalizeHandleKey(row.post.userHandle) === normalizeHandleKey(viewerHandle)
@@ -105,7 +106,7 @@ export default function SuggestedPlacesFeedSection({
       });
     }
     return out;
-  }, [suggestions, hiddenAuthorKeys, viewerHandle]);
+  }, [suggestions, hiddenAuthorKeys, viewerHandle, followedAuthorKeys]);
 
   React.useEffect(() => {
     emitSuggestedPlacesAnalytics({
@@ -147,15 +148,29 @@ export default function SuggestedPlacesFeedSection({
           const avatar = getAvatarForHandle(post.userHandle);
           const isOwn =
             !!viewerHandle && normalizeHandleKey(post.userHandle) === normalizeHandleKey(viewerHandle);
-          const following = !!post.isFollowing;
+          const following = !!post.isFollowing || followedAuthorKeys.has(authorKey);
           const busy = followBusyId === authorKey;
           const whyOpen = expandedWhyAuthorKey === authorKey;
 
           const onFollowClick = async () => {
             if (!onFollowPost || isOwn) return;
+            const nextFollowing = !following;
+            setFollowedAuthorKeys((prev) => {
+              const next = new Set(prev);
+              if (nextFollowing) next.add(authorKey);
+              else next.delete(authorKey);
+              return next;
+            });
             setFollowBusyId(authorKey);
             try {
               await onFollowPost(post);
+            } catch {
+              setFollowedAuthorKeys((prev) => {
+                const next = new Set(prev);
+                if (nextFollowing) next.delete(authorKey);
+                else next.add(authorKey);
+                return next;
+              });
             } finally {
               setFollowBusyId((cur) => (cur === authorKey ? null : cur));
             }
@@ -178,14 +193,14 @@ export default function SuggestedPlacesFeedSection({
 
               {!isOwn && onFollowPost ? (
                 <TouchableOpacity
-                  style={[styles.actionBtn, following && styles.actionBtnOutline]}
+                  style={styles.actionBtn}
                   disabled={busy}
                   onPress={() => void onFollowClick()}
                 >
                   {busy ? (
-                    <ActivityIndicator size="small" color="#fff" />
+                    <ActivityIndicator size="small" color="#000000" />
                   ) : (
-                    <Text style={[styles.actionBtnText, following && styles.actionBtnTextOutline]}>
+                    <Text style={styles.actionBtnText}>
                       {following ? 'Following' : 'Follow'}
                     </Text>
                   )}
@@ -353,22 +368,14 @@ const styles = StyleSheet.create({
   actionBtn: {
     marginTop: 12,
     borderRadius: 12,
-    backgroundColor: '#4f68ff',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 8,
     alignItems: 'center',
-  },
-  actionBtnOutline: {
-    backgroundColor: 'transparent',
-    borderWidth: 1,
-    borderColor: '#3a3a3a',
   },
   actionBtnText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  actionBtnTextOutline: {
-    color: '#FFFFFF',
+    color: '#000000',
   },
   metaRow: {
     marginTop: 6,

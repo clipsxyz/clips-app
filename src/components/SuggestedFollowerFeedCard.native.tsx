@@ -123,6 +123,9 @@ export default function SuggestedFollowerFeedCard({
   onOpenProfile,
 }: Props) {
   const [followBusy, setFollowBusy] = React.useState(false);
+  const [followed, setFollowed] = React.useState(
+    suggestion.representativePost.isFollowing === true,
+  );
   const [infoOpen, setInfoOpen] = React.useState(false);
   const [thumbWidth, setThumbWidth] = React.useState(100);
   const avatar = suggestion.avatarUrl || getAvatarForHandle(suggestion.userHandle);
@@ -139,25 +142,28 @@ export default function SuggestedFollowerFeedCard({
   };
 
   const handleFollow = async () => {
+    if (followBusy) return;
+    const next = !followed;
+    setFollowed(next);
     setFollowBusy(true);
     try {
       await onFollow(suggestion.representativePost);
+    } catch {
+      setFollowed(!next);
     } finally {
       setFollowBusy(false);
     }
   };
 
-  const [businessFollowed, setBusinessFollowed] = React.useState(false);
-
   const toggleBusinessFollow = async () => {
     if (followBusy) return;
-    const next = !businessFollowed;
-    setBusinessFollowed(next);
+    const next = !followed;
+    setFollowed(next);
     setFollowBusy(true);
     try {
       await onFollow(suggestion.representativePost);
     } catch {
-      setBusinessFollowed(!next);
+      setFollowed(!next);
     } finally {
       setFollowBusy(false);
     }
@@ -213,10 +219,10 @@ export default function SuggestedFollowerFeedCard({
               onPress={() => { void toggleBusinessFollow(); }}
               disabled={followBusy}
               style={styles.bizFollow}
-              accessibilityLabel={businessFollowed ? 'Following' : 'Follow'}
+              accessibilityLabel={followed ? 'Following' : 'Follow'}
             >
               <Text style={styles.bizFollowText}>
-                {businessFollowed ? 'Following' : 'Follow'}
+                {followed ? 'Following' : 'Follow'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -315,18 +321,18 @@ export default function SuggestedFollowerFeedCard({
           <TouchableOpacity style={styles.secondaryBtn} onPress={onNotInterested}>
             <Text style={styles.secondaryBtnText}>Not interested</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.primaryBtnWrap} onPress={handleFollow} disabled={followBusy}>
-            <LinearGradient
-              colors={[...UEFA_PASSPORT_GRADIENT]}
-              locations={[...UEFA_PASSPORT_GRADIENT_LOCATIONS]}
-              start={{ x: 0.5, y: 0 }}
-              end={{ x: 0.5, y: 1 }}
-              style={StyleSheet.absoluteFill}
-            />
+          <TouchableOpacity
+            style={styles.primaryBtnWrap}
+            onPress={() => { void handleFollow(); }}
+            disabled={followBusy}
+            accessibilityLabel={followed ? 'Following' : 'Follow'}
+          >
             {followBusy ? (
-              <ActivityIndicator size="small" color="#fff" />
+              <ActivityIndicator size="small" color="#000000" />
             ) : (
-              <Text style={styles.primaryBtnText}>Follow</Text>
+              <Text style={styles.primaryBtnText}>
+                {followed ? 'Following' : 'Follow'}
+              </Text>
             )}
           </TouchableOpacity>
         </View>
@@ -453,14 +459,13 @@ const styles = StyleSheet.create({
     minHeight: 32,
     paddingHorizontal: 14,
     borderRadius: 8,
-    backgroundColor: 'transparent',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.5)',
+    borderWidth: 0,
   },
   bizFollowText: {
-    color: '#FFFFFF',
+    color: '#000000',
     fontSize: 14,
     fontWeight: '600',
   },
@@ -593,15 +598,15 @@ const styles = StyleSheet.create({
   primaryBtnWrap: {
     flex: 1,
     borderRadius: 999,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderWidth: 0,
+    backgroundColor: '#FFFFFF',
     paddingVertical: 11,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
   primaryBtnText: {
-    color: '#fff',
+    color: '#000000',
     fontSize: 14,
     fontWeight: '600',
   },
