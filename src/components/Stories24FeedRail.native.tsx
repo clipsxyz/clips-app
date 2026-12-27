@@ -31,7 +31,7 @@ import CachedImage from './CachedImage.native';
 import StorySafeVideo from './stories/StorySafeVideo.native';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
-import Avatar from './Avatar.native';
+import ProfileStoryRing from './ProfileStoryRing.native';
 import PromotedBadge from './PromotedBadge.native';
 import GazetteerMenuSheet from './GazetteerMenuSheet.native';
 import { resolvePublicMediaUrl } from '../api/apiBaseUrl';
@@ -59,6 +59,11 @@ import {
 import OwnShortsCurvedLabel from './OwnShortsCurvedLabel.native';
 import { markStoryAsViewedLocal, markStoryViewed } from '../api/stories';
 import { getStoryViewedVersion, subscribeStoryViewed } from '../utils/storyViewedStore';
+import {
+    STORY_RING_GAP,
+    STORY_RING_GAP_COLOR,
+    STORY_RING_WIDTH,
+} from '../utils/storyRingNative';
 /** Horizontal story chip: avatar left, caption or handle on the right. */
 const CARD_W = 220;
 const CARD_H = 72;
@@ -66,10 +71,8 @@ const CARD_RADIUS = 12;
 /** Same violet → purple → pink ring as the Your Shorts chip. */
 const OWN_SHORTS_RING_COLORS = ['#A78BFA', '#7C3AED', '#DB2777'] as const;
 const CARD_HAIRLINE_BORDER = 'rgba(255,255,255,0.12)';
-const CARD_RING_WIDTH = 1.5;
-const CARD_RING_GAP = 2;
 const CARD_AVATAR_PHOTO = 36;
-const CARD_AVATAR_RING = CARD_AVATAR_PHOTO + (CARD_RING_WIDTH + CARD_RING_GAP) * 2;
+const CARD_AVATAR_RING = CARD_AVATAR_PHOTO + (STORY_RING_WIDTH + STORY_RING_GAP) * 2;
 /** Own Shorts entry — matches Profile header sparkles chip. */
 const OWN_SHORTS_CHIP = OWN_SHORTS_CHIP_SIZE;
 const OWN_SHORTS_SLOT_W = OWN_SHORTS_CANVAS_SIZE + 4;
@@ -365,34 +368,13 @@ function StoryCard({
                     style={StyleSheet.absoluteFill}
                     pointerEvents="none"
                 />
-                {hasViewed ? (
-                    <View style={[styles.cardAvatarRing, styles.cardAvatarSeen]}>
-                        <View style={styles.cardAvatarRingInner}>
-                            <Avatar
-                                src={avatarSrc}
-                                name={avatarName}
-                                size={CARD_AVATAR_PHOTO}
-                                hideBorder
-                            />
-                        </View>
-                    </View>
-                ) : (
-                    <LinearGradient
-                        colors={[...OWN_SHORTS_RING_COLORS]}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 1 }}
-                        style={styles.cardAvatarRing}
-                    >
-                        <View style={styles.cardAvatarRingInner}>
-                            <Avatar
-                                src={avatarSrc}
-                                name={avatarName}
-                                size={CARD_AVATAR_PHOTO}
-                                hideBorder
-                            />
-                        </View>
-                    </LinearGradient>
-                )}
+                <ProfileStoryRing
+                    size={CARD_AVATAR_RING}
+                    src={avatarSrc}
+                    name={avatarName}
+                    ring={hasViewed ? 'seen' : 'unseen'}
+                    gapColor={STORY_RING_GAP_COLOR}
+                />
                 <View style={[styles.cardCopy, !caption ? styles.cardCopyHandleOnly : null]}>
                     <Text style={styles.cardLabel} numberOfLines={2} ellipsizeMode="tail">
                         {cardLabel}
@@ -1250,27 +1232,6 @@ const styles = StyleSheet.create({
     },
     cardWash: {
         ...StyleSheet.absoluteFill,
-    },
-    cardAvatarRing: {
-        width: CARD_AVATAR_RING,
-        height: CARD_AVATAR_RING,
-        borderRadius: CARD_AVATAR_RING / 2,
-        padding: CARD_RING_WIDTH,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    cardAvatarSeen: {
-        backgroundColor: 'rgba(255,255,255,0.28)',
-    },
-    cardAvatarRingInner: {
-        width: '100%',
-        height: '100%',
-        borderRadius: 999,
-        padding: CARD_RING_GAP,
-        backgroundColor: '#03091B',
-        alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'hidden',
     },
     cardCopy: {
         flex: 1,

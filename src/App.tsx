@@ -37,6 +37,7 @@ import {
   STORIES24_RAIL_MAX_CARDS,
   stories24RailItemIsSeen,
 } from './utils/stories24Rail';
+import { STORY_RING_GAP, STORY_RING_GAP_COLOR, STORY_RING_WIDTH } from './utils/storyRingNative';
 import { storyRailLinkLabel } from './utils/storyLinkBrand';
 import {
   getFeedNewPostsPollMs,
@@ -47,6 +48,8 @@ import {
 import TaggedUsersBottomSheet from './components/TaggedUsersBottomSheet';
 import TaggedAvatars from './components/TaggedAvatars';
 import Avatar from './components/Avatar';
+import ProfileStoryRing from './components/ProfileStoryRing';
+import StoryRingAvatar from './components/StoryRingAvatar';
 import { useAuth } from './context/Auth';
 import { getAvatarForHandle } from './api/users';
 import VerifiedBadge from './components/VerifiedBadge';
@@ -63,7 +66,8 @@ import { fetchPostLikers, toggleFollowFromLikesSheet, type PostLiker } from './a
 import { updatePost, checkFollowsMe, updateAuthProfile } from './api/client';
 import { getApiBaseUrl, rewriteMediaUrlForClient } from './api/apiBaseUrl';
 import { hasPendingFollowRequest } from './api/privacy';
-import { userHasUnviewedStoriesByHandle, userHasStoriesByHandle, wasEverAStory, fetchFollowedUsersStoryGroups } from './api/stories';
+import { userHasStoriesByHandle, wasEverAStory, fetchFollowedUsersStoryGroups } from './api/stories';
+
 import { enqueue, drain } from './utils/mutationQueue';
 import { loadFeed, saveFeed, clearFeed } from './utils/feedCache';
 import { getPostBodyText, isTextOnlyPost } from './utils/effectiveTextPostStyleNative';
@@ -1462,7 +1466,6 @@ function PostHeader({
 }) {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [hasStory, setHasStory] = React.useState(false);
   const [hasAnyStory, setHasAnyStory] = React.useState(false);
   const titleId = `post-title-${post.id}`;
   const userId = getStableUserId(user);
@@ -1479,37 +1482,24 @@ function PostHeader({
     : (isReclippedPost ? post.originalUserAvatarUrl : post.avatarUrl) || getAvatarForHandle(profileTargetHandle);
   const avatarSrc = rawAvatar ? rewriteMediaUrlForClient(rawAvatar) : undefined;
 
-  // Check if user has unviewed stories using API
+  // Check if the author still has active Shorts (menu "View stories").
   React.useEffect(() => {
     async function checkStory() {
       try {
-        let result;
         const anyStory = await userHasStoriesByHandle(profileTargetHandle);
         setHasAnyStory(anyStory);
-        if (isCurrentUser) {
-          // For current user, check if they have any stories at all
-          result = anyStory;
-        } else {
-          // For other users, check if current user has unviewed stories
-          result = await userHasUnviewedStoriesByHandle(profileTargetHandle);
-        }
-        setHasStory(result);
       } catch (error) {
         console.error('Error checking story:', error);
       }
     }
 
     checkStory();
-  }, [profileTargetHandle, isCurrentUser]);
+  }, [profileTargetHandle]);
 
   // Listen for stories viewed event
   React.useEffect(() => {
     function handleStoriesViewed(event: CustomEvent) {
       if (event.detail?.userHandle === profileTargetHandle) {
-        // Re-check if user still has unviewed stories
-        userHasUnviewedStoriesByHandle(profileTargetHandle)
-          .then(setHasStory)
-          .catch(console.error);
         userHasStoriesByHandle(profileTargetHandle)
           .then(setHasAnyStory)
           .catch(console.error);
@@ -1520,11 +1510,6 @@ function PostHeader({
       // Re-check story status when a new story is created
       if (event.detail?.userHandle === profileTargetHandle) {
         userHasStoriesByHandle(profileTargetHandle).then(setHasAnyStory).catch(console.error);
-        if (isCurrentUser) {
-          userHasStoriesByHandle(profileTargetHandle).then(setHasStory).catch(console.error);
-        } else {
-          userHasUnviewedStoriesByHandle(profileTargetHandle).then(setHasStory).catch(console.error);
-        }
       }
     }
 
@@ -1534,7 +1519,7 @@ function PostHeader({
       window.removeEventListener('storiesViewed', handleStoriesViewed as EventListener);
       window.removeEventListener('storyCreated', handleStoryCreated as EventListener);
     };
-  }, [profileTargetHandle, isCurrentUser]);
+  }, [profileTargetHandle]);
 
   // Small profile action card (visit profile / follow / view stories)
   const [profileMenuOpen, setProfileMenuOpen] = React.useState(false);
@@ -1842,32 +1827,16 @@ function PostHeader({
     </>
   ) : null;
 
-  // Colored ring only while this author still has Shorts the viewer hasn't watched
-  // (own profile: `hasStory` is "any active Short"; others: unviewed only).
-  const showShortsRing = hasStory;
   const feedAvatar = (
-    <span
-      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-transparent"
-      style={
-        showShortsRing
-          ? {
-              boxSizing: 'border-box',
-              padding: 2.5,
-              background:
-                'linear-gradient(#03091B, #03091B) padding-box, linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777) border-box',
-            }
-          : undefined
-      }
-    >
-      <Avatar
-        src={avatarSrc}
-        name={profileTargetHandle.split('@')[0]}
-        size={showShortsRing ? 25 : 'sm'}
-        hideBorder
-        hasStory={false}
-        onClick={openAvatarTarget}
-      />
-    </span>
+    <StoryRingAvatar
+      handle={profileTargetHandle}
+      src={avatarSrc}
+      name={profileTargetHandle.split('@')[0]}
+      size={32}
+      viewerId={userId}
+      isCurrentUser={subjectIsViewer}
+      onClick={() => openAvatarTarget()}
+    />
   );
 
   const followPillLabel = isFollowingThisUser ? 'Following' : followRequested ? 'Requested' : 'Follow';
@@ -6724,23 +6693,14 @@ function Stories24FeedRail({
                     style={{ background: 'linear-gradient(90deg, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.46) 52%, rgba(0,0,0,0.16) 100%)' }}
                     aria-hidden
                   />
-                  <span
-                    className="relative z-[1] flex shrink-0 items-center justify-center rounded-full"
-                    style={{
-                      padding: 1.5,
-                      background: seen
-                        ? 'rgba(255,255,255,0.28)'
-                        : 'linear-gradient(135deg, #A78BFA, #7C3AED, #DB2777)',
-                    }}
-                  >
-                    <span className="flex items-center justify-center rounded-full bg-[#03091B] p-[2px]">
-                      <Avatar
-                        src={avatarSrc}
-                        name={displayHandle.replace(/^@/, '').split('@')[0] || 'User'}
-                        size={36}
-                        hideBorder
-                      />
-                    </span>
+                  <span className="relative z-[1] flex shrink-0 items-center justify-center">
+                    <ProfileStoryRing
+                      size={36 + (STORY_RING_WIDTH + STORY_RING_GAP) * 2}
+                      src={avatarSrc}
+                      name={displayHandle.replace(/^@/, '').split('@')[0] || 'User'}
+                      ring={seen ? 'seen' : 'unseen'}
+                      gapColor={STORY_RING_GAP_COLOR}
+                    />
                   </span>
                   <span className={`relative z-[1] ml-2.5 min-w-0 flex-1 ${caption ? '' : 'flex flex-col justify-center'}`}>
                     <span className="block text-[13px] font-bold leading-4 text-white line-clamp-2">{cardLabel}</span>

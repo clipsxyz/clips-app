@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
+    STORY_RING_GAP,
+    STORY_RING_GAP_COLOR,
     STORY_RING_NONE_COLOR,
     STORY_RING_SEEN_COLOR,
+    STORY_RING_SEEN_WIDTH,
     STORY_RING_UNSEEN_COLOR,
+    STORY_RING_WIDTH,
     storyRingColor,
     storyRingState,
     storyRingVisible,
@@ -32,7 +36,7 @@ describe('storyRingColor', () => {
 
     it('maps seen to a grey ring', () => {
         expect(storyRingColor('seen')).toBe(STORY_RING_SEEN_COLOR);
-        expect(STORY_RING_SEEN_COLOR).toBe('#9CA3AF');
+        expect(STORY_RING_SEEN_COLOR).toBe('rgba(255, 255, 255, 0.22)');
     });
 
     it('maps none to the faint idle outline', () => {
@@ -45,5 +49,14 @@ describe('storyRingVisible', () => {
         expect(storyRingVisible('unseen')).toBe(true);
         expect(storyRingVisible('seen')).toBe(true);
         expect(storyRingVisible('none')).toBe(false);
+    });
+});
+
+describe('story ring geometry', () => {
+    it('uses a 2px unwatched stroke, a thinner watched stroke, and a dark gap', () => {
+        expect(STORY_RING_WIDTH).toBe(2);
+        expect(STORY_RING_SEEN_WIDTH).toBe(1.25);
+        expect(STORY_RING_GAP).toBe(2);
+        expect(STORY_RING_GAP_COLOR).toBe('#000000');
     });
 });

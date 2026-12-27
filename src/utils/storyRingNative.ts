@@ -16,8 +16,8 @@ export const SHORTS_INDICATOR_RING_COLORS = ['#A78BFA', '#7C3AED', '#DB2777'] as
 
 /** Unseen ring: Shorts indicator spectrum (solid fallback for non-gradient strokes). */
 export const STORY_RING_UNSEEN_COLOR = SHORTS_INDICATOR_RING_COLORS[1];
-/** Seen: grey ring so Shorts still read as present after they have been watched. */
-export const STORY_RING_SEEN_COLOR = '#9CA3AF';
+/** Seen: quiet grey ring so watched Shorts recede without disappearing. */
+export const STORY_RING_SEEN_COLOR = 'rgba(255, 255, 255, 0.22)';
 /** No-stories ring: the faint idle outline used for plain avatars. Mirrors `AVATAR_IDLE_BORDER_COLOR`. */
 export const STORY_RING_NONE_COLOR = 'rgba(255, 255, 255, 0.15)';
 
@@ -27,10 +27,13 @@ export const STORY_GRADIENT_RING_COLORS = SHORTS_INDICATOR_RING_COLORS;
 export const STORY_GRADIENT_RING_START = { x: 0, y: 0 } as const;
 export const STORY_GRADIENT_RING_END = { x: 1, y: 1 } as const;
 
-/** Ring thickness — matches the 2px Shorts rail card border. */
+/** Unwatched Shorts ring — Instagram-crisp 2px stroke. */
 export const STORY_RING_WIDTH = 2;
-/** Transparent standoff between the ring and the photo — matches the newsfeed header. */
-export const STORY_RING_GAP = 2.5;
+/** Watched Shorts ring — thinner so it sits back after the story is seen. */
+export const STORY_RING_SEEN_WIDTH = 1.25;
+/** Dark standoff between the ring and the photo (2px–2.5px Instagram range). */
+export const STORY_RING_GAP = 2;
+export const STORY_RING_GAP_COLOR = '#000000';
 
 export function storyRingState(input: { any: boolean; unviewed: boolean }): StoryRingState {
     if (!input.any) return 'none';
