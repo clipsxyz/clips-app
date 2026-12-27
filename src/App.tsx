@@ -6743,7 +6743,7 @@ function Stories24FeedRail({
                     </span>
                   </span>
                   <span className={`relative z-[1] ml-2.5 min-w-0 flex-1 ${caption ? '' : 'flex flex-col justify-center'}`}>
-                    <span className="block text-[13px] font-semibold leading-4 text-white line-clamp-2">{cardLabel}</span>
+                    <span className="block text-[13px] font-bold leading-4 text-white line-clamp-2">{cardLabel}</span>
                     {cardMeta ? (
                       <span className="mt-0.5 block truncate text-[11px] font-medium leading-[13px] text-[rgba(255,255,255,0.6)]">
                         {cardMeta}

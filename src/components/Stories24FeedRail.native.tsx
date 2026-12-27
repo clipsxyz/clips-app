@@ -1283,7 +1283,7 @@ const styles = StyleSheet.create({
     cardLabel: {
         color: '#FFFFFF',
         fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '700',
         lineHeight: 16,
     },
     cardPromotedWrap: {
