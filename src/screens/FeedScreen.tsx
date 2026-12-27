@@ -2392,6 +2392,60 @@ function nextPreloadNeighborIds(rows: FeedListRow[], primaryPostId: string | nul
     return [];
 }
 
+/** Video posts among ids that have any pixel on screen (1% tracker). */
+function onScreenVideoPostIds(rows: FeedListRow[], onScreenIds: string[]): string[] {
+    if (!onScreenIds.length) return [];
+    const wanted = new Set(onScreenIds.map(String));
+    const ids: string[] = [];
+    for (const row of rows) {
+        if (row.kind !== 'post') continue;
+        const id = String(row.post.id);
+        if (!wanted.has(id)) continue;
+        if (!postHasVideoMedia(row.post)) continue;
+        ids.push(id);
+    }
+    return ids;
+}
+
+/**
+ * When the 60% / coverage test misses every MP4, pick the on-screen video nearest
+ * the currently qualifying post. Tall cards and mixed still+video viewports often
+ * leave a clip the user is looking at below the autoplay threshold.
+ */
+function fallbackOnScreenVideoId(
+    rows: FeedListRow[],
+    onScreenIds: string[],
+    anchorPostId: string | null,
+    goingDown: boolean = true,
+): string | null {
+    const videos = onScreenVideoPostIds(rows, onScreenIds);
+    if (!videos.length) return null;
+    if (videos.length === 1) return videos[0];
+    // Scrolling down must land on the incoming clip. Picking the top-most /
+    // previous video left the on-screen MP4 frozen while the last clip kept audio.
+    if (!anchorPostId) return goingDown ? videos[videos.length - 1] : videos[0];
+    const indexOf = (id: string) =>
+        rows.findIndex((row) => row.kind === 'post' && String(row.post.id) === String(id));
+    const anchorIdx = indexOf(String(anchorPostId));
+    if (anchorIdx < 0) return goingDown ? videos[videos.length - 1] : videos[0];
+    const directed = videos.filter((id) => {
+        const idx = indexOf(id);
+        return goingDown ? idx >= anchorIdx : idx <= anchorIdx;
+    });
+    if (directed.length) return goingDown ? directed[directed.length - 1] : directed[0];
+    return goingDown ? videos[videos.length - 1] : videos[0];
+}
+
+function feedPostIdIsOnScreen(
+    postId: string | null,
+    onScreenIds: string[],
+    partialIds: string[],
+): boolean {
+    if (!postId) return false;
+    const id = String(postId);
+    return onScreenIds.includes(id) || partialIds.includes(id);
+}
+
 function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const { user, login } = useAuth();
     const userId = user?.id ?? 'anon';
@@ -2889,8 +2943,10 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const autoplayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const lastFeedAutoplayAtMsRef = useRef(0);
     const viewabilityConfigRef = useRef({
-        // Play only a post that is at least 60% on screen (in-cell Video, no portal).
-        itemVisiblePercentThreshold: 60,
+        // Coverage of the viewport, not percent of the item. Tall MP4 cards and a
+        // still+video split often fail a 60%-of-item test while the clip fills the
+        // screen, which left settle with video=none and a frozen poster.
+        viewAreaCoveragePercentThreshold: 35,
         minimumViewTime: 20,
     });
 
@@ -2901,6 +2957,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const feedScrollDragMovedRef = useRef(false);
     const lastViewableVideoPostIdRef = useRef<string | null>(null);
     const lastVisiblePostIdsRef = useRef<string[]>([]);
+    const lastOnScreenPostIdsRef = useRef<string[]>([]);
+    const lastPartialPostIdsRef = useRef<string[]>([]);
+    const feedScrollGoingDownRef = useRef(true);
     /**
      * Live audio-focus id (may change mid-fling). Used only as a settle-time preload
      * anchor — never to publish neighbors while the list is moving.
@@ -3218,15 +3277,16 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             clearTimeout(autoplayTimerRef.current);
             autoplayTimerRef.current = null;
         }
-        // Any in-flight scroll owns the decoder. Remember the candidate and return
-        // before setActive / forceActive — both mount or destroy ExoPlayer.
+        // Mid-scroll handoff: keep a single decoder. Warm-mounting the incoming MP4
+        // beside the current owner froze the on-screen card on this Oppo while the
+        // neighbor kept playing. Promote the landing clip as soon as it is the target.
         if (feedScrollingRef.current) {
             if (feedAutoplayAllowedRef.current && postId && !feedAutoplayOverlayBlocks()) {
                 lastViewableVideoPostIdRef.current = String(postId);
             } else if (!feedAutoplayAllowedRef.current || !postId) {
                 lastViewableVideoPostIdRef.current = null;
+                return;
             }
-            return;
         }
         // Overlays / comments: never re-arm from list re-renders or stale viewability.
         if (feedAutoplayOverlayBlocks()) {
@@ -3259,7 +3319,6 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         }
         const apply = () => {
             autoplayTimerRef.current = null;
-            if (feedScrollingRef.current) return;
             if (feedAutoplayOverlayBlocks() || !isFeedFocusedRef.current) {
                 activeVideoPostIdRef.current = null;
                 setActiveFeedVideoPostId(null);
@@ -3359,7 +3418,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 ? nextPreloadNeighborIds(flatForRenderRef.current, String(firstPost.post.id))[0] ??
                   null
                 : null;
-            setWarmFeedVideoPostId(warmId);
+            if (Platform.OS !== 'android') setWarmFeedVideoPostId(warmId);
             return;
         }
         lastViewableVideoPostIdRef.current = id;
@@ -3405,9 +3464,20 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         setFeedListIsScrolling(false);
         feedScrollRestingRef.current = true;
         feedScrollRestOffsetRef.current = feedScrollYRef.current;
-        console.log(
-            `[FEEDPIN] release restY=${Math.round(feedScrollRestOffsetRef.current)} visible=${lastVisiblePostIdsRef.current.join(',')} video=${lastViewableVideoPostIdRef.current ?? 'none'}`,
-        );
+        if (
+            feedAutoplayAllowedRef.current &&
+            !lastViewableVideoPostIdRef.current
+        ) {
+            const recovered = fallbackOnScreenVideoId(
+                flatForRenderRef.current,
+                lastPartialPostIdsRef.current.length
+                    ? lastPartialPostIdsRef.current
+                    : lastOnScreenPostIdsRef.current,
+                lastVisiblePostIdsRef.current[0] ?? lastPartialPostIdsRef.current[0] ?? lastOnScreenPostIdsRef.current[0] ?? null,
+                feedScrollGoingDownRef.current,
+            );
+            if (recovered) lastViewableVideoPostIdRef.current = recovered;
+        }
         // Re-baseline the strict displacement guard on every release path (including the
         // settle fallback for slow drags that never emit a momentum end) so a stale origin
         // can never make the next touch look like a large displacement.
@@ -3426,18 +3496,41 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         // Settle must apply active SYNCHRONOUSLY (force=true). The non-force path uses
         // setTimeout(0). Keep the landing candidate as the byte-prefetch target for a
         // short beat so the incoming clip's first range can finish before we swap to N+1.
-        const landingId = feedAutoplayAllowedRef.current
+        let landingId = feedAutoplayAllowedRef.current
             ? lastViewableVideoPostIdRef.current
             : null;
+        if (feedAutoplayAllowedRef.current) {
+            const preferred = fallbackOnScreenVideoId(
+                flatForRenderRef.current,
+                lastPartialPostIdsRef.current.length
+                    ? lastPartialPostIdsRef.current
+                    : lastOnScreenPostIdsRef.current,
+                lastVisiblePostIdsRef.current[0] ?? lastPartialPostIdsRef.current[0] ?? lastOnScreenPostIdsRef.current[0] ?? null,
+                feedScrollGoingDownRef.current,
+            );
+            // Prefer the 35% landing already chosen during scroll. Partial-card
+            // fallback is only for the case where that pass found no video.
+            if (!landingId && preferred) landingId = preferred;
+            if (landingId) lastViewableVideoPostIdRef.current = landingId;
+        }
+        console.log(
+            `[FEEDPIN] release restY=${Math.round(feedScrollRestOffsetRef.current)} visible=${lastVisiblePostIdsRef.current.join(',')} video=${lastViewableVideoPostIdRef.current ?? 'none'}`,
+        );
         scheduleActiveFeedVideoRef.current(landingId, true);
-        if (landingId) {
-            setWarmFeedVideoPostId(null);
-        } else if (feedAutoplayAllowedRef.current) {
-            const anchor = lastVisiblePostIdsRef.current[0] ?? null;
-            const warmId = anchor
-                ? nextPreloadNeighborIds(flatForRenderRef.current, anchor)[0] ?? null
+        if (feedAutoplayAllowedRef.current) {
+            const warmAnchor = landingId ?? lastVisiblePostIdsRef.current[0] ?? null;
+            const warmId = warmAnchor
+                ? nextPreloadNeighborIds(flatForRenderRef.current, warmAnchor)[0] ?? null
                 : null;
-            setWarmFeedVideoPostId(warmId);
+            const neighborOnScreen = feedPostIdIsOnScreen(
+                warmId,
+                lastOnScreenPostIdsRef.current,
+                lastPartialPostIdsRef.current,
+            );
+            // Android Oppo: any second TextureView can freeze the settled owner.
+            setWarmFeedVideoPostId(
+                Platform.OS === 'android' || neighborOnScreen ? null : warmId,
+            );
         } else {
             setWarmFeedVideoPostId(null);
         }
@@ -3578,7 +3671,6 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             }
             syncSeenDwellRef.current(visiblePostIds);
             setVisibleFeedPostIds(visiblePostIds);
-            setOnScreenFeedPostIds(visiblePostIds);
             lastVisiblePostIdsRef.current = visiblePostIds;
             if (
                 !isFeedFocusedRef.current ||
@@ -3604,9 +3696,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
             const currentId = activeVideoPostIdRef.current;
             const pendingCreatedId = pendingCreatedAutoplayIdRef.current;
-            // While scrolling, always track the top-most qualifying video (no sticky) so
-            // settle lands on what the user scrolled to. When idle, stick on the playing
-            // card while it remains viewable so a peek of the next row can't steal it.
+            // Pick the qualifying video in the scroll direction so a downward land
+            // starts the incoming MP4. Top-most selection kept the previous clip as
+            // owner while the on-screen card stayed frozen on its poster.
             let nextId: string | null = null;
             if (pendingCreatedId) {
                 const pendingVisible = visibleVideos.some(
@@ -3626,15 +3718,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                     nextId = pendingCreatedId;
                 }
             }
-            if (
-                !nextId &&
-                !feedScrollingRef.current &&
-                currentId &&
-                visibleVideos.some((v) => String(v.post.id) === String(currentId))
-            ) {
-                nextId = currentId;
-            } else if (!nextId && visibleVideos.length > 0) {
-                nextId = visibleVideos[0].post.id;
+            if (!nextId && visibleVideos.length > 0) {
+                const preferredId = feedScrollGoingDownRef.current
+                    ? visibleVideos[visibleVideos.length - 1].post.id
+                    : visibleVideos[0].post.id;
+                nextId = preferredId;
             } else if (
                 !nextId &&
                 !feedScrollingRef.current &&
@@ -3646,24 +3734,35 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 nextId = openingPostVideoIdForColdStart(flatForRenderRef.current);
             }
 
+            if (!nextId) {
+                nextId = fallbackOnScreenVideoId(
+                    flatForRenderRef.current,
+                    lastPartialPostIdsRef.current.length
+                        ? lastPartialPostIdsRef.current
+                        : lastOnScreenPostIdsRef.current,
+                    visiblePostIds[0] ?? lastPartialPostIdsRef.current[0] ?? lastOnScreenPostIdsRef.current[0] ?? null,
+                    feedScrollGoingDownRef.current,
+                );
+            }
+
             lastViewableVideoPostIdRef.current = nextId;
-            // Publish LIVE audio focus on every pass, including mid-fling. This is a
-            // separate signal from the decoder/mount owner: it lets the outgoing card be
-            // cut the instant it leaves primary focus and the incoming card start promptly,
-            // without churning TextureViews (mount stays on the settle-driven active id).
-            setFeedAudioFocusPostId(nextId);
-            // While scrolling (finger down past slop OR coasting): throttled warm of the
-            // current top video only. Active playback + height stay settle-gated.
+            // Keep audio on the decoder owner. Publishing a peek as audio-primary
+            // while another card still held the TextureView froze the on-screen MP4
+            // and left the neighbor playing on this Oppo.
             if (
                 feedScrollingRef.current &&
                 nextId &&
                 (feedScrollDragMovedRef.current || !feedFingerDownRef.current)
             ) {
                 warmFeedLandingCandidate(String(nextId), false);
+                // Hand the decoder to the landing clip as it enters, instead of
+                // mounting a second on-screen player beside the outgoing card.
+                if (String(nextId) !== String(activeVideoPostIdRef.current)) {
+                    scheduleActiveFeedVideoRef.current(String(nextId), true);
+                }
             }
-            // While the finger is down or the list is flinging, only remember the
-            // candidate for the active decoder. Mounting the ACTIVE player here creates
-            // and destroys ExoPlayer on every card.
+            // Height stays settle-gated. Playback follows the landing clip so the
+            // incoming MP4 is already running when the list stops.
             if (feedScrollingRef.current) return;
             if (nextId) queueMarkSeenRef.current(nextId);
             scheduleActiveFeedVideoRef.current(nextId);
@@ -3686,7 +3785,26 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 if (!token.isViewable || !token.item || token.item.kind !== 'post') continue;
                 ids.push(String(token.item.post.id));
             }
+            lastOnScreenPostIdsRef.current = ids;
             setOnScreenFeedPostIds(ids);
+        },
+    ).current;
+    const partialViewabilityConfig = useRef({
+        itemVisiblePercentThreshold: 20,
+        minimumViewTime: 16,
+    });
+    const onPartialViewableItemsChanged = useRef(
+        ({
+            viewableItems,
+        }: {
+            viewableItems: Array<{ isViewable?: boolean; item?: FeedListRow }>;
+        }) => {
+            const ids: string[] = [];
+            for (const token of viewableItems) {
+                if (!token.isViewable || !token.item || token.item.kind !== 'post') continue;
+                ids.push(String(token.item.post.id));
+            }
+            lastPartialPostIdsRef.current = ids;
         },
     ).current;
     const viewabilityConfigCallbackPairs = useRef([
@@ -3697,6 +3815,10 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         {
             viewabilityConfig: onScreenViewabilityConfig.current,
             onViewableItemsChanged: onScreenViewableItemsChanged,
+        },
+        {
+            viewabilityConfig: partialViewabilityConfig.current,
+            onViewableItemsChanged: onPartialViewableItemsChanged,
         },
         {
             viewabilityConfig: boostedPostViewability.viewabilityConfig.current,
@@ -6017,7 +6139,17 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             feedAudioFocusPostIdRef.current ??
             (activeVideoPostId != null ? String(activeVideoPostId) : null);
         if (!anchor) return;
-        setFeedPreloadPostIds(nextPreloadNeighborIds(flatForRender, anchor));
+        const next = nextPreloadNeighborIds(flatForRender, anchor);
+        setFeedPreloadPostIds(next);
+        const warmId = next[0] ?? null;
+        const neighborOnScreen = feedPostIdIsOnScreen(
+            warmId,
+            lastOnScreenPostIdsRef.current,
+            lastPartialPostIdsRef.current,
+        );
+        setWarmFeedVideoPostId(
+            Platform.OS === 'android' || neighborOnScreen ? null : warmId,
+        );
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [
         activeVideoPostId,
@@ -7496,6 +7628,24 @@ onVisitProfile={() =>
                     // Coast warm: finger is already up; seed the landing candidate so
                     // its first MP4 range can fetch during momentum (active + height stay frozen).
                     warmFeedLandingCandidate(lastViewableVideoPostIdRef.current, true);
+                    {
+                        const landing = lastViewableVideoPostIdRef.current;
+                        if (
+                            landing &&
+                            String(landing) !== String(activeVideoPostIdRef.current)
+                        ) {
+                            const landingOnScreen = feedPostIdIsOnScreen(
+                                landing,
+                                lastOnScreenPostIdsRef.current,
+                                lastPartialPostIdsRef.current,
+                            );
+                            if (landingOnScreen) {
+                                scheduleActiveFeedVideoRef.current(String(landing), true);
+                            } else if (Platform.OS !== 'android') {
+                                setWarmFeedVideoPostId(String(landing));
+                            }
+                        }
+                    }
                 }}
                 onMomentumScrollEnd={(e) => {
                     // Momentum has stopped — release the scroll freeze immediately rather
@@ -7550,6 +7700,24 @@ onVisitProfile={() =>
                     // Finger up: prefetch the landing clip immediately so rest-stop / coast
                     // can warm bytes before (or while) settle promotes active. Height stays frozen.
                     warmFeedLandingCandidate(lastViewableVideoPostIdRef.current, true);
+                    {
+                        const landing = lastViewableVideoPostIdRef.current;
+                        if (
+                            landing &&
+                            String(landing) !== String(activeVideoPostIdRef.current)
+                        ) {
+                            const landingOnScreen = feedPostIdIsOnScreen(
+                                landing,
+                                lastOnScreenPostIdsRef.current,
+                                lastPartialPostIdsRef.current,
+                            );
+                            if (landingOnScreen) {
+                                scheduleActiveFeedVideoRef.current(String(landing), true);
+                            } else if (Platform.OS !== 'android') {
+                                setWarmFeedVideoPostId(String(landing));
+                            }
+                        }
+                    }
                     // Gate on release velocity: if the finger lifted at rest (vy ~ 0),
                     // hand the active slot to the top-most visible card instantly. If it
                     // still had velocity, treat as a fling — keep the freeze so
@@ -7610,6 +7778,8 @@ onVisitProfile={() =>
                             `[FEEDPIN] onScroll y=${Math.round(y)} prev=${Math.round(feedScrollYRef.current)} rest=${feedScrollRestingRef.current ? 1 : 0} restY=${Math.round(feedScrollRestOffsetRef.current)} finger=${feedFingerDownRef.current ? 1 : 0}`,
                         );
                     }
+                    if (y > feedScrollYRef.current + 2) feedScrollGoingDownRef.current = true;
+                    else if (y < feedScrollYRef.current - 2) feedScrollGoingDownRef.current = false;
                     feedScrollYRef.current = y;
                     // After a rest release, the throttled trailing onScroll repeats the
                     // resting offset — ignore it so it cannot re-arm the debounce and

@@ -618,7 +618,15 @@ const FeedPostMedia = React.memo(
         // STATE_READY can precede the first composited frame (see progressReadyRef).
         // Detail / post-viewer must not wait: an opacity-0 TextureView never composites
         // on some OEMs, so onReadyForDisplay/progress never fire and audio plays over a blank frame.
-        if (!immediateVideoSurface && mode !== 'detail' && Platform.OS === 'android' && !progressReadyRef.current) return;
+        if (
+            !immediateVideoSurface &&
+            mode !== 'detail' &&
+            Platform.OS === 'android' &&
+            !progressReadyRef.current &&
+            !(surfacePrewarmedRef.current && firstFrameReadyRef.current)
+        ) {
+            return;
+        }
         // Android feed: never fade the TextureView itself (opacity 0→1 stays black on Oppo
         // and similar OEMs while ExoPlayer keeps playing audio). Keep the surface fully
         // opaque under the poster and fade the poster out instead — same idea as viewerSurface.
@@ -699,16 +707,17 @@ const FeedPostMedia = React.memo(
         mode === 'feed' &&
         !videoSuspended &&
         (String(storeActivePostId) === String(post.id) || propIsActive);
-    /** Live playback owner — drives pause/mute so audio focus follows the viewport. */
+    /** Live playback owner — feed cards may play only while they hold the decoder. */
     const isAudioPrimary =
         !videoSuspended &&
         (mode === 'detail'
             ? propIsActive
             : mode === 'feed' &&
-              ((storeAudioFocusPostId != null &&
-                  String(storeAudioFocusPostId) === String(post.id)) ||
-                  propIsActive));
-    // Only the audio-primary card actually plays.
+              isViewable &&
+              (propIsActive ||
+                  storeAudioFocusPostId == null ||
+                  String(storeAudioFocusPostId) === String(post.id)));
+    // Only the decoder owner actually plays. A warm neighbor stays paused.
     const isFeedAutoplayActive = isAudioPrimary;
     const feedClipIsSettled =
         mode === 'feed' && storeActivePostId != null && String(storeActivePostId) === String(post.id);
@@ -921,9 +930,8 @@ const FeedPostMedia = React.memo(
      */
     const feedSurfaceMounted = isViewable;
     /**
-     * Pause-mounted upcoming MP4 while the settled card is text/image. Lets the
-     * decoder reach a first frame before the user lands, without a second player
-     * beside an already-active feed video.
+     * Pause-mounted upcoming / landing MP4. Lets the decoder reach a first frame
+     * before the user lands, including while another feed video is still the owner.
      */
     const feedVideoWarm =
         mode === 'feed' &&
@@ -932,7 +940,7 @@ const FeedPostMedia = React.memo(
         String(storeWarmPostId) === String(post.id);
     /**
      * Native surface: settled decoder owner, viewer hold, or the one warm upcoming
-     * MP4. Neighbor cards stay poster-only while another feed video is active.
+     * MP4. Other neighbors stay poster-only.
      */
     const feedVideoMounted = feedSurfaceMounted || feedVideoWarm;
     /**
@@ -965,6 +973,7 @@ const FeedPostMedia = React.memo(
     const armAndroidPosterFallback = useCallback(() => {
         if (mode !== 'feed' || Platform.OS !== 'android' || immediateVideoSurface) return;
         clearAndroidPosterFallback();
+        const waitMs = surfacePrewarmedRef.current ? 80 : 320;
         androidPosterFallbackTimerRef.current = setTimeout(() => {
             androidPosterFallbackTimerRef.current = null;
             if (!posterRevealAllowedRef.current) return;
@@ -973,7 +982,7 @@ const FeedPostMedia = React.memo(
             noteFeedVideoFirstFrame();
             posterCoveringRef.current = true;
             fadeOutPosterCover();
-        }, 320);
+        }, waitMs);
     }, [
         clearAndroidPosterFallback,
         fadeOutPosterCover,
@@ -1422,10 +1431,23 @@ const FeedPostMedia = React.memo(
         // ever decoded. The cover element now stays mounted for the life of the card, so a
         // previously decoded slide keeps its bitmap resident and a re-swipe reuses it.
         const coverAlreadyPainted = !!activePosterUri && paintedPosterUrisRef.current.has(activePosterUri);
+        const prevHoldParts = appliedPosterHoldKey.split('|');
+        const sameMountedPlayer =
+            prevHoldParts.length === 6 &&
+            prevHoldParts[0] === String(post.id) &&
+            prevHoldParts[1] === String(mediaUrl ?? '') &&
+            prevHoldParts[2] === String(currentIndex) &&
+            prevHoldParts[4] === (videoSuspended ? '1' : '0') &&
+            prevHoldParts[5] === String(playerEpoch) &&
+            feedVideoMounted &&
+            firstFrameReadyRef.current;
         mediaRevealRef.current?.stop();
         mediaRevealRef.current = null;
         setAppliedPosterHoldKey(posterHoldKey);
-        if (mode === 'detail' || immediateVideoSurface) {
+        if (sameMountedPlayer) {
+            // Warm → settled owner: keep the decoded first frame and do not re-cover
+            // the TextureView with an opaque poster while the list lands.
+        } else if (mode === 'detail' || immediateVideoSurface) {
             // Post viewer: keep the TextureView fully opaque AND drop the poster cover.
             // The cover used elevation:1 with posterOpacity stuck at 1 (fadeOutPosterCover
             // bails when posterCoveringRef is false), so audio played under a frozen frame.
@@ -1535,6 +1557,11 @@ const FeedPostMedia = React.memo(
             // Resume in place — do not cover/seek to 0 (double-tap like re-renders the card).
             setPaused(false);
             setPlayFailed(false);
+            try {
+                (feedVideoRef.current as (VideoRef & { resume?: () => void }) | null)?.resume?.();
+            } catch {
+                /* player may not be attached yet */
+            }
             const handoff = consumeFeedVideoHandoff(String(post.id));
             const resumeAt =
                 handoff && Number.isFinite(handoff.currentTime) && handoff.currentTime > 0.05
@@ -1975,6 +2002,9 @@ const FeedPostMedia = React.memo(
             if (!slideIsCurrent) return;
             markUrlLoaded(slideRawUrl);
             firstFrameReadyRef.current = true;
+            if (!posterRevealAllowedRef.current) {
+                surfacePrewarmedRef.current = true;
+            }
             // iOS onReadyForDisplay is the first presented frame. Android STATE_READY can
             // precede the composited TextureView frame, so that path logs on progress.
             if (Platform.OS !== 'android') {

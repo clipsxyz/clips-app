@@ -15,8 +15,10 @@ let activePostId: string | null = null;
  */
 let audioFocusPostId: string | null = null;
 /**
- * Paused decoder warm-up for the upcoming MP4 while the settled card is text/image.
- * Never used while a feed video already owns the slot — that would mount two players.
+ * Paused decoder warm-up for the upcoming / landing MP4.
+ * The warm card stays muted and paused; the settled owner keeps playback.
+ * One off-screen warm player is allowed so the next MP4 can reach a first frame
+ * before the list lands. An on-screen neighbor must not mount a second TextureView.
  */
 let warmPostId: string | null = null;
 const activeListeners = new Set<IdListener>();
@@ -129,13 +131,9 @@ export function subscribeFeedPreloadPostIds(listener: (ids: string[]) => void): 
     };
 }
 
-/** Pause-mount the upcoming MP4 while no feed video currently owns the slot. */
+/** Pause-mount the upcoming / landing MP4. Never warms the already-active card. */
 export function setWarmFeedVideoPostId(postId: string | null): void {
     const id = postId ? String(postId) : null;
-    if (id && activePostId && id !== activePostId) {
-        // An active player already owns the one TextureView.
-        return;
-    }
     const next = id && id === activePostId ? null : id;
     if (warmPostId === next) return;
     warmPostId = next;
