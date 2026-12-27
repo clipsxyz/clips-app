@@ -23,6 +23,7 @@ import {
     type BottomSheetFlatListMethods,
 } from '@gorhom/bottom-sheet';
 import Icon from 'react-native-vector-icons/Ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
 import {
     UCL_CANVAS_NAVY,
@@ -64,7 +65,10 @@ const COMMENT_EMOJIS = [
     '👍', '👏', '❤️', '🧡', '💛', '💚', '💙', '💜', '🔥', '✨', '🙌', '🙏',
 ];
 const HANDLE_REGEX = /\b[A-Za-z0-9._-]+@[A-Za-z0-9_-]+\b/g;
-const SHEET_BG = '#16112B';
+/** Same page canvas as Discover: black hero, soft violet at the bottom. */
+const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
+const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
+const SHEET_BG = '#000000';
 const SHEET_INK = '#1E1344';
 const SHEET_LAVENDER = '#D8B4FE';
 const SHEET_CREAM = '#F5F3FF';
@@ -1622,7 +1626,13 @@ export default function PostCommentsSheet({
     };
 
     const sheetBody = (
-        <View style={[styles.sheetCanvas, styles.sheetBodyFill]}>
+        <LinearGradient
+            colors={[...DISCOVER_CANVAS_COLORS]}
+            locations={[...DISCOVER_CANVAS_LOCATIONS]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={[styles.sheetCanvas, styles.sheetBodyFill]}
+        >
             <View style={[styles.sheet, styles.sheetBodyFill]}>
                 {sheetTitleBar}
                 {loading ? (
@@ -1663,7 +1673,7 @@ export default function PostCommentsSheet({
                     )}
                 </View>
             </View>
-        </View>
+        </LinearGradient>
     );
 
     const embedBody = <View style={styles.scenesEmbedRoot}>{sheetBody}</View>;
@@ -1708,7 +1718,7 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
         borderTopLeftRadius: 18,
         borderTopRightRadius: 18,
-        backgroundColor: SHEET_BG,
+        backgroundColor: '#000000',
     },
     scenesEmbedRoot: {
         flex: 1,
@@ -1717,7 +1727,8 @@ const styles = StyleSheet.create({
         flex: 1,
         borderTopLeftRadius: 18,
         borderTopRightRadius: 18,
-        backgroundColor: SHEET_BG,
+        backgroundColor: '#000000',
+        overflow: 'hidden',
     },
     sheetCanvasContent: {
         flex: 1,
@@ -1744,7 +1755,7 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     footerSolid: {
-        backgroundColor: SHEET_BG,
+        backgroundColor: 'transparent',
         paddingBottom: 8,
     },
     modalOverlay: {
@@ -1756,7 +1767,7 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0, 0, 0, 0.5)',
     },
     sheet: {
-        backgroundColor: SHEET_BG,
+        backgroundColor: 'transparent',
         borderTopLeftRadius: 18,
         borderTopRightRadius: 18,
         overflow: 'hidden',
@@ -2218,7 +2229,7 @@ const styles = StyleSheet.create({
         marginLeft: 4,
     },
     commentInputShell: {
-        backgroundColor: SHEET_BG,
+        backgroundColor: 'transparent',
         paddingBottom: 4,
     },
     commentInputShellEmbedded: {

@@ -258,16 +258,13 @@ export default function FeedPostHeader({
                 {onOverflowPress ? (
                     <GesturePressable
                         onPress={onOverflowPress}
-                        style={styles.overflowBtn}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        style={styles.menuPill}
+                        hitSlop={{ top: 6, bottom: 6, left: 8, right: 4 }}
                         accessibilityRole="button"
                         accessibilityLabel="Post options"
                     >
-                        <Icon
-                            name="list-outline"
-                            size={16}
-                            color={isOverlaid ? '#FFFFFF' : '#9CA3AF'}
-                        />
+                        <Icon name="flash" size={12} color="#FFFFFF" />
+                        <Text style={styles.menuPillText}>Menu</Text>
                     </GesturePressable>
                 ) : null}
             </View>
@@ -310,7 +307,7 @@ const styles = StyleSheet.create({
         width: '100%',
         minHeight: 56,
         paddingHorizontal: 10,
-        paddingVertical: 8,
+        paddingVertical: 6,
         justifyContent: 'center',
         backgroundColor: '#000000',
         overflow: 'visible',
@@ -325,14 +322,14 @@ const styles = StyleSheet.create({
         top: 0,
         left: 0,
         right: 0,
-        height: 108,
+        height: 128,
     },
     content: {
         zIndex: 1,
     },
     textOnlyChromeWrap: {
         paddingHorizontal: 10,
-        paddingVertical: 8,
+        paddingVertical: 6,
         marginBottom: 0,
         backgroundColor: 'transparent',
         zIndex: 10,
@@ -366,10 +363,10 @@ const styles = StyleSheet.create({
         overflow: 'visible',
     },
     right: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'flex-end',
-        gap: 2,
+        flexDirection: 'column',
+        alignItems: 'flex-end',
+        justifyContent: 'center',
+        gap: 6,
         flexShrink: 0,
     },
     avatarWrap: {
@@ -503,12 +500,21 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         color: '#D8B4FE',
     },
-    // Web: `p-2 min-w/h-[40px]`, icon `w-4 h-4`
-    overflowBtn: {
-        minWidth: 40,
-        minHeight: 40,
-        padding: 8,
+    /** Compact TikTok-style badge: translucent chip with list icon + Menu. */
+    menuPill: {
+        flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
+        gap: 4,
+        backgroundColor: 'rgba(255,255,255,0.14)',
+        borderRadius: 6,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+    },
+    menuPillText: {
+        color: '#FFFFFF',
+        fontSize: 11,
+        fontWeight: '600',
+        includeFontPadding: false,
     },
 });

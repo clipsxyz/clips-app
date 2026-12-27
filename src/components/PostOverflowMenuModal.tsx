@@ -21,12 +21,11 @@ import {
     type PlaceListKind,
 } from '../api/profilePlacePosts';
 import { placeNameFromPost } from '../utils/postPlaceName';
-import {
-    UCL_CANVAS_NAVY,
-    UCL_SHEET_GRADIENT,
-    UCL_SHEET_GRADIENT_LOCATIONS,
-    UCL_TEXT_PRIMARY,
-} from '../theme/gazetteerAmbientNative';
+import { UCL_TEXT_PRIMARY } from '../theme/gazetteerAmbientNative';
+
+/** Same page canvas as Discover: black hero, soft violet at the bottom. */
+const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
+const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 
 const ROW_ICON = UCL_TEXT_PRIMARY;
 const ROW_CHEVRON = 'rgba(255, 255, 255, 0.55)';
@@ -218,10 +217,10 @@ export default function PostOverflowMenuModal({
             <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose}>
                 <TouchableOpacity activeOpacity={1} style={styles.sheet} onPress={(e) => e.stopPropagation()}>
                     <LinearGradient
-                        colors={[...UCL_SHEET_GRADIENT]}
-                        locations={[...UCL_SHEET_GRADIENT_LOCATIONS]}
-                        start={{ x: 0.15, y: 0 }}
-                        end={{ x: 0.9, y: 1 }}
+                        colors={[...DISCOVER_CANVAS_COLORS]}
+                        locations={[...DISCOVER_CANVAS_LOCATIONS]}
+                        start={{ x: 0.5, y: 0 }}
+                        end={{ x: 0.5, y: 1 }}
                         style={styles.sheetCanvas}
                     >
                     <View style={styles.grabber} />
@@ -481,13 +480,13 @@ export default function PostOverflowMenuModal({
 const styles = StyleSheet.create({
     backdrop: {
         flex: 1,
-        backgroundColor: 'rgba(3, 9, 27, 0.72)',
+        backgroundColor: 'rgba(0, 0, 0, 0.72)',
         justifyContent: 'flex-end',
         zIndex: 9999,
         elevation: 9999,
     },
     sheet: {
-        backgroundColor: 'rgba(10, 10, 20, 0.92)',
+        backgroundColor: '#000000',
         borderTopLeftRadius: 20,
         borderTopRightRadius: 20,
         paddingBottom: 28,
@@ -497,7 +496,7 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
     },
     sheetCanvas: {
-        backgroundColor: UCL_CANVAS_NAVY,
+        backgroundColor: '#000000',
         overflow: 'hidden',
     },
     grabber: {
