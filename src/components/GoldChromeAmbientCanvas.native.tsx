@@ -166,22 +166,30 @@ function GoldChromeAmbientCanvas({ width: widthProp, height: heightProp }: Props
         };
     }, [time, reducedMotion]);
 
-    useEffect(() => {
-        if (ANDROID_LITE) return;
-        const onAppState = (next: string) => {
-            paused.value = next === 'active' ? 0 : 1;
-        };
-        const appSub = AppState.addEventListener('change', onAppState);
-        paused.value = AppState.currentState === 'active' ? 0 : 1;
-        return () => appSub.remove();
-    }, [paused]);
-
-    useFrameCallback((frameInfo) => {
+    const frameCallback = useFrameCallback((frameInfo) => {
         'worklet';
         if (ANDROID_LITE) return;
         if (reducedMotion.value === 1 || paused.value === 1) return;
         time.value = discoverAmbientTimeFromElapsedMs(frameInfo.timeSinceFirstFrame);
-    });
+    }, !ANDROID_LITE);
+
+    useEffect(() => {
+        if (ANDROID_LITE) {
+            frameCallback.setActive(false);
+            return;
+        }
+        const update = (nextState: string) => {
+            const active = nextState === 'active';
+            paused.value = active ? 0 : 1;
+            frameCallback.setActive(active);
+        };
+        const sub = AppState.addEventListener('change', update);
+        update(AppState.currentState);
+        return () => {
+            sub.remove();
+            frameCallback.setActive(false);
+        };
+    }, [frameCallback, paused]);
 
     const wave1Style = useAnimatedStyle(() => {
         'worklet';

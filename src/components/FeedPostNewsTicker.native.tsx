@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { Animated, AppState, Easing, StyleSheet, Text, View } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import FontAwesome5 from 'react-native-vector-icons/FontAwesome5';
@@ -12,6 +13,7 @@ import {
     type NewsTickerSegmentKind,
 } from '../utils/feedPostNewsTicker';
 import { subscribeFeedPostOnScreen } from '../utils/carouselResumeNative';
+import { getFeedScrollBusy, subscribeFeedScrollBusy } from '../utils/feedScrollBusyNative';
 
 const TICKER_HEIGHT = 28;
 const ICON_SIZE = 9;
@@ -97,6 +99,28 @@ export default function FeedPostNewsTicker({
     const [textWidth, setTextWidth] = useState(0);
     const [containerWidth, setContainerWidth] = useState(0);
     const [isOnScreen, setIsOnScreen] = useState(!pauseWhenOffScreen);
+    const [isScrolling, setIsScrolling] = useState(() =>
+        pauseWhenOffScreen ? getFeedScrollBusy() : false,
+    );
+    const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+    const screenFocused = useIsFocused();
+
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (next) => {
+            setAppActive(next === 'active');
+        });
+        return () => sub.remove();
+    }, []);
+
+    useEffect(() => {
+        if (!pauseWhenOffScreen) {
+            setIsScrolling(false);
+            return;
+        }
+        return subscribeFeedScrollBusy((busy) => {
+            setIsScrolling((prev) => (prev === busy ? prev : busy));
+        });
+    }, [pauseWhenOffScreen]);
 
     useEffect(() => {
         if (!pauseWhenOffScreen) {
@@ -112,9 +136,11 @@ export default function FeedPostNewsTicker({
         textWidth > 0 &&
         containerWidth > 0 &&
         textWidth > containerWidth - HORIZONTAL_INSET * 2;
+    const canAnimate = shouldScroll && isOnScreen && !isScrolling && screenFocused && appActive;
 
     useEffect(() => {
-        if (!shouldScroll || !isOnScreen) {
+        if (!canAnimate) {
+            anim.stopAnimation();
             anim.setValue(0);
             return;
         }
@@ -130,7 +156,7 @@ export default function FeedPostNewsTicker({
         );
         loop.start();
         return () => loop.stop();
-    }, [anim, textWidth, data.content, isOnScreen, shouldScroll]);
+    }, [anim, textWidth, data.content, canAnimate]);
 
     const translateX = anim.interpolate({
         inputRange: [0, 1],

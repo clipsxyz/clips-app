@@ -556,6 +556,12 @@ function PillTabs({
         return () => subscription.remove();
     }, []);
 
+    const locationKey = `${active}|${customFilterType ?? ''}|${customLocationPlaceId ?? ''}|${
+        customLocationLabel ?? customLocation ?? ''
+    }`;
+    const prevLocationKeyRef = useRef(locationKey);
+
+    // Finite 2-beat pulse only on focus/location change (never an infinite 90Hz UI-thread loop).
     useEffect(() => {
         const isActive = appState === 'active';
         if (!pillIsFocused || reducedMotionEnabled || !isActive) {
@@ -563,28 +569,25 @@ function PillTabs({
             locationPulse.value = 1;
             return;
         }
-
+        cancelAnimation(locationPulse);
+        locationPulse.value = 1;
         locationPulse.value = withRepeat(
             withSequence(
-                withTiming(1.35, { duration: 800 }),
-                withTiming(1, { duration: 800 })
+                withTiming(1.3, { duration: 420 }),
+                withTiming(1, { duration: 420 }),
             ),
-            -1,
-            true
+            2,
+            false,
         );
         return () => cancelAnimation(locationPulse);
-    }, [pillIsFocused, reducedMotionEnabled, appState, locationPulse]);
+    }, [pillIsFocused, reducedMotionEnabled, appState, locationKey, locationPulse]);
 
     const locationDotAnimatedStyle = useAnimatedStyle(() => ({
         transform: [{ scale: locationPulse.value }],
-        opacity: interpolate(locationPulse.value, [1, 1.35], [1, 0.5]),
+        opacity: interpolate(locationPulse.value, [1, 1.3], [1, 0.55]),
     }));
 
     // One-shot scale pulse + soft glow/ripple each time the active location changes.
-    const locationKey = `${active}|${customFilterType ?? ''}|${customLocationPlaceId ?? ''}|${
-        customLocationLabel ?? customLocation ?? ''
-    }`;
-    const prevLocationKeyRef = useRef(locationKey);
     useEffect(() => {
         if (prevLocationKeyRef.current === locationKey) return;
         prevLocationKeyRef.current = locationKey;
@@ -2969,6 +2972,23 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     const feedScrollingRef = useRef(false);
     const feedScrollIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const feedVideoSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const homeTabScrollToTopPendingRef = useRef(false);
+    const homeTabSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const FEED_VIDEO_SETTLE_DEBOUNCE_MS = 65;
+    const clearFeedVideoSettleTimer = () => {
+        if (feedVideoSettleTimerRef.current) {
+            clearTimeout(feedVideoSettleTimerRef.current);
+            feedVideoSettleTimerRef.current = null;
+        }
+    };
+    const clearHomeTabSettleTimer = () => {
+        homeTabScrollToTopPendingRef.current = false;
+        if (homeTabSettleTimerRef.current) {
+            clearTimeout(homeTabSettleTimerRef.current);
+            homeTabSettleTimerRef.current = null;
+        }
+    };
     /** Offset at touch-down and whether the finger has actually displaced the list. */
     const feedScrollDragOriginRef = useRef(0);
     const feedScrollDragMovedRef = useRef(false);
@@ -3316,13 +3336,14 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             clearTimeout(autoplayTimerRef.current);
             autoplayTimerRef.current = null;
         }
-        // Mid-scroll handoff: keep a single decoder. Warm-mounting the incoming MP4
-        // beside the current owner froze the on-screen card on this Oppo while the
-        // neighbor kept playing. Promote the landing clip as soon as it is the target.
+        // Never initialize or mount a new ExoPlayer mid-fling on the UI thread — record
+        // the landing candidate for scroll settle while still honoring immediate silence.
         if (feedScrollingRef.current) {
             if (feedAutoplayAllowedRef.current && postId && !feedAutoplayOverlayBlocks()) {
                 lastViewableVideoPostIdRef.current = String(postId);
-            } else if (!feedAutoplayAllowedRef.current || !postId) {
+                return;
+            }
+            if (!feedAutoplayAllowedRef.current || !postId) {
                 lastViewableVideoPostIdRef.current = null;
                 if (force) {
                     activeVideoPostIdRef.current = null;
@@ -3590,7 +3611,21 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 `[FEEDPIN] release restY=${Math.round(feedScrollRestOffsetRef.current)} visible=${lastVisiblePostIdsRef.current.join(',')} video=${lastViewableVideoPostIdRef.current ?? 'none'}`,
             );
         }
-        scheduleActiveFeedVideoRef.current(landingId, true);
+        clearFeedVideoSettleTimer();
+        if (!landingId) {
+            scheduleActiveFeedVideoRef.current(null, true);
+        } else if (String(landingId) === String(activeVideoPostIdRef.current)) {
+            // Reuse the already-mounted ExoPlayer without an Init/Release cycle.
+            setFeedAudioFocusPostId(String(landingId));
+        } else {
+            const targetId = String(landingId);
+            feedVideoSettleTimerRef.current = setTimeout(() => {
+                feedVideoSettleTimerRef.current = null;
+                if (feedScrollingRef.current || feedFingerDownRef.current) return;
+                if (!feedAutoplayAllowedRef.current || feedAutoplayOverlayBlocks()) return;
+                scheduleActiveFeedVideoRef.current(targetId, true);
+            }, FEED_VIDEO_SETTLE_DEBOUNCE_MS);
+        }
         if (feedAutoplayAllowedRef.current) {
             const warmAnchor = landingId ?? lastVisiblePostIdsRef.current[0] ?? null;
             const warmId = warmAnchor
@@ -3681,6 +3716,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             clearTimeout(autoplayTimerRef.current);
             autoplayTimerRef.current = null;
         }
+        clearFeedVideoSettleTimer();
         if (!scrolling) {
             // Definitive rest (momentum/scroll end): drop the fallback debounce and
             // hand playback to the top-most visible card now instead of waiting out
@@ -3699,6 +3735,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         // enforced by the viewport tracker (`setActiveFeedVideoPostId`), which stays
         // frozen while `feedScrollingRef` is true and re-picks the active card on
         // release. `feedScrollingRef` is still raised to suppress mid-drag remounts.
+        if (!feedScrollingRef.current) {
+            setFeedScrollBusy(true);
+        }
         feedScrollingRef.current = true;
         setFeedListIsScrolling(true);
         armFeedScrollSettle();
@@ -3718,9 +3757,12 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         }
     }, [feedNativeVideoSuspended, feedAutoplayAllowed]);
 
-    // Drop any warm neighbor when the feed unmounts so a later mount cannot inherit a stale id.
+    // Drop any warm neighbor and pending settle timer when the feed unmounts.
     useEffect(() => {
         return () => {
+            clearFeedVideoSettleTimer();
+            clearHomeTabSettleTimer();
+            setFeedScrollBusy(false);
             setFeedPreloadPostIds([]);
             setWarmFeedVideoPostId(null);
         };
@@ -3846,19 +3888,16 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 setFeedAudioFocusPostId(null);
                 scheduleActiveFeedVideoRef.current(null, true);
             }
-            // Keep audio on the decoder owner. Publishing a peek as audio-primary
-            // while another card still held the TextureView froze the on-screen MP4
-            // and left the neighbor playing on this Oppo.
+            // Mid-fling: prefetch bytes and mute the outgoing card via audio focus, but
+            // defer ExoPlayer init/release until scroll settle to avoid 2x codec churn per fling.
             if (
                 feedScrollingRef.current &&
                 nextId &&
                 (feedScrollDragMovedRef.current || !feedFingerDownRef.current)
             ) {
                 warmFeedLandingCandidate(String(nextId), false);
-                // Hand the decoder to the landing clip as it enters, instead of
-                // mounting a second on-screen player beside the outgoing card.
                 if (String(nextId) !== String(activeVideoPostIdRef.current)) {
-                    scheduleActiveFeedVideoRef.current(String(nextId), true);
+                    setFeedAudioFocusPostId(String(nextId));
                 }
             }
             // Height stays settle-gated. Playback follows the landing clip so the
@@ -3946,6 +3985,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 clearTimeout(feedScrollIdleTimerRef.current);
                 feedScrollIdleTimerRef.current = null;
             }
+            clearFeedVideoSettleTimer();
             setFeedScrollBusy(false);
             suppressFeedViewabilityRef.current = false;
             // Feed is frontmost again: release any held (paused) viewer surface so the
@@ -4016,6 +4056,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                     clearTimeout(autoplayTimerRef.current);
                     autoplayTimerRef.current = null;
                 }
+                clearFeedVideoSettleTimer();
+                clearHomeTabSettleTimer();
+                setFeedScrollBusy(false);
                 // Pause decode while covered (Discover / Scenes / profile). Keep
                 // lastViewable / scenes handoff so focus restore is instant.
                 activeVideoPostIdRef.current = null;
@@ -4183,6 +4226,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             clearTimeout(feedScrollIdleTimerRef.current);
             feedScrollIdleTimerRef.current = null;
         }
+        clearFeedVideoSettleTimer();
+        clearHomeTabSettleTimer();
+        setFeedScrollBusy(false);
     }, [feedFetchFilter]);
 
     React.useEffect(() => {
@@ -4721,16 +4767,120 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
      */
     const consumedResetHomeFeedTokenRef = React.useRef<number | string | null>(null);
 
+    /**
+     * Complete programmatic Home-tab scroll-to-top: ensure offset is truly 0 (so the
+     * `YOUR SHORTS` rail at the top is fully visible), clear scroll-busy state (Android
+     * does not reliably emit `onMomentumScrollEnd` for programmatic scrolls), and start
+     * the opening video immediately.
+     */
+    const finishHomeTabScrollToTop = useCallback(() => {
+        const hadResidualOffset = feedScrollYRef.current > 2;
+        clearHomeTabSettleTimer();
+        if (hadResidualOffset) {
+            scrollFeedToOffset('homeTabScrollToTopSnap', { offset: 0, animated: false });
+        }
+        feedFingerDownRef.current = false;
+        feedScrollDragMovedRef.current = false;
+        feedScrollYRef.current = 0;
+        feedScrollDragOriginRef.current = 0;
+        feedScrollRestOffsetRef.current = 0;
+        feedScrollGoingDownRef.current = false;
+        clearFeedVideoSettleTimer();
+        setFeedScrollBusy(false);
+        markFeedScrolling(false);
+        const firstVideoPostId = openingPostVideoIdForColdStart(flatForRenderRef.current);
+        if (
+            firstVideoPostId &&
+            isFeedFocusedRef.current &&
+            feedAutoplayAllowedRef.current &&
+            !feedAutoplayOverlayBlocks()
+        ) {
+            lastViewableVideoPostIdRef.current = firstVideoPostId;
+            clearFeedVideoSettleTimer();
+            setFeedAudioFocusPostId(firstVideoPostId);
+            scheduleActiveFeedVideoRef.current(firstVideoPostId, true);
+        }
+    }, [feedAutoplayOverlayBlocks, scrollFeedToOffset]);
+
     /** Footer Home tab — same as web `goHomeFeed` / `resetFeed`. */
     useEffect(() => {
         const token = route?.params?.resetHomeFeedAt;
         if (token == null) return;
         if (consumedResetHomeFeedTokenRef.current === token) return;
         consumedResetHomeFeedTokenRef.current = token;
+        const targetNational = user?.national || defaultNational;
+        const alreadyOnHomeNational =
+            !showFollowingFeed && !customLocation && active === targetNational;
+        const hasLoadedPosts = pagesRef.current.some((page) => page.length > 0);
+        const hasStoriesRailItems = stories24Items.some(
+            (item) =>
+                !isStories24AddYoursHandle(item.handle) &&
+                Boolean(item.storyId || (item.storyIds && item.storyIds.length > 0)),
+        );
+        const missingStoriesRail =
+            hasStoriesRailItems &&
+            !flatForRenderRef.current.some((row) => row.kind === 'stories24');
+
+        clearPinScrollTimers();
+        clearFeedVideoSettleTimer();
+        clearHomeTabSettleTimer();
+        loadMoreScrollAnchorRef.current = null;
+
+        if (alreadyOnHomeNational && hasLoadedPosts && !missingStoriesRail) {
+            void clearPendingLocationFeed();
+            const curY = feedScrollYRef.current;
+            const firstVideoPostId = openingPostVideoIdForColdStart(flatForRenderRef.current);
+            if (
+                curY > 8 &&
+                activeVideoPostIdRef.current &&
+                String(activeVideoPostIdRef.current) !== String(firstVideoPostId ?? '')
+            ) {
+                activeVideoPostIdRef.current = null;
+                setActiveFeedVideoPostId(null);
+                setFeedAudioFocusPostId(null);
+            }
+            feedFingerDownRef.current = false;
+            feedScrollDragMovedRef.current = false;
+            feedScrollDragOriginRef.current = 0;
+            feedScrollGoingDownRef.current = false;
+            if (curY > 2) {
+                homeTabScrollToTopPendingRef.current = true;
+                scrollFeedToOffset('homeTabScrollToTop', { offset: 0, animated: true });
+                homeTabSettleTimerRef.current = setTimeout(() => {
+                    finishHomeTabScrollToTop();
+                }, 380);
+            } else {
+                scrollFeedToOffset('homeTabScrollToTop', { offset: 0, animated: true });
+                finishHomeTabScrollToTop();
+            }
+            return;
+        }
+
+        // Reset scroll & video state before reloading so `canShowStories24Rail` sees y=0
+        // and the opening video seeds cleanly once page 1 lands.
+        feedFingerDownRef.current = false;
+        feedScrollDragMovedRef.current = false;
+        feedScrollYRef.current = 0;
+        feedScrollDragOriginRef.current = 0;
+        feedScrollRestOffsetRef.current = 0;
+        feedScrollGoingDownRef.current = false;
+        feedScrollingRef.current = false;
+        setFeedListIsScrolling(false);
+        setFeedScrollBusy(false);
+        if (feedScrollIdleTimerRef.current) {
+            clearTimeout(feedScrollIdleTimerRef.current);
+            feedScrollIdleTimerRef.current = null;
+        }
+        activeVideoPostIdRef.current = null;
+        lastViewableVideoPostIdRef.current = null;
+        setActiveFeedVideoPostId(null);
+        setFeedAudioFocusPostId(null);
+        scrollFeedToOffset('homeTabReset', { offset: 0, animated: false });
+
         void (async () => {
             await clearPendingLocationFeed();
             setShowFollowingFeed(false);
-            setActive(user?.national || defaultNational);
+            setActive(targetNational);
             setCustomLocation(null);
             setCustomLocationLabel(null);
             setCustomLocationPlaceId(null);
@@ -4742,7 +4892,17 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             setError(null);
             setReloadTick((t) => t + 1);
         })();
-    }, [route?.params?.resetHomeFeedAt, user?.national, defaultNational]);
+    }, [
+        route?.params?.resetHomeFeedAt,
+        user?.national,
+        defaultNational,
+        showFollowingFeed,
+        customLocation,
+        active,
+        stories24Items,
+        scrollFeedToOffset,
+        finishHomeTabScrollToTop,
+    ]);
 
     /**
      * Clear the reset/location params once this screen is focused again.
@@ -7855,6 +8015,8 @@ onVisitProfile={() =>
                     // scrollToOffset while a thumb is already on the list.
                     feedFingerDownRef.current = true;
                     clearPinScrollTimers();
+                    clearFeedVideoSettleTimer();
+                    clearHomeTabSettleTimer();
                 }}
                 onTouchEnd={() => {
                     if (!feedScrollDragMovedRef.current) {
@@ -7870,6 +8032,7 @@ onVisitProfile={() =>
                     feedFingerDownRef.current = true;
                     feedScrollRestingRef.current = false;
                     clearPinScrollTimers();
+                    clearHomeTabSettleTimer();
                     if (FEED_PIN_DEBUG_LOGS) {
                         console.log(`[FEEDPIN] beginDrag y=${Math.round(feedScrollYRef.current)}`);
                     }
@@ -7899,26 +8062,8 @@ onVisitProfile={() =>
                     feedScrollDragMovedRef.current = true;
                     markFeedScrolling();
                     // Coast warm: finger is already up; seed the landing candidate so
-                    // its first MP4 range can fetch during momentum (active + height stay frozen).
+                    // its first MP4 range can fetch during momentum without churning ExoPlayer.
                     warmFeedLandingCandidate(lastViewableVideoPostIdRef.current, true);
-                    {
-                        const landing = lastViewableVideoPostIdRef.current;
-                        if (
-                            landing &&
-                            String(landing) !== String(activeVideoPostIdRef.current)
-                        ) {
-                            const landingOnScreen = feedPostIdIsOnScreen(
-                                landing,
-                                lastOnScreenPostIdsRef.current,
-                                lastPartialPostIdsRef.current,
-                            );
-                            if (landingOnScreen) {
-                                scheduleActiveFeedVideoRef.current(String(landing), true);
-                            } else if (Platform.OS !== 'android') {
-                                setWarmFeedVideoPostId(String(landing));
-                            }
-                        }
-                    }
                 }}
                 onMomentumScrollEnd={(e) => {
                     // Momentum has stopped — release the scroll freeze immediately rather
@@ -7973,26 +8118,8 @@ onVisitProfile={() =>
                         return;
                     }
                     // Finger up: prefetch the landing clip immediately so rest-stop / coast
-                    // can warm bytes before (or while) settle promotes active. Height stays frozen.
+                    // can warm bytes before settle promotes ExoPlayer.
                     warmFeedLandingCandidate(lastViewableVideoPostIdRef.current, true);
-                    {
-                        const landing = lastViewableVideoPostIdRef.current;
-                        if (
-                            landing &&
-                            String(landing) !== String(activeVideoPostIdRef.current)
-                        ) {
-                            const landingOnScreen = feedPostIdIsOnScreen(
-                                landing,
-                                lastOnScreenPostIdsRef.current,
-                                lastPartialPostIdsRef.current,
-                            );
-                            if (landingOnScreen) {
-                                scheduleActiveFeedVideoRef.current(String(landing), true);
-                            } else if (Platform.OS !== 'android') {
-                                setWarmFeedVideoPostId(String(landing));
-                            }
-                        }
-                    }
                     // Gate on release velocity: if the finger lifted at rest (vy ~ 0),
                     // hand the active slot to the top-most visible card instantly. If it
                     // still had velocity, treat as a fling — keep the freeze so
@@ -8084,6 +8211,12 @@ onVisitProfile={() =>
                     if (y > feedScrollYRef.current + 2) feedScrollGoingDownRef.current = true;
                     else if (y < feedScrollYRef.current - 2) feedScrollGoingDownRef.current = false;
                     feedScrollYRef.current = y;
+                    if (homeTabScrollToTopPendingRef.current) {
+                        if (y <= 4) {
+                            finishHomeTabScrollToTop();
+                        }
+                        return;
+                    }
                     // After a rest release, the throttled trailing onScroll repeats the
                     // resting offset — ignore it so it cannot re-arm the debounce and
                     // delay playback.

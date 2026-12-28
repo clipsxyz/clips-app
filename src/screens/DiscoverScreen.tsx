@@ -211,8 +211,8 @@ function DiscoverLocationRailCard({
     useEffect(() => {
         cancelAnimation(kenBurns);
         kenBurns.value = 0;
-        // Still Ken Burns only when we are not showing a live video preview.
-        if (reducedMotion || !uri || playVideo || faceSafeCrop) return;
+        // Still Ken Burns only when Discover is actually focused and not showing a live video preview.
+        if (!screenFocused || reducedMotion || !uri || playVideo || faceSafeCrop) return;
         const delayMs = (index % 5) * 320;
         const duration = KEN_BURNS_MS + (index % 3) * 450;
         kenBurns.value = withDelay(
@@ -229,7 +229,7 @@ function DiscoverLocationRailCard({
         return () => {
             cancelAnimation(kenBurns);
         };
-    }, [faceSafeCrop, index, kenBurns, playVideo, reducedMotion, uri]);
+    }, [faceSafeCrop, index, kenBurns, playVideo, reducedMotion, screenFocused, uri]);
 
     const kenBurnsStyle = useAnimatedStyle(() => {
         if (reducedMotion || playVideo) {
