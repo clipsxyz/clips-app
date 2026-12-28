@@ -61,6 +61,23 @@ export interface BoostAnalytics {
 // Mock boosted posts storage (fallback when backend unavailable)
 let boostedPosts: BoostedPost[] = [];
 
+// Short-TTL in-memory cache for /boost/active-ids so pagination pages do not
+// re-hit the network on every scroll batch. Invalidated on boost mutations.
+const ACTIVE_BOOST_IDS_CACHE_TTL_MS = 60_000;
+const activeBoostIdsCache = new Map<BoostFeedType, { ids: string[]; expiresAt: number }>();
+const activeBoostIdsInFlight = new Map<BoostFeedType, Promise<string[]>>();
+
+/** Clear cached active boost IDs after starting, extending, pausing, resuming, or stopping a boost. */
+export function invalidateActiveBoostCache(feedType?: BoostFeedType): void {
+  if (feedType) {
+    activeBoostIdsCache.delete(feedType);
+    activeBoostIdsInFlight.delete(feedType);
+    return;
+  }
+  activeBoostIdsCache.clear();
+  activeBoostIdsInFlight.clear();
+}
+
 // (legacy) boost duration handled dynamically based on selected duration.
 
 function notifyBoostActivated(postId: string, feedType?: BoostFeedType): void {
@@ -95,6 +112,7 @@ export function rememberActiveBoostLocally(
   userId = '',
   durationHours = 6,
 ): void {
+  invalidateActiveBoostCache(feedType);
   const id = String(postId);
   const now = Date.now();
   const expiresAt = now + Math.max(1, durationHours) * 60 * 60 * 1000;
@@ -191,6 +209,7 @@ export async function activateBoost(
                 goal: meta?.goal,
                 placements: meta?.placements ?? 'feed',
             });
+            invalidateActiveBoostCache(feedType);
             notifyBoostActivated(postId, feedType);
             const now = Date.now();
             const expiresAt =
@@ -223,6 +242,7 @@ export async function activateBoost(
         existingBoost.expiresAt += durationHours * 60 * 60 * 1000;
         existingBoost.price += price;
         existingBoost.isActive = true;
+        invalidateActiveBoostCache(feedType);
         notifyBoostActivated(postId, feedType);
         await markPostBoostedLocally(postId, feedType);
         return existingBoost;
@@ -243,6 +263,7 @@ export async function activateBoost(
         isActive: true,
     };
     boostedPosts.push(boostedPost);
+    invalidateActiveBoostCache(feedType);
     notifyBoostActivated(postId, feedType);
     await markPostBoostedLocally(postId, feedType);
     return boostedPost;
@@ -304,11 +325,39 @@ export async function getActiveBoost(postId: string): Promise<BoostedPost | null
 export async function getActiveBoostedPostIds(feedType: BoostFeedType): Promise<string[]> {
     const useLaravel = (await import('../config/runtimeEnv')).isLaravelApiEnabled();
     if (useLaravel) {
-        try {
-            return (await apiClient.getActiveBoostedPostIdsApi(feedType)).map(String);
-        } catch {
-            // Backend down (e.g. ERR_CONNECTION_REFUSED) – use in-memory so feed still loads
+        const now = Date.now();
+        const cached = activeBoostIdsCache.get(feedType);
+        if (cached && cached.expiresAt > now) {
+            return cached.ids;
         }
+        const existingInFlight = activeBoostIdsInFlight.get(feedType);
+        if (existingInFlight) {
+            return existingInFlight;
+        }
+        const req = apiClient
+            .getActiveBoostedPostIdsApi(feedType)
+            .then((rawIds) => {
+                const ids = rawIds.map(String);
+                activeBoostIdsCache.set(feedType, {
+                    ids,
+                    expiresAt: Date.now() + ACTIVE_BOOST_IDS_CACHE_TTL_MS,
+                });
+                return ids;
+            })
+            .catch(() => {
+                // Backend down (e.g. ERR_CONNECTION_REFUSED) – use in-memory so feed still loads
+                const fallbackNow = Date.now();
+                return boostedPosts
+                    .filter((bp) => bp.isActive && bp.expiresAt > fallbackNow && bp.feedType === feedType)
+                    .map((bp) => String(bp.postId));
+            })
+            .finally(() => {
+                if (activeBoostIdsInFlight.get(feedType) === req) {
+                    activeBoostIdsInFlight.delete(feedType);
+                }
+            });
+        activeBoostIdsInFlight.set(feedType, req);
+        return req;
     }
     const now = Date.now();
     const active = boostedPosts.filter(
@@ -318,25 +367,33 @@ export async function getActiveBoostedPostIds(feedType: BoostFeedType): Promise<
 }
 
 /**
- * All actively boosted posts → feedType map (for legal Sponsored labeling on any tab).
+ * Actively boosted posts → feedType map, fetched in parallel through the short-TTL cache.
  */
-export async function getAllActiveBoostLabels(): Promise<Map<string, BoostFeedType>> {
+export async function getAllActiveBoostLabels(
+    feedTypes: BoostFeedType[] = ['local', 'regional', 'national'],
+): Promise<Map<string, BoostFeedType>> {
     const map = new Map<string, BoostFeedType>();
+    const allowed = new Set<BoostFeedType>(feedTypes);
     const now = Date.now();
     for (const bp of boostedPosts) {
-        if (bp.isActive && bp.expiresAt > now) {
+        if (bp.isActive && bp.expiresAt > now && allowed.has(bp.feedType)) {
             map.set(String(bp.postId), bp.feedType);
         }
     }
     const useLaravel = (await import('../config/runtimeEnv')).isLaravelApiEnabled();
     if (useLaravel) {
-        for (const feedType of ['local', 'regional', 'national'] as BoostFeedType[]) {
-            try {
-                const ids = await apiClient.getActiveBoostedPostIdsApi(feedType);
-                for (const id of ids) map.set(String(id), feedType);
-            } catch {
-                // ignore per-type failures
-            }
+        const results = await Promise.all(
+            feedTypes.map(async (feedType) => {
+                try {
+                    const ids = await getActiveBoostedPostIds(feedType);
+                    return { feedType, ids };
+                } catch {
+                    return { feedType, ids: [] as string[] };
+                }
+            }),
+        );
+        for (const { feedType, ids } of results) {
+            for (const id of ids) map.set(String(id), feedType);
         }
     }
     return map;
@@ -471,6 +528,7 @@ export async function updateBoostDelivery(
     if (useLaravel) {
         await apiClient.updateBoostDeliveryApi(postId, action);
     }
+    invalidateActiveBoostCache();
     return getBoostWindow(postId);
 }
 
@@ -603,6 +661,7 @@ export async function confirmBoostCheckout(sessionId: string): Promise<{ post_id
         body: JSON.stringify({ session_id: sessionId }),
     }) as { post_id?: string; feed_type?: BoostFeedType; error?: string };
     if (data?.error) throw new Error(data.error);
+    invalidateActiveBoostCache(data?.feed_type);
     return { post_id: data?.post_id, feed_type: data?.feed_type };
 }
 

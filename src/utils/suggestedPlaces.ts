@@ -268,6 +268,9 @@ export function findPlaceMatchedPosts(
   for (let index = 0; index < posts.length; index++) {
     const post = posts[index];
     if (excludeOwn && handle && post.userHandle.trim().toLowerCase() === handle) continue;
+    if (post.isCurated || post.sourceType === 'rss' || post.userHandle.trim().toLowerCase() === 'gazetteerdigest') {
+      continue;
+    }
     if (post.isFollowing) continue;
     const hit = findBestPlaceMatch(post, buckets, includePosterRegionalNational);
     if (!hit) continue;

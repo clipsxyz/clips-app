@@ -31,11 +31,15 @@ export default function FeedLocationScanningLoader({ placeLabel }: Props) {
     const statuses = useMemo(
         () => [
             `Scanning ${place}…`,
-            'Checking local stories…',
-            'Mapping nearby posts…',
+            `Checking ${place} stories…`,
+            `Loading ${place} feed…`,
         ],
         [place],
     );
+    const subtitle =
+        place === 'this place'
+            ? 'Loading Gazetteer feed'
+            : `Looking through ${place} on Gazetteer`;
 
     useEffect(() => {
         if (reducedMotionEnabled) {
@@ -134,7 +138,7 @@ export default function FeedLocationScanningLoader({ placeLabel }: Props) {
                 {statuses[statusIndex]}
             </Text>
             <Text style={styles.subtitle} numberOfLines={1}>
-                Looking through Gazetteer nearby
+                {subtitle}
             </Text>
         </View>
     );

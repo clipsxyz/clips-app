@@ -58,6 +58,8 @@ export async function filterVisibleFeedPosts(
     }
 }
 
+const DEFAULT_NATIVE_FEED_LIMIT = 12;
+
 export async function fetchVisibleFeedPage(
     params: NativeFeedFetchParams,
     archivedIds?: Set<string>,
@@ -66,7 +68,7 @@ export async function fetchVisibleFeedPage(
         const page = await fetchPostsPage(
             params.filter,
             params.cursor,
-            params.limit ?? 8,
+            params.limit ?? DEFAULT_NATIVE_FEED_LIMIT,
             params.viewerUserId,
             params.userLocal ?? '',
             params.userRegional ?? '',

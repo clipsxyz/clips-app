@@ -177,6 +177,24 @@ describe('national scope resolves sub-locations from the author profile', () => 
 
     it('does not pull non-Ireland tags onto the Ireland feed', () => {
         expect(postMatchesLocationTab(englishPost, 'ireland')).toBe(false);
+
+        const northernIrelandDigest = {
+            ...englishPost,
+            id: 'ni-digest',
+            userHandle: 'GazetteerDigest',
+            userLocal: undefined,
+            userRegional: undefined,
+            userNational: undefined,
+            locationLabel: 'Northern Ireland',
+            locationLocal: 'Northern Ireland',
+            locationRegional: 'Northern Ireland',
+            locationNational: 'United Kingdom',
+            locationIso2: 'GB',
+        } as Post;
+        expect(postMatchesLocationTab(northernIrelandDigest, 'ireland')).toBe(false);
+        expect(filterPostsForLocationFeed([galwayPost, northernIrelandDigest], 'ireland').map((p) => p.id)).toEqual([
+            galwayPost.id,
+        ]);
     });
 
     it('still scopes a Galway author to its own city feed and not Dublin or Cork', () => {

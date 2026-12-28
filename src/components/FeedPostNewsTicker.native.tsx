@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import FontAwesome5 from 'react-native-vector-icons/FontAwesome5';
 import type { Post } from '../types';
@@ -10,13 +11,17 @@ import {
     type NewsTickerSegment,
     type NewsTickerSegmentKind,
 } from '../utils/feedPostNewsTicker';
+import { subscribeFeedPostOnScreen } from '../utils/carouselResumeNative';
 
-const TICKER_HEIGHT = 22;
-const ICON_SIZE = 8;
+const TICKER_HEIGHT = 28;
+const ICON_SIZE = 9;
+const HORIZONTAL_INSET = 10;
 
 type Props = {
     post: Post;
     carouselIndex?: number;
+    /** Pause marquee Animated.loop when this post card scrolls off-screen in FeedScreen. */
+    pauseWhenOffScreen?: boolean;
 };
 
 function segmentKicker(kind: NewsTickerSegmentKind): string {
@@ -68,10 +73,10 @@ function renderSegments(segments: NewsTickerSegment[], passKey: string): React.R
                     <SegmentIcon kind={segment.kind} />
                 </View>
                 <View style={styles.textCol}>
-                    <Text style={styles.kicker} numberOfLines={1}>
+                    <Text style={styles.kicker} numberOfLines={1} ellipsizeMode="tail">
                         {segmentKicker(segment.kind)}
                     </Text>
-                    <Text style={styles.title} numberOfLines={1}>
+                    <Text style={styles.title} numberOfLines={1} ellipsizeMode="tail">
                         {segment.text}
                     </Text>
                 </View>
@@ -80,15 +85,39 @@ function renderSegments(segments: NewsTickerSegment[], passKey: string): React.R
     ));
 }
 
-export default function FeedPostNewsTicker({ post, carouselIndex = 0 }: Props) {
+export default function FeedPostNewsTicker({
+    post,
+    carouselIndex = 0,
+    pauseWhenOffScreen = false,
+}: Props) {
     const slideCount = tickerSlideCount(post);
     const data = buildFeedPostNewsTicker(post, carouselIndex, slideCount >= 2 ? slideCount : undefined);
 
     const anim = useRef(new Animated.Value(0)).current;
     const [textWidth, setTextWidth] = useState(0);
+    const [containerWidth, setContainerWidth] = useState(0);
+    const [isOnScreen, setIsOnScreen] = useState(!pauseWhenOffScreen);
 
     useEffect(() => {
-        if (textWidth <= 0) return;
+        if (!pauseWhenOffScreen) {
+            setIsOnScreen(true);
+            return;
+        }
+        return subscribeFeedPostOnScreen(String(post.id), (onScreen) => {
+            setIsOnScreen((prev) => (prev === onScreen ? prev : onScreen));
+        });
+    }, [pauseWhenOffScreen, post.id]);
+
+    const shouldScroll =
+        textWidth > 0 &&
+        containerWidth > 0 &&
+        textWidth > containerWidth - HORIZONTAL_INSET * 2;
+
+    useEffect(() => {
+        if (!shouldScroll || !isOnScreen) {
+            anim.setValue(0);
+            return;
+        }
         anim.setValue(0);
         const duration = Math.max(10000, textWidth * 36);
         const loop = Animated.loop(
@@ -101,7 +130,7 @@ export default function FeedPostNewsTicker({ post, carouselIndex = 0 }: Props) {
         );
         loop.start();
         return () => loop.stop();
-    }, [anim, textWidth, data.content]);
+    }, [anim, textWidth, data.content, isOnScreen, shouldScroll]);
 
     const translateX = anim.interpolate({
         inputRange: [0, 1],
@@ -109,13 +138,19 @@ export default function FeedPostNewsTicker({ post, carouselIndex = 0 }: Props) {
     });
 
     return (
-        <View style={styles.scrim}>
+        <View
+            style={styles.scrim}
+            onLayout={(e) => {
+                const w = Math.round(e.nativeEvent.layout.width);
+                if (w > 0) setContainerWidth((prev) => (prev === w ? prev : w));
+            }}
+        >
             <Animated.View
                 style={[
                     styles.animatedTrack,
-                    {
-                        transform: [{ translateX }],
-                    },
+                    shouldScroll
+                        ? { transform: [{ translateX }] }
+                        : null,
                 ]}
             >
                 <View
@@ -128,10 +163,32 @@ export default function FeedPostNewsTicker({ post, carouselIndex = 0 }: Props) {
                 </View>
                 <View style={styles.scrollingRow}>
                     {renderSegments(data.segments, 'a')}
-                    <Text style={styles.gap}>{TICKER_SEGMENT_GAP}</Text>
-                    {renderSegments(data.segments, 'b')}
+                    {shouldScroll ? (
+                        <>
+                            <Text style={styles.gap}>{TICKER_SEGMENT_GAP}</Text>
+                            {renderSegments(data.segments, 'b')}
+                        </>
+                    ) : null}
                 </View>
             </Animated.View>
+            {shouldScroll ? (
+                <>
+                    <LinearGradient
+                        pointerEvents="none"
+                        colors={['rgba(0, 0, 0, 0.85)', 'rgba(0, 0, 0, 0)']}
+                        start={{ x: 0, y: 0.5 }}
+                        end={{ x: 1, y: 0.5 }}
+                        style={styles.edgeFadeLeft}
+                    />
+                    <LinearGradient
+                        pointerEvents="none"
+                        colors={['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0.85)']}
+                        start={{ x: 0, y: 0.5 }}
+                        end={{ x: 1, y: 0.5 }}
+                        style={styles.edgeFadeRight}
+                    />
+                </>
+            ) : null}
         </View>
     );
 }
@@ -143,14 +200,16 @@ const styles = StyleSheet.create({
         height: TICKER_HEIGHT,
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: 'rgba(0, 0, 0, 0.6)',
+        backgroundColor: 'rgba(0, 0, 0, 0.68)',
         overflow: 'hidden',
         position: 'relative',
         zIndex: 0,
     },
     animatedTrack: {
         position: 'absolute',
-        left: 8,
+        left: HORIZONTAL_INSET,
+        top: 0,
+        bottom: 0,
         flexDirection: 'row',
         flexWrap: 'nowrap',
         alignItems: 'center',
@@ -168,14 +227,14 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         flexWrap: 'nowrap',
         flexShrink: 0,
-        paddingLeft: 4,
-        paddingRight: 6,
+        paddingLeft: 3,
+        paddingRight: 7,
     },
     iconWell: {
-        width: 14,
-        height: 14,
-        borderRadius: 7,
-        marginRight: 4,
+        width: 15,
+        height: 15,
+        borderRadius: 7.5,
+        marginRight: 5,
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: 'rgba(255, 255, 255, 0.14)',
@@ -186,33 +245,58 @@ const styles = StyleSheet.create({
     textCol: {
         flexShrink: 0,
         justifyContent: 'center',
+        maxWidth: 165,
     },
     kicker: {
         color: 'rgba(255, 255, 255, 0.72)',
-        fontSize: 6,
-        lineHeight: 7,
+        fontSize: 6.5,
+        lineHeight: 8,
         fontWeight: '700',
-        letterSpacing: 0.6,
+        letterSpacing: 0.5,
         textTransform: 'uppercase',
+        includeFontPadding: false,
+        textAlignVertical: 'center',
     },
     title: {
         color: '#FFFFFF',
-        fontSize: 9,
-        lineHeight: 11,
+        fontSize: 9.5,
+        lineHeight: 12,
         fontWeight: '700',
         flexShrink: 0,
+        includeFontPadding: false,
+        textAlignVertical: 'center',
     },
     gap: {
-        color: '#FFFFFF',
-        fontSize: 9,
+        color: 'rgba(255, 255, 255, 0.75)',
+        fontSize: 9.5,
+        lineHeight: 12,
         fontWeight: '600',
         letterSpacing: 0.3,
         flexShrink: 0,
+        includeFontPadding: false,
+        textAlignVertical: 'center',
+    },
+    edgeFadeLeft: {
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        bottom: 0,
+        width: 14,
+        zIndex: 2,
+    },
+    edgeFadeRight: {
+        position: 'absolute',
+        right: 0,
+        top: 0,
+        bottom: 0,
+        width: 14,
+        zIndex: 2,
     },
     measureRow: {
         position: 'absolute',
         left: 0,
         top: 0,
+        bottom: 0,
         flexDirection: 'row',
         flexWrap: 'nowrap',
         alignItems: 'center',

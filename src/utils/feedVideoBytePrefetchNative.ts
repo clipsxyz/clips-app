@@ -57,11 +57,19 @@ export function resolveFeedVideoPrefetchUri(post: Post): string | null {
 }
 
 export function setFeedVideoPrefetchCatalog(posts: Post[]): void {
-    catalog.clear();
+    const nextIds = new Set<string>();
     for (const post of posts) {
+        const id = String(post.id);
+        nextIds.add(id);
+        if (catalog.has(id)) continue;
         const uri = resolveFeedVideoPrefetchUri(post);
         if (!uri) continue;
-        catalog.set(String(post.id), uri);
+        catalog.set(id, uri);
+    }
+    if (catalog.size > nextIds.size) {
+        for (const existingId of catalog.keys()) {
+            if (!nextIds.has(existingId)) catalog.delete(existingId);
+        }
     }
     syncFeedVideoBytePrefetch(lastTargetIds);
 }

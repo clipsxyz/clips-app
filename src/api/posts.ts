@@ -2390,8 +2390,52 @@ function postPlaceTagsMatchQuery(p: Post, query: string): boolean {
   return postPlaceTagFields(p).some((field) => locationFieldMatchesQuery(field, query));
 }
 
+function isUnitedKingdomOrNorthernIrelandPost(p: Post): boolean {
+  const norm = (v?: string) => (v || '').trim().toLowerCase();
+  const ukNationals = new Set([
+    'united kingdom',
+    'uk',
+    'gb',
+    'great britain',
+    'britain',
+    'northern ireland',
+  ]);
+  const postNational = norm(p.locationNational);
+  const postIso2 = norm((p as { locationIso2?: string }).locationIso2);
+  if (ukNationals.has(postNational) || postIso2 === 'gb') return true;
+  const niFields = [
+    norm(p.locationLocal),
+    norm(p.locationRegional),
+    norm(p.locationNational),
+    norm(p.locationLabel),
+  ];
+  if (niFields.some((f) => f.includes('northern ireland'))) return true;
+  const explicitRoi =
+    postNational === 'ireland' ||
+    postNational === 'republic of ireland' ||
+    postNational === 'eire' ||
+    postNational === 'éire' ||
+    postIso2 === 'ie';
+  if (!explicitRoi) {
+    const userNational = norm(p.userNational);
+    const userLocal = norm(p.userLocal);
+    const userRegional = norm(p.userRegional);
+    if (
+      ukNationals.has(userNational) ||
+      userLocal.includes('northern ireland') ||
+      userRegional.includes('northern ireland')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function postMatchesCountryFeed(p: Post, query: string): boolean {
   const country = resolveCountryKey(query) ?? query.trim().toLowerCase();
+  if (country === 'ireland' && isUnitedKingdomOrNorthernIrelandPost(p)) {
+    return false;
+  }
   const aliases = countryAliases(query);
   if (aliases.some((alias) => authorProfileMatchesQuery(p, alias))) {
     return true;
@@ -2678,12 +2722,22 @@ export async function fetchPostsPage(
         .sort((a, b) => postCreatedAtMs(b) - postCreatedAtMs(a));
       items = [...dedupedLocal, ...items];
 
-      // Mark ANY actively boosted post as Sponsored (legal disclosure) — not only the current tab's boost tier.
-      const allBoostLabels = await getAllActiveBoostLabels();
-      for (const id of boostedSetApi) allBoostLabels.set(String(id), (feedTypeApi ?? 'regional') as any);
-      if (allBoostLabels.size > 0) {
+      // Badge active boosts matching the current feed scope only (avoid sequential 3x HTTP
+      // waterfall after /posts and stop non-local boosts from stamping unrelated feeds).
+      const tBoost0 = performance.now();
+      const scopedBoostLabels = new Map<string, 'local' | 'regional' | 'national'>();
+      if (t === 'discover') {
+        const allBoostLabels = await getAllActiveBoostLabels();
+        for (const [id, ft] of allBoostLabels.entries()) scopedBoostLabels.set(id, ft);
+      } else if (feedTypeApi) {
+        for (const id of boostedSetApi) scopedBoostLabels.set(String(id), feedTypeApi);
+      }
+      console.log(
+        `[FEED_PERF:boostWaterfall] ms=${(performance.now() - tBoost0).toFixed(1)} scope=${feedTypeApi ?? t} count=${scopedBoostLabels.size}`,
+      );
+      if (scopedBoostLabels.size > 0) {
         items = items.map((p) => {
-          const label = allBoostLabels.get(String(p.id));
+          const label = scopedBoostLabels.get(String(p.id));
           if (!label && !p.isBoosted) return p;
           return withActiveBoost({
             ...p,

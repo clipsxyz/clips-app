@@ -123,11 +123,14 @@ import {
     resolveIntrinsicSize,
 } from '../utils/mediaAspectRatio';
 import {
+    buildFeedListRowPrefixLayout,
     estimateFeedListRowHeight,
     feedListRowKey,
     feedListRowLength,
     feedListRowOffset,
     feedListRowOuterHeight,
+    shouldSilenceFeedVideoForViewport,
+    type FeedListRowPrefixLayout,
 } from '../utils/feedListRowLayout';
 import {
     mediaItemsEqual,
@@ -287,6 +290,7 @@ import {
     unsavePost,
 } from '../api/collections';
 import {
+    getArchivedFeedPostIdsMobile,
     markFeedPostArchivedMobile,
     setPostNotificationsPrefMobile,
     hasPostNotificationsPrefMobile,
@@ -1297,7 +1301,6 @@ const FeedCard = React.memo(function FeedCard({
         return peekCarouselResume(String(post.id), carouselSlideCount) ?? 0;
     });
     const [feedRowVisible, setFeedRowVisible] = React.useState(false);
-    const [feedRowOnScreen, setFeedRowOnScreen] = React.useState(false);
     const carouselResumeAppliedRef = React.useRef(false);
     const carouselUserMovedRef = React.useRef(false);
     const [carouselResumeReady, setCarouselResumeReady] = React.useState(() => {
@@ -1518,7 +1521,7 @@ const FeedCard = React.memo(function FeedCard({
     );
     const lockedMediaSlideRef = React.useRef(carouselIndex);
     const lockedMediaWidthRef = React.useRef(cardMediaWidth);
-    if (feedRowVisible || feedRowOnScreen) mediaHeightFrozenRef.current = true;
+    if (feedRowVisible) mediaHeightFrozenRef.current = true;
     const mediaSlideChanged = lockedMediaSlideRef.current !== carouselIndex;
     const mediaWidthChanged = lockedMediaWidthRef.current !== cardMediaWidth;
     if (mediaSlideChanged) lockedMediaSlideRef.current = carouselIndex;
@@ -1589,11 +1592,20 @@ const FeedCard = React.memo(function FeedCard({
     feedRowVisibleRef.current = feedRowVisible;
 
     React.useEffect(() => {
-        return subscribeFeedPostVisible(String(post.id), setFeedRowVisible);
-    }, [post.id]);
+        return subscribeFeedPostVisible(String(post.id), (visible) => {
+            feedRowVisibleRef.current = visible;
+            if (visible) mediaHeightFrozenRef.current = true;
+            // Only multi-slide carousels need a React re-render on visibility change.
+            if (carouselThumbItems.length > 1) {
+                setFeedRowVisible(visible);
+            }
+        });
+    }, [post.id, carouselThumbItems.length]);
 
     React.useEffect(() => {
-        return subscribeFeedPostOnScreen(String(post.id), setFeedRowOnScreen);
+        return subscribeFeedPostOnScreen(String(post.id), (onScreen) => {
+            if (onScreen) mediaHeightFrozenRef.current = true;
+        });
     }, [post.id]);
 
     React.useEffect(() => {
@@ -1850,7 +1862,7 @@ const FeedCard = React.memo(function FeedCard({
                     onShowTaggedUsers={() => onOpenTaggedSheet?.()}
                     menuAnchorRef={profileMenuAnchorRef}
                 />
-                <FeedPostNewsTicker post={post} carouselIndex={carouselIndex} />
+                <FeedPostNewsTicker post={post} carouselIndex={carouselIndex} pauseWhenOffScreen />
                 <View style={styles.textOnlyEngagementRow}>
                     <FeedEngagementRow
                         likeButtonRef={likeButtonRef}
@@ -2062,7 +2074,7 @@ const FeedCard = React.memo(function FeedCard({
                     ) : null}
 
                     {hasFeedMedia ? (
-                        <FeedPostNewsTicker post={post} carouselIndex={carouselIndex} />
+                        <FeedPostNewsTicker post={post} carouselIndex={carouselIndex} pauseWhenOffScreen />
                     ) : null}
 
                     {hasFeedMedia ? (
@@ -2306,13 +2318,16 @@ function subscribeMeasuredMediaSize(listener: () => void): () => void {
     };
 }
 
+const posterSizeRequestedKeys = new Set<string>();
+
 function seedMeasuredMediaSizeFromPoster(
     postId: string,
     slideIndex: number,
     poster: string,
 ): void {
     const key = `${postId}:${slideIndex}`;
-    if (measuredMediaSizeByPostId.has(key)) return;
+    if (measuredMediaSizeByPostId.has(key) || posterSizeRequestedKeys.has(key)) return;
+    posterSizeRequestedKeys.add(key);
     Image.getSize(
         poster,
         (width, height) => {
@@ -2479,29 +2494,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         notInterestedPostIds: new Set(),
     });
 
-    // Legal: keep Sponsored visible on any actively boosted post in the loaded feed.
+    // Suppress duplicate Promoted banners on organic posts: paid placements are delivered
+    // via paidSlotPosts (blendPaidFeedRows) with their own Promoted badge, so organic rows
+    // should not be cross-tier stamped by getAllActiveBoostLabels().
     const applySponsoredLabels = useCallback(async () => {
-        try {
-            const labels = await getAllActiveBoostLabels();
-            if (labels.size === 0) return;
-            setPages((prev) =>
-                prev.map((page) =>
-                    page.map((p) => {
-                        const ft = labels.get(String(p.id));
-                        if (!ft) return p;
-                        const next = withActiveBoost({
-                            ...p,
-                            isBoosted: true,
-                            boostFeedType: p.boostFeedType ?? ft,
-                        });
-                        if (p.isBoosted && p.boostFeedType === ft && p.boost?.id === next.boost?.id) return p;
-                        return next;
-                    }),
-                ),
-            );
-        } catch {
-            /* ignore */
-        }
+        /* no-op: paid slots are owned by fetchPaidDelivery / blendPaidFeedRows */
     }, []);
 
     useEffect(() => {
@@ -2648,8 +2645,6 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const [overflowSaved, setOverflowSaved] = useState(false);
     const [overflowNotify, setOverflowNotify] = useState(false);
     const activeVideoPostIdRef = useRef<string | null>(null);
-    const [activeVideoPostId, setActiveVideoPostId] = useState<string | null>(null);
-    useEffect(() => subscribeActiveFeedVideo(setActiveVideoPostId), []);
     const [feedAutoplayAllowed, setFeedAutoplayAllowed] = useState(true);
     const [feedVideoMuted, setFeedVideoMuted] = useState(true);
     const [pendingUploadTick, setPendingUploadTick] = useState(0);
@@ -2680,6 +2675,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const [suggestedFollowerDismissed, setSuggestedFollowerDismissed] = React.useState(false);
     const [hiddenFollowerHandles, setHiddenFollowerHandles] = React.useState<Set<string>>(new Set());
     const [stories24Items, setStories24Items] = React.useState<Stories24RailItem[]>([]);
+    const [stories24Loading, setStories24Loading] = React.useState<boolean>(() => Boolean(user?.id));
+    const stories24LoadedUserRef = React.useRef<string | null>(null);
+    const stories24ReqGenRef = React.useRef(0);
     const [addToStoryOpen, setAddToStoryOpen] = useState(false);
     const [stories24CollapsePayload, setStories24CollapsePayload] =
         React.useState<Stories24RailReturnPayload | null>(null);
@@ -2688,11 +2686,83 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const stories24RailRef = React.useRef<Stories24FeedRailHandle>(null);
     const flatListRef = useRef<FlatList<FeedListRow>>(null);
     const feedScrollYRef = useRef(0);
+    const feedViewportHeightRef = useRef<number>(Dimensions.get('window').height);
     /** Gate was released at rest; ignore throttled trailing onScroll at the same offset. */
     const feedScrollRestingRef = useRef(false);
     const feedScrollRestOffsetRef = useRef(0);
     /** Measured flattened-row heights, keyed so a recycle cannot inherit a neighbour. */
     const feedListRowHeightByKeyRef = useRef(new Map<string, number>());
+    /** Monotonic version incremented whenever measured heights change so O(1) prefix sums stay fresh. */
+    const feedListRowHeightVersionRef = useRef(0);
+    const feedListPrefixLayoutCacheRef = useRef<{
+        rows: FeedListRow[] | null;
+        cardWidth: number;
+        headerOffset: number;
+        heightVersion: number;
+        layout: FeedListRowPrefixLayout;
+    }>({
+        rows: null,
+        cardWidth: 0,
+        headerOffset: 0,
+        heightVersion: -1,
+        layout: { offsets: [], lengths: [] },
+    });
+    const getFeedListPrefixLayout = (
+        rows: FeedListRow[],
+        cardWidth: number,
+        headerOffset: number,
+    ): FeedListRowPrefixLayout => {
+        const cache = feedListPrefixLayoutCacheRef.current;
+        const heightVersion = feedListRowHeightVersionRef.current;
+        if (
+            cache.rows === rows &&
+            cache.cardWidth === cardWidth &&
+            cache.headerOffset === headerOffset &&
+            cache.heightVersion === heightVersion
+        ) {
+            return cache.layout;
+        }
+        const layout = buildFeedListRowPrefixLayout(
+            rows,
+            feedListRowHeightByKeyRef.current,
+            cardWidth,
+            headerOffset,
+        );
+        feedListPrefixLayoutCacheRef.current = {
+            rows,
+            cardWidth,
+            headerOffset,
+            heightVersion,
+            layout,
+        };
+        return layout;
+    };
+    const FEED_PIN_DEBUG_LOGS = Boolean(
+        (globalThis as { __FEED_PIN_DEBUG_LOGS__?: boolean }).__FEED_PIN_DEBUG_LOGS__,
+    );
+    const feedLastContentHeightRef = useRef(0);
+    const scrollFeedToOffset = useCallback(
+        (tag: string, params: { offset: number; animated?: boolean }) => {
+            if (FEED_PIN_DEBUG_LOGS) {
+                console.log(
+                    `[FEED_JUMP] call=scrollToOffset:${tag} cur=${Math.round(feedScrollYRef.current)} target=${Math.round(params.offset)} anim=${params.animated ? 1 : 0} finger=${feedFingerDownRef.current ? 1 : 0} scrolling=${feedScrollingRef.current ? 1 : 0}`,
+                );
+            }
+            flatListRef.current?.scrollToOffset(params);
+        },
+        [],
+    );
+    const scrollFeedToIndex = useCallback(
+        (tag: string, params: { index: number; animated?: boolean; viewPosition?: number }) => {
+            if (FEED_PIN_DEBUG_LOGS) {
+                console.log(
+                    `[FEED_JUMP] call=scrollToIndex:${tag} cur=${Math.round(feedScrollYRef.current)} target=idx:${params.index} anim=${params.animated ? 1 : 0} finger=${feedFingerDownRef.current ? 1 : 0} scrolling=${feedScrollingRef.current ? 1 : 0}`,
+                );
+            }
+            flatListRef.current?.scrollToIndex(params);
+        },
+        [],
+    );
     /** Keys from the previous flattened list, so a late-inserted card is not treated as already spaced. */
     const feedListSeenKeysRef = useRef(new Set<string>());
     const feedListPrevRowsRef = useRef<FeedListRow[]>([]);
@@ -2707,6 +2777,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const feedPaintedPostRowsRef = useRef(false);
     const resetFeedListLayoutBookkeeping = () => {
         feedListRowHeightByKeyRef.current = new Map();
+        feedListRowHeightVersionRef.current += 1;
         feedListSeenKeysRef.current = new Set();
         feedListPrevRowsRef.current = [];
         feedLayoutPendingDeltaRef.current = 0;
@@ -2743,79 +2814,19 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         if (rows.length === 0) return false;
         return y + 2 >= feedInsertOffsetAfterPostCount(rows, postCount);
     };
-    const applyFeedLayoutOffsetDelta = (delta: number) => {
-        if (!Number.isFinite(delta) || Math.abs(delta) < 1) return;
-        if (feedFingerDownRef.current || feedScrollingRef.current) {
-            feedLayoutPendingDeltaRef.current += delta;
-            return;
-        }
-        const nextY = Math.max(0, feedScrollYRef.current + delta);
-        console.log(
-            `[FEEDPIN] layoutDelta d=${Math.round(delta)} y=${Math.round(feedScrollYRef.current)} next=${Math.round(nextY)}`,
-        );
-        feedScrollYRef.current = nextY;
-        if (feedScrollRestingRef.current) {
-            feedScrollRestOffsetRef.current = nextY;
-        }
-        flatListRef.current?.scrollToOffset({ offset: nextY, animated: false });
-        // Android can ignore scrollToOffset while a fling is still settling.
-        // Re-apply on the next frame so inserted cards above the viewport
-        // cannot leave the reader on the previous post.
-        requestAnimationFrame(() => {
-            if (feedFingerDownRef.current) return;
-            feedScrollYRef.current = nextY;
-            if (feedScrollRestingRef.current) {
-                feedScrollRestOffsetRef.current = nextY;
-            }
-            flatListRef.current?.scrollToOffset({ offset: nextY, animated: false });
-        });
-    };
-    const flushPendingFeedLayoutDelta = () => {
-        const delta = feedLayoutPendingDeltaRef.current;
-        feedLayoutPendingDeltaRef.current = 0;
-        applyFeedLayoutOffsetDelta(delta);
-    };
     const rememberFeedListRowHeight = (
         item: FeedListRow,
-        index: number,
+        _index: number,
         layoutHeight: number,
         afterStoriesDivider: boolean,
     ) => {
         const h = feedListRowOuterHeight(item, layoutHeight, afterStoriesDivider);
         if (!(h > 0)) return;
-        const rows = flatForRenderRef.current || [];
         const key = feedListRowKey(item);
         const measured = feedListRowHeightByKeyRef.current;
-        const seenBefore = feedListSeenKeysRef.current.has(key);
-        // A row that was already in the list reserved its estimated height.
-        // A card inserted after pagination reserved nothing, so the content
-        // grows by the full painted height.
-        const prev =
-            measured.get(key) ??
-            (seenBefore
-                ? feedListRowLength(
-                      item,
-                      measured,
-                      feedListCardWidthRef.current,
-                      afterStoriesDivider,
-                  )
-                : 0);
-        measured.set(key, h);
-        const delta = h - prev;
-        if (Math.abs(delta) < 1) return;
-        const headerOffset =
-            feedListPaddingTopRef.current + feedListHeaderHeightRef.current;
-        const rowTop = feedListRowOffset(
-            rows,
-            index,
-            measured,
-            feedListCardWidthRef.current,
-            headerOffset,
-        );
-        // A row fully above the current offset grew the content under that
-        // offset; add the delta so the same post stays in view.
-        if (rowTop + h <= feedScrollYRef.current + 2) {
-            applyFeedLayoutOffsetDelta(delta);
+        if (measured.get(key) !== h) {
+            measured.set(key, h);
+            feedListRowHeightVersionRef.current += 1;
         }
     };
     /**
@@ -2838,18 +2849,24 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             (feedScrollRestingRef.current
                 ? feedScrollRestOffsetRef.current
                 : feedScrollYRef.current);
-        console.log(
-            `[FEEDPIN] pin y=${Math.round(y)} explicit=${explicitY != null ? Math.round(explicitY) : 'na'} rest=${feedScrollRestingRef.current ? 1 : 0} restY=${Math.round(feedScrollRestOffsetRef.current)} cur=${Math.round(feedScrollYRef.current)} finger=${feedFingerDownRef.current ? 1 : 0} scrolling=${feedScrollingRef.current ? 1 : 0} active=${activeVideoPostIdRef.current ?? 'none'}`,
-        );
+        if (FEED_PIN_DEBUG_LOGS) {
+            console.log(
+                `[FEEDPIN] pin y=${Math.round(y)} explicit=${explicitY != null ? Math.round(explicitY) : 'na'} rest=${feedScrollRestingRef.current ? 1 : 0} restY=${Math.round(feedScrollRestOffsetRef.current)} cur=${Math.round(feedScrollYRef.current)} finger=${feedFingerDownRef.current ? 1 : 0} scrolling=${feedScrollingRef.current ? 1 : 0} active=${activeVideoPostIdRef.current ?? 'none'}`,
+            );
+        }
         const apply = () => {
             if (feedFingerDownRef.current) {
-                console.log(`[FEEDPIN] skip-finger y=${Math.round(y)} cur=${Math.round(feedScrollYRef.current)}`);
+                if (FEED_PIN_DEBUG_LOGS) {
+                    console.log(`[FEEDPIN] skip-finger y=${Math.round(y)} cur=${Math.round(feedScrollYRef.current)}`);
+                }
                 return;
             }
-            console.log(
-                `[FEEDPIN] apply y=${Math.round(y)} cur=${Math.round(feedScrollYRef.current)} restY=${Math.round(feedScrollRestOffsetRef.current)} rest=${feedScrollRestingRef.current ? 1 : 0}`,
-            );
-            flatListRef.current?.scrollToOffset({ offset: y, animated: false });
+            if (FEED_PIN_DEBUG_LOGS) {
+                console.log(
+                    `[FEEDPIN] apply y=${Math.round(y)} cur=${Math.round(feedScrollYRef.current)} restY=${Math.round(feedScrollRestOffsetRef.current)} rest=${feedScrollRestingRef.current ? 1 : 0}`,
+                );
+            }
+            scrollFeedToOffset('pinFeedScrollSoon', { offset: y, animated: false });
         };
         clearPinScrollTimers();
         apply();
@@ -2862,7 +2879,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         [80, 180, 320].forEach((ms) => {
             pinScrollTimersRef.current.push(setTimeout(apply, ms));
         });
-    }, [clearPinScrollTimers]);
+    }, [clearPinScrollTimers, scrollFeedToOffset]);
     // Video handoff must not call scrollToOffset. Restoring the settle offset while the
     // TextureView mounts is what walked the Ireland feed back onto the previous card.
     const holdLoadMoreScrollAnchor = useCallback(() => {
@@ -2873,8 +2890,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         const y = loadMoreScrollAnchorRef.current;
         if (y == null || y < 80) return;
         loadMoreScrollAnchorRef.current = null;
-        flatListRef.current?.scrollToOffset({ offset: y, animated: false });
-    }, []);
+        scrollFeedToOffset('holdLoadMoreScrollAnchor', { offset: y, animated: false });
+    }, [scrollFeedToOffset]);
     /** One feed-level burst Modal — per-card Modal show/hide jumps FlatList on Android. */
     const [feedLikeBurst, setFeedLikeBurst] = useState<{ x: number; y: number; key: number } | null>(
         null,
@@ -3094,7 +3111,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 if (scrollY != null && !payload && !sync) {
                     pendingFeedScrollRestoreRef.current = null;
                     requestAnimationFrame(() => {
-                        flatListRef.current?.scrollToOffset({ offset: scrollY, animated: false });
+                        scrollFeedToOffset('storiesReturnRestore', { offset: scrollY, animated: false });
                     });
                 }
             })();
@@ -3109,34 +3126,56 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     const reloadStoriesRail = React.useCallback(() => {
         if (!user?.id) {
+            stories24ReqGenRef.current += 1;
+            stories24LoadedUserRef.current = null;
             setStories24Items([]);
+            setStories24Loading(false);
             return;
         }
         const requestUserId = user.id;
+        const reqGen = ++stories24ReqGenRef.current;
+        if (stories24LoadedUserRef.current !== requestUserId) {
+            setStories24Loading(true);
+        }
         void (async () => {
-            const items = await buildStories24RailItems(requestUserId, user.handle, user.avatarUrl, railFilter);
-            let sponsored = sponsoredStoryHoldRef.current;
             try {
-                const rows = await fetchPaidDelivery('stories');
-                const winner = rows.find((row) => row.story?.id && row.story.handle && Number(row.boostId) > 0);
-                if (winner?.story) {
-                    sponsored = {
-                        handle: winner.story.handle,
-                        title: winner.story.title || winner.story.handle,
-                        thumb: winner.story.thumb || undefined,
-                        avatarUrl: winner.story.avatarUrl || undefined,
-                        storyId: winner.story.id,
-                        boostId: Number(winner.boostId),
-                        sponsored: true,
-                    };
-                    sponsoredStoryHoldRef.current = sponsored;
+                const items = await buildStories24RailItems(
+                    requestUserId,
+                    user.handle,
+                    user.avatarUrl,
+                    railFilter,
+                );
+                let sponsored = sponsoredStoryHoldRef.current;
+                try {
+                    const rows = await fetchPaidDelivery('stories');
+                    const winner = rows.find(
+                        (row) => row.story?.id && row.story.handle && Number(row.boostId) > 0,
+                    );
+                    if (winner?.story) {
+                        sponsored = {
+                            handle: winner.story.handle,
+                            title: winner.story.title || winner.story.handle,
+                            thumb: winner.story.thumb || undefined,
+                            avatarUrl: winner.story.avatarUrl || undefined,
+                            storyId: winner.story.id,
+                            boostId: Number(winner.boostId),
+                            sponsored: true,
+                        };
+                        sponsoredStoryHoldRef.current = sponsored;
+                    }
+                } catch {
+                    /* The organic rail still shows when delivery is unavailable. */
                 }
-            } catch {
-                /* The organic rail still shows when delivery is unavailable. */
+                if (reqGen !== stories24ReqGenRef.current) return;
+                const next = sponsored ? placeSponsoredStory(items, sponsored) : items;
+                reviveStoryRingsForRailItems(next);
+                setStories24Items(next);
+            } finally {
+                if (reqGen === stories24ReqGenRef.current) {
+                    stories24LoadedUserRef.current = requestUserId;
+                    setStories24Loading(false);
+                }
             }
-            const next = sponsored ? placeSponsoredStory(items, sponsored) : items;
-            reviveStoryRingsForRailItems(next);
-            setStories24Items(next);
         })();
     }, [user?.id, user?.handle, user?.avatarUrl, railFilter]);
 
@@ -3285,6 +3324,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 lastViewableVideoPostIdRef.current = String(postId);
             } else if (!feedAutoplayAllowedRef.current || !postId) {
                 lastViewableVideoPostIdRef.current = null;
+                if (force) {
+                    activeVideoPostIdRef.current = null;
+                    setActiveFeedVideoPostId(null);
+                    setFeedAudioFocusPostId(null);
+                }
                 return;
             }
         }
@@ -3349,7 +3393,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         const id = String(post.id);
         feedScrollYRef.current = 0;
         requestAnimationFrame(() => {
-            flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
+            scrollFeedToOffset('armCreatedPost', { offset: 0, animated: false });
         });
         if (!postHasVideoMedia(post)) {
             pendingCreatedAutoplayIdRef.current = null;
@@ -3466,14 +3510,13 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         feedScrollRestOffsetRef.current = feedScrollYRef.current;
         if (
             feedAutoplayAllowedRef.current &&
-            !lastViewableVideoPostIdRef.current
+            !lastViewableVideoPostIdRef.current &&
+            lastVisiblePostIdsRef.current.length === 0
         ) {
             const recovered = fallbackOnScreenVideoId(
                 flatForRenderRef.current,
-                lastPartialPostIdsRef.current.length
-                    ? lastPartialPostIdsRef.current
-                    : lastOnScreenPostIdsRef.current,
-                lastVisiblePostIdsRef.current[0] ?? lastPartialPostIdsRef.current[0] ?? lastOnScreenPostIdsRef.current[0] ?? null,
+                lastPartialPostIdsRef.current,
+                lastPartialPostIdsRef.current[0] ?? null,
                 feedScrollGoingDownRef.current,
             );
             if (recovered) lastViewableVideoPostIdRef.current = recovered;
@@ -3483,7 +3526,6 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         // can never make the next touch look like a large displacement.
         feedScrollDragOriginRef.current = feedScrollYRef.current;
         feedScrollDragMovedRef.current = false;
-        flushPendingFeedLayoutDelta();
         // Do not scrollToOffset on settle. On this Android device that restore races the
         // next touch and the landing fling, and the list walks back onto the previous post.
         if (feedAutoplayOverlayBlocks()) {
@@ -3500,22 +3542,54 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             ? lastViewableVideoPostIdRef.current
             : null;
         if (feedAutoplayAllowedRef.current) {
-            const preferred = fallbackOnScreenVideoId(
-                flatForRenderRef.current,
-                lastPartialPostIdsRef.current.length
-                    ? lastPartialPostIdsRef.current
-                    : lastOnScreenPostIdsRef.current,
-                lastVisiblePostIdsRef.current[0] ?? lastPartialPostIdsRef.current[0] ?? lastOnScreenPostIdsRef.current[0] ?? null,
-                feedScrollGoingDownRef.current,
-            );
-            // Prefer the 35% landing already chosen during scroll. Partial-card
-            // fallback is only for the case where that pass found no video.
-            if (!landingId && preferred) landingId = preferred;
-            if (landingId) lastViewableVideoPostIdRef.current = landingId;
+            const visibleIds = lastVisiblePostIdsRef.current;
+            const partialIds = lastPartialPostIdsRef.current;
+            const onScreenIds = lastOnScreenPostIdsRef.current;
+            // Never keep playing a video that scrolled off-screen or into a top sliver
+            // while non-video (text-only / still) posts fill the viewport.
+            if (landingId) {
+                const sid = String(landingId);
+                const stillQualifying = visibleIds.includes(sid);
+                const stillOnScreen = onScreenIds.includes(sid) || partialIds.includes(sid);
+                const rows = flatForRenderRef.current;
+                const silencedByViewport = shouldSilenceFeedVideoForViewport(
+                    rows,
+                    getFeedListPrefixLayout(
+                        rows,
+                        feedListCardWidthRef.current,
+                        feedListPaddingTopRef.current + feedListHeaderHeightRef.current,
+                    ),
+                    sid,
+                    feedScrollYRef.current,
+                    feedViewportHeightRef.current,
+                );
+                if (
+                    !stillOnScreen ||
+                    silencedByViewport ||
+                    (visibleIds.length > 0 && !stillQualifying)
+                ) {
+                    landingId = null;
+                    lastViewableVideoPostIdRef.current = null;
+                }
+            }
+            if (!landingId && visibleIds.length === 0) {
+                const preferred = fallbackOnScreenVideoId(
+                    flatForRenderRef.current,
+                    partialIds,
+                    partialIds[0] ?? null,
+                    feedScrollGoingDownRef.current,
+                );
+                if (preferred) {
+                    landingId = preferred;
+                    lastViewableVideoPostIdRef.current = preferred;
+                }
+            }
         }
-        console.log(
-            `[FEEDPIN] release restY=${Math.round(feedScrollRestOffsetRef.current)} visible=${lastVisiblePostIdsRef.current.join(',')} video=${lastViewableVideoPostIdRef.current ?? 'none'}`,
-        );
+        if (FEED_PIN_DEBUG_LOGS) {
+            console.log(
+                `[FEEDPIN] release restY=${Math.round(feedScrollRestOffsetRef.current)} visible=${lastVisiblePostIdsRef.current.join(',')} video=${lastViewableVideoPostIdRef.current ?? 'none'}`,
+            );
+        }
         scheduleActiveFeedVideoRef.current(landingId, true);
         if (feedAutoplayAllowedRef.current) {
             const warmAnchor = landingId ?? lastVisiblePostIdsRef.current[0] ?? null;
@@ -3734,18 +3808,44 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 nextId = openingPostVideoIdForColdStart(flatForRenderRef.current);
             }
 
-            if (!nextId) {
+            // Only fall back to partially-visible videos when NO card passed the 35%
+            // viewport coverage test. If text-only / still posts already fill the screen,
+            // leave nextId=null so the previous MP4 stops cleanly instead of leaking audio.
+            if (!nextId && visiblePostIds.length === 0) {
                 nextId = fallbackOnScreenVideoId(
                     flatForRenderRef.current,
-                    lastPartialPostIdsRef.current.length
-                        ? lastPartialPostIdsRef.current
-                        : lastOnScreenPostIdsRef.current,
-                    visiblePostIds[0] ?? lastPartialPostIdsRef.current[0] ?? lastOnScreenPostIdsRef.current[0] ?? null,
+                    lastPartialPostIdsRef.current,
+                    lastPartialPostIdsRef.current[0] ?? null,
                     feedScrollGoingDownRef.current,
                 );
             }
 
+            if (nextId) {
+                const rows = flatForRenderRef.current;
+                if (
+                    shouldSilenceFeedVideoForViewport(
+                        rows,
+                        getFeedListPrefixLayout(
+                            rows,
+                            feedListCardWidthRef.current,
+                            feedListPaddingTopRef.current + feedListHeaderHeightRef.current,
+                        ),
+                        String(nextId),
+                        feedScrollYRef.current,
+                        feedViewportHeightRef.current,
+                    )
+                ) {
+                    nextId = null;
+                }
+            }
+
             lastViewableVideoPostIdRef.current = nextId;
+            // If no video is viewable anymore, stop audio immediately even while coasting
+            // past the last MP4 onto trailing text-only cards.
+            if (!nextId && activeVideoPostIdRef.current) {
+                setFeedAudioFocusPostId(null);
+                scheduleActiveFeedVideoRef.current(null, true);
+            }
             // Keep audio on the decoder owner. Publishing a peek as audio-primary
             // while another card still held the TextureView froze the on-screen MP4
             // and left the neighbor playing on this Oppo.
@@ -3787,6 +3887,13 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             }
             lastOnScreenPostIdsRef.current = ids;
             setOnScreenFeedPostIds(ids);
+            // Hard stop if the active video card scrolled completely off-screen.
+            const activeId = activeVideoPostIdRef.current;
+            if (activeId && !ids.includes(String(activeId))) {
+                lastViewableVideoPostIdRef.current = null;
+                setFeedAudioFocusPostId(null);
+                scheduleActiveFeedVideoRef.current(null, true);
+            }
         },
     ).current;
     const partialViewabilityConfig = useRef({
@@ -4829,8 +4936,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             const [first, ...rest] = prev;
             return [[...fresh, ...first], ...rest];
         });
-        flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
-    }, []);
+        scrollFeedToOffset('flushLiveDrops', { offset: 0, animated: true });
+    }, [scrollFeedToOffset]);
 
     useEffect(() => {
         pendingLivePostsRef.current = [];
@@ -4970,7 +5077,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             const y = feedScrollYRef.current;
             if (y > 40) {
                 requestAnimationFrame(() => {
-                    flatListRef.current?.scrollToOffset({ offset: y, animated: false });
+                    scrollFeedToOffset('focusRestore', { offset: y, animated: false });
                 });
             }
             return () => {
@@ -5259,6 +5366,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     const reloadFeedFromStart = React.useCallback(async (opts?: { quiet?: boolean }) => {
         const gen = ++feedLoadGenRef.current;
+        loadedCursorsRef.current = new Set();
         setEnd(false);
         // Pull-to-refresh keeps existing cards visible (quiet); cold load shows skeleton.
         if (!opts?.quiet) {
@@ -5360,12 +5468,52 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     reloadFeedFromStartRef.current = reloadFeedFromStart;
 
+    const loadedCursorsRef = useRef<Set<string>>(new Set());
+    const loadedPostIdsRef = useRef<Set<string>>(new Set());
+    const loadedDigestKeysRef = useRef<Set<string>>(new Set());
+    const isCuratedFeedPost = (post: Post): boolean => {
+        const handle = String(post.userHandle || '').trim().toLowerCase();
+        return Boolean(post.isCurated || post.sourceType === 'rss' || handle === 'gazetteerdigest');
+    };
+    const digestDedupKeys = (post: Post): string[] => {
+        if (!isCuratedFeedPost(post)) return [];
+        const keys: string[] = [];
+        const rawUrl = String(post.sourceUrl || '').trim().toLowerCase();
+        if (rawUrl) {
+            const cleanUrl = rawUrl.split('#')[0].split('?')[0].replace(/\/+$/, '');
+            keys.push(`digest:url:${cleanUrl || rawUrl}`);
+        }
+        const rawText = String(post.caption || post.text || '').trim();
+        const firstLine = (rawText.split(/\r?\n/)[0] || rawText)
+            .trim()
+            .toLowerCase()
+            .replace(/\s+/g, ' ')
+            .slice(0, 140);
+        if (firstLine) {
+            keys.push(`digest:txt:${firstLine}`);
+        }
+        return keys;
+    };
+
+    const archivedIdsCacheRef = useRef<{ viewerUserId: string; ids: Set<string> } | null>(null);
+    const getCachedArchivedIds = React.useCallback(async (viewerUserId: string): Promise<Set<string>> => {
+        const key = String(viewerUserId ?? '');
+        if (archivedIdsCacheRef.current && archivedIdsCacheRef.current.viewerUserId === key) {
+            return archivedIdsCacheRef.current.ids;
+        }
+        const ids = await getArchivedFeedPostIdsMobile(key).catch(() => new Set<string>());
+        archivedIdsCacheRef.current = { viewerUserId: key, ids };
+        return ids;
+    }, []);
+
     const loadMore = React.useCallback(async () => {
         if (loadingMoreRef.current) return;
         if (initialLoading || end || cursor === null) {
             return;
         }
         loadingMoreRef.current = true;
+        const tLoadMore0 = performance.now();
+        const rendersAtStart = feedScreenRenderCountRef.current;
         const gen = feedLoadGenRef.current;
         // Capture before the footer mounts. A later onScroll(0) must not replace this.
         if (!feedFingerDownRef.current && feedScrollYRef.current > 80) {
@@ -5374,17 +5522,49 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         setLoadingMore(true);
         setError(null);
         try {
+            const archivedIds = await getCachedArchivedIds(feedFetchCtxRef.current.viewerUserId);
+            const feedTab = String(feedFetchCtxRef.current.filter || '').trim();
             let walkCursor: string | number | null = cursor;
             let appended: Post[] = [];
             for (let step = 0; step < 16; step += 1) {
                 if (gen !== feedLoadGenRef.current) return;
-                const page = await fetchVisibleFeedPage(buildFeedFetchParams(walkCursor));
-                if (page.items.length > 0) {
-                    appended = page.items;
-                    walkCursor = page.nextCursor;
+                const cursorKey = String(walkCursor ?? '');
+                if (!cursorKey || loadedCursorsRef.current.has(cursorKey)) {
+                    setEnd(true);
+                    return;
+                }
+                loadedCursorsRef.current.add(cursorKey);
+                const page = await fetchVisibleFeedPage(buildFeedFetchParams(walkCursor), archivedIds);
+                const located = isLocationScopedFeedTab(feedTab)
+                    ? filterPostsForLocationFeed(page.items, feedTab)
+                    : page.items;
+                const batchSeenIds = new Set<string>();
+                const batchSeenDigest = new Set<string>();
+                const fresh = located.filter((p) => {
+                    const id = String(p.id);
+                    if (loadedPostIdsRef.current.has(id) || batchSeenIds.has(id)) return false;
+                    const dKeys = digestDedupKeys(p);
+                    if (
+                        dKeys.some(
+                            (k) => loadedDigestKeysRef.current.has(k) || batchSeenDigest.has(k),
+                        )
+                    ) {
+                        return false;
+                    }
+                    batchSeenIds.add(id);
+                    for (const k of dKeys) batchSeenDigest.add(k);
+                    return true;
+                });
+                const nextCursorKey = page.nextCursor == null ? '' : String(page.nextCursor);
+                const cursorWrapped =
+                    nextCursorKey !== '' &&
+                    (nextCursorKey === cursorKey || loadedCursorsRef.current.has(nextCursorKey));
+                if (fresh.length > 0) {
+                    appended = fresh;
+                    walkCursor = cursorWrapped ? null : page.nextCursor;
                     break;
                 }
-                if (page.nextCursor == null) {
+                if (page.nextCursor == null || cursorWrapped) {
                     setEnd(true);
                     return;
                 }
@@ -5392,11 +5572,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             }
             if (gen !== feedLoadGenRef.current) return;
             if (appended.length > 0) {
-                const feedTab = String(feedFetchCtxRef.current.filter || '').trim();
-                const located = isLocationScopedFeedTab(feedTab)
-                    ? filterPostsForLocationFeed(appended, feedTab)
-                    : appended;
-                const safeAppended = unifyLoadedFeedFollow(located, {
+                const safeAppended = unifyLoadedFeedFollow(appended, {
                     followingFeed: feedTab.toLowerCase() === 'discover',
                     viewerHandle: feedFetchCtxRef.current.viewerHandle,
                     userId,
@@ -5406,9 +5582,47 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                     setEnd(walkCursor == null);
                     return;
                 }
-                setPages((prev) => [...prev, safeAppended]);
+                const tCommit = performance.now();
+                const rendersBeforeCommit = feedScreenRenderCountRef.current;
+                const batchCount = safeAppended.length;
+                setPages((prev) => {
+                    const existingIds = new Set<string>();
+                    const existingDigest = new Set<string>();
+                    for (const page of prev) {
+                        for (const p of page) {
+                            existingIds.add(String(p.id));
+                            for (const k of digestDedupKeys(p)) existingDigest.add(k);
+                        }
+                    }
+                    const deduped = safeAppended.filter((p) => {
+                        const id = String(p.id);
+                        if (existingIds.has(id)) return false;
+                        const dKeys = digestDedupKeys(p);
+                        if (dKeys.some((k) => existingDigest.has(k))) return false;
+                        existingIds.add(id);
+                        for (const k of dKeys) existingDigest.add(k);
+                        return true;
+                    });
+                    return deduped.length > 0 ? [...prev, deduped] : prev;
+                });
                 setCursor(walkCursor);
                 setEnd(walkCursor == null);
+                requestAnimationFrame(() => {
+                    requestAnimationFrame(() => {
+                        const tPainted = performance.now();
+                        const b = perfCommitBreakdownRef.current;
+                        const rendersTotal = feedScreenRenderCountRef.current - rendersAtStart;
+                        const rendersOnCommit = feedScreenRenderCountRef.current - rendersBeforeCommit;
+                        console.log(
+                            `[FEED_PERF:batch] items=${batchCount} rows=${b.rows} ` +
+                            `fetchTotal=${(tCommit - tLoadMore0).toFixed(1)}ms ` +
+                            `commitToPaint=${(tPainted - tCommit).toFixed(1)}ms ` +
+                            `total=${(tPainted - tLoadMore0).toFixed(1)}ms ` +
+                            `suggested=${b.suggestedMs.toFixed(1)}ms flatForRender=${b.flatForRenderMs.toFixed(1)}ms ` +
+                            `layoutFx=${b.layoutEffectMs.toFixed(1)}ms renders=${rendersTotal}(commit:${rendersOnCommit})`,
+                        );
+                    });
+                });
             } else {
                 setEnd(true);
             }
@@ -5430,7 +5644,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 }
             }, 450);
         }
-    }, [buildFeedFetchParams, cursor, end, initialLoading]);
+    }, [buildFeedFetchParams, cursor, end, getCachedArchivedIds, initialLoading, userId]);
 
     // Mask the previous scope the instant the location/scope changes: clear the cards and
     // show the pulsing skeleton until the new page lands. The list is keyed by
@@ -5440,6 +5654,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         if (prevFeedScopeRef.current === feedFetchFilter) return;
         prevFeedScopeRef.current = feedFetchFilter;
         resetFeedListLayoutBookkeeping();
+        loadedCursorsRef.current = new Set();
         setPages([]);
         setCursor(0);
         setEnd(false);
@@ -5664,25 +5879,79 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const flatPosts = React.useMemo(() => {
         const pendingIds = new Set(pendingPosts.map((p) => p.id));
         const seen = new Set<string>();
-        const loaded = pages
-            .flat()
-            .filter((p) => !pendingIds.has(p.id))
-            .filter((p) => {
+        const seenDigest = new Set<string>();
+        const MIN_ORGANIC_GAP = 2;
+        const spaced: Post[] = [];
+        let totalOrganicSoFar = 0;
+        let organicSinceCurated = 0;
+        let lastWasCurated = false;
+
+        // Space curated/digest posts strictly per page so appending page 2+ never
+        // inserts a GazetteerDigest card into an earlier page above the viewport.
+        for (const page of pages) {
+            const pageOrganic: Post[] = [];
+            const pageCurated: Post[] = [];
+            for (const p of page) {
+                if (pendingIds.has(p.id)) continue;
                 const key = String(p.id);
-                if (seen.has(key)) return false;
+                if (seen.has(key)) continue;
+                const dKeys = digestDedupKeys(p);
+                if (dKeys.some((k) => seenDigest.has(k))) continue;
                 seen.add(key);
-                return true;
-            });
-        return [...pendingPosts, ...loaded];
+                for (const k of dKeys) seenDigest.add(k);
+                if (isCuratedFeedPost(p)) {
+                    pageCurated.push(p);
+                } else {
+                    pageOrganic.push(p);
+                }
+            }
+            if (pageOrganic.length === 0) {
+                if (totalOrganicSoFar === 0) {
+                    const take = pageCurated.slice(0, 3);
+                    for (const c of take) spaced.push(c);
+                    if (take.length > 0) lastWasCurated = true;
+                } else if (
+                    !lastWasCurated &&
+                    organicSinceCurated >= MIN_ORGANIC_GAP &&
+                    pageCurated.length > 0
+                ) {
+                    spaced.push(pageCurated[0]);
+                    organicSinceCurated = 0;
+                    lastWasCurated = true;
+                }
+                continue;
+            }
+            let curatedIdx = 0;
+            for (const post of pageOrganic) {
+                spaced.push(post);
+                totalOrganicSoFar += 1;
+                organicSinceCurated += 1;
+                lastWasCurated = false;
+                if (organicSinceCurated >= MIN_ORGANIC_GAP && curatedIdx < pageCurated.length) {
+                    spaced.push(pageCurated[curatedIdx]);
+                    curatedIdx += 1;
+                    organicSinceCurated = 0;
+                    lastWasCurated = true;
+                }
+            }
+        }
+        loadedPostIdsRef.current = seen;
+        loadedDigestKeysRef.current = seenDigest;
+        return [...pendingPosts, ...spaced];
     }, [pages, pendingPosts]);
 
     const flatStream = React.useMemo((): FeedStreamRow[] => {
+        // Organic posts already surfaced in the feed should not carry duplicate
+        // Promoted banners when paidSurface owns paid-slot delivery.
+        const organicPosts = paidSurface
+            ? flatPosts.map((p) => (p.isBoosted ? { ...p, isBoosted: false } : p))
+            : flatPosts;
         const feedItems: FeedStreamRow[] = [
-            ...flatPosts.map((p) => ({ type: 'post' as const, item: p, createdAt: p.createdAt || 0 })),
+            ...organicPosts.map((p) => ({ type: 'post' as const, item: p, createdAt: p.createdAt || 0 })),
             ...ads.map((a) => ({ type: 'ad' as const, item: a, createdAt: a.createdAt || 0 })),
         ];
         return feedItems;
-    }, [flatPosts, ads]);
+    }, [flatPosts, ads, paidSurface]);
 
     const visiblePaidSlots = React.useMemo(
         () =>
@@ -5708,9 +5977,19 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         !showFollowingFeed &&
         String(active || '').trim().toLowerCase() === 'ireland';
 
+    const feedScreenRenderCountRef = useRef(0);
+    feedScreenRenderCountRef.current += 1;
+    const perfCommitBreakdownRef = useRef({
+        suggestedMs: 0,
+        flatForRenderMs: 0,
+        layoutEffectMs: 0,
+        rows: 0,
+    });
+
     const flatWithSuggested = React.useMemo(
-        () =>
-            buildFlatWithSuggested({
+        () => {
+            const t0 = performance.now();
+            const res = buildFlatWithSuggested({
                 flat: blendedStream,
                 user: user ?? null,
                 userId,
@@ -5726,9 +6005,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 likedBusinesses,
                 promotedLocalPosts: promotedLocalBusinesses,
                 homeFeedScope: headerFeedScope === 'following' ? 'following' : headerFeedScope,
-            }),
+            });
+            perfCommitBreakdownRef.current.suggestedMs = performance.now() - t0;
+            return res;
+        },
         [
-            flatStream,
             blendedStream,
             user,
             userId,
@@ -5767,6 +6048,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     const suggestedFollowerSuggestion = React.useMemo((): SuggestedFollowerSuggestion | null => {
         if (!user || customLocation || suggestedFollowerDismissed) return null;
+        // Once page one has painted, flatForRender locks this slot so rescanning
+        // 24/36/48+ posts on pagination append produces no visible change.
+        if (feedPaintedPostRowsRef.current) {
+            return feedShownSuggestedFollowerRef.current;
+        }
         const posts = flatWithSuggested
             .filter((x): x is { type: 'post'; item: Post; createdAt: number } => x.type === 'post')
             .map((x) => x.item);
@@ -5775,7 +6061,15 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     const showSuggestedFollowerCard = Boolean(suggestedFollowerSuggestion);
 
-    const showStories24Rail = stories24Items.length > 0;
+    const showStories24Rail = React.useMemo(
+        () =>
+            stories24Items.some(
+                (item) =>
+                    !isStories24AddYoursHandle(item.handle) &&
+                    Boolean(item.storyId || (item.storyIds && item.storyIds.length > 0)),
+            ),
+        [stories24Items],
+    );
 
     React.useEffect(() => {
         const pending = pendingStories24CollapseRef.current;
@@ -5933,23 +6227,42 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         return fallback;
     }, [flatStream, user, suggestedPlacesPrefs.includePosterLocale, placeFeedbackRevision]);
 
+    const recentShortsLead = React.useMemo(() => {
+        const viewerKey = normalizeStories24Handle(user?.handle || '');
+        const orderedRail = orderStories24RailItems(stories24Items, user?.handle);
+        return (
+            orderedRail.find((row) => {
+                if (!row.handle || isStories24AddYoursHandle(row.handle)) return false;
+                if (viewerKey && normalizeStories24Handle(row.handle) === viewerKey) return false;
+                return true;
+            }) ?? null
+        );
+    }, [stories24Items, user?.handle]);
+
     const flatForRender = React.useMemo((): FeedListRow[] => {
+        const t0 = performance.now();
         const out: FeedListRow[] = [];
+        const seenPostIds = new Set<string>();
         let postCount = 0;
         let interestsInserted = false;
         let followerInserted = false;
+        let shortsPromoInserted = false;
         const prevRows = feedListPrevRowsRef.current;
         const prevHadFollower = prevRows.some((row) => row.kind === 'suggested_follower');
         const prevHadPreviewPlaces = prevRows.some(
             (row) => row.kind === 'suggested_places' && row.bundleKey === 'preview-suggestions',
         );
         const prevHadInterests = prevRows.some((row) => row.kind === 'interests');
+        const prevHadStories24 = prevRows.some((row) => row.kind === 'stories24');
+        const prevHadStoriesPromo = prevRows.some((row) => row.kind === 'stories_promo');
         // Page two can unlock these cards after the reader is already on the shorts
         // promo at the end of page one. Inserting them then grows ~785px above the
         // viewport and Android restores the old offset, which reads as a jump back.
         const lockLateInserts = feedPaintedPostRowsRef.current;
         const followerSlotPassed = lockLateInserts || feedViewportPassedInsertAfterPost(3);
         const placesSlotPassed = lockLateInserts || feedViewportPassedInsertAfterPost(4);
+        const shortsPromoSlotPassed =
+            lockLateInserts || feedViewportPassedInsertAfterPost(VIEW_STORIES_FIRST_AFTER_POSTS);
         const followerSuggestion = suggestedFollowerDismissed
             ? null
             : followerSlotPassed
@@ -5967,20 +6280,31 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         const showInterestsCard = placesSlotPassed
             ? prevHadInterests && showInterestsFeedCard
             : showInterestsFeedCard;
-        // Rail is pinned to index 0 (above post #1), so it is never injected mid-loop.
-        if (showStories24Rail) {
+        // Rail is pinned to index 0 (above post #1). If the user already scrolled down
+        // before the stories rail resolved, do not inject it above the viewport and shift content.
+        const canShowStories24Rail =
+            showStories24Rail && (prevHadStories24 || feedScrollYRef.current <= 8);
+        if (canShowStories24Rail) {
             out.push({ kind: 'stories24', id: 'stories24-feed-rail' });
             out.push({ kind: 'stories24_divider', id: 'stories24-feed-divider' });
         }
         for (const item of flatWithSuggested) {
             if (item.type === 'post') {
+                const postIdKey = String(item.item.id);
+                if (seenPostIds.has(postIdKey)) continue;
+                seenPostIds.add(postIdKey);
                 out.push({ kind: 'post', post: item.item });
                 postCount += 1;
+                // Only render RECENT SHORTS when there are actual non-viewer shorts to show,
+                // capped to once per feed and locked against late insertion above the viewport.
                 if (
-                    postCount >= VIEW_STORIES_FIRST_AFTER_POSTS &&
-                    (postCount - VIEW_STORIES_FIRST_AFTER_POSTS) % VIEW_STORIES_REPEAT_EVERY === 0
+                    !shortsPromoInserted &&
+                    recentShortsLead !== null &&
+                    (prevHadStoriesPromo || !shortsPromoSlotPassed) &&
+                    postCount === VIEW_STORIES_FIRST_AFTER_POSTS
                 ) {
                     out.push({ kind: 'stories_promo', id: `view-stories-after-${postCount}` });
+                    shortsPromoInserted = true;
                 }
                 if (!followerInserted && followerSuggestion && postCount === 3) {
                     const followerIsBusiness =
@@ -6027,6 +6351,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 });
             }
         }
+        perfCommitBreakdownRef.current.flatForRenderMs = performance.now() - t0;
+        perfCommitBreakdownRef.current.rows = out.length;
         return out;
     }, [
         flatWithSuggested,
@@ -6035,6 +6361,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         suggestedFollowerSuggestion,
         suggestedFollowerDismissed,
         showStories24Rail,
+        recentShortsLead,
         previewSuggestedCards,
         customLocation,
         previewSuggestedPlaces,
@@ -6053,71 +6380,20 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     flatForRenderRef.current = flatForRender;
 
-    // Page-two loads can unlock Suggested follower / places cards that insert
-    // above the reader (after posts 3 and 4). The shorts card sits at the end of
-    // the first Ireland page, so that insertion lands while the reader is on it
-    // and the same offset suddenly shows an earlier post.
     useLayoutEffect(() => {
+        const t0 = performance.now();
         const nextRows = flatForRender;
-        const prevKeys = feedListSeenKeysRef.current;
-        const prevRows = feedListPrevRowsRef.current;
-        const y = feedScrollYRef.current;
-        if (prevKeys.size > 0 && y > 8) {
-            const measured = feedListRowHeightByKeyRef.current;
-            const headerOffset =
-                feedListPaddingTopRef.current + feedListHeaderHeightRef.current;
-            const nextKeys = new Set(nextRows.map((row) => feedListRowKey(row)));
-            let delta = 0;
-            nextRows.forEach((row, index) => {
-                const key = feedListRowKey(row);
-                if (prevKeys.has(key) || measured.has(key)) return;
-                const afterStories =
-                    index > 0 && nextRows[index - 1]?.kind === 'stories24_divider';
-                const h = feedListRowLength(
-                    row,
-                    measured,
-                    feedListCardWidthRef.current,
-                    afterStories,
-                );
-                const top = feedListRowOffset(
-                    nextRows,
-                    index,
-                    measured,
-                    feedListCardWidthRef.current,
-                    headerOffset,
-                );
-                if (top + h <= y + 2) {
-                    delta += h;
-                    measured.set(key, h);
-                }
-            });
-            prevRows.forEach((row, index) => {
-                const key = feedListRowKey(row);
-                if (nextKeys.has(key)) return;
-                const afterStories =
-                    index > 0 && prevRows[index - 1]?.kind === 'stories24_divider';
-                const h =
-                    measured.get(key) ??
-                    feedListRowLength(
-                        row,
-                        measured,
-                        feedListCardWidthRef.current,
-                        afterStories,
+        if (FEED_PIN_DEBUG_LOGS && feedScrollYRef.current > 20) {
+            const prevRows = feedListPrevRowsRef.current;
+            if (prevRows.length > 0) {
+                const prevKeys = prevRows.map(feedListRowKey);
+                const nextKeys = nextRows.map(feedListRowKey);
+                const firstDiff = prevKeys.findIndex((k, idx) => nextKeys[idx] !== k);
+                if (firstDiff !== -1) {
+                    console.log(
+                        `[FEED_JUMP] rowsMutatedAbove idx=${firstDiff}/${prevKeys.length}->${nextKeys.length} prevKey=${prevKeys[firstDiff]} nextKey=${nextKeys[firstDiff] ?? 'none'} y=${Math.round(feedScrollYRef.current)}`,
                     );
-                const top = feedListRowOffset(
-                    prevRows,
-                    index,
-                    measured,
-                    feedListCardWidthRef.current,
-                    headerOffset,
-                );
-                if (top + h <= y + 2) delta -= h;
-            });
-            if (Math.abs(delta) >= 1) {
-                console.log(
-                    `[FEEDPIN] insertDelta d=${Math.round(delta)} y=${Math.round(y)} rows=${prevRows.length}->${nextRows.length}`,
-                );
-                applyFeedLayoutOffsetDelta(delta);
+                }
             }
         }
         feedListSeenKeysRef.current = new Set(nextRows.map((row) => feedListRowKey(row)));
@@ -6125,39 +6401,51 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         if (nextRows.some((row) => row.kind === 'post')) {
             feedPaintedPostRowsRef.current = true;
         }
+        perfCommitBreakdownRef.current.layoutEffectMs = performance.now() - t0;
     }, [flatForRender]);
 
     // Idle-only byte prefetch: keep exactly ONE upcoming video neighbor warming when the
-    // settled owner changes (or the list data changes while idle). Mid-fling audio-focus
-    // churn must not start extra range fetches — releaseFeedScroll also republishes once
-    // the list is truly idle. `setFeedPreloadPostIds` bails on identical content.
+    // settled owner changes (or the list data changes while idle). Uses store subscription
+    // directly so video transitions never re-render FeedScreen mid-scroll.
+    const publishIdlePreloadNeighbor = useCallback(
+        (activeIdOverride?: string | null) => {
+            if (!feedAutoplayAllowedRef.current) return;
+            if (feedNativeVideoSuspended || feedAutoplayOverlayBlocks()) return;
+            if (feedScrollingRef.current || feedListIsScrolling) return;
+            const anchor =
+                feedAudioFocusPostIdRef.current ??
+                (activeIdOverride != null
+                    ? String(activeIdOverride)
+                    : activeVideoPostIdRef.current != null
+                      ? String(activeVideoPostIdRef.current)
+                      : null);
+            if (!anchor) return;
+            const next = nextPreloadNeighborIds(flatForRenderRef.current, anchor);
+            setFeedPreloadPostIds(next);
+            const warmId = next[0] ?? null;
+            const neighborOnScreen = feedPostIdIsOnScreen(
+                warmId,
+                lastOnScreenPostIdsRef.current,
+                lastPartialPostIdsRef.current,
+            );
+            setWarmFeedVideoPostId(
+                Platform.OS === 'android' || neighborOnScreen ? null : warmId,
+            );
+        },
+        [feedNativeVideoSuspended, feedAutoplayOverlayBlocks],
+    );
+
     useEffect(() => {
-        if (!feedAutoplayAllowed) return;
-        if (feedNativeVideoSuspended || feedAutoplayOverlayBlocks()) return;
-        if (feedScrollingRef.current || feedListIsScrolling) return;
-        const anchor =
-            feedAudioFocusPostIdRef.current ??
-            (activeVideoPostId != null ? String(activeVideoPostId) : null);
-        if (!anchor) return;
-        const next = nextPreloadNeighborIds(flatForRender, anchor);
-        setFeedPreloadPostIds(next);
-        const warmId = next[0] ?? null;
-        const neighborOnScreen = feedPostIdIsOnScreen(
-            warmId,
-            lastOnScreenPostIdsRef.current,
-            lastPartialPostIdsRef.current,
-        );
-        setWarmFeedVideoPostId(
-            Platform.OS === 'android' || neighborOnScreen ? null : warmId,
-        );
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [
-        activeVideoPostId,
-        flatForRender,
-        feedAutoplayAllowed,
-        feedNativeVideoSuspended,
-        feedAutoplayOverlayBlocks,
-    ]);
+        publishIdlePreloadNeighbor();
+    }, [publishIdlePreloadNeighbor, flatForRender, feedAutoplayAllowed]);
+
+    useEffect(
+        () =>
+            subscribeActiveFeedVideo((nextId) => {
+                publishIdlePreloadNeighbor(nextId);
+            }),
+        [publishIdlePreloadNeighbor],
+    );
 
     // Track live audio focus for settle-time preload anchors only. Do not publish
     // neighbors here — mid-fling focus changes every frame.
@@ -6176,7 +6464,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     // on focus previously raced loadMore and left the feed blank. We check the post rows
     // (not the rendered list) because chrome rows like the Stories rail are always present.
     const feedPostCountRef = React.useRef(0);
-    feedPostCountRef.current = pages.flat().length;
+    feedPostCountRef.current = flatPosts.length;
 
     const prevOnlineRef = React.useRef(online);
     React.useEffect(() => {
@@ -6239,39 +6527,48 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     // moment the feed data lands means by the time a card scrolls into view its poster is
     // already in memory, so the overlay paints instantly and the crossfade has no stall.
     const prefetchedPosterUrlsRef = useRef<Set<string>>(new Set());
+    const prefetchedPostIdsRef = useRef<Set<string>>(new Set());
     React.useEffect(() => {
-        for (const row of flatForRender) {
-            if (row.kind !== 'post') continue;
-            const items = (row.post.mediaItems || []).filter(
-                (item) => item?.type === 'image' || item?.type === 'video',
-            );
-            if (items.length === 0) {
-                const poster = resolveFeedVideoPosterUri(undefined, row.post);
-                if (poster && /^https?:\/\//i.test(poster)) {
-                    seedMeasuredMediaSizeFromPoster(String(row.post.id), 0, poster);
-                    if (!prefetchedPosterUrlsRef.current.has(poster)) {
-                        prefetchedPosterUrlsRef.current.add(poster);
-                        void Image.prefetch(poster).catch(() => {});
+        let cancelled = false;
+        const rowsSnapshot = flatForRender;
+        const handle = InteractionManager.runAfterInteractions(() => {
+            if (cancelled) return;
+            const prefetchPosts: Post[] = [];
+            for (const row of rowsSnapshot) {
+                if (row.kind !== 'post') continue;
+                prefetchPosts.push(row.post);
+                const postId = String(row.post.id);
+                if (prefetchedPostIdsRef.current.has(postId)) continue;
+                prefetchedPostIdsRef.current.add(postId);
+                const items = (row.post.mediaItems || []).filter(
+                    (item) => item?.type === 'image' || item?.type === 'video',
+                );
+                if (items.length === 0) {
+                    const poster = resolveFeedVideoPosterUri(undefined, row.post);
+                    if (poster && /^https?:\/\//i.test(poster)) {
+                        seedMeasuredMediaSizeFromPoster(postId, 0, poster);
+                        if (!prefetchedPosterUrlsRef.current.has(poster)) {
+                            prefetchedPosterUrlsRef.current.add(poster);
+                            void Image.prefetch(poster).catch(() => {});
+                        }
                     }
+                    continue;
                 }
-                continue;
+                items.forEach((item, slideIndex) => {
+                    const poster = resolveFeedVideoPosterUri(item, row.post);
+                    if (!poster || !/^https?:\/\//i.test(poster)) return;
+                    seedMeasuredMediaSizeFromPoster(postId, slideIndex, poster);
+                    if (prefetchedPosterUrlsRef.current.has(poster)) return;
+                    prefetchedPosterUrlsRef.current.add(poster);
+                    void Image.prefetch(poster).catch(() => {});
+                });
             }
-            items.forEach((item, slideIndex) => {
-                const poster = resolveFeedVideoPosterUri(item, row.post);
-                if (!poster || !/^https?:\/\//i.test(poster)) return;
-                seedMeasuredMediaSizeFromPoster(String(row.post.id), slideIndex, poster);
-                if (prefetchedPosterUrlsRef.current.has(poster)) return;
-                prefetchedPosterUrlsRef.current.add(poster);
-                void Image.prefetch(poster).catch(() => {});
-            });
-        }
-        // Dedupe runs forever: a poster is fetched once per app session, and this effect
-        // re-runs on every `flatForRender` change (likes, comment counts, pagination).
-        const prefetchPosts: Post[] = [];
-        for (const row of flatForRender) {
-            if (row.kind === 'post') prefetchPosts.push(row.post);
-        }
-        setFeedVideoPrefetchCatalog(prefetchPosts);
+            setFeedVideoPrefetchCatalog(prefetchPosts);
+        });
+        return () => {
+            cancelled = true;
+            handle.cancel();
+        };
     }, [flatForRender]);
     const wasFeedFocusedRef = React.useRef(isFeedFocused);
     React.useEffect(() => {
@@ -6343,17 +6640,17 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         if (stories24CollapsePayload) return;
         pendingFeedScrollRestoreRef.current = null;
         requestAnimationFrame(() => {
-            flatListRef.current?.scrollToOffset({ offset: pendingY, animated: false });
+            scrollFeedToOffset('pendingFeedScrollRestore', { offset: pendingY, animated: false });
         });
-    }, [flatForRender.length, stories24CollapsePayload]);
+    }, [flatForRender.length, stories24CollapsePayload, scrollFeedToOffset]);
 
     const scrollStories24RailIntoView = React.useCallback(async () => {
         setShortsRailOpen(true);
         await new Promise<void>((resolve) => {
-            flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
+            scrollFeedToOffset('scrollStories24RailIntoView', { offset: 0, animated: false });
             setTimeout(resolve, 80);
         });
-    }, []);
+    }, [scrollFeedToOffset]);
 
     const videoPostsForScenes = React.useMemo(() => flat.filter(postHasVideoMedia), [flat]);
     // id → position in videoPostsForScenes. Lets onOpenScenes patch the tapped post in a
@@ -6363,6 +6660,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         videoPostsForScenes.forEach((p, i) => index.set(String(p.id), i));
         return index;
     }, [videoPostsForScenes]);
+    // Keep refs so renderItem stays referentially stable across pagination appends.
+    const videoPostsForScenesRef = React.useRef(videoPostsForScenes);
+    videoPostsForScenesRef.current = videoPostsForScenes;
+    const videoPostIndexByIdRef = React.useRef(videoPostIndexById);
+    videoPostIndexByIdRef.current = videoPostIndexById;
 
     const emptyFeedPlaceLabel = useMemo(() => {
         const custom = String(customLocationLabel || customLocation || '')
@@ -6515,10 +6817,10 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 (row) => row.kind === 'post' && String(row.post.id) === String(postId),
             );
             if (idx >= 0) {
-                flatListRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0.5 });
+                scrollFeedToIndex('scrollToFeedPost', { index: idx, animated: true, viewPosition: 0.5 });
             }
         },
-        [flatForRender],
+        [flatForRender, scrollFeedToIndex],
     );
 
     const handleSuggestedCardFollow = React.useCallback(
@@ -6732,11 +7034,13 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                     ]}
                     onLayout={(e) => {
                         const h = Math.round(e.nativeEvent.layout.height);
-                        const label =
-                            item.kind === 'post'
-                                ? String(item.post.id).slice(0, 8)
-                                : item.kind;
-                        console.log(`[FEEDPIN] rowLayout i=${index} ${label} h=${h} y=${Math.round(feedScrollYRef.current)}`);
+                        if (FEED_PIN_DEBUG_LOGS) {
+                            const label =
+                                item.kind === 'post'
+                                    ? String(item.post.id).slice(0, 8)
+                                    : item.kind;
+                            console.log(`[FEEDPIN] rowLayout i=${index} ${label} h=${h} y=${Math.round(feedScrollYRef.current)}`);
+                        }
                         rememberFeedListRowHeight(item, index, h, afterStoriesDivider);
                     }}
                 >
@@ -6800,6 +7104,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                         if (viewerKey && normalizeStories24Handle(row.handle) === viewerKey) return false;
                         return true;
                     }) ?? null;
+                if (!leadShort) return null;
                 const railHandles = orderedRail
                     .map((row) => row.handle)
                     .filter((handle) => !!handle && !isStories24AddYoursHandle(handle));
@@ -6822,6 +7127,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                     <Stories24FeedRail
                         ref={stories24RailRef}
                         items={stories24Items}
+                        loading={stories24Loading}
                         previewVideosPaused={false}
                         onOpenStory={openStoryFromRail}
                         onAddYours={() => setAddToStoryOpen(true)}
@@ -7268,11 +7574,12 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                         // (ScenesScreen.tsx:59-64), which runs after the current task, so
                         // deferring it would mount the viewer with an empty/incomplete list.
                         // Single slice() + index write instead of a full .some()+.map() sweep.
-                        const openedIndex = videoPostIndexById.get(String(opened.id));
+                        const currentVideoPosts = videoPostsForScenesRef.current;
+                        const openedIndex = videoPostIndexByIdRef.current.get(String(opened.id));
                         const scenesPosts = (() => {
-                            if (openedIndex == null) return [opened, ...videoPostsForScenes];
-                            const next = videoPostsForScenes.slice();
-                            const base = videoPostsForScenes[openedIndex];
+                            if (openedIndex == null) return [opened, ...currentVideoPosts];
+                            const next = currentVideoPosts.slice();
+                            const base = currentVideoPosts[openedIndex];
                             next[openedIndex] = {
                                 ...base,
                                 ...opened,
@@ -7409,12 +7716,11 @@ onVisitProfile={() =>
             feedNativeVideoSuspended,
             heldVideoPostId,
             pendingUploadTick,
-            videoPostsForScenes,
-            videoPostIndexById,
             interestsDraft,
             interestsSaving,
             saveInterests,
             stories24Items,
+            stories24Loading,
             openStoryFromRail,
             scrollStories24RailIntoView,
             stories24CollapsePayload,
@@ -7519,12 +7825,7 @@ onVisitProfile={() =>
                 ListHeaderComponent={
                     <View
                         onLayout={(e) => {
-                            const h = Math.round(e.nativeEvent.layout.height);
-                            const prev = feedListHeaderHeightRef.current;
-                            feedListHeaderHeightRef.current = h;
-                            if (Math.abs(h - prev) >= 1 && feedScrollYRef.current > prev) {
-                                applyFeedLayoutOffsetDelta(h - prev);
-                            }
+                            feedListHeaderHeightRef.current = Math.round(e.nativeEvent.layout.height);
                         }}
                     >
                         <UploadProgressToast />
@@ -7534,48 +7835,20 @@ onVisitProfile={() =>
                 data={placeScanListData}
                 renderItem={renderItem}
                 keyExtractor={feedListRowKey}
-                getItemLayout={(_data, index) => {
-                    const rows = placeScanListData as FeedListRow[];
-                    const headerOffset =
-                        feedListPaddingTopRef.current + feedListHeaderHeightRef.current;
-                    const afterStories =
-                        index > 0 && rows[index - 1]?.kind === 'stories24_divider';
-                    const length = rows[index]
-                        ? feedListRowLength(
-                              rows[index],
-                              feedListRowHeightByKeyRef.current,
-                              feedListCardWidth,
-                              afterStories,
-                          )
-                        : 0;
-                    return {
-                        length,
-                        offset: feedListRowOffset(
-                            rows,
-                            index,
-                            feedListRowHeightByKeyRef.current,
-                            feedListCardWidth,
-                            headerOffset,
-                        ),
-                        index,
-                    };
-                }}
                 extraData={feedExtraData}
                 viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs.current}
                 // Fill the first viewport on cold start (2 left a blank strip under post #2).
                 // 3 cards cover a 16:9 + peek of the next; 4:5 portrait already fills the screen.
                 initialNumToRender={3}
-                // Keep batch size in lockstep with the first paint so lower-end Android
-                // does not mount extra TextureViews in the same JS frame as the first 3.
-                maxToRenderPerBatch={3}
-                // Tight window: enough for the playing card plus nearby poster rows
-                // without keeping ~9 viewports of cells alive on mid-range phones.
-                windowSize={9}
-                updateCellsBatchingPeriod={50}
+                // Keep 11 viewports mounted so VirtualizedList does not thrash top spacers
+                // on variable-height cards; single-player gating still ensures only 1 video
+                // decoder mounts at a time.
+                maxToRenderPerBatch={2}
+                windowSize={7}
+                updateCellsBatchingPeriod={32}
                 // Android-only clipping freed off-screen cell memory while flinging, but with
-                // content-driven heights (no getItemLayout) clipped cells remount at the wrong
-                // height during a video mount, and the offset snaps 3-4 posts. Disabled so the
-                // list holds its frames; the measured-size cache keeps recycled cells stable.
+                // content-driven heights clipped cells remount at the wrong height during a
+                // video mount, and the offset snaps 3-4 posts.
                 removeClippedSubviews={false}
                 onTouchStart={() => {
                     // Finger-down is earlier than beginDrag. Pin restores must not
@@ -7586,20 +7859,20 @@ onVisitProfile={() =>
                 onTouchEnd={() => {
                     if (!feedScrollDragMovedRef.current) {
                         feedFingerDownRef.current = false;
-                        flushPendingFeedLayoutDelta();
                     }
                 }}
                 onTouchCancel={() => {
                     if (!feedScrollDragMovedRef.current) {
                         feedFingerDownRef.current = false;
-                        flushPendingFeedLayoutDelta();
                     }
                 }}
                 onScrollBeginDrag={() => {
                     feedFingerDownRef.current = true;
                     feedScrollRestingRef.current = false;
                     clearPinScrollTimers();
-                    console.log(`[FEEDPIN] beginDrag y=${Math.round(feedScrollYRef.current)}`);
+                    if (FEED_PIN_DEBUG_LOGS) {
+                        console.log(`[FEEDPIN] beginDrag y=${Math.round(feedScrollYRef.current)}`);
+                    }
                     // A finger on the list owns the offset. Drop the pagination anchor so
                     // we don't fight a real scroll while the next page is still loading.
                     loadMoreScrollAnchorRef.current = null;
@@ -7653,7 +7926,9 @@ onVisitProfile={() =>
                     // and clear the moved flag so the next touch-down starts clean.
                     feedFingerDownRef.current = false;
                     const endY = e.nativeEvent.contentOffset.y;
-                    console.log(`[FEEDPIN] momentumEnd y=${Math.round(endY)}`);
+                    if (FEED_PIN_DEBUG_LOGS) {
+                        console.log(`[FEEDPIN] momentumEnd y=${Math.round(endY)}`);
+                    }
                     const anchor = loadMoreScrollAnchorRef.current;
                     if (anchor != null && anchor > 120 && endY < 24) {
                         holdLoadMoreScrollAnchor();
@@ -7666,15 +7941,16 @@ onVisitProfile={() =>
                     feedScrollYRef.current = endY;
                     feedScrollDragOriginRef.current = feedScrollYRef.current;
                     feedScrollDragMovedRef.current = false;
-                    flushPendingFeedLayoutDelta();
                     markFeedScrolling(false);
                 }}
                 onScrollEndDrag={(e) => {
                     feedFingerDownRef.current = false;
                     const y = e.nativeEvent.contentOffset.y;
-                    console.log(
-                        `[FEEDPIN] endDrag y=${Math.round(y)} vy=${e.nativeEvent.velocity?.y ?? 'na'} moved=${feedScrollDragMovedRef.current ? 1 : 0}`,
-                    );
+                    if (FEED_PIN_DEBUG_LOGS) {
+                        console.log(
+                            `[FEEDPIN] endDrag y=${Math.round(y)} vy=${e.nativeEvent.velocity?.y ?? 'na'} moved=${feedScrollDragMovedRef.current ? 1 : 0}`,
+                        );
+                    }
                     const anchor = loadMoreScrollAnchorRef.current;
                     if (anchor != null && anchor > 120 && y < 24) {
                         holdLoadMoreScrollAnchor();
@@ -7685,7 +7961,6 @@ onVisitProfile={() =>
                         return;
                     }
                     feedScrollYRef.current = y;
-                    flushPendingFeedLayoutDelta();
                     // Force-clear the moved flag on every release. Keeping it sticky across
                     // gestures was bypassing the displacement guard and letting a resting
                     // finger look like a real scroll on the next touch.
@@ -7732,9 +8007,18 @@ onVisitProfile={() =>
                 // handoff (never pauses playback); armFeedScrollSettle / momentum-end
                 // release it.
                 onContentSizeChange={(_w, h) => {
-                    console.log(
-                        `[FEEDPIN] contentSize h=${Math.round(h)} y=${Math.round(feedScrollYRef.current)} rest=${feedScrollRestingRef.current ? 1 : 0} restY=${Math.round(feedScrollRestOffsetRef.current)}`,
-                    );
+                    const prevH = feedLastContentHeightRef.current;
+                    feedLastContentHeightRef.current = h;
+                    if (FEED_PIN_DEBUG_LOGS) {
+                        if (prevH > 0 && Math.abs(h - prevH) > 120 && feedScrollYRef.current > 20) {
+                            console.log(
+                                `[FEED_JUMP] contentSize dh=${Math.round(h - prevH)} prevH=${Math.round(prevH)} nextH=${Math.round(h)} y=${Math.round(feedScrollYRef.current)} rows=${flatForRenderRef.current.length} finger=${feedFingerDownRef.current ? 1 : 0} scrolling=${feedScrollingRef.current ? 1 : 0}`,
+                            );
+                        }
+                        console.log(
+                            `[FEEDPIN] contentSize h=${Math.round(h)} y=${Math.round(feedScrollYRef.current)} rest=${feedScrollRestingRef.current ? 1 : 0} restY=${Math.round(feedScrollRestOffsetRef.current)}`,
+                        );
+                    }
                     const anchor = loadMoreScrollAnchorRef.current;
                     if (anchor != null && anchor > 120 && feedScrollYRef.current < 24) {
                         holdLoadMoreScrollAnchor();
@@ -7749,6 +8033,10 @@ onVisitProfile={() =>
                 }
                 onScroll={(e) => {
                     const y = e.nativeEvent.contentOffset.y;
+                    const measuredViewportH = e.nativeEvent.layoutMeasurement?.height;
+                    if (measuredViewportH && measuredViewportH > 0) {
+                        feedViewportHeightRef.current = measuredViewportH;
+                    }
                     const anchor = loadMoreScrollAnchorRef.current;
                     // Android clamps to 0 when the pagination footer mounts. Put the
                     // reader back and don't record that 0 as their real position.
@@ -7769,10 +8057,25 @@ onVisitProfile={() =>
                     // measurements above the viewport shift Android's native Y;
                     // restoring the old rest Y is what walked the feed onto the
                     // previous post. Layout deltas now compensate that growth.
+                    if (FEED_PIN_DEBUG_LOGS) {
+                        const prevY = feedScrollYRef.current;
+                        const dy = y - prevY;
+                        const noGesture = !feedFingerDownRef.current && !feedScrollingRef.current;
+                        if (Math.abs(dy) > 400 && noGesture) {
+                            console.log(
+                                `[FEED_JUMP] offsetDelta dy=${Math.round(dy)} prev=${Math.round(prevY)} next=${Math.round(y)} finger=0 scrolling=0 contentH=${Math.round(feedLastContentHeightRef.current)}`,
+                            );
+                        } else if (Math.abs(dy) > 400) {
+                            console.log(
+                                `[FEED_JUMP] offsetDeltaGesture dy=${Math.round(dy)} prev=${Math.round(prevY)} next=${Math.round(y)} finger=${feedFingerDownRef.current ? 1 : 0} scrolling=${feedScrollingRef.current ? 1 : 0} contentH=${Math.round(feedLastContentHeightRef.current)}`,
+                            );
+                        }
+                    }
                     if (
-                        Math.abs(y - feedScrollYRef.current) > 40 ||
-                        (feedScrollRestingRef.current &&
-                            Math.abs(y - feedScrollRestOffsetRef.current) > 8)
+                        FEED_PIN_DEBUG_LOGS &&
+                        (Math.abs(y - feedScrollYRef.current) > 40 ||
+                            (feedScrollRestingRef.current &&
+                                Math.abs(y - feedScrollRestOffsetRef.current) > 8))
                     ) {
                         console.log(
                             `[FEEDPIN] onScroll y=${Math.round(y)} prev=${Math.round(feedScrollYRef.current)} rest=${feedScrollRestingRef.current ? 1 : 0} restY=${Math.round(feedScrollRestOffsetRef.current)} finger=${feedFingerDownRef.current ? 1 : 0}`,
@@ -7802,10 +8105,34 @@ onVisitProfile={() =>
                         return;
                     }
                     feedScrollDragMovedRef.current = true;
+                    // Cut previous MP4 audio on the exact scroll frame a text-only / still
+                    // post takes over the viewport center instead of waiting for momentum end.
+                    const playingId = activeVideoPostIdRef.current;
+                    if (playingId) {
+                        const rows = flatForRenderRef.current;
+                        if (
+                            shouldSilenceFeedVideoForViewport(
+                                rows,
+                                getFeedListPrefixLayout(
+                                    rows,
+                                    feedListCardWidthRef.current,
+                                    feedListPaddingTopRef.current + feedListHeaderHeightRef.current,
+                                ),
+                                playingId,
+                                y,
+                                feedViewportHeightRef.current,
+                            )
+                        ) {
+                            lastViewableVideoPostIdRef.current = null;
+                            activeVideoPostIdRef.current = null;
+                            setActiveFeedVideoPostId(null);
+                            setFeedAudioFocusPostId(null);
+                        }
+                    }
                     markFeedScrolling();
                 }}
-                scrollEventThrottle={32}
-                decelerationRate={Platform.OS === 'ios' ? 'normal' : 0.992}
+                scrollEventThrottle={16}
+                decelerationRate="normal"
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
@@ -7827,7 +8154,7 @@ onVisitProfile={() =>
                 onScrollToIndexFailed={() => {
                     pinFeedScrollSoon();
                 }}
-                onEndReachedThreshold={0.5}
+                onEndReachedThreshold={1.8}
                 ListFooterComponent={
                     <>
                         {/* Fixed height so the spinner doesn't change content size.
@@ -8194,6 +8521,9 @@ onVisitProfile={() =>
                 onArchive={async () => {
                     if (!overflowPost) return;
                     await markFeedPostArchivedMobile(userId, overflowPost.id);
+                    if (archivedIdsCacheRef.current?.viewerUserId === String(userId ?? '')) {
+                        archivedIdsCacheRef.current.ids.add(overflowPost.id);
+                    }
                     removePostFromFeed(overflowPost.id);
                 }}
                 onToggleNotifications={async () => {
@@ -8455,13 +8785,13 @@ onVisitProfile={() =>
                 onShow={() => {
                     const y = feedScrollYRef.current;
                     requestAnimationFrame(() => {
-                        flatListRef.current?.scrollToOffset({ offset: y, animated: false });
+                        scrollFeedToOffset('likeBurstShow', { offset: y, animated: false });
                     });
                 }}
                 onDismiss={() => {
                     const y = feedScrollYRef.current;
                     requestAnimationFrame(() => {
-                        flatListRef.current?.scrollToOffset({ offset: y, animated: false });
+                        scrollFeedToOffset('likeBurstDismiss', { offset: y, animated: false });
                     });
                 }}
             >

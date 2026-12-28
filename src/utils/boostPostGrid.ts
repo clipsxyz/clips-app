@@ -93,3 +93,8 @@ export function boostStatusLabel(status: BoostPostStatus): string {
     if (status === 'ended') return 'Ended boost';
     return 'Ready to boost';
 }
+
+/** Only active-boost extensions jump straight to Duration (3/3); fresh boosts always open at Goal (1/3). */
+export function boostWizardStartStep(draft?: { action?: 'create' | 'extend' } | null): 1 | 3 {
+    return draft?.action === 'extend' ? 3 : 1;
+}

@@ -5,6 +5,7 @@ import {
     getQualityLabel,
     estimateReachTeaser,
     boostStatusLabel,
+    boostWizardStartStep,
 } from './boostPostGrid';
 import type { Post } from '../types';
 
@@ -62,5 +63,11 @@ describe('boostPostGrid', () => {
 
     it('formats status label', () => {
         expect(boostStatusLabel('active')).toBe('Active boost');
+    });
+
+    it('starts fresh boosts on step 1 even when prefilling a previous boost draft', () => {
+        expect(boostWizardStartStep(null)).toBe(1);
+        expect(boostWizardStartStep({ action: 'create' })).toBe(1);
+        expect(boostWizardStartStep({ action: 'extend' })).toBe(3);
     });
 });

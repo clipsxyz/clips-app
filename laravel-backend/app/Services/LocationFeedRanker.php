@@ -208,6 +208,89 @@ class LocationFeedRanker
     }
 
     /**
+     * Deduplicate curated/RSS digest posts and stop them from stacking back-to-back
+     * or sandwiching every organic post. Keeps organic user posts first and inserts
+     * at most 1 unique curated card after every `$minOrganicGap` organic posts.
+     *
+     * @param  Collection<int, Post>  $posts
+     * @return Collection<int, Post>
+     */
+    public function capAndSpaceCuratedPosts(Collection $posts, int $minOrganicGap = 2): Collection
+    {
+        if ($posts->isEmpty()) {
+            return $posts;
+        }
+
+        $organic = [];
+        $curated = [];
+        $seenCuratedKeys = [];
+
+        foreach ($posts->values() as $post) {
+            if (! $this->isCurated($post)) {
+                $organic[] = $post;
+                continue;
+            }
+
+            $dedupeKey = $this->curatedDedupeKey($post);
+            if ($dedupeKey !== null) {
+                if (isset($seenCuratedKeys[$dedupeKey])) {
+                    continue;
+                }
+                $seenCuratedKeys[$dedupeKey] = true;
+            }
+            $curated[] = $post;
+        }
+
+        if ($curated === []) {
+            return collect($organic)->values();
+        }
+
+        if ($organic === []) {
+            return collect(array_slice($curated, 0, 3))->values();
+        }
+
+        $gap = max(2, $minOrganicGap);
+        $maxCurated = max(1, (int) floor(count($organic) / $gap));
+        $curated = array_slice($curated, 0, $maxCurated);
+
+        $out = [];
+        $curatedIdx = 0;
+        $sinceCurated = 0;
+
+        foreach ($organic as $post) {
+            $out[] = $post;
+            $sinceCurated++;
+            if ($curatedIdx < count($curated) && $sinceCurated >= $gap) {
+                $out[] = $curated[$curatedIdx];
+                $curatedIdx++;
+                $sinceCurated = 0;
+            }
+        }
+
+        return collect($out)->values();
+    }
+
+    private function curatedDedupeKey(Post $post): ?string
+    {
+        $guid = strtolower(trim((string) ($post->source_guid ?? '')));
+        if ($guid !== '') {
+            return 'guid:'.$guid;
+        }
+        $url = strtolower(trim((string) ($post->source_url ?? $post->link_url ?? '')));
+        if ($url !== '') {
+            return 'url:'.$url;
+        }
+        $rawText = (string) ($post->caption ?? $post->text_content ?? '');
+        $firstLine = trim(explode("\n", $rawText)[0] ?? '');
+        $norm = strtolower(preg_replace('/\s+/', ' ', $firstLine) ?? '');
+        if ($norm !== '') {
+            return 'head:'.mb_substr($norm, 0, 120);
+        }
+
+        return null;
+    }
+
+    /**
      * Soft-reorder so video/image cards break runs of text-only posts, and assign
      * distinct card_style variants when consecutive text-only cards share a look.
      *

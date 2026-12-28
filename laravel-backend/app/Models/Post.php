@@ -464,10 +464,11 @@ class Post extends Model
 
         if (LocationHierarchy::isCountry($needle) || LocationHierarchy::isRegion($needle)) {
             $needles = LocationHierarchy::needlesForLocationFilter($needle);
+            $isRepublicOfIreland = LocationHierarchy::canonicalCountryKey($needle) === 'ireland';
 
             // Author passport OR structured post place tags (not venue/label — avoids
             // tourist check-ins pulling an Irish author onto Spain). Curated RSS last.
-            return $query->where(function ($outer) use ($needles, $curatedMatch, $applyLocationNeedles) {
+            $query->where(function ($outer) use ($needles, $curatedMatch, $applyLocationNeedles) {
                 $outer->whereHas('user', function ($uq) use ($needles, $applyLocationNeedles) {
                     $uq->where(function ($profile) use ($needles, $applyLocationNeedles) {
                         $applyLocationNeedles($profile, $needles, [
@@ -488,6 +489,29 @@ class Post extends Model
                     })
                     ->orWhere($curatedMatch);
             });
+
+            // "Northern Ireland" contains the word "ireland", so LIKE '% ireland %'
+            // leaks UK / Northern Ireland posts into the Republic of Ireland feed.
+            if ($isRepublicOfIreland) {
+                $query->where(function ($roi) {
+                    $roi->whereRaw("LOWER(TRIM(COALESCE(location_national, ''))) NOT IN ('united kingdom', 'uk', 'gb', 'great britain', 'britain', 'northern ireland')")
+                        ->whereRaw("LOWER(TRIM(COALESCE(location_iso2, ''))) != 'gb'")
+                        ->whereRaw("LOWER(COALESCE(location_local, '')) NOT LIKE '%northern ireland%'")
+                        ->whereRaw("LOWER(COALESCE(location_regional, '')) NOT LIKE '%northern ireland%'")
+                        ->whereRaw("LOWER(COALESCE(location_label, '')) NOT LIKE '%northern ireland%'")
+                        ->where(function ($authorCheck) {
+                            $authorCheck->whereRaw("LOWER(TRIM(COALESCE(location_national, ''))) IN ('ireland', 'eire', 'éire', 'republic of ireland')")
+                                ->orWhereDoesntHave('user', function ($uq) {
+                                    $uq->whereRaw("LOWER(TRIM(COALESCE(location_national, ''))) IN ('united kingdom', 'uk', 'gb', 'great britain', 'britain', 'northern ireland')")
+                                        ->orWhereRaw("LOWER(TRIM(COALESCE(location_iso2, ''))) = 'gb'")
+                                        ->orWhereRaw("LOWER(COALESCE(location_regional, '')) LIKE '%northern ireland%'")
+                                        ->orWhereRaw("LOWER(COALESCE(location_local, '')) LIKE '%northern ireland%'");
+                                });
+                        });
+                });
+            }
+
+            return $query;
         }
 
         $needles = LocationHierarchy::needlesForLocationFilter($needle);

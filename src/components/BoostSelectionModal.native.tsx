@@ -32,7 +32,8 @@ import {
     postSupportsShortsBoost,
     type BoostPlacements,
 } from '../utils/boostQuote';
-import { BOOST_ACTIVATED_EVENT } from './BoostActivatedModal.native';
+import { BOOST_ACTIVATED_EVENT, type BoostActivatedReceipt } from './BoostActivatedModal.native';
+import { boostTileImageUri } from './BoostPostTile.native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import BoostWizardBottomSheet from './BoostWizardBottomSheet.native';
@@ -144,28 +145,53 @@ export default function BoostSelectionModal({
     const [stageWidth, setStageWidth] = React.useState(() => Dimensions.get('window').width);
     const [lockedBodyHeight, setLockedBodyHeight] = React.useState<number | null>(null);
     const [includeShorts, setIncludeShorts] = React.useState(false);
+    const [hiddenForCheckout, setHiddenForCheckout] = React.useState(false);
     const trackX = React.useRef(new Animated.Value(0)).current;
     const stageWidthRef = React.useRef(Dimensions.get('window').width);
     const bodyHeightRef = React.useRef(0);
+    const openedAtRef = React.useRef(0);
+    const lastInitKeyRef = React.useRef<string | null>(null);
     const activePostForShorts = selectedPost ?? post ?? null;
+    const activePostId = activePostForShorts?.id ? String(activePostForShorts.id) : '';
     const shortsAvailable = postSupportsShortsBoost(activePostForShorts);
     const placements: BoostPlacements =
         shortsAvailable && includeShorts ? 'feed_and_stories' : 'feed';
 
     React.useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen) {
+            lastInitKeyRef.current = null;
+            return;
+        }
+        const initKey = `${activePostId}:${checkoutAction}:${startStep}`;
+        if (lastInitKeyRef.current === initKey) return;
+        lastInitKeyRef.current = initKey;
+        openedAtRef.current = Date.now();
+        trackX.stopAnimation();
+        trackX.setValue(0);
+        setIncomingStep(null);
+        setLockedBodyHeight(null);
         const nextRadius = initialRadiusKm && initialRadiusKm > 0 ? initialRadiusKm : 2;
         setRadiusKm(nextRadius);
         setSliderRadiusKm(nextRadius);
         setDebouncedRadiusKm(nextRadius);
         setSelectedDuration(initialDurationHours ?? 6);
         setSelectedGoal(initialGoal ?? 'views');
-        setActiveStep(startStep);
+        // Fresh boost creation always opens on 1/3 (Goal); only extend skips ahead.
+        setActiveStep(checkoutAction === 'extend' ? startStep : 1);
         setShowPricingDetails(false);
         setShowAdvancedBoundaries(false);
-        // Default Shorts on whenever a post is selected for boost.
-        setIncludeShorts(!!(selectedPost ?? post));
-    }, [isOpen, initialRadiusKm, initialDurationHours, initialGoal, startStep, selectedPost, post]);
+        // Default Shorts off (opt-in) so Newsfeed-only boosts never include + Shorts unless toggled on.
+        setIncludeShorts(false);
+    }, [
+        isOpen,
+        activePostId,
+        checkoutAction,
+        initialRadiusKm,
+        initialDurationHours,
+        initialGoal,
+        startStep,
+        trackX,
+    ]);
 
     const effectiveLocalBoundary = Math.max(0.5, Number.isFinite(localBoundaryKm) ? localBoundaryKm : DEFAULT_LOCAL_BOUNDARY_KM);
     const effectiveRegionalBoundary = Math.max(
@@ -355,8 +381,10 @@ export default function BoostSelectionModal({
 
     React.useEffect(() => {
         if (isOpen) return;
+        setActiveStep(1);
         setIncomingStep(null);
         setLockedBodyHeight(null);
+        setHiddenForCheckout(false);
         trackX.setValue(0);
     }, [isOpen, trackX]);
 
@@ -398,28 +426,63 @@ export default function BoostSelectionModal({
             }) as {
                 checkout_url?: string;
                 session_id?: string;
+                amount_cents?: number;
+                placements?: BoostPlacements;
                 error?: string;
             };
             if (data?.error) throw new Error(data.error);
             const checkoutUrl = String(data?.checkout_url || '').trim();
             if (!checkoutUrl) throw new Error('Checkout link was not returned');
-            const outcome = await openStripeCheckout(checkoutUrl);
+            // Hide the Boost wizard once the checkout browser covers the screen so
+            // returning from Stripe lands cleanly without flashing/collapsing the sheet.
+            const hideTimer = setTimeout(() => {
+                setHiddenForCheckout(true);
+            }, 350);
+            let outcome: Awaited<ReturnType<typeof openStripeCheckout>>;
+            try {
+                outcome = await openStripeCheckout(checkoutUrl);
+            } finally {
+                clearTimeout(hideTimer);
+            }
             if (outcome.outcome === 'success') {
+                setHiddenForCheckout(true);
                 const sessionId = outcome.sessionId || data.session_id;
                 let feedType = selectedOption;
                 if (sessionId) {
                     const confirmed = await confirmBoostCheckout(sessionId);
                     if (confirmed.feed_type) feedType = confirmed.feed_type;
                 }
+                const receipt: BoostActivatedReceipt = {
+                    postId: String(postId),
+                    postTitle: (activePost.text || activePost.caption || '').trim() || undefined,
+                    postThumbnailUri: boostTileImageUri(activePost),
+                    goal: selectedGoal,
+                    radiusKm: radius,
+                    feedType,
+                    placements: data.placements ?? placements,
+                    durationHours: selectedDuration,
+                    estimatedReachCount: eligibleUsersCount,
+                    amountCents:
+                        typeof data.amount_cents === 'number' && data.amount_cents > 0
+                            ? data.amount_cents
+                            : stripeCents,
+                    paymentMethod: 'Stripe',
+                    action: checkoutAction,
+                };
                 onClose();
                 await publishBoostActivated(String(postId), feedType, {
                     userId: user?.id ? String(user.id) : '',
                     durationHours: selectedDuration,
                     sessionId,
                 });
-                DeviceEventEmitter.emit(BOOST_ACTIVATED_EVENT);
+                // Let the browser-dismiss transition settle before revealing the receipt card.
+                await new Promise<void>((resolve) => setTimeout(resolve, 120));
+                DeviceEventEmitter.emit(BOOST_ACTIVATED_EVENT, receipt);
+            } else {
+                setHiddenForCheckout(false);
             }
         } catch (error) {
+            setHiddenForCheckout(false);
             setPayError(error instanceof Error ? error.message : 'Payment could not be completed.');
         } finally {
             setIsProcessing(false);
@@ -441,6 +504,8 @@ export default function BoostSelectionModal({
 
     const goForward = () => {
         if (incomingStep != null || activeStep >= 3) return;
+        // Prevent a lingering/double tap on a Your Posts tile from tapping through onto Next.
+        if (Date.now() - openedAtRef.current < 320) return;
         transitionTo((activeStep + 1) as 1 | 2 | 3);
     };
 
@@ -490,7 +555,7 @@ export default function BoostSelectionModal({
     ) : null;
 
     return (
-        <Modal visible={isOpen} transparent animationType="fade" onRequestClose={onClose}>
+        <Modal visible={isOpen && !hiddenForCheckout} transparent animationType="fade" onRequestClose={onClose}>
           <SafeAreaProvider>
             <BoostModalSafeArea>
             {(bottomInset) => (
@@ -954,7 +1019,7 @@ const styles = StyleSheet.create({
         padding: 3,
         justifyContent: 'center',
     },
-    toggleOn: { backgroundColor: '#FFFFFF' },
+    toggleOn: { backgroundColor: '#22C55E' },
     toggleKnob: {
         width: 20,
         height: 20,
@@ -963,7 +1028,7 @@ const styles = StyleSheet.create({
     },
     toggleKnobOn: {
         alignSelf: 'flex-end',
-        backgroundColor: '#111111',
+        backgroundColor: '#FFFFFF',
     },
     radiusBlock: {
         paddingHorizontal: 16,

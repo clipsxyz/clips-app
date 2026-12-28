@@ -6492,7 +6492,7 @@ function Stories24FeedRail({
         className="flex items-center gap-2.5 overflow-x-auto scrollbar-hide snap-x snap-mandatory"
         style={{
           paddingLeft: STORIES24_RAIL_PAD,
-          paddingRight: railEndPad,
+          paddingRight: displayCards.length === 0 ? STORIES24_RAIL_PAD : railEndPad,
           scrollPaddingLeft:
             STORIES24_RAIL_PAD + OWN_SHORTS_SLOT_W + stories24RailOwnShortsGap(),
         }}
@@ -6539,16 +6539,21 @@ function Stories24FeedRail({
             <button
               type="button"
               onClick={() => navigate('/discover')}
-              className="flex h-[72px] shrink-0 snap-start items-center gap-2.5 rounded-xl border border-[rgba(168,85,247,0.25)] bg-white/[0.03] px-3 py-2.5 text-left"
-              style={{ width: cardW, marginLeft: -STORIES24_RAIL_OWN_SHORTS_PULL }}
-              aria-label="Shorts from people you follow appear here. Find people to follow."
+              className="flex h-[72px] min-w-0 flex-1 snap-start items-center gap-2.5 rounded-[14px] border border-white/[0.12] bg-white/[0.04] px-3.5 py-2.5 text-left transition-colors hover:bg-white/[0.07]"
+              style={{ marginLeft: -STORIES24_RAIL_OWN_SHORTS_PULL }}
+              aria-label="Shorts from people you follow appear here. New clips from your network will show up in this rail."
               title="Find people to follow"
             >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[rgba(168,85,247,0.2)] bg-[rgba(168,85,247,0.08)]">
-                <FiUserPlus className="h-4 w-4 text-[rgba(196,181,253,0.7)]" />
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.06]">
+                <FiUserPlus className="h-3.5 w-3.5 text-white/70" />
               </span>
-              <span className="min-w-0 flex-1 text-[12px] font-semibold leading-4 text-white">
-                Shorts from people you follow appear here
+              <span className="min-w-0 flex-1">
+                <span className="block line-clamp-2 text-[12.5px] font-semibold leading-[15.5px] text-white/90">
+                  Shorts from people you follow appear here
+                </span>
+                <span className="mt-0.5 block truncate text-[11px] font-normal leading-[14px] text-white/55">
+                  New clips from your network will show up in this rail
+                </span>
               </span>
             </button>
           ) : null}

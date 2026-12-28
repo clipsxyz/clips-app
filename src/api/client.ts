@@ -851,6 +851,8 @@ export async function fetchFeedCounts(
     }
 }
 
+const FEED_CLIENT_DEBUG_LOGS = Boolean((globalThis as { __FEED_DEBUG_LOGS__?: boolean }).__FEED_DEBUG_LOGS__);
+
 export async function fetchPostsPage(
     cursor: number | string | null = 0,
     limit: number = 10,
@@ -858,18 +860,22 @@ export async function fetchPostsPage(
     userId?: string,
     parentFilter?: string | null,
 ) {
-    console.log('[fetchPostsPage/client] IS_MOCK=', isMockMode(), {
-        EXPO_PUBLIC_USE_MOCK: getRuntimeEnv('EXPO_PUBLIC_USE_MOCK'),
-        cursor,
-        limit,
-        filter,
-        parentFilter,
-        userId,
-    });
+    if (FEED_CLIENT_DEBUG_LOGS) {
+        console.log('[fetchPostsPage/client] IS_MOCK=', isMockMode(), {
+            EXPO_PUBLIC_USE_MOCK: getRuntimeEnv('EXPO_PUBLIC_USE_MOCK'),
+            cursor,
+            limit,
+            filter,
+            parentFilter,
+            userId,
+        });
+    }
 
     // Keep existing mock feed path (posts.ts falls through to local seed data).
     if (isMockMode()) {
-        console.log('[fetchPostsPage/client] short-circuit: IS_MOCK=true → CONNECTION_REFUSED');
+        if (FEED_CLIENT_DEBUG_LOGS) {
+            console.log('[fetchPostsPage/client] short-circuit: IS_MOCK=true → CONNECTION_REFUSED');
+        }
         throwMockConnectionRefused();
     }
 
@@ -884,24 +890,40 @@ export async function fetchPostsPage(
 
     const path = `/posts?${params}`;
     const { headers, hadToken } = await authorizedJsonHeaders();
-    console.log('[fetchPostsPage/client] Authorization header present=', hadToken);
+    if (FEED_CLIENT_DEBUG_LOGS) {
+        console.log('[fetchPostsPage/client] Authorization header present=', hadToken);
+    }
 
     try {
+        const t0 = performance.now();
         const response = await fetchWithApiFallback(path, {
             method: 'GET',
             headers,
             timeoutMs: 25000,
         });
-        console.log('[fetchPostsPage/client] request URL=', response.url);
+        const tHeaders = performance.now();
+        if (FEED_CLIENT_DEBUG_LOGS) {
+            console.log('[fetchPostsPage/client] request URL=', response.url);
+        }
 
         const text = await response.text();
+        const tBody = performance.now();
         let payload: unknown = text;
         try {
             payload = text ? JSON.parse(text) : null;
         } catch {
             payload = text;
         }
-        console.log('[fetchPostsPage/client] response status=', response.status, 'payload=', payload);
+        const tParse = performance.now();
+        const serverTiming = response.headers?.get?.('server-timing') || '';
+        console.log(
+            `[FEED_PERF:net] cursor=${String(cursor ?? 0)} status=${response.status} bytes=${text.length} ` +
+            `ttfb=${(tHeaders - t0).toFixed(1)}ms body=${(tBody - tHeaders).toFixed(1)}ms parse=${(tParse - tBody).toFixed(1)}ms` +
+            (serverTiming ? ` serverTiming="${serverTiming}"` : ''),
+        );
+        if (FEED_CLIENT_DEBUG_LOGS) {
+            console.log('[fetchPostsPage/client] response status=', response.status, 'payload=', payload);
+        }
         throwIfHttpError(response, path, payload, hadToken);
 
         if (!text) {

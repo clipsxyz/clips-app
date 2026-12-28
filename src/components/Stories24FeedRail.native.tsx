@@ -121,6 +121,8 @@ export type Stories24FeedRailHandle = {
 
 type Props = {
     items: Stories24RailItem[];
+    /** True while the initial stories rail fetch is in flight (suppresses empty-state flash). */
+    loading?: boolean;
     /** When true (feed scrolling), show posters instead of playing preview MP4s. */
     previewVideosPaused?: boolean;
     onOpenStory: (item: Stories24RailItem, railHandles: string[]) => void;
@@ -657,45 +659,59 @@ function Stories24CollapseOverlay({
 }
 
 function FollowedShortsEmptyCard({
-    cardWidth,
     onPress,
     pullTowardOwnShorts = false,
 }: {
-    cardWidth: number;
     onPress?: () => void;
     pullTowardOwnShorts?: boolean;
 }) {
     const body = (
-        <View style={[styles.emptyFollowedCard, { width: cardWidth }]}>
+        <View style={styles.emptyFollowedCard}>
             <View style={styles.emptyFollowedIconWrap}>
-                <Icon name="people-outline" size={18} color="rgba(196, 181, 253, 0.7)" />
+                <Icon name="people-outline" size={15} color="rgba(255, 255, 255, 0.72)" />
             </View>
-            <Text style={styles.emptyFollowedText}>
-                Shorts from people you follow appear here
-            </Text>
+            <View style={styles.emptyFollowedTextCol}>
+                <Text
+                    style={styles.emptyFollowedTitle}
+                    numberOfLines={2}
+                    ellipsizeMode="tail"
+                >
+                    Shorts from people you follow appear here
+                </Text>
+                <Text
+                    style={styles.emptyFollowedSubtitle}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                >
+                    New clips from your network will show up in this rail
+                </Text>
+            </View>
         </View>
     );
-    const wrapStyle = [styles.cardWithRank, pullTowardOwnShorts ? styles.afterOwnShorts : null];
+    const wrapStyle = [
+        styles.emptyFollowedWrap,
+        pullTowardOwnShorts ? styles.afterOwnShorts : null,
+    ];
     if (!onPress) {
         return <View style={wrapStyle}>{body}</View>;
     }
     return (
-        <View style={wrapStyle}>
-            <TouchableOpacity
-                onPress={onPress}
-                activeOpacity={0.85}
-                accessibilityRole="button"
-                accessibilityLabel="Shorts from people you follow appear here. Find people to follow."
-            >
-                {body}
-            </TouchableOpacity>
-        </View>
+        <TouchableOpacity
+            style={wrapStyle}
+            onPress={onPress}
+            activeOpacity={0.82}
+            accessibilityRole="button"
+            accessibilityLabel="Shorts from people you follow appear here. New clips from your network will show up in this rail."
+        >
+            {body}
+        </TouchableOpacity>
     );
 }
 
 const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function Stories24FeedRail(
     {
         items,
+        loading = false,
         previewVideosPaused = false,
         onOpenStory,
         onAddYours,
@@ -943,7 +959,7 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
 
     useImperativeHandle(ref, () => ({ openFirstStory: openFirstStoryFromRail }), [openFirstStoryFromRail]);
 
-    if (items.length === 0) return null;
+    if (items.length === 0 || (displayCards.length === 0 && !hasOwnActiveShorts)) return null;
 
     const handleStoryCardPress = (item: Stories24RailItem, _rect: CardRect) => {
         markRailItemSeen(item);
@@ -1024,32 +1040,42 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                     },
                 ]}
             />
-            <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={[styles.scrollContent, { paddingRight: railEndPad }]}
-                snapToInterval={snapInterval}
-                decelerationRate="fast"
-                disableIntervalMomentum
-                onScrollBeginDrag={() => setRailScrolling(true)}
-                onScrollEndDrag={() => setRailScrolling(false)}
-                onMomentumScrollEnd={() => setRailScrolling(false)}
-            >
-                <OwnShortsRailChip
-                    hasActiveShorts={hasOwnActiveShorts}
-                    morphHidden={ownShortsMorphHidden}
-                    registerCardRef={registerCardRef}
-                    refHandle={ownShortsRefHandle}
-                    onPress={handleOwnShortsPress}
-                />
-                {displayCards.length === 0 ? (
-                    <FollowedShortsEmptyCard
-                        cardWidth={cardW}
-                        pullTowardOwnShorts
-                        onPress={onFindPeople}
+            {displayCards.length === 0 ? (
+                <View style={styles.emptyRailRow}>
+                    <OwnShortsRailChip
+                        hasActiveShorts={hasOwnActiveShorts}
+                        morphHidden={ownShortsMorphHidden}
+                        registerCardRef={registerCardRef}
+                        refHandle={ownShortsRefHandle}
+                        onPress={handleOwnShortsPress}
                     />
-                ) : null}
-                {displayCards.map(({ item }, index) => {
+                    {!loading ? (
+                        <FollowedShortsEmptyCard
+                            pullTowardOwnShorts
+                            onPress={onFindPeople}
+                        />
+                    ) : null}
+                </View>
+            ) : (
+                <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={[styles.scrollContent, { paddingRight: railEndPad }]}
+                    snapToInterval={snapInterval}
+                    decelerationRate="fast"
+                    disableIntervalMomentum
+                    onScrollBeginDrag={() => setRailScrolling(true)}
+                    onScrollEndDrag={() => setRailScrolling(false)}
+                    onMomentumScrollEnd={() => setRailScrolling(false)}
+                >
+                    <OwnShortsRailChip
+                        hasActiveShorts={hasOwnActiveShorts}
+                        morphHidden={ownShortsMorphHidden}
+                        registerCardRef={registerCardRef}
+                        refHandle={ownShortsRefHandle}
+                        onPress={handleOwnShortsPress}
+                    />
+                    {displayCards.map(({ item }, index) => {
                     const handleKey = normalizeStories24Handle(item.handle);
                     // Keep the source card visible until the morph clone has a paintable frame.
                     const morphHidden =
@@ -1100,7 +1126,8 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                         </View>
                     </View>
                 ) : null}
-            </ScrollView>
+                </ScrollView>
+            )}
             {expanding ? (
                 <Stories24ExpandOverlay
                     key={`expand-${normalizeStories24Handle(expanding.item.handle)}`}
@@ -1138,6 +1165,15 @@ const styles = StyleSheet.create({
         gap: STORIES24_RAIL_CARD_GAP,
         columnGap: STORIES24_RAIL_CARD_GAP,
         alignItems: 'center',
+        overflow: 'visible',
+    },
+    emptyRailRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: STORIES24_RAIL_PAD,
+        gap: STORIES24_RAIL_CARD_GAP,
+        columnGap: STORIES24_RAIL_CARD_GAP,
+        height: Math.max(CARD_H, OWN_SHORTS_CANVAS_SIZE),
         overflow: 'visible',
     },
     ownShortsSlot: {
@@ -1208,34 +1244,53 @@ const styles = StyleSheet.create({
     afterOwnShorts: {
         marginLeft: -STORIES24_RAIL_OWN_SHORTS_PULL,
     },
+    emptyFollowedWrap: {
+        flex: 1,
+        minWidth: 0,
+        height: Math.max(CARD_H, OWN_SHORTS_CANVAS_SIZE),
+        justifyContent: 'center',
+    },
     emptyFollowedCard: {
         height: CARD_H,
-        borderRadius: CARD_RADIUS,
+        borderRadius: 14,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(168, 85, 247, 0.25)',
-        backgroundColor: 'rgba(255, 255, 255, 0.03)',
+        borderColor: 'rgba(255, 255, 255, 0.12)',
+        backgroundColor: 'rgba(255, 255, 255, 0.04)',
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: 12,
+        paddingHorizontal: 13,
         paddingVertical: 10,
         gap: 10,
     },
     emptyFollowedIconWrap: {
-        width: 32,
-        height: 32,
-        borderRadius: 16,
+        width: 28,
+        height: 28,
+        borderRadius: 14,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'rgba(168, 85, 247, 0.08)',
+        backgroundColor: 'rgba(255, 255, 255, 0.06)',
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(168, 85, 247, 0.2)',
+        borderColor: 'rgba(255, 255, 255, 0.12)',
     },
-    emptyFollowedText: {
+    emptyFollowedTextCol: {
         flex: 1,
-        color: '#FFFFFF',
-        fontSize: 12,
+        minWidth: 0,
+        justifyContent: 'center',
+    },
+    emptyFollowedTitle: {
+        color: 'rgba(255, 255, 255, 0.92)',
+        fontSize: 12.5,
         fontWeight: '600',
-        lineHeight: 16,
+        lineHeight: 15.5,
+        includeFontPadding: false,
+    },
+    emptyFollowedSubtitle: {
+        color: 'rgba(255, 255, 255, 0.56)',
+        fontSize: 11,
+        fontWeight: '400',
+        lineHeight: 14,
+        marginTop: 2,
+        includeFontPadding: false,
     },
     viewAllLabel: {
         flex: 1,

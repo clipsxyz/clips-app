@@ -519,6 +519,7 @@ class PostController extends Controller
         }
 
         try {
+            $t0 = microtime(true);
             $cursor = (string) $request->get('cursor', '');
             $limit = (int) $request->get('limit', 10);
             // Clients sometimes send filter=null / empty; never pass null into ranking.
@@ -545,6 +546,7 @@ class PostController extends Controller
             } catch (\Throwable $e) {
                 \Log::warning('posts index publish scheduled failed', ['error' => $e->getMessage()]);
             }
+            $tSched = microtime(true);
 
             // Do not cache feed pages: likes/views/comments/shares change constantly,
             // and Home refetches this endpoint. A 5-minute cache served stale zeros.
@@ -565,11 +567,21 @@ class PostController extends Controller
                 $cacheKey = 'feed:place:'.md5(strtolower($filter).'|'.strtolower($parentFilter).'|'.$limit.'|'.($userId ?: 'guest'));
                 $cached = Cache::get($cacheKey);
                 if (is_array($cached)) {
-                    return response()->json($cached);
+                    $tNow = microtime(true);
+
+                    return response()->json($cached)->header(
+                        'Server-Timing',
+                        sprintf(
+                            'sched;dur=%.1f, query;dur=0.0, ser;dur=0.0, total;dur=%.1f',
+                            ($tSched - $t0) * 1000,
+                            ($tNow - $t0) * 1000
+                        )
+                    );
                 }
             }
 
-            $response = $this->buildBalancedFeedResponse($kind, $limit, $filter, $userId);
+            $timings = ['queryMs' => 0.0, 'serMs' => 0.0];
+            $response = $this->buildBalancedFeedResponse($kind, $limit, $filter, $userId, $timings);
 
             // Empty first-time venue/landmark → one fast parent-city SQLite fallback (no geocode).
             if (
@@ -578,7 +590,7 @@ class PostController extends Controller
                 && $parentFilter !== ''
                 && empty($response['items'])
             ) {
-                $fallback = $this->buildBalancedFeedResponse($kind, $limit, $parentFilter, $userId);
+                $fallback = $this->buildBalancedFeedResponse($kind, $limit, $parentFilter, $userId, $timings);
                 if (! empty($fallback['items'])) {
                     $fallback['fallback_filter'] = $parentFilter;
                     $response = $fallback;
@@ -589,7 +601,18 @@ class PostController extends Controller
                 Cache::put($cacheKey, $response, now()->addSeconds(45));
             }
 
-            return response()->json($response);
+            $tEnd = microtime(true);
+
+            return response()->json($response)->header(
+                'Server-Timing',
+                sprintf(
+                    'sched;dur=%.1f, query;dur=%.1f, ser;dur=%.1f, total;dur=%.1f',
+                    ($tSched - $t0) * 1000,
+                    $timings['queryMs'],
+                    $timings['serMs'],
+                    ($tEnd - $t0) * 1000
+                )
+            );
         } catch (\Throwable $e) {
             \Log::warning('posts index failed: '.$e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
@@ -1102,8 +1125,9 @@ class PostController extends Controller
      *
      * @param  array{kind: string, rank: ?int, id: ?string, created_at: ?string, scored_at: ?int}  $cursor
      */
-    private function buildBalancedFeedResponse(array $cursor, int $limit, string $filter, ?string $userId): array
+    private function buildBalancedFeedResponse(array $cursor, int $limit, string $filter, ?string $userId, ?array &$timings = null): array
     {
+        $tQueryStart = microtime(true);
         $ranker = app(LocationFeedRanker::class);
         $userModel = ! empty($userId) ? User::find($userId) : null;
         $scoredAt = $cursor['kind'] === 'rank' && $cursor['scored_at']
@@ -1290,16 +1314,28 @@ class PostController extends Controller
             $this->attachFollowingReclipAttribution($page, $userId);
         }
 
+        // Prevent GazetteerDigest/curated cards from stacking or sandwiching every post.
+        $page = $ranker->capAndSpaceCuratedPosts($page);
+
         // Video → video cards, image → image cards; break consecutive text-only templates.
         $page = $ranker->diversifyFeedTemplates($page);
 
-        return [
-            'items' => $page->map(function (Post $post) use ($userModel) {
-                $post->offsetUnset('feed_rank_key');
-                $post->offsetUnset('saves_rel_count');
+        $tSerStart = microtime(true);
+        $items = $page->map(function (Post $post) use ($userModel) {
+            $post->offsetUnset('feed_rank_key');
+            $post->offsetUnset('saves_rel_count');
 
-                return self::toApiArray($post, $userModel);
-            })->values(),
+            return self::toApiArray($post, $userModel);
+        })->values();
+        $tSerEnd = microtime(true);
+
+        if (is_array($timings)) {
+            $timings['queryMs'] = ($timings['queryMs'] ?? 0.0) + (($tSerStart - $tQueryStart) * 1000);
+            $timings['serMs'] = ($timings['serMs'] ?? 0.0) + (($tSerEnd - $tSerStart) * 1000);
+        }
+
+        return [
+            'items' => $items,
             'nextCursor' => $nextCursor,
             'hasMore' => $nextCursor !== null,
         ];

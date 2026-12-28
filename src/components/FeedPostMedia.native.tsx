@@ -274,6 +274,31 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
         });
     }, [mode, postId]);
 
+    // Synchronously silence ExoPlayer the instant feed ownership drops (e.g. scrolling
+    // onto a text-only post), without waiting for React reconciliation or unmount cleanup.
+    useEffect(() => {
+        if (mode !== 'feed' || opaqueSurface) return undefined;
+        return subscribeActiveFeedVideo((nextActiveId) => {
+            if (nextActiveId && String(nextActiveId) === postId) return;
+            const nativePlayer =
+                videoRef && typeof videoRef === 'object' && 'current' in videoRef
+                    ? (videoRef.current as
+                          | (VideoRef & {
+                                setVolume?: (volume: number) => void;
+                                pause?: () => void;
+                            })
+                          | null)
+                    : null;
+            if (!nativePlayer) return;
+            try {
+                nativePlayer.setVolume?.(0);
+                nativePlayer.pause?.();
+            } catch {
+                /* player already released */
+            }
+        });
+    }, [mode, opaqueSurface, postId, videoRef]);
+
     // Prop updates to `muted` / `volume` / `paused` are ignored by ExoPlayer on this phone
     // once a clip has started with sound. Push mute + pause through the player ref so a
     // blurred Home tab (Discover / Boost) cannot keep talking under the next screen —

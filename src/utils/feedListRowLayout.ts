@@ -150,3 +150,86 @@ export function feedListRowOffset(
     }
     return offset;
 }
+
+export type FeedListRowPrefixLayout = {
+    offsets: number[];
+    lengths: number[];
+};
+
+/** Precompute prefix-sum offsets and lengths in one O(n) pass so getItemLayout is O(1). */
+export function buildFeedListRowPrefixLayout(
+    rows: FeedListLayoutRow[],
+    measuredByKey: Map<string, number>,
+    cardWidth: number,
+    headerOffset: number,
+): FeedListRowPrefixLayout {
+    const n = rows.length;
+    const offsets = new Array<number>(n);
+    const lengths = new Array<number>(n);
+    let runningOffset = headerOffset;
+    for (let i = 0; i < n; i += 1) {
+        const afterStories = i > 0 && rows[i - 1]?.kind === 'stories24_divider';
+        const len = feedListRowLength(rows[i], measuredByKey, cardWidth, afterStories);
+        offsets[i] = runningOffset;
+        lengths[i] = len;
+        runningOffset += len;
+    }
+    return { offsets, lengths };
+}
+
+/**
+ * True when an active feed video card has scrolled away from the viewport center
+ * and a non-video post (e.g. text-only / still card) now owns the viewport.
+ * Used during onScroll, viewability, and settle so previous MP4 audio cuts out
+ * immediately instead of lingering while momentum finishes.
+ */
+export function shouldSilenceFeedVideoForViewport(
+    rows: FeedListLayoutRow[],
+    layout: FeedListRowPrefixLayout,
+    videoPostId: string | null | undefined,
+    scrollY: number,
+    viewportHeight: number,
+): boolean {
+    if (!videoPostId || !(viewportHeight > 0) || rows.length === 0) return false;
+    const targetId = String(videoPostId);
+    const viewTop = scrollY;
+    const viewBottom = scrollY + viewportHeight;
+    const viewCenter = scrollY + viewportHeight * 0.5;
+    let videoIdx = -1;
+    let centerIdx = -1;
+    for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        const rowTop = layout.offsets[i] ?? 0;
+        const rowLen = layout.lengths[i] ?? 0;
+        if (row.kind === 'post' && row.post && String(row.post.id) === targetId) {
+            videoIdx = i;
+        }
+        if (centerIdx === -1 && viewCenter >= rowTop && viewCenter < rowTop + rowLen) {
+            centerIdx = i;
+        }
+    }
+    if (videoIdx === -1) return false;
+    const vTop = layout.offsets[videoIdx] ?? 0;
+    const vLen = Math.max(1, layout.lengths[videoIdx] ?? 0);
+    const vVisible = Math.max(
+        0,
+        Math.min(viewBottom, vTop + vLen) - Math.max(viewTop, vTop),
+    );
+    if (vVisible <= 0) return true;
+    const vCoverage = vVisible / viewportHeight;
+    const vRatio = vVisible / vLen;
+    const centerRow = centerIdx >= 0 ? rows[centerIdx] : null;
+    const centerIsNonVideoPost =
+        centerRow?.kind === 'post' &&
+        Boolean(centerRow.post) &&
+        !postHasVideoMedia(centerRow.post as Post);
+    if (!centerIsNonVideoPost) return false;
+    const cTop = layout.offsets[centerIdx] ?? 0;
+    const cLen = Math.max(1, layout.lengths[centerIdx] ?? 0);
+    const cVisible = Math.max(
+        0,
+        Math.min(viewBottom, cTop + cLen) - Math.max(viewTop, cTop),
+    );
+    const cRatio = cVisible / cLen;
+    return (cRatio >= 0.75 && vCoverage < 0.48) || (vCoverage < 0.35 && vRatio < 0.45);
+}

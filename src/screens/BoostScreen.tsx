@@ -32,6 +32,7 @@ import { fetchBoostPosts, getBoostWindow, getAllActiveBoostLabels } from '../api
 import { formatBoostRemaining } from '../utils/boostProgress';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import {
+    boostWizardStartStep,
     classifyBoostStatus,
     type BoostPostCounts,
     type BoostPostFilter,
@@ -281,44 +282,52 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
         setInsightsVisible(true);
     };
 
+    const openBoostBusyRef = useRef(false);
+
     const openBoostModal = useCallback(async (post: Post) => {
-        const status = classifyBoostStatus(post);
-        if (status === 'active') {
-            openInsights(post);
-            return;
-        }
-        if (status === 'ended') {
-            let radiusKm = post.boostRadiusKm && post.boostRadiusKm > 0 ? post.boostRadiusKm : 2;
-            let hours = post.boostDurationHours ?? 0;
-            let goal = post.boostGoal;
-            if (!post.boostRadiusKm || !hours) {
-                try {
-                    const windowState = await getBoostWindow(post.id);
-                    if (windowState.isActive) {
-                        openInsights({ ...post, isBoosted: true, boostStatus: 'active', boostFeedType: windowState.feedType ?? post.boostFeedType });
-                        return;
-                    }
-                    if (windowState.radiusKm && windowState.radiusKm > 0) radiusKm = windowState.radiusKm;
-                    if (windowState.durationHours) hours = windowState.durationHours;
-                    goal = windowState.goal;
-                } catch {
-                    // Open with the last known radius and a 6 hour duration.
-                }
+        if (openBoostBusyRef.current) return;
+        openBoostBusyRef.current = true;
+        try {
+            const status = classifyBoostStatus(post);
+            if (status === 'active') {
+                openInsights(post);
+                return;
             }
-            const durationHours: BoostDuration = hours === 12 || hours === 24 || hours === 72 ? hours : 6;
-            setBoostDraft({
-                action: 'create',
-                radiusKm,
-                durationHours,
-                goal,
-            });
+            if (status === 'ended') {
+                let radiusKm = post.boostRadiusKm && post.boostRadiusKm > 0 ? post.boostRadiusKm : 2;
+                let hours = post.boostDurationHours ?? 0;
+                let goal = post.boostGoal;
+                if (!post.boostRadiusKm || !hours) {
+                    try {
+                        const windowState = await getBoostWindow(post.id);
+                        if (windowState.isActive) {
+                            openInsights({ ...post, isBoosted: true, boostStatus: 'active', boostFeedType: windowState.feedType ?? post.boostFeedType });
+                            return;
+                        }
+                        if (windowState.radiusKm && windowState.radiusKm > 0) radiusKm = windowState.radiusKm;
+                        if (windowState.durationHours) hours = windowState.durationHours;
+                        goal = windowState.goal;
+                    } catch {
+                        // Open with the last known radius and a 6 hour duration.
+                    }
+                }
+                const durationHours: BoostDuration = hours === 12 || hours === 24 || hours === 72 ? hours : 6;
+                setBoostDraft({
+                    action: 'create',
+                    radiusKm,
+                    durationHours,
+                    goal,
+                });
+                setSelectedPost(post);
+                setShowBoostModal(true);
+                return;
+            }
+            setBoostDraft(null);
             setSelectedPost(post);
             setShowBoostModal(true);
-            return;
+        } finally {
+            openBoostBusyRef.current = false;
         }
-        setBoostDraft(null);
-        setSelectedPost(post);
-        setShowBoostModal(true);
     }, []);
 
     const closeBoostModal = () => {
@@ -592,7 +601,7 @@ const BoostScreen: React.FC = ({ navigation, route }: any) => {
                 initialRadiusKm={boostDraft?.radiusKm}
                 initialDurationHours={boostDraft?.durationHours}
                 initialGoal={boostDraft?.goal}
-                startStep={boostDraft ? 3 : 1}
+                startStep={boostWizardStartStep(boostDraft)}
                 onClose={closeBoostModal}
                 onSelect={(feedType, price, meta) => {
                     setShowBoostModal(false);

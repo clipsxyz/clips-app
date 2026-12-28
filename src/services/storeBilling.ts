@@ -135,9 +135,29 @@ async function verifyAndFinish(purchase: ProductPurchase, context: PendingStoreB
     if (data?.error) throw new Error(data.error);
     await finishTransaction({ purchase, isConsumable: true });
     await AsyncStorage.removeItem(PENDING_KEY);
-    DeviceEventEmitter.emit('boostActivated', { postId: context.postId, feedType: data.feed_type });
+    const resolvedFeedType =
+        data.feed_type === 'local' || data.feed_type === 'regional' || data.feed_type === 'national'
+            ? data.feed_type
+            : context.tier === 'premium'
+                ? 'regional'
+                : context.tier === 'featured'
+                    ? 'national'
+                    : 'local';
+    try {
+        const { invalidateActiveBoostCache } = await import('../api/boost');
+        invalidateActiveBoostCache(resolvedFeedType);
+    } catch {
+        /* ignore */
+    }
+    DeviceEventEmitter.emit('boostActivated', { postId: context.postId, feedType: resolvedFeedType });
     DeviceEventEmitter.emit(BOOST_STATUS_REFRESH_EVENT);
-    DeviceEventEmitter.emit(BOOST_ACTIVATED_EVENT);
+    DeviceEventEmitter.emit(BOOST_ACTIVATED_EVENT, {
+        postId: context.postId,
+        radiusKm: context.radius,
+        feedType: resolvedFeedType,
+        durationHours: context.durationHours,
+        paymentMethod: Platform.OS === 'ios' ? 'App Store' : 'Google Play',
+    });
 }
 
 async function onPurchase(purchase: ProductPurchase): Promise<void> {
