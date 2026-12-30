@@ -1691,12 +1691,17 @@ const FeedPostMedia = React.memo(
     const handleLikeAt = useCallback(
         (x: number, y: number) => {
             lastDoubleTapAtRef.current = Date.now();
-            const localX = Number.isFinite(x) ? x : width / 2;
+            const rawX = Number.isFinite(x) ? x : width / 2;
             const insetTop =
                 !hasCarousel && typeof FEED_CARD_MEDIA_TAP_LAYER.top === 'number'
                     ? FEED_CARD_MEDIA_TAP_LAYER.top
                     : 0;
-            const localY = Number.isFinite(y) ? y + insetTop : height / 2;
+            const rawY = Number.isFinite(y) ? y + insetTop : height / 2;
+            // Keep the big burst inside card bounds so overflow:hidden never clips the thumb.
+            const padX = width > 160 ? 72 : 0;
+            const padY = height > 160 ? 72 : 0;
+            const localX = padX > 0 ? Math.max(padX, Math.min(width - padX, rawX)) : rawX;
+            const localY = padY > 0 ? Math.max(padY, Math.min(height - padY, rawY)) : rawY;
             fireBurstAt(localX, localY);
             onDoubleLike?.(localX, localY);
         },
