@@ -549,10 +549,10 @@ export const FEED_HEADER_LOCATION_TITLE = {
     flexShrink: 1,
     maxWidth: 168,
     color: '#FFFFFF',
-    fontSize: 12.5,
-    lineHeight: 16,
-    fontWeight: '600' as const,
-    letterSpacing: 0.8,
+    fontSize: 15,
+    lineHeight: 18,
+    fontWeight: '700' as const,
+    letterSpacing: 0.45,
     includeFontPadding: false,
 };
 

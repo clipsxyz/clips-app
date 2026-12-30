@@ -966,7 +966,7 @@ function PillTabs({
                                     </Text>
                                     <Icon
                                         name={menuOpen ? 'chevron-up-outline' : 'chevron-down-outline'}
-                                        size={ox(12)}
+                                        size={ox(14)}
                                         color="rgba(255,255,255,0.88)"
                                     />
                                 </View>
@@ -9266,7 +9266,7 @@ const styles = StyleSheet.create({
         fontSize: 8.5,
         lineHeight: 11,
         letterSpacing: 0.4,
-        marginTop: 3,
+        marginTop: 2,
         fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
         fontVariant: ['tabular-nums'],
         textAlign: 'center',
