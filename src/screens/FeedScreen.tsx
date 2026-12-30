@@ -172,7 +172,6 @@ import FeedPageLayout, {
     FEED_CARD_UPLOAD_OVERLAY,
     FEED_CARD_UPLOAD_SUBTITLE,
     FEED_CARD_UPLOAD_TITLE,
-    FEED_HEADER_ACTIVE_DOT,
     FEED_HEADER_CENTER,
     FEED_HEADER_DROPDOWN_MENU,
     FEED_HEADER_DROPDOWN_MENU_ITEM,
@@ -207,6 +206,7 @@ FEED_PAGE_BG,
 import FeedPostProfileQuickMenu, {
     type ProfileQuickMenuAnchor,
 } from '../components/FeedPostProfileQuickMenu.native';
+import { feedHeaderStampReadout } from '../utils/coordinateStamp';
 import { isDevMockFeedVideoPost } from '../api/posts';
 import { glassPanel, glassSurface } from '../theme/gazetteerAmbientNative';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -541,51 +541,14 @@ function PillTabs({
     const [showFeedSwitchCue, setShowFeedSwitchCue] = useState(false);
     const [pillRippleSize, setPillRippleSize] = useState({ w: 0, h: 0 });
     const feedSwitchBadgeAnim = useRef(new Animated.Value(0)).current;
-    const locationPulse = useSharedValue(1);
     const pillPulse = useSharedValue(1);
     const pillRipple = useSharedValue(0);
-    const pillIsFocused = useIsFocused();
     const reducedMotionEnabled = useReducedMotion();
-    const [appState, setAppState] = useState(AppState.currentState);
-
-    useEffect(() => {
-        const subscription = AppState.addEventListener('change', (nextAppState) => {
-            setAppState(nextAppState);
-        });
-        setAppState(AppState.currentState);
-        return () => subscription.remove();
-    }, []);
 
     const locationKey = `${active}|${customFilterType ?? ''}|${customLocationPlaceId ?? ''}|${
         customLocationLabel ?? customLocation ?? ''
     }`;
     const prevLocationKeyRef = useRef(locationKey);
-
-    // Finite 2-beat pulse only on focus/location change (never an infinite 90Hz UI-thread loop).
-    useEffect(() => {
-        const isActive = appState === 'active';
-        if (!pillIsFocused || reducedMotionEnabled || !isActive) {
-            cancelAnimation(locationPulse);
-            locationPulse.value = 1;
-            return;
-        }
-        cancelAnimation(locationPulse);
-        locationPulse.value = 1;
-        locationPulse.value = withRepeat(
-            withSequence(
-                withTiming(1.3, { duration: 420 }),
-                withTiming(1, { duration: 420 }),
-            ),
-            2,
-            false,
-        );
-        return () => cancelAnimation(locationPulse);
-    }, [pillIsFocused, reducedMotionEnabled, appState, locationKey, locationPulse]);
-
-    const locationDotAnimatedStyle = useAnimatedStyle(() => ({
-        transform: [{ scale: locationPulse.value }],
-        opacity: interpolate(locationPulse.value, [1, 1.3], [1, 0.55]),
-    }));
 
     // One-shot scale pulse + soft glow/ripple each time the active location changes.
     useEffect(() => {
@@ -993,20 +956,34 @@ function PillTabs({
                                 activeOpacity={0.85}
                                 accessibilityLabel="Change feed"
                             >
-                                <Icon
-                                    name={customFilterType === 'venue' ? 'home-outline' : customFilterType === 'landmark' ? 'business-outline' : 'location'}
-                                    size={FEED_UI.icon.headerLocation}
-                                    color="#FFFFFF"
-                                />
-                                <Reanimated.View style={[FEED_HEADER_ACTIVE_DOT, locationDotAnimatedStyle]} />
+                                <View style={styles.feedSwitchStampTopRow}>
+                                    <Text
+                                        style={FEED_HEADER_LOCATION_TITLE}
+                                        numberOfLines={1}
+                                        ellipsizeMode="tail"
+                                    >
+                                        {String(headerLabel || '').toUpperCase()}
+                                    </Text>
+                                    <Icon
+                                        name={menuOpen ? 'chevron-up-outline' : 'chevron-down-outline'}
+                                        size={ox(12)}
+                                        color="rgba(255,255,255,0.88)"
+                                    />
+                                </View>
                                 <Text
-                                    style={FEED_HEADER_LOCATION_TITLE}
+                                    style={styles.feedSwitchStampSubtext}
                                     numberOfLines={1}
-                                    ellipsizeMode="tail"
+                                    adjustsFontSizeToFit
+                                    minimumFontScale={0.8}
                                 >
-                                    {headerLabel}
+                                    {feedHeaderStampReadout({
+                                        headerLabel,
+                                        activeFeedKey,
+                                        customLocation,
+                                        customLocationLabel,
+                                        showGazetteerTitle,
+                                    })}
                                 </Text>
-                                <Icon name={menuOpen ? 'chevron-up-outline' : 'chevron-down-outline'} size={Math.round(FEED_UI.icon.headerLocation * 0.9)} color="rgba(255,255,255,0.9)" />
                             </TouchableOpacity>
                         </Reanimated.View>
                     </View>
@@ -9272,9 +9249,28 @@ const styles = StyleSheet.create({
     feedSwitchPillBorder: {
         borderRadius: 10,
         borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.3)',
+        borderColor: 'rgba(255, 255, 255, 0.32)',
+        backgroundColor: 'rgba(255, 255, 255, 0.03)',
         overflow: 'hidden',
         zIndex: 1,
+    },
+    feedSwitchStampTopRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: ox(4),
+        maxWidth: '100%',
+    },
+    feedSwitchStampSubtext: {
+        color: 'rgba(255, 255, 255, 0.58)',
+        fontSize: 8.5,
+        lineHeight: 11,
+        letterSpacing: 0.4,
+        marginTop: 3,
+        fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+        fontVariant: ['tabular-nums'],
+        textAlign: 'center',
+        includeFontPadding: false,
     },
     feedSwitchBadgeEdge: {
         borderRadius: ox(12),

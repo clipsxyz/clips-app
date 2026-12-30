@@ -87,6 +87,7 @@ import {
     discoverPlaceSubtitle,
     discoverSuggestionRowKind,
 } from '../utils/discoverPlaceRow';
+import { discoverStampReadout } from '../utils/coordinateStamp';
 
 const POPULAR = [
     'Dublin', 'Cork', 'London', 'Paris', 'Berlin', 'New York', 'Tokyo', 'Sydney',
@@ -562,77 +563,6 @@ const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 const AVATAR = 96;
 const AVATAR_RING_COLOR = 'rgba(255, 255, 255, 0.22)';
 const TREE_GAP = ox(8);
-
-/** Compact static coordinate stamp lookup for national & regional Discover readouts. */
-const PLACE_COORDINATE_STAMPS: Record<string, string> = {
-    // Countries
-    ireland: '53.1424° N, 7.6921° W',
-    'united kingdom': '55.3781° N, 3.4360° W',
-    uk: '55.3781° N, 3.4360° W',
-    'united states': '39.8283° N, 98.5795° W',
-    usa: '39.8283° N, 98.5795° W',
-    italy: '41.8719° N, 12.5674° E',
-    france: '46.2276° N, 2.2137° E',
-    spain: '40.4637° N, 3.7492° W',
-    germany: '51.1657° N, 10.4515° E',
-    portugal: '39.3999° N, 8.2245° W',
-    netherlands: '52.1326° N, 5.2913° E',
-    canada: '56.1304° N, 106.3468° W',
-    australia: '25.2744° S, 133.7751° E',
-    japan: '36.2048° N, 138.2529° E',
-    // Irish cities / counties
-    dublin: '53.3498° N, 6.2603° W',
-    cork: '51.8985° N, 8.4756° W',
-    galway: '53.2707° N, 9.0568° W',
-    limerick: '52.6638° N, 8.6267° W',
-    belfast: '54.5973° N, 5.9301° W',
-    waterford: '52.2593° N, 7.1101° W',
-    kerry: '52.1545° N, 9.5669° W',
-    donegal: '54.6538° N, 8.1096° W',
-    kildare: '53.1589° N, 6.9096° W',
-    wicklow: '52.9808° N, 6.0446° W',
-    meath: '53.6055° N, 6.6564° W',
-    // Global cities
-    london: '51.5072° N, 0.1276° W',
-    milan: '45.4642° N, 9.1900° E',
-    rome: '41.9028° N, 12.4964° E',
-    paris: '48.8566° N, 2.3522° E',
-    'new york': '40.7128° N, 74.0060° W',
-    'los angeles': '34.0522° N, 118.2437° W',
-    tokyo: '35.6762° N, 139.6503° E',
-    berlin: '52.5200° N, 13.4050° E',
-    madrid: '40.4168° N, 3.7038° W',
-    barcelona: '41.3874° N, 2.1686° E',
-    amsterdam: '52.3676° N, 4.9041° E',
-    lisbon: '38.7223° N, 9.1393° W',
-    sydney: '33.8688° S, 151.2093° E',
-    toronto: '43.6532° N, 79.3832° W',
-};
-
-function discoverStampReadout(
-    key: 'nearby' | 'regional' | 'national' | 'following',
-    place?: string | null,
-    label?: string | null,
-): string {
-    if (key === 'nearby') return 'LOCAL • GPS';
-    if (key === 'following') return 'YOUR NETWORK';
-    const candidates = [place, label]
-        .map((v) =>
-            String(v || '')
-                .trim()
-                .toLowerCase()
-                .replace(/^(county|co\.?)\s+/i, '')
-                .split(',')[0]
-                .trim(),
-        )
-        .filter(Boolean);
-    for (const candidate of candidates) {
-        if (PLACE_COORDINATE_STAMPS[candidate]) {
-            return PLACE_COORDINATE_STAMPS[candidate];
-        }
-    }
-    return key === 'national' ? 'COUNTRY • FEED' : 'CITY • FEED';
-}
 /** Airbnb-style sheet: distance (px) that maps a full expand / collapse drag. */
 const WHERE_EXPAND_DRAG_PX = 200;
 const WHERE_COLLAPSE_DRAG_PX = 160;
@@ -1979,7 +1909,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         paddingHorizontal: ox(10),
         paddingVertical: ox(6),
-        borderRadius: 2,
+        borderRadius: 10,
         backgroundColor: 'rgba(255, 255, 255, 0.03)',
         borderWidth: 1,
         borderColor: 'rgba(255, 255, 255, 0.32)',

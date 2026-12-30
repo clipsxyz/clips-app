@@ -521,22 +521,19 @@ export const FEED_HEADER_CENTER = {
     position: 'relative' as const,
 };
 
-/** Web location pill: rounded-lg px-3 py-1.5 gap-2. */
+/** Rounded coordinate-stamp feed switcher matching the Discover 2×2 boxes and side action height. */
 export const FEED_HEADER_LOCATION_PILL = {
     position: 'relative' as const,
-    flexDirection: 'row' as const,
+    flexDirection: 'column' as const,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
-    gap: 8,
     maxWidth: '100%' as const,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    // Transparent on purpose (web parity was a solid `bg-[#36454F]`): the pinned chrome
-    // paints the animated header gradient behind this row, so an opaque pill would mask
-    // the accent colour and read as a grey notch punched out of the header. The crisp
-    // outline comes from `feedSwitchPillBorder` on the wrapper — no border here, or the
-    // two would stack into a double ring.
+    height: ox(48),
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    borderRadius: 10,
+    // Crisp hairline border lives on `feedSwitchPillBorder` on the wrapper so the two
+    // never stack into a double border.
     backgroundColor: 'transparent',
     overflow: 'hidden' as const,
 };
@@ -550,8 +547,13 @@ export const FEED_HEADER_ACTIVE_DOT = {
 
 export const FEED_HEADER_LOCATION_TITLE = {
     flexShrink: 1,
-    maxWidth: 160,
-    ...FEED_HEADER_TITLE,
+    maxWidth: 168,
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    lineHeight: 16,
+    fontWeight: '600' as const,
+    letterSpacing: 0.8,
+    includeFontPadding: false,
 };
 
 /** Web dropdown: rounded-[22px] border-white/10 bg-[#272b35]/92. */
