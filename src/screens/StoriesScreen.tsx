@@ -317,6 +317,8 @@ export default function StoriesScreen({ route, navigation }: any) {
     const [isHoldingToPause, setIsHoldingToPause] = useState(false);
     const [originalPost, setOriginalPost] = useState<Post | null>(null);
     const [sharedPostFetchFailed, setSharedPostFetchFailed] = useState(false);
+    const sharedPostCacheRef = useRef<Map<string, Post>>(new Map());
+    const prefetchedPosterUrisRef = useRef<Set<string>>(new Set());
     const [showStoryProfileCard, setShowStoryProfileCard] = useState(false);
     const [isFollowingStoryUser, setIsFollowingStoryUser] = useState(false);
     const [storyFollowRequested, setStoryFollowRequested] = useState(false);
@@ -392,7 +394,8 @@ export default function StoriesScreen({ route, navigation }: any) {
     const cubeCurrentStyle = useAnimatedStyle(() => {
         const x = cubeX.value;
         const slidingShort = (x < 0 && sameUserNext) || (x > 0 && sameUserPrev);
-        // Same-user Shorts: flat finger-follow only.
+        // Same-user Shorts: flat finger-follow only (explicitly reset rotateY / backfaceVisibility
+        // so Android Reanimated clears any prior 3D cube matrix).
         if (slidingShort) {
             return {
                 flex: 1,
@@ -400,10 +403,11 @@ export default function StoriesScreen({ route, navigation }: any) {
                 width: '100%' as const,
                 height: '100%' as const,
                 overflow: 'hidden' as const,
-                transform: [{ translateX: x }],
+                backfaceVisibility: 'visible' as const,
+                transform: [{ translateX: x }, { rotateY: '0deg' }],
             };
         }
-        // Idle: plain flex face — no 3D, no backfaceVisibility, no transform.
+        // Idle: explicit identity transform & visibility so Android clears stale 3D rotation.
         if (Math.abs(x) < 0.5) {
             return {
                 flex: 1,
@@ -411,6 +415,8 @@ export default function StoriesScreen({ route, navigation }: any) {
                 width: '100%' as const,
                 height: '100%' as const,
                 overflow: 'hidden' as const,
+                backfaceVisibility: 'visible' as const,
+                transform: [{ translateX: 0 }, { rotateY: '0deg' }],
             };
         }
         // Cross-user cube only (swiping toward another person).
@@ -551,42 +557,85 @@ export default function StoriesScreen({ route, navigation }: any) {
         hasPendingRequest: pendingFollowRequest,
     });
 
+    const activeOriginalPost =
+        currentStory?.sharedFromPost
+            ? originalPost && originalPost.id === currentStory.sharedFromPost
+                ? originalPost
+                : sharedPostCacheRef.current.get(currentStory.sharedFromPost) ?? null
+            : null;
+
     useEffect(() => {
-        if (!viewingStories || !currentStory?.sharedFromPost || !user?.id) {
+        const sharedPostId = currentStory?.sharedFromPost;
+        if (!viewingStories || !sharedPostId || !user?.id) {
             setOriginalPost(null);
             setSharedPostFetchFailed(false);
             return;
         }
+        const cached = sharedPostCacheRef.current.get(sharedPostId) ?? null;
+        if (cached) {
+            setOriginalPost(cached);
+        }
         setSharedPostFetchFailed(false);
         let cancelled = false;
-        const timeoutId = setTimeout(() => {
-            if (!cancelled) {
-                setOriginalPost(null);
-                setSharedPostFetchFailed(true);
-            }
-        }, 8000);
-        void getPostById(currentStory.sharedFromPost, user.id)
+        const timeoutId = cached
+            ? null
+            : setTimeout(() => {
+                  if (!cancelled) {
+                      setOriginalPost(null);
+                      setSharedPostFetchFailed(true);
+                  }
+              }, 8000);
+        void getPostById(sharedPostId, user.id)
             .then((post) => {
                 if (cancelled) return;
-                clearTimeout(timeoutId);
-                if (post) setOriginalPost(post);
-                else {
+                if (timeoutId) clearTimeout(timeoutId);
+                if (post) {
+                    const cache = sharedPostCacheRef.current;
+                    if (cache.size >= 50 && !cache.has(sharedPostId)) {
+                        const oldestKey = cache.keys().next().value;
+                        if (oldestKey) cache.delete(oldestKey);
+                    }
+                    cache.set(sharedPostId, post);
+                    setOriginalPost(post);
+                } else if (!cached) {
                     setOriginalPost(null);
                     setSharedPostFetchFailed(true);
                 }
             })
             .catch(() => {
                 if (!cancelled) {
-                    clearTimeout(timeoutId);
-                    setOriginalPost(null);
-                    setSharedPostFetchFailed(true);
+                    if (timeoutId) clearTimeout(timeoutId);
+                    if (!cached) {
+                        setOriginalPost(null);
+                        setSharedPostFetchFailed(true);
+                    }
                 }
             });
         return () => {
             cancelled = true;
-            clearTimeout(timeoutId);
+            if (timeoutId) clearTimeout(timeoutId);
         };
     }, [viewingStories, currentStory?.sharedFromPost, currentStory?.id, user?.id]);
+
+    useEffect(() => {
+        if (!viewingStories) return;
+        const stories = storyGroups[currentGroupIndex]?.stories;
+        if (!stories || stories.length <= 1) return;
+        const adjacent = [stories[currentStoryIndex - 1], stories[currentStoryIndex + 1]];
+        for (const s of adjacent) {
+            if (!s || isTextOnlyStorySlide(s)) continue;
+            const uri =
+                pickStoryPosterUri(s) ||
+                s.videoPosterUrl ||
+                (s.mediaType === 'image' ? s.mediaUrl : undefined);
+            if (!uri || !/^https?:\/\//i.test(uri)) continue;
+            if (prefetchedPosterUrisRef.current.has(uri)) continue;
+            prefetchedPosterUrisRef.current.add(uri);
+            Image.prefetch(uri).catch(() => {
+                prefetchedPosterUrisRef.current.delete(uri);
+            });
+        }
+    }, [viewingStories, storyGroups, currentGroupIndex, currentStoryIndex]);
 
     useEffect(() => {
         if (!viewingStories || !currentGroup?.userHandle || !user?.id || isViewingOwnStory) {
@@ -2157,7 +2206,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                                         ) : (
                                         <StorySharedPostViewer
                                             story={currentStory}
-                                            originalPost={originalPost}
+                                            originalPost={activeOriginalPost}
                                             sharedPostFetchFailed={sharedPostFetchFailed}
                                             isMuted={isMuted}
                                             paused={paused || isHoldingToPause || !!deliveryFx}

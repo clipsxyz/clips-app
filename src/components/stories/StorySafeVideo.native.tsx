@@ -108,10 +108,11 @@ export default function StorySafeVideo({
                     });
                 }}
                 onProgress={(e) => {
-                    if (e.currentTime > 0.12) markReady();
+                    if (!posterSource && e.currentTime > 0.12) markReady();
                     onProgress?.(e);
                 }}
-                onError={() => {
+                onError={(e) => {
+                    console.warn('[StorySafeVideo] onError', sourceUri, e?.error ?? e);
                     setFailed(true);
                     onError?.();
                 }}

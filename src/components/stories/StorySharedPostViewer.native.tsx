@@ -20,6 +20,7 @@ import {
     getStoryVideoPosterFallback,
     getStoryVideoPosterSource,
     isStoryVideo,
+    pickStoryPosterUri,
     postHasRealMedia,
     resolveStoryMediaUrl,
     storyVideoSource,
@@ -34,9 +35,12 @@ const SHARED_BACKDROP = ['#0f172a', '#111827', '#1f2937'];
 function resolvePosterSource(
     mediaUrl?: string | null,
     post?: Post | null,
+    story?: Story | null,
 ): ImageSourcePropType | undefined {
+    const storyPosterUri = pickStoryPosterUri(story) || resolveStoryMediaUrl(story?.videoPosterUrl);
     return (
         getStoryVideoPosterSource(mediaUrl, post) ||
+        (storyPosterUri ? { uri: storyPosterUri } : undefined) ||
         (() => {
             const uri = getStoryVideoPosterFallback(mediaUrl, post);
             return uri ? { uri } : undefined;
@@ -409,19 +413,12 @@ export default function StorySharedPostViewer({
     onOpenModal,
     onOpenProfile,
 }: Props) {
-    if (story.sharedFromPost && !originalPost && !sharedPostFetchFailed) {
-        return (
-            <View style={[StyleSheet.absoluteFill, styles.loading]}>
-                <ActivityIndicator size="large" color="#fff" />
-            </View>
-        );
-    }
-
     const fallbackUrl = resolveStoryMediaUrl(story.mediaUrl) || '';
+    const storyPosterUri = pickStoryPosterUri(story) || resolveStoryMediaUrl(story.videoPosterUrl) || '';
     const post = originalPost;
     const mediaUrl = resolveStoryMediaUrl(getPostMediaUrl(post)) || fallbackUrl;
-    const posterSource = resolvePosterSource(mediaUrl || story.mediaUrl, post);
-    const hasRealMedia = post ? postHasRealMedia(post) : !!fallbackUrl;
+    const posterSource = resolvePosterSource(mediaUrl || story.mediaUrl, post, story);
+    const hasRealMedia = post ? postHasRealMedia(post) : !!(fallbackUrl || storyPosterUri);
     const isVideo = isStoryVideo(story, post) || (!!fallbackUrl && /\.(mp4|webm|mov|m4v)/i.test(fallbackUrl));
     const caption = (
         post?.caption ||
@@ -432,14 +429,20 @@ export default function StorySharedPostViewer({
     ).trim();
     const handle = post?.userHandle || story.sharedFromUser || '';
 
-    if (story.sharedFromPost && !post && sharedPostFetchFailed && fallbackUrl) {
+    if (story.sharedFromPost && !post && (fallbackUrl || storyPosterUri)) {
+        const previewMediaUrl = fallbackUrl || storyPosterUri;
+        const previewIsVideo = !!fallbackUrl && isVideo;
         return (
             <LinearGradient
                 colors={SHARED_BACKDROP}
                 style={StyleSheet.absoluteFill}
                 pointerEvents="box-none"
             >
-                <SharedBackdrop isVideo={isVideo} mediaUrl={fallbackUrl} posterSource={posterSource} />
+                <SharedBackdrop
+                    isVideo={previewIsVideo}
+                    mediaUrl={previewMediaUrl}
+                    posterSource={posterSource}
+                />
                 <View style={styles.backdropDim} pointerEvents="none" />
                 <InsetCardColumn>
                     <SharedPostMediaCard
@@ -448,8 +451,8 @@ export default function StorySharedPostViewer({
                         caption={caption}
                         imageText=""
                         isCarousel={false}
-                        isVideo={isVideo}
-                        mediaUrl={fallbackUrl}
+                        isVideo={previewIsVideo}
+                        mediaUrl={previewMediaUrl}
                         posterSource={posterSource}
                         isMuted={isMuted}
                         paused={paused}
@@ -457,6 +460,14 @@ export default function StorySharedPostViewer({
                     />
                 </InsetCardColumn>
             </LinearGradient>
+        );
+    }
+
+    if (story.sharedFromPost && !post && !sharedPostFetchFailed) {
+        return (
+            <View style={[StyleSheet.absoluteFill, styles.loading]}>
+                <ActivityIndicator size="large" color="#fff" />
+            </View>
         );
     }
 

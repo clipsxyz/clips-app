@@ -105,7 +105,10 @@ export default function StorySwipeLayer({
                             runOnJS(fireAdvanceStory)();
                         } else {
                             cubeX.value = withSpring(-screenWidth, glide, (finished) => {
-                                if (finished) runOnJS(fireAdvanceStory)();
+                                if (finished) {
+                                    cubeX.value = 0;
+                                    runOnJS(fireAdvanceStory)();
+                                }
                             });
                         }
                     } else if (goNext) {
@@ -113,7 +116,10 @@ export default function StorySwipeLayer({
                             -screenWidth,
                             { damping: 26, stiffness: 220, overshootClamping: true },
                             (finished) => {
-                                if (finished) runOnJS(fireSwipeLeft)();
+                                if (finished) {
+                                    cubeX.value = 0;
+                                    runOnJS(fireSwipeLeft)();
+                                }
                             },
                         );
                     } else if (goPrevStory) {
@@ -122,7 +128,10 @@ export default function StorySwipeLayer({
                             runOnJS(fireRetreatStory)();
                         } else {
                             cubeX.value = withSpring(screenWidth, glide, (finished) => {
-                                if (finished) runOnJS(fireRetreatStory)();
+                                if (finished) {
+                                    cubeX.value = 0;
+                                    runOnJS(fireRetreatStory)();
+                                }
                             });
                         }
                     } else if (goPrev) {
@@ -130,7 +139,10 @@ export default function StorySwipeLayer({
                             screenWidth,
                             { damping: 26, stiffness: 220, overshootClamping: true },
                             (finished) => {
-                                if (finished) runOnJS(fireSwipeRight)();
+                                if (finished) {
+                                    cubeX.value = 0;
+                                    runOnJS(fireSwipeRight)();
+                                }
                             },
                         );
                     } else {
