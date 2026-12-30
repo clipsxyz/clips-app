@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Pressable as GesturePressable } from 'react-native-gesture-handler';
 import LinearGradient from 'react-native-linear-gradient';
+import Svg, { Path } from 'react-native-svg';
 import Icon from 'react-native-vector-icons/Ionicons';
 import type { Post } from '../types';
 import { useAuth } from '../context/Auth';
@@ -20,6 +21,30 @@ import { hapticLight } from '../utils/hapticsNative';
 
 /** Circular profile photo: 32×32, fully round. */
 const FEED_HEADER_AVATAR_SIZE = 32;
+
+/** Static viewfinder corner-bracket tick for the newsfeed header Following state. */
+const FollowingViewfinderIcon = React.memo(function FollowingViewfinderIcon() {
+    return (
+        <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+            {/* Four rounded L-shaped viewfinder corner brackets */}
+            <Path
+                d="M 3 8.5 L 3 5.5 Q 3 3 5.5 3 L 8.5 3 M 15.5 3 L 18.5 3 Q 21 3 21 5.5 L 21 8.5 M 21 15.5 L 21 18.5 Q 21 21 18.5 21 L 15.5 21 M 8.5 21 L 5.5 21 Q 3 21 3 18.5 L 3 15.5"
+                stroke="rgba(255,255,255,0.92)"
+                strokeWidth={1.9}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+            />
+            {/* Centered crisp white checkmark */}
+            <Path
+                d="M 7.8 12.3 L 10.6 15.1 L 16.4 9.2"
+                stroke="#FFFFFF"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+            />
+        </Svg>
+    );
+});
 
 export type FeedPostHeaderProps = {
     post: Post;
@@ -258,28 +283,22 @@ export default function FeedPostHeader({
                             }}
                             disabled={followBusy}
                             activeOpacity={0.75}
-                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                             style={[styles.inlineFollowBtn, followBusy && styles.inlineFollowBtnBusy]}
                             accessibilityRole="button"
                             accessibilityLabel={followLabel}
                             accessibilityState={{ busy: followBusy, selected: isFollowing }}
                         >
-                            <Icon
-                                name={
-                                    isFollowing
-                                        ? 'checkmark-circle-outline'
-                                        : hasPendingRequest
-                                          ? 'time-outline'
-                                          : 'person-add-outline'
-                                }
-                                size={isFollowing || hasPendingRequest ? 20 : 22}
-                                color={
-                                    isFollowing || hasPendingRequest
-                                        ? 'rgba(255,255,255,0.75)'
-                                        : '#FFFFFF'
-                                }
-                                style={isOverlaid ? styles.inlineFollowIconShadow : undefined}
-                            />
+                            {isFollowing ? (
+                                <FollowingViewfinderIcon />
+                            ) : (
+                                <Icon
+                                    name={hasPendingRequest ? 'time-outline' : 'person-add-outline'}
+                                    size={hasPendingRequest ? 20 : 22}
+                                    color={hasPendingRequest ? 'rgba(255,255,255,0.75)' : '#FFFFFF'}
+                                    style={isOverlaid ? styles.inlineFollowIconShadow : undefined}
+                                />
+                            )}
                         </TouchableOpacity>
                     ) : (
                         <FeedFollowPill
@@ -295,12 +314,20 @@ export default function FeedPostHeader({
                 {onOverflowPress ? (
                     <GesturePressable
                         onPress={onOverflowPress}
-                        style={styles.menuPill}
-                        hitSlop={{ top: 6, bottom: 6, left: 8, right: 4 }}
+                        style={inlineFollowIcon ? styles.menuPillViewfinder : styles.menuPill}
+                        hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
                         accessibilityRole="button"
                         accessibilityLabel="Post options"
                     >
-                        <Icon name="flash" size={12} color="#FFFFFF" />
+                        {inlineFollowIcon ? (
+                            <>
+                                <View pointerEvents="none" style={[styles.vfCorner, styles.vfTL]} />
+                                <View pointerEvents="none" style={[styles.vfCorner, styles.vfTR]} />
+                                <View pointerEvents="none" style={[styles.vfCorner, styles.vfBL]} />
+                                <View pointerEvents="none" style={[styles.vfCorner, styles.vfBR]} />
+                            </>
+                        ) : null}
+                        <Icon name="flash" size={11} color="#FFFFFF" />
                         <Text style={styles.menuPillText}>Menu</Text>
                     </GesturePressable>
                 ) : null}
@@ -414,10 +441,10 @@ const styles = StyleSheet.create({
         flexShrink: 0,
     },
     inlineFollowBtn: {
+        width: 24,
+        height: 24,
         alignItems: 'center',
         justifyContent: 'center',
-        paddingHorizontal: 2,
-        paddingVertical: 2,
     },
     inlineFollowBtnBusy: {
         opacity: 0.6,
@@ -568,6 +595,52 @@ const styles = StyleSheet.create({
         borderRadius: 6,
         paddingHorizontal: 8,
         paddingVertical: 3,
+    },
+    /** Newsfeed-only viewfinder Menu pill framed by four rounded corner brackets. */
+    menuPillViewfinder: {
+        position: 'relative',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 4,
+        height: 22,
+        paddingHorizontal: 9,
+        backgroundColor: 'rgba(0,0,0,0.22)',
+        borderRadius: 3,
+    },
+    vfCorner: {
+        position: 'absolute',
+        width: 6,
+        height: 6,
+        borderColor: 'rgba(255,255,255,0.92)',
+    },
+    vfTL: {
+        top: 0,
+        left: 0,
+        borderTopWidth: 1.8,
+        borderLeftWidth: 1.8,
+        borderTopLeftRadius: 3,
+    },
+    vfTR: {
+        top: 0,
+        right: 0,
+        borderTopWidth: 1.8,
+        borderRightWidth: 1.8,
+        borderTopRightRadius: 3,
+    },
+    vfBL: {
+        bottom: 0,
+        left: 0,
+        borderBottomWidth: 1.8,
+        borderLeftWidth: 1.8,
+        borderBottomLeftRadius: 3,
+    },
+    vfBR: {
+        bottom: 0,
+        right: 0,
+        borderBottomWidth: 1.8,
+        borderRightWidth: 1.8,
+        borderBottomRightRadius: 3,
     },
     menuPillText: {
         color: '#FFFFFF',
