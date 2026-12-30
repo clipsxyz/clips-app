@@ -10,6 +10,7 @@ type Props = {
     viewerHandle?: string | null;
     cardWidth: number;
     isCurrentUser: boolean;
+    inlineFollowIcon?: boolean;
     onFollow?: () => Promise<void>;
     onOpenDM?: (handle: string, postId: string, isMutual?: boolean) => void;
     onProfileMenuPress?: () => void;
@@ -25,6 +26,7 @@ export default function FeedTextOnlyFeedLayout({
     post,
     viewerHandle,
     isCurrentUser,
+    inlineFollowIcon = false,
     onFollow,
     onProfileMenuPress,
     onAvatarPress,
@@ -41,6 +43,7 @@ export default function FeedTextOnlyFeedLayout({
                 isCurrentUser={isCurrentUser}
                 isOverlaid
                 variant="textOnlyChrome"
+                inlineFollowIcon={inlineFollowIcon}
                 onFollow={onFollow}
                 onProfileMenuPress={onProfileMenuPress}
                 onAvatarPress={onAvatarPress}

@@ -22,6 +22,12 @@ import {
 } from '../api/profilePlacePosts';
 import { placeNameFromPost } from '../utils/postPlaceName';
 import { UCL_TEXT_PRIMARY } from '../theme/gazetteerAmbientNative';
+import Avatar from './Avatar.native';
+import { getReclipDisplay } from '../utils/feedPostMeta';
+import { getAvatarForHandle } from '../api/users';
+import { getFollowState, getState } from '../api/posts';
+import { useFollowState } from '../hooks/useFollowState';
+import { hasPendingFollowRequest, isProfilePrivate } from '../api/privacy';
 
 /** Same page canvas as Discover: black hero, soft violet at the bottom. */
 const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
@@ -56,6 +62,10 @@ export type PostOverflowMenuModalProps = {
     onDelete?: () => Promise<void>;
     onEdit?: () => void;
     onUnfollow?: () => Promise<void>;
+    /** Newsfeed-only: hides "Post options" header and renders a full-width white Follow CTA under the grabber. */
+    feedSheetHeader?: boolean;
+    /** Newsfeed-only: follow/unfollow toggle wired to the same handler as the feed card. */
+    onToggleFollow?: () => Promise<void>;
     onMute?: () => Promise<void>;
     onHide?: () => void;
     onNotInterested?: () => void;
@@ -85,6 +95,8 @@ export default function PostOverflowMenuModal({
     onDelete,
     onEdit,
     onUnfollow,
+    feedSheetHeader = false,
+    onToggleFollow,
     onMute,
     onHide,
     onNotInterested,
@@ -103,6 +115,62 @@ export default function PostOverflowMenuModal({
         post.userHandle.replace(/^@/, '').trim().toLowerCase() ===
             viewerHandle.replace(/^@/, '').trim().toLowerCase();
     const isReclip = !!post?.originalUserHandle;
+    const reclipDisplay = post ? getReclipDisplay(post, viewerHandle) : null;
+    const authorHandle = String(
+        reclipDisplay?.profileHandle || post?.userHandle || '',
+    ).trim();
+    const viewerMatchesAuthor =
+        !!viewerHandle &&
+        !!authorHandle &&
+        authorHandle.replace(/^@/, '').trim().toLowerCase() ===
+            viewerHandle.replace(/^@/, '').trim().toLowerCase();
+    const isFollowingFromProps = Boolean(reclipDisplay?.authorFollowing ?? isFollowing);
+    const serverRequested = post
+        ? isReclip
+            ? post.originalAuthorFollowRequested === true
+            : post.isFollowRequested === true
+        : false;
+    const hasPendingRequestFromProps = Boolean(
+        !viewerMatchesAuthor &&
+            !isFollowingFromProps &&
+            authorHandle &&
+            (serverRequested ||
+                (viewerHandle &&
+                    isProfilePrivate(authorHandle) &&
+                    hasPendingFollowRequest(viewerHandle, authorHandle))),
+    );
+    const { isFollowing: liveFollowing, hasPendingRequest } = useFollowState({
+        userId: post && !isReclip ? post.user_id : undefined,
+        handle: authorHandle,
+        isFollowing: isFollowingFromProps,
+        hasPendingRequest: hasPendingRequestFromProps,
+    });
+    const authViewerId = auth?.user?.id != null ? String(auth.user.id) : undefined;
+    const storedFollowing =
+        !!authViewerId &&
+        !!authorHandle &&
+        getFollowState(getState(authViewerId).follows, authorHandle);
+    const effectiveFollowing = liveFollowing || storedFollowing;
+    const authorAvatar = post
+        ? isReclip
+            ? post.originalUserAvatarUrl || getAvatarForHandle(authorHandle)
+            : post.avatarUrl || getAvatarForHandle(authorHandle)
+        : undefined;
+    const authorName =
+        String(reclipDisplay?.displayHandle || authorHandle || 'User')
+            .replace(/^@/, '')
+            .split('@')[0] || 'User';
+    const followCtaLabel = effectiveFollowing
+        ? 'Following'
+        : hasPendingRequest
+          ? 'Requested'
+          : 'Follow';
+    const showFeedFollowCta =
+        feedSheetHeader &&
+        !placesPickerOpen &&
+        !isOwn &&
+        !viewerMatchesAuthor &&
+        !!onToggleFollow;
 
     const run = async (fn?: () => void | Promise<void>) => {
         if (!fn || busy) return;
@@ -224,7 +292,24 @@ export default function PostOverflowMenuModal({
                         style={styles.sheetCanvas}
                     >
                     <View style={styles.grabber} />
-                    <Text style={styles.title}>{placesPickerOpen ? 'Save to Places' : 'Post options'}</Text>
+                    {placesPickerOpen ? (
+                        <Text style={styles.title}>Save to Places</Text>
+                    ) : !feedSheetHeader ? (
+                        <Text style={styles.title}>Post options</Text>
+                    ) : null}
+                    {showFeedFollowCta ? (
+                        <TouchableOpacity
+                            style={[styles.feedFollowCta, busy && styles.rowDisabled]}
+                            activeOpacity={0.85}
+                            disabled={busy}
+                            onPress={() => run(onToggleFollow)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${followCtaLabel} ${authorName}`}
+                        >
+                            <Avatar src={authorAvatar} name={authorName} size={28} hideBorder />
+                            <Text style={styles.feedFollowCtaText}>{followCtaLabel}</Text>
+                        </TouchableOpacity>
+                    ) : null}
                     {busy ? (
                         <ActivityIndicator color={UCL_TEXT_PRIMARY} style={{ marginVertical: 12 }} />
                     ) : null}
@@ -514,6 +599,25 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         paddingHorizontal: 20,
         paddingBottom: 8,
+    },
+    feedFollowCta: {
+        marginHorizontal: 16,
+        marginTop: 4,
+        marginBottom: 8,
+        height: 50,
+        borderRadius: 13,
+        backgroundColor: '#FFFFFF',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 10,
+        paddingHorizontal: 16,
+    },
+    feedFollowCtaText: {
+        color: '#000000',
+        fontSize: 16,
+        fontWeight: '700',
+        includeFontPadding: false,
     },
     scroll: {
         paddingHorizontal: 8,

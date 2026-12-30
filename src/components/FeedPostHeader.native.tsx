@@ -16,6 +16,7 @@ import { FEED_UI } from '../constants/feedUiTokens';
 import { hasPendingFollowRequest, isProfilePrivate } from '../api/privacy';
 import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
 import FeedFollowPill from './FeedFollowPill.native';
+import { hapticLight } from '../utils/hapticsNative';
 
 /** Circular profile photo: 32×32, fully round. */
 const FEED_HEADER_AVATAR_SIZE = 32;
@@ -27,6 +28,8 @@ export type FeedPostHeaderProps = {
     isOverlaid?: boolean;
     /** Top chrome for text-only feed (avatar + handle on transparent canvas). */
     variant?: 'default' | 'textOnlyChrome';
+    /** Newsfeed-only: inline white person-plus icon next to the Menu pill on one row. */
+    inlineFollowIcon?: boolean;
     onFollow?: () => Promise<void>;
     onProfileMenuPress?: () => void;
     /**
@@ -45,6 +48,7 @@ export default function FeedPostHeader({
     isCurrentUser,
     isOverlaid = false,
     variant = 'default',
+    inlineFollowIcon = false,
     onFollow,
     onProfileMenuPress,
     onAvatarPress,
@@ -244,16 +248,49 @@ export default function FeedPostHeader({
                     </View>
                 ) : null}
             </View>
-            <View style={styles.right}>
+            <View style={inlineFollowIcon ? styles.rightInline : styles.right}>
                 {!viewerMatchesAuthor && onFollow ? (
-                    <FeedFollowPill
-                        label={followLabel}
-                        isFollowing={isFollowing}
-                        busy={followBusy}
-                        recycleKey={`${post.id}:${safeProfileHandle}`}
-                        onPress={pressFollow}
-                        isOverlaid={isOverlaid && variant !== 'textOnlyChrome'}
-                    />
+                    inlineFollowIcon ? (
+                        <TouchableOpacity
+                            onPress={() => {
+                                hapticLight();
+                                pressFollow();
+                            }}
+                            disabled={followBusy}
+                            activeOpacity={0.75}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            style={[styles.inlineFollowBtn, followBusy && styles.inlineFollowBtnBusy]}
+                            accessibilityRole="button"
+                            accessibilityLabel={followLabel}
+                            accessibilityState={{ busy: followBusy, selected: isFollowing }}
+                        >
+                            <Icon
+                                name={
+                                    isFollowing
+                                        ? 'checkmark-circle-outline'
+                                        : hasPendingRequest
+                                          ? 'time-outline'
+                                          : 'person-add-outline'
+                                }
+                                size={isFollowing || hasPendingRequest ? 20 : 22}
+                                color={
+                                    isFollowing || hasPendingRequest
+                                        ? 'rgba(255,255,255,0.75)'
+                                        : '#FFFFFF'
+                                }
+                                style={isOverlaid ? styles.inlineFollowIconShadow : undefined}
+                            />
+                        </TouchableOpacity>
+                    ) : (
+                        <FeedFollowPill
+                            label={followLabel}
+                            isFollowing={isFollowing}
+                            busy={followBusy}
+                            recycleKey={`${post.id}:${safeProfileHandle}`}
+                            onPress={pressFollow}
+                            isOverlaid={isOverlaid && variant !== 'textOnlyChrome'}
+                        />
+                    )
                 ) : null}
                 {onOverflowPress ? (
                     <GesturePressable
@@ -368,6 +405,27 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         gap: 6,
         flexShrink: 0,
+    },
+    rightInline: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        gap: 10,
+        flexShrink: 0,
+    },
+    inlineFollowBtn: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 2,
+        paddingVertical: 2,
+    },
+    inlineFollowBtnBusy: {
+        opacity: 0.6,
+    },
+    inlineFollowIconShadow: {
+        textShadowColor: 'rgba(0,0,0,0.45)',
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 3,
     },
     avatarWrap: {
         position: 'relative',

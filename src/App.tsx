@@ -6489,59 +6489,68 @@ function Stories24FeedRail({
         ]}
       />
       <div
-        className="flex items-center gap-2.5 overflow-x-auto scrollbar-hide snap-x snap-mandatory"
+        className="flex items-center gap-2.5 overflow-x-auto pt-1 scrollbar-hide snap-x snap-mandatory"
         style={{
           paddingLeft: STORIES24_RAIL_PAD,
           paddingRight: displayCards.length === 0 ? STORIES24_RAIL_PAD : railEndPad,
-          scrollPaddingLeft:
-            STORIES24_RAIL_PAD + OWN_SHORTS_SLOT_W + stories24RailOwnShortsGap(),
+          scrollPaddingLeft: STORIES24_RAIL_PAD + 80 + STORIES24_RAIL_CARD_GAP,
         }}
         onScroll={onRailScroll}
       >
           <button
             type="button"
             onClick={handleOwnShortsPress}
-            className="relative flex shrink-0 items-center justify-center overflow-visible"
-            style={{ width: OWN_SHORTS_CANVAS_SIZE, height: Math.max(72, OWN_SHORTS_CANVAS_SIZE) }}
+            className="relative flex h-[78px] w-[80px] shrink-0 items-center justify-center overflow-visible"
             aria-label="Your Shorts"
             title="Your Shorts"
           >
-            <span
-              className="relative flex items-center justify-center overflow-visible"
-              style={{ width: OWN_SHORTS_CANVAS_SIZE, height: OWN_SHORTS_CANVAS_SIZE }}
-            >
-              {hasOwnActiveShorts ? (
-                <span
-                  className="relative flex items-center justify-center rounded-full p-0.5"
-                  style={{
-                    width: OWN_SHORTS_CHIP_SIZE,
-                    height: OWN_SHORTS_CHIP_SIZE,
-                    background: 'linear-gradient(90deg, #A78BFA, #7C3AED, #DB2777)',
-                  }}
+            <span className="relative flex h-[78px] w-[78px] items-center justify-center overflow-visible">
+              <span className="flex h-[78px] w-[78px] items-center justify-center rounded-[22px] border-[1.5px] border-white bg-[#1C1C22]">
+                <IoSparklesOutline className="h-[22px] w-[22px] text-white" />
+              </span>
+              <svg
+                aria-hidden
+                className="pointer-events-none absolute inset-0 z-[1] h-[78px] w-[78px]"
+                viewBox="0 0 78 78"
+              >
+                <defs>
+                  <path
+                    id="own-shorts-web-squircle-orbit"
+                    d="M 25.5 11.5 L 52.5 11.5 A 14 14 0 0 1 66.5 25.5 L 66.5 52.5 A 14 14 0 0 1 52.5 66.5 L 25.5 66.5 A 14 14 0 0 1 11.5 52.5 L 11.5 25.5 A 14 14 0 0 1 25.5 11.5 L 52.5 11.5 A 14 14 0 0 1 66.5 25.5 L 66.5 52.5 A 14 14 0 0 1 52.5 66.5 L 25.5 66.5 A 14 14 0 0 1 11.5 52.5 L 11.5 25.5 A 14 14 0 0 1 25.5 11.5"
+                  />
+                </defs>
+                <text
+                  fill="rgba(255,255,255,0.75)"
+                  fontSize="8.5"
+                  fontWeight="700"
+                  letterSpacing="1.4"
                 >
-                  <span className="flex h-full w-full items-center justify-center rounded-full bg-black/85">
-                    <IoSparklesOutline className="h-[22px] w-[22px] text-white" />
-                  </span>
-                  <span className="absolute right-0.5 top-0.5 z-[2] h-2.5 w-2.5 rounded-full border border-[rgba(11,7,17,0.9)] bg-[#C084FC]" />
-                </span>
-              ) : (
-                <span
-                  className="flex items-center justify-center rounded-full border border-white/20 bg-white/[0.08]"
-                  style={{ width: OWN_SHORTS_CHIP_SIZE, height: OWN_SHORTS_CHIP_SIZE }}
-                >
-                  <IoSparklesOutline className="h-[22px] w-[22px] text-white" />
-                </span>
-              )}
-              <OwnShortsCurvedLabel hasActiveShorts={hasOwnActiveShorts} />
+                  <textPath href="#own-shorts-web-squircle-orbit" startOffset="0%">
+                    {'YOUR SHORTS  •  YOUR SHORTS  •  '}
+                    <animate
+                      attributeName="startOffset"
+                      from="0%"
+                      to="50%"
+                      dur="10s"
+                      repeatCount="indefinite"
+                    />
+                  </textPath>
+                </text>
+              </svg>
+              <span
+                className="pointer-events-none absolute -right-1 -top-1 z-[3] flex h-5 w-5 items-center justify-center rounded-full border-2 border-[#07070A] text-[12px] font-bold leading-none text-white"
+                style={{ background: 'linear-gradient(135deg, #9333EA, #DB2777)' }}
+              >
+                +
+              </span>
             </span>
           </button>
           {displayCards.length === 0 ? (
             <button
               type="button"
               onClick={() => navigate('/discover')}
-              className="flex h-[72px] min-w-0 flex-1 snap-start items-center gap-2.5 rounded-[14px] border border-white/[0.12] bg-white/[0.04] px-3.5 py-2.5 text-left transition-colors hover:bg-white/[0.07]"
-              style={{ marginLeft: -STORIES24_RAIL_OWN_SHORTS_PULL }}
-              aria-label="Shorts from people you follow appear here. New clips from your network will show up in this rail."
+              className="flex h-[78px] min-w-0 flex-1 snap-start items-center gap-2.5 rounded-[14px] border border-white/[0.12] bg-white/[0.04] px-3.5 py-2.5 text-left transition-colors hover:bg-white/[0.07]"
+              aria-label="Shorts from people you follow appear here. New clips will show up here."
               title="Find people to follow"
             >
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.06]">
@@ -6552,12 +6561,12 @@ function Stories24FeedRail({
                   Shorts from people you follow appear here
                 </span>
                 <span className="mt-0.5 block truncate text-[11px] font-normal leading-[14px] text-white/55">
-                  New clips from your network will show up in this rail
+                  New clips will show up here
                 </span>
               </span>
             </button>
           ) : null}
-          {displayCards.map(({ item }, index) => {
+          {displayCards.map(({ item }) => {
             const seen = stories24RailItemIsSeen(item);
             const avatarRaw = item.avatarUrl || getAvatarForHandle(item.handle);
             const avatarSrc = avatarRaw ? rewriteMediaUrlForClient(avatarRaw) : undefined;
@@ -6590,7 +6599,6 @@ function Stories24FeedRail({
               <div
                 key={item.handle}
                 className="flex shrink-0 snap-start items-center"
-                style={index === 0 ? { marginLeft: -STORIES24_RAIL_OWN_SHORTS_PULL } : undefined}
               >
                 <button
                   type="button"

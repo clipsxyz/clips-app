@@ -1847,6 +1847,7 @@ const FeedCard = React.memo(function FeedCard({
                     viewerHandle={viewerHandle}
                     cardWidth={cardMediaWidth}
                     isCurrentUser={isCurrentUser}
+                    inlineFollowIcon
                     onFollow={onFollow}
                     onOpenDM={onOpenDM}
                     onProfileMenuPress={openProfileMenu}
@@ -1928,6 +1929,7 @@ const FeedCard = React.memo(function FeedCard({
                         post={post}
                         viewerHandle={viewerHandle}
                         isCurrentUser={isCurrentUser}
+                        inlineFollowIcon
                         onFollow={onFollow}
                         onProfileMenuPress={openProfileMenu}
                         onAvatarPress={(hasStory) => {
@@ -1994,6 +1996,7 @@ const FeedCard = React.memo(function FeedCard({
                                         viewerHandle={viewerHandle}
                                         isCurrentUser={isCurrentUser}
                                         isOverlaid
+                                        inlineFollowIcon
                                         onFollow={onFollow}
                                         onProfileMenuPress={openProfileMenu}
                                         onAvatarPress={(hasStory) => {
@@ -8605,6 +8608,7 @@ onVisitProfile={() =>
             {overflowVisible && overflowPost ? (
             <PostOverflowMenuModal
                 visible
+                feedSheetHeader
                 post={overflowPost}
                 viewerUserId={userId}
                 viewerHandle={user?.handle}
@@ -8670,6 +8674,65 @@ onVisitProfile={() =>
                     await tryReclipPost(overflowPost);
                 }}
                 isFollowing={!!overflowPost?.isFollowing}
+                onToggleFollow={async () => {
+                    if (!overflowPost || !userId || !user) return;
+                    const { profileHandle: followHandle, authorFollowing, isReclip } =
+                        getReclipDisplay(overflowPost, user.handle);
+                    const alreadyRequested = isReclip
+                        ? overflowPost.originalAuthorFollowRequested === true
+                        : overflowPost.isFollowRequested === true;
+                    if (
+                        !(await shouldSendFollow(
+                            followHandle,
+                            user.handle,
+                            authorFollowing === true,
+                            alreadyRequested,
+                        ))
+                    ) {
+                        return;
+                    }
+                    try {
+                        const updated = await toggleFollowForPost(
+                            userId,
+                            overflowPost.id,
+                            followHandle,
+                            user.handle,
+                        );
+                        const nextFollowing = updated?.isFollowing === true;
+                        const isFollowRequested = Boolean(
+                            !nextFollowing &&
+                                user.handle &&
+                                isProfilePrivate(followHandle) &&
+                                hasPendingFollowRequest(user.handle, followHandle),
+                        );
+                        patchFollowForHandle(followHandle, nextFollowing, {
+                            isFollowRequested,
+                        } as Partial<Post>);
+                        setOverflowPost((prev) =>
+                            prev && prev.id === overflowPost.id
+                                ? {
+                                      ...prev,
+                                      isFollowing: isReclip ? prev.isFollowing : nextFollowing,
+                                      originalAuthorFollowing: isReclip
+                                          ? nextFollowing
+                                          : prev.originalAuthorFollowing,
+                                      isFollowRequested: isReclip
+                                          ? prev.isFollowRequested
+                                          : isFollowRequested,
+                                      originalAuthorFollowRequested: isReclip
+                                          ? isFollowRequested
+                                          : prev.originalAuthorFollowRequested,
+                                  }
+                                : prev,
+                        );
+                    } catch (err) {
+                        console.error('Error toggling follow from PostOverflowMenuModal:', err);
+                        patchFollowForHandle(followHandle, authorFollowing);
+                    }
+                    if (showFollowingFeed || currentFilter.toLowerCase() === 'discover') {
+                        setReloadTick((t) => t + 1);
+                    }
+                }}
                 onEdit={() => {
                     if (!overflowPost) return;
                     setEditPost(overflowPost);
