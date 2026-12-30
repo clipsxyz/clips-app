@@ -308,6 +308,79 @@ class PostTest extends TestCase
         $this->assertNotContains($dublin->id, $spainIds);
     }
 
+    public function test_by_location_ireland_includes_irish_resident_uk_tagged_post_and_blocks_uk_authors_and_uk_rss(): void
+    {
+        $irishAuthor = User::factory()->create([
+            'location_local' => 'Malahide',
+            'location_regional' => 'County Dublin',
+            'location_national' => 'Ireland',
+        ]);
+        $irishAuthorInManchester = Post::factory()->forUser($irishAuthor)->create([
+            'media_type' => 'video',
+            'location_label' => 'Manchester, United Kingdom',
+            'location_local' => 'Manchester',
+            'location_regional' => 'Manchester',
+            'location_national' => 'United Kingdom',
+            'is_curated' => false,
+            'source_type' => 'user',
+        ]);
+        $irishAuthorInBelfast = Post::factory()->forUser($irishAuthor)->create([
+            'media_type' => 'video',
+            'location_label' => 'Belfast, Northern Ireland',
+            'location_local' => 'Belfast',
+            'location_regional' => 'Northern Ireland',
+            'location_national' => 'United Kingdom',
+            'is_curated' => false,
+            'source_type' => 'user',
+        ]);
+
+        $ukAuthor = User::factory()->create([
+            'location_local' => 'Salford Quays',
+            'location_regional' => 'Manchester',
+            'location_national' => 'United Kingdom',
+        ]);
+        $ukAuthorPost = Post::factory()->forUser($ukAuthor)->create([
+            'location_label' => 'Manchester, United Kingdom',
+            'location_local' => 'Manchester',
+            'location_regional' => 'Manchester',
+            'location_national' => 'United Kingdom',
+        ]);
+
+        $niAuthor = User::factory()->create([
+            'location_local' => 'Belfast',
+            'location_regional' => 'Northern Ireland',
+            'location_national' => 'United Kingdom',
+        ]);
+        $niAuthorPost = Post::factory()->forUser($niAuthor)->create([
+            'location_label' => 'Belfast, Northern Ireland',
+            'location_local' => 'Belfast',
+            'location_regional' => 'Northern Ireland',
+            'location_national' => 'United Kingdom',
+        ]);
+
+        $digest = User::factory()->create([
+            'location_local' => null,
+            'location_regional' => null,
+            'location_national' => null,
+        ]);
+        $curatedNiRss = Post::factory()->forUser($digest)->create([
+            'is_curated' => true,
+            'source_type' => 'rss',
+            'location_label' => 'Northern Ireland',
+            'location_local' => 'Belfast',
+            'location_regional' => 'Northern Ireland',
+            'location_national' => 'United Kingdom',
+        ]);
+
+        $irelandIds = Post::notReclipped()->byLocation('Ireland')->pluck('id')->all();
+
+        $this->assertContains($irishAuthorInManchester->id, $irelandIds);
+        $this->assertContains($irishAuthorInBelfast->id, $irelandIds);
+        $this->assertNotContains($ukAuthorPost->id, $irelandIds);
+        $this->assertNotContains($niAuthorPost->id, $irelandIds);
+        $this->assertNotContains($curatedNiRss->id, $irelandIds);
+    }
+
     public function test_resolved_thumbnail_url_prefers_column_then_media_items_poster(): void
     {
         $user = User::factory()->create();

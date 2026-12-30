@@ -492,22 +492,43 @@ class Post extends Model
 
             // "Northern Ireland" contains the word "ireland", so LIKE '% ireland %'
             // leaks UK / Northern Ireland posts into the Republic of Ireland feed.
+            // Organic posts by Republic of Ireland residents still stay on the Ireland
+            // national feed even when tagged with a UK place (e.g. Manchester / London),
+            // matching Paris / California tags and the Local / Regional feeds.
             if ($isRepublicOfIreland) {
                 $query->where(function ($roi) {
-                    $roi->whereRaw("LOWER(TRIM(COALESCE(location_national, ''))) NOT IN ('united kingdom', 'uk', 'gb', 'great britain', 'britain', 'northern ireland')")
-                        ->whereRaw("LOWER(TRIM(COALESCE(location_iso2, ''))) != 'gb'")
-                        ->whereRaw("LOWER(COALESCE(location_local, '')) NOT LIKE '%northern ireland%'")
-                        ->whereRaw("LOWER(COALESCE(location_regional, '')) NOT LIKE '%northern ireland%'")
-                        ->whereRaw("LOWER(COALESCE(location_label, '')) NOT LIKE '%northern ireland%'")
-                        ->where(function ($authorCheck) {
-                            $authorCheck->whereRaw("LOWER(TRIM(COALESCE(location_national, ''))) IN ('ireland', 'eire', 'éire', 'republic of ireland')")
-                                ->orWhereDoesntHave('user', function ($uq) {
-                                    $uq->whereRaw("LOWER(TRIM(COALESCE(location_national, ''))) IN ('united kingdom', 'uk', 'gb', 'great britain', 'britain', 'northern ireland')")
-                                        ->orWhereRaw("LOWER(TRIM(COALESCE(location_iso2, ''))) = 'gb'")
-                                        ->orWhereRaw("LOWER(COALESCE(location_regional, '')) LIKE '%northern ireland%'")
-                                        ->orWhereRaw("LOWER(COALESCE(location_local, '')) LIKE '%northern ireland%'");
-                                });
-                        });
+                    $roi->where(function ($irishAuthorOrganic) {
+                        $irishAuthorOrganic->where(function ($notCurated) {
+                            $notCurated->whereNull('is_curated')
+                                ->orWhere('is_curated', false);
+                        })
+                            ->whereRaw("LOWER(COALESCE(source_type, 'user')) != 'rss'")
+                            ->whereHas('user', function ($uq) {
+                                $uq->where(function ($nat) {
+                                    $nat->whereRaw("LOWER(TRIM(COALESCE(location_national, ''))) IN ('ireland', 'eire', 'éire', 'republic of ireland')")
+                                        ->orWhereRaw("LOWER(TRIM(COALESCE(location_iso2, ''))) = 'ie'");
+                                })
+                                    ->whereRaw("LOWER(TRIM(COALESCE(location_national, ''))) NOT IN ('united kingdom', 'uk', 'gb', 'great britain', 'britain', 'northern ireland')")
+                                    ->whereRaw("LOWER(TRIM(COALESCE(location_iso2, ''))) != 'gb'")
+                                    ->whereRaw("LOWER(COALESCE(location_regional, '')) NOT LIKE '%northern ireland%'")
+                                    ->whereRaw("LOWER(COALESCE(location_local, '')) NOT LIKE '%northern ireland%'");
+                            });
+                    })->orWhere(function ($nonIrishAuthorRoiCheck) {
+                        $nonIrishAuthorRoiCheck->whereRaw("LOWER(TRIM(COALESCE(location_national, ''))) NOT IN ('united kingdom', 'uk', 'gb', 'great britain', 'britain', 'northern ireland')")
+                            ->whereRaw("LOWER(TRIM(COALESCE(location_iso2, ''))) != 'gb'")
+                            ->whereRaw("LOWER(COALESCE(location_local, '')) NOT LIKE '%northern ireland%'")
+                            ->whereRaw("LOWER(COALESCE(location_regional, '')) NOT LIKE '%northern ireland%'")
+                            ->whereRaw("LOWER(COALESCE(location_label, '')) NOT LIKE '%northern ireland%'")
+                            ->where(function ($authorCheck) {
+                                $authorCheck->whereRaw("LOWER(TRIM(COALESCE(location_national, ''))) IN ('ireland', 'eire', 'éire', 'republic of ireland')")
+                                    ->orWhereDoesntHave('user', function ($uq) {
+                                        $uq->whereRaw("LOWER(TRIM(COALESCE(location_national, ''))) IN ('united kingdom', 'uk', 'gb', 'great britain', 'britain', 'northern ireland')")
+                                            ->orWhereRaw("LOWER(TRIM(COALESCE(location_iso2, ''))) = 'gb'")
+                                            ->orWhereRaw("LOWER(COALESCE(location_regional, '')) LIKE '%northern ireland%'")
+                                            ->orWhereRaw("LOWER(COALESCE(location_local, '')) LIKE '%northern ireland%'");
+                                    });
+                            });
+                    });
                 });
             }
 

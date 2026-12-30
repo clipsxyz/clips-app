@@ -1223,7 +1223,7 @@ class PostController extends Controller
                 // Keep own-recent from monopolising location page 1 so regional /
                 // national neighbours stay on the first paint.
                 if ($userId) {
-                    $rankedPosts = $ranker->diversifyOwnPostsOnFirstPage($rankedPosts, $userId, $limit);
+                    $rankedPosts = $ranker->diversifyOwnPostsOnFirstPage($rankedPosts, $userId, $limit, $scoredAt);
                 }
 
                 if ($rankedPosts->isNotEmpty()) {
@@ -1797,11 +1797,19 @@ class PostController extends Controller
         $postData['scheduledAt'] = $postData['scheduled_at'];
         $postData['link_url'] = $post->link_url ?: null;
         $postData['linkUrl'] = $postData['link_url'];
+        $postData['location_local'] = $post->location_local;
+        $postData['location_regional'] = $post->location_regional;
+        $postData['location_national'] = $post->location_national;
+        $postData['locationLocal'] = $post->location_local;
+        $postData['locationRegional'] = $post->location_regional;
+        $postData['locationNational'] = $post->location_national;
         $postData['taggedUsers'] = $post->taggedUsers->pluck('handle')->toArray();
         $poster = $post->resolvedThumbnailUrl();
         $postData['thumbnail_url'] = $poster;
         $postData['video_poster_url'] = $poster;
         $postData['poster_url'] = $poster;
+        $postData = self::withAuthorLocation($postData, $post);
+        $postData = PublicMediaUrl::rewritePayloadMedia($postData);
 
         // Include render_job_id if a render job was created
         if ($post->render_job_id) {

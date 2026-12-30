@@ -137,6 +137,9 @@ class LocationFeedRanker
         });
     }
 
+    /** Brand-new own uploads (last 15 min) must never be bumped to page 2 by older own posts. */
+    public const OWN_JUST_POSTED_SECONDS = 900;
+
     /**
      * Soft-cap the viewer's own posts on the first location-feed page.
      *
@@ -148,30 +151,77 @@ class LocationFeedRanker
      * @param  Collection<int, Post>  $posts
      * @return Collection<int, Post>
      */
-    public function diversifyOwnPostsOnFirstPage(Collection $posts, ?string $viewerId, int $pageLimit): Collection
+    public function diversifyOwnPostsOnFirstPage(Collection $posts, ?string $viewerId, int $pageLimit, ?int $at = null): Collection
     {
         if ($viewerId === null || $viewerId === '' || $pageLimit < 3 || $posts->count() <= $pageLimit) {
             return $posts;
         }
 
         $maxOwn = max(2, (int) floor($pageLimit / 3));
+        $nowTs = $at ?? now()->getTimestamp();
         $items = $posts->values()->all();
+
+        // Collect any brand-new own posts (created within the last 15 min) anywhere in
+        // the ranked pool so older high-engagement own posts cannot bump a fresh upload
+        // off page 1.
+        $freshOwnIndices = [];
+        foreach ($items as $index => $post) {
+            if ((string) $post->user_id !== (string) $viewerId) {
+                continue;
+            }
+            $created = $post->created_at instanceof Carbon
+                ? $post->created_at
+                : Carbon::parse((string) $post->created_at);
+            if (($nowTs - $created->getTimestamp()) <= self::OWN_JUST_POSTED_SECONDS) {
+                $freshOwnIndices[] = $index;
+            }
+        }
+        usort($freshOwnIndices, function (int $a, int $b) use ($items) {
+            $ta = $items[$a]->created_at instanceof Carbon
+                ? $items[$a]->created_at->getTimestamp()
+                : Carbon::parse((string) $items[$a]->created_at)->getTimestamp();
+            $tb = $items[$b]->created_at instanceof Carbon
+                ? $items[$b]->created_at->getTimestamp()
+                : Carbon::parse((string) $items[$b]->created_at)->getTimestamp();
+
+            return $tb <=> $ta;
+        });
+        $pinnedFreshOwn = array_slice($freshOwnIndices, 0, $maxOwn);
+
         $ownInLeading = 0;
+        $allPinnedAlreadyInLeading = true;
         foreach (array_slice($items, 0, $pageLimit) as $post) {
             if ((string) $post->user_id === (string) $viewerId) {
                 $ownInLeading++;
             }
         }
-        if ($ownInLeading <= $maxOwn) {
+        foreach ($pinnedFreshOwn as $idx) {
+            if ($idx >= $pageLimit) {
+                $allPinnedAlreadyInLeading = false;
+                break;
+            }
+        }
+        if ($ownInLeading <= $maxOwn && $allPinnedAlreadyInLeading) {
             return $posts;
         }
 
         $first = [];
         $used = [];
         $ownInFirst = 0;
+        foreach ($pinnedFreshOwn as $idx) {
+            if (count($first) >= $pageLimit || $ownInFirst >= $maxOwn) {
+                break;
+            }
+            $first[] = $items[$idx];
+            $used[$idx] = true;
+            $ownInFirst++;
+        }
         foreach ($items as $index => $post) {
             if (count($first) >= $pageLimit) {
                 break;
+            }
+            if (isset($used[$index])) {
+                continue;
             }
             $isOwn = (string) $post->user_id === (string) $viewerId;
             if ($isOwn && $ownInFirst >= $maxOwn) {

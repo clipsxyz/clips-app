@@ -2390,7 +2390,39 @@ function postPlaceTagsMatchQuery(p: Post, query: string): boolean {
   return postPlaceTagFields(p).some((field) => locationFieldMatchesQuery(field, query));
 }
 
+function isCuratedPostForLocation(p: Post): boolean {
+  const rec = p as Post & {
+    isCurated?: boolean;
+    is_curated?: boolean;
+    sourceType?: string;
+    source_type?: string;
+  };
+  return (
+    rec.isCurated === true ||
+    rec.is_curated === true ||
+    (rec.sourceType || rec.source_type || '').trim().toLowerCase() === 'rss'
+  );
+}
+
+function isRepublicOfIrelandAuthor(p: Post): boolean {
+  if (isCuratedPostForLocation(p)) return false;
+  const norm = (v?: string) => (v || '').trim().toLowerCase();
+  const roiNationals = new Set(['ireland', 'eire', 'éire', 'republic of ireland']);
+  const userNational = norm(p.userNational);
+  const userLocal = norm(p.userLocal);
+  const userRegional = norm(p.userRegional);
+  if (!roiNationals.has(userNational)) return false;
+  if (userLocal.includes('northern ireland') || userRegional.includes('northern ireland')) {
+    return false;
+  }
+  return true;
+}
+
 function isUnitedKingdomOrNorthernIrelandPost(p: Post): boolean {
+  // Organic posts by Republic of Ireland residents stay on the Ireland national
+  // feed even when tagged with a UK place (e.g. Manchester / London / Belfast),
+  // matching Paris / California tags and the Local / Regional feeds.
+  if (isRepublicOfIrelandAuthor(p)) return false;
   const norm = (v?: string) => (v || '').trim().toLowerCase();
   const ukNationals = new Set([
     'united kingdom',

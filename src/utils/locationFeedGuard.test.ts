@@ -274,4 +274,46 @@ describe('locationFeedGuard', () => {
         expect(findLocationFeedLeaks(mixed, 'galway')).toEqual(['own-finglas-video', 'manchester-local']);
         expect(findLocationFeedLeaks(mixed, 'manchester')).toEqual(['own-finglas-video', 'barry-galway']);
     });
+
+    it('keeps an Irish resident UK-tagged post on Ireland while blocking UK/NI authors and UK/NI RSS', () => {
+        const irishAuthorManchester = post({
+            id: 'irish-author-manchester',
+            userHandle: 'jojo@CountyDublin',
+            locationLabel: 'Manchester, United Kingdom',
+            locationLocal: 'Manchester',
+            locationRegional: 'Manchester',
+            locationNational: 'United Kingdom',
+            userLocal: 'Malahide',
+            userRegional: 'County Dublin',
+            userNational: 'Ireland',
+        });
+        const niAuthor = post({
+            id: 'ni-author',
+            userHandle: 'Niall@Belfast',
+            locationLabel: 'Belfast, Northern Ireland',
+            locationLocal: 'Belfast',
+            locationRegional: 'Northern Ireland',
+            locationNational: 'United Kingdom',
+            userLocal: 'Belfast',
+            userRegional: 'Northern Ireland',
+            userNational: 'United Kingdom',
+        });
+        const curatedNiRss = post({
+            id: 'curated-ni-rss',
+            userHandle: 'GazetteerDigest',
+            locationLabel: 'Northern Ireland',
+            locationLocal: 'Belfast',
+            locationRegional: 'Northern Ireland',
+            locationNational: 'United Kingdom',
+            isCurated: true,
+            sourceType: 'rss',
+        } as Partial<Post> & Pick<Post, 'id'>);
+
+        expect(postMatchesLocationTab(irishAuthorManchester, 'ireland')).toBe(true);
+        expect(postMatchesLocationTab(irishAuthorManchester, 'county dublin')).toBe(true);
+        expect(postMatchesLocationTab(irishAuthorManchester, 'manchester')).toBe(true);
+        expect(postMatchesLocationTab(manchesterPost, 'ireland')).toBe(false);
+        expect(postMatchesLocationTab(niAuthor, 'ireland')).toBe(false);
+        expect(postMatchesLocationTab(curatedNiRss, 'ireland')).toBe(false);
+    });
 });

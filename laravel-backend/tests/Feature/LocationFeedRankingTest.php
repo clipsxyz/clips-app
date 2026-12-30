@@ -359,6 +359,55 @@ class LocationFeedRankingTest extends TestCase
         $this->assertLessThanOrEqual(2, $ownOnFirstPage);
     }
 
+    public function test_brand_new_own_upload_stays_on_first_page_even_behind_engaged_older_own_posts(): void
+    {
+        $viewer = $this->placeUser('Malahide', 'County Dublin', 'Ireland');
+        $neighbour = $this->placeUser('Finglas', 'County Dublin', 'Ireland');
+
+        // Older own posts with high engagement would otherwise fill the viewer's maxOwn slots.
+        for ($i = 0; $i < 4; $i++) {
+            Post::factory()->forUser($viewer)->create([
+                'likes_count' => 30 + $i,
+                'comments_count' => 5,
+                'media_type' => 'video',
+                'media_url' => 'https://cdn.example/older-own-'.$i.'.mp4',
+                'created_at' => now()->subHours(4 + $i),
+            ]);
+        }
+
+        // Neighbour posts so diversification actively caps own posts on page 1.
+        for ($i = 0; $i < 4; $i++) {
+            Post::factory()->forUser($neighbour)->create([
+                'likes_count' => 2,
+                'media_type' => 'video',
+                'media_url' => 'https://cdn.example/neighbour-'.$i.'.mp4',
+                'created_at' => now()->subHours(6 + $i),
+            ]);
+        }
+
+        // Brand-new 0-like MP4 uploaded seconds ago, tagged Manchester, United Kingdom.
+        $freshUpload = Post::factory()->forUser($viewer)->create([
+            'likes_count' => 0,
+            'comments_count' => 0,
+            'views_count' => 0,
+            'media_type' => 'video',
+            'media_url' => 'https://cdn.example/fresh-upload.mp4',
+            'location_label' => 'Manchester, United Kingdom',
+            'location_local' => 'Manchester',
+            'location_regional' => 'Manchester',
+            'location_national' => 'United Kingdom',
+            'created_at' => now()->subSeconds(20),
+        ]);
+
+        $ids = collect(
+            $this->actingAs($viewer, 'sanctum')
+                ->getJson('/api/posts?filter=Ireland&limit=6')
+                ->json('items')
+        )->pluck('id')->all();
+
+        $this->assertContains($freshUpload->id, $ids);
+    }
+
     private function reclipBy(User $user, Post $original, \Carbon\Carbon $when): Post
     {
         return Post::factory()->forUser($user)->create([
