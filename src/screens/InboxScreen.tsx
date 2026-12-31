@@ -430,10 +430,18 @@ export default function InboxScreen({ navigation, route }: any) {
 
     useEffect(() => {
         const requestedTab = route?.params?.initialTab;
-        if (requestedTab === 'insights' || requestedTab === 'notifications' || requestedTab === 'messages' || requestedTab === 'groups') {
+        if (
+            requestedTab === 'insights' ||
+            requestedTab === 'notifications' ||
+            requestedTab === 'messages' ||
+            requestedTab === 'groups'
+        ) {
             setActiveTab(requestedTab);
+            if (requestedTab === 'messages') {
+                setMessageFilter('all');
+            }
         }
-    }, [route?.params?.initialTab]);
+    }, [route?.params?.initialTab, route?.params?.inboxTabTapAt]);
 
     useEffect(() => {
         if (activeTab !== 'messages') {
@@ -1711,32 +1719,29 @@ export default function InboxScreen({ navigation, route }: any) {
                     ) : null}
                 </View>
 
-                <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={styles.filterPillsScroll}
-                    contentContainerStyle={styles.filterPillsRow}
-                >
+                <View style={styles.filterPillsRow}>
                     <TouchableOpacity
-                        onPress={() => {
-                            if (activeTab !== 'messages') {
-                                setActiveTab('messages');
-                            }
-                            setFilterSheetVisible(true);
-                        }}
+                        onPress={() => setFilterSheetVisible(true)}
                         style={[
                             styles.filterIconPill,
-                            isFilterPredicateActive && styles.filterPillActive,
+                            (isFilterPredicateActive || activeTab === 'insights') &&
+                                styles.filterPillActive,
                         ]}
                         activeOpacity={0.78}
-                        accessibilityLabel="Filter messages"
+                        accessibilityLabel="Filter messages and Insights"
                     >
                         <Icon
                             name="filter-outline"
-                            size={16}
-                            color={isFilterPredicateActive ? '#F3F5F7' : '#C8CBD0'}
+                            size={15}
+                            color={
+                                isFilterPredicateActive || activeTab === 'insights'
+                                    ? '#F3F5F7'
+                                    : '#C8CBD0'
+                            }
                         />
-                        {isFilterPredicateActive ? <View style={styles.filterActiveDot} /> : null}
+                        {isFilterPredicateActive || activeTab === 'insights' || unseenInsightsCount > 0 ? (
+                            <View style={styles.filterActiveDot} />
+                        ) : null}
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -1753,6 +1758,7 @@ export default function InboxScreen({ navigation, route }: any) {
                         activeOpacity={0.78}
                     >
                         <Text
+                            numberOfLines={1}
                             style={[
                                 styles.filterPillText,
                                 activeTab === 'messages' &&
@@ -1780,6 +1786,7 @@ export default function InboxScreen({ navigation, route }: any) {
                         activeOpacity={0.78}
                     >
                         <Text
+                            numberOfLines={1}
                             style={[
                                 styles.filterPillText,
                                 activeTab === 'groups' && styles.filterPillTextActive,
@@ -1810,6 +1817,7 @@ export default function InboxScreen({ navigation, route }: any) {
                         activeOpacity={0.78}
                     >
                         <Text
+                            numberOfLines={1}
                             style={[
                                 styles.filterPillText,
                                 isRequestsView && styles.filterPillTextActive,
@@ -1837,6 +1845,7 @@ export default function InboxScreen({ navigation, route }: any) {
                         activeOpacity={0.78}
                     >
                         <Text
+                            numberOfLines={1}
                             style={[
                                 styles.filterPillText,
                                 activeTab === 'notifications' && styles.filterPillTextActive,
@@ -1847,37 +1856,12 @@ export default function InboxScreen({ navigation, route }: any) {
                         {unreadNotifications > 0 ? (
                             <View style={styles.badge}>
                                 <Text style={styles.badgeText}>
-                                    {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                                    {unreadNotifications > 99 ? '99+' : unreadNotifications}
                                 </Text>
                             </View>
                         ) : null}
                     </TouchableOpacity>
-
-                    <TouchableOpacity
-                        onPress={() => setActiveTab('insights')}
-                        style={[
-                            styles.filterPill,
-                            activeTab === 'insights' && styles.filterPillActive,
-                        ]}
-                        activeOpacity={0.78}
-                    >
-                        <Text
-                            style={[
-                                styles.filterPillText,
-                                activeTab === 'insights' && styles.filterPillTextActive,
-                            ]}
-                        >
-                            Insights
-                        </Text>
-                        {unseenInsightsCount > 0 ? (
-                            <View style={styles.badge}>
-                                <Text style={styles.badgeText}>
-                                    {unseenInsightsCount > 9 ? '9+' : unseenInsightsCount}
-                                </Text>
-                            </View>
-                        ) : null}
-                    </TouchableOpacity>
-                </ScrollView>
+                </View>
 
                 {isFilterPredicateActive ? (
                     <View style={styles.activeFilterBar}>
@@ -1894,6 +1878,16 @@ export default function InboxScreen({ navigation, route }: any) {
                             hitSlop={8}
                         >
                             <Text style={styles.activeFilterReset}>Reset</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : activeTab === 'insights' ? (
+                    <View style={styles.activeFilterBar}>
+                        <Text style={styles.activeFilterLabel}>Viewing Story Insights</Text>
+                        <TouchableOpacity
+                            onPress={() => setActiveTab('messages')}
+                            hitSlop={8}
+                        >
+                            <Text style={styles.activeFilterReset}>Back to Inbox</Text>
                         </TouchableOpacity>
                     </View>
                 ) : null}
@@ -2592,6 +2586,31 @@ export default function InboxScreen({ navigation, route }: any) {
                                 </TouchableOpacity>
                             );
                         })}
+                        <View style={styles.filterSheetDivider} />
+                        <TouchableOpacity
+                            style={styles.filterOptionRow}
+                            activeOpacity={0.75}
+                            onPress={() => {
+                                setActiveTab('insights');
+                                setFilterSheetVisible(false);
+                            }}
+                        >
+                            <View style={styles.filterOptionLeft}>
+                                <Icon name="bar-chart-outline" size={17} color="#C8CBD0" />
+                                <Text
+                                    style={[
+                                        styles.filterOptionLabel,
+                                        activeTab === 'insights' && styles.filterOptionLabelActive,
+                                    ]}
+                                >
+                                    Story Insights
+                                </Text>
+                                {unseenInsightsCount > 0 ? (
+                                    <Text style={styles.filterOptionCount}>{unseenInsightsCount}</Text>
+                                ) : null}
+                            </View>
+                            <Icon name="chevron-forward" size={17} color="#7E828A" />
+                        </TouchableOpacity>
                     </Pressable>
                 </Pressable>
             </Modal>
@@ -2780,56 +2799,56 @@ const styles = StyleSheet.create({
         fontSize: 15,
         paddingVertical: 0,
     },
-    filterPillsScroll: {
-        flexGrow: 0,
-        marginBottom: 8,
-    },
     filterPillsRow: {
+        width: '100%',
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: 16,
-        gap: 8,
+        justifyContent: 'space-between',
+        paddingHorizontal: 12,
+        gap: 5,
+        marginBottom: 8,
     },
     filterIconPill: {
         position: 'relative',
-        height: 34,
-        minWidth: 44,
-        paddingHorizontal: 12,
-        borderRadius: 999,
+        width: 32,
+        height: 32,
+        borderRadius: 16,
         backgroundColor: '#101010',
         borderWidth: 1,
         borderColor: '#323333',
         alignItems: 'center',
         justifyContent: 'center',
+        flexShrink: 0,
     },
     filterActiveDot: {
         position: 'absolute',
-        top: 6,
-        right: 8,
-        width: 6,
-        height: 6,
-        borderRadius: 3,
+        top: 5,
+        right: 5,
+        width: 5,
+        height: 5,
+        borderRadius: 2.5,
         backgroundColor: '#F3F5F7',
     },
     filterPill: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        height: 34,
-        paddingHorizontal: 15,
+        height: 32,
+        paddingHorizontal: 9,
         borderRadius: 999,
         backgroundColor: '#101010',
         borderWidth: 1,
         borderColor: '#323333',
-        gap: 6,
+        gap: 4,
     },
     filterPillActive: {
         backgroundColor: '#262626',
         borderColor: '#F3F5F7',
     },
     filterPillText: {
-        fontSize: 14,
+        fontSize: 12.5,
         fontWeight: '600',
+        letterSpacing: -0.2,
         color: '#D5D8DC',
     },
     filterPillTextActive: {
@@ -3478,6 +3497,11 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '700',
         marginBottom: 10,
+    },
+    filterSheetDivider: {
+        height: StyleSheet.hairlineWidth,
+        backgroundColor: 'rgba(255, 255, 255, 0.1)',
+        marginVertical: 6,
     },
     filterOptionRow: {
         flexDirection: 'row',

@@ -154,12 +154,22 @@ export default function MainTabBar({
             return;
           }
 
+          if (route.name === 'Inbox') {
+            navigation.navigate('Inbox', {
+              screen: 'InboxMain',
+              params: {
+                initialTab: 'messages',
+                inboxTabTapAt: Date.now(),
+              },
+            });
+            return;
+          }
+
           if (!focused) {
             if (
               route.name === 'Home' ||
               route.name === 'Boost' ||
-              route.name === 'Search' ||
-              route.name === 'Inbox'
+              route.name === 'Search'
             ) {
               navigation.navigate(route.name);
             }

@@ -338,7 +338,10 @@ function MainTabs() {
             const nestedIndex = inboxStackIndex(navigation.getState());
             if (nestedIndex > 0) {
               e.preventDefault();
-              navigation.navigate('Inbox', { screen: 'InboxMain' });
+              navigation.navigate('Inbox', {
+                screen: 'InboxMain',
+                params: { initialTab: 'messages', inboxTabTapAt: Date.now() },
+              });
             }
           },
         })}
