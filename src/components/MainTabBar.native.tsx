@@ -133,13 +133,22 @@ export default function MainTabBar({
           });
           if (event.defaultPrevented) return;
 
-          // Home footer always returns to the user's national feed (web `goHomeFeed` /
-          // `resetFeed`) — not the last Discover/Search location.
           if (route.name === 'Home') {
+            if (!focused) {
+              // Switching from another tab: return to Home without forcing a refetch.
+              navigation.navigate('Home');
+              return;
+            }
+            const onFeedRoot = !nestedRouteName || nestedRouteName === 'Feed';
+            if (!onFeedRoot) {
+              navigation.navigate('Home', { screen: 'Feed' });
+              return;
+            }
+            // Already on the Newsfeed: trigger scroll-to-top + guarded refresh.
             navigation.navigate('Home', {
               screen: 'Feed',
               params: {
-                resetHomeFeedAt: Date.now(),
+                homeRetapAt: Date.now(),
               },
             });
             return;

@@ -39,6 +39,7 @@ import Reanimated, {
     useAnimatedStyle,
     useReducedMotion,
     useSharedValue,
+    withDelay,
     withRepeat,
     withSequence,
     withTiming,
@@ -463,6 +464,7 @@ function PillTabs({
     onHeaderPlacePick,
     onClearCustom,
     feedScope = null,
+    refreshing = false,
 }: {
     active: Tab;
     onChange: (t: Tab) => void;
@@ -489,6 +491,8 @@ function PillTabs({
     onClearCustom?: () => void;
     /** Feed the screen is actually showing. Personal and business accounts use the same list. */
     feedScope?: 'following' | 'local' | 'regional' | 'national' | null;
+    /** True while pull-to-refresh or Home re-tap refresh is active. */
+    refreshing?: boolean;
 }) {
     const onHeaderPlacePickRef = useRef(onHeaderPlacePick);
     const onSearchLocationRef = useRef(onSearchLocation);
@@ -570,6 +574,79 @@ function PillTabs({
         opacity: interpolate(pillRipple.value, [0, 0.2, 1], [0, 0.55, 0]),
         transform: [{ scale: interpolate(pillRipple.value, [0, 1], [1, 1.35]) }],
     }));
+
+    // Real 2026 Threads header refresh: dim text to dark gray, then progressively
+    // wipe solid white ink left → right strictly through the letterforms via a
+    // GPU-only opposing translateX clip (0 layout passes, 90Hz locked).
+    const [stampTrackWidth, setStampTrackWidth] = useState(0);
+    const [showInkWipe, setShowInkWipe] = useState(false);
+    const inkFillProgress = useSharedValue(1);
+    const stampTrackWidthSV = useSharedValue(0);
+    const pillWasRefreshingRef = useRef(false);
+    const pillInkCleanupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const clearPillInkCleanupTimer = useCallback(() => {
+        if (pillInkCleanupTimerRef.current) {
+            clearTimeout(pillInkCleanupTimerRef.current);
+            pillInkCleanupTimerRef.current = null;
+        }
+    }, []);
+
+    useEffect(() => {
+        clearPillInkCleanupTimer();
+        if (refreshing) {
+            pillWasRefreshingRef.current = true;
+            setShowInkWipe(true);
+            cancelAnimation(inkFillProgress);
+            if (!reducedMotionEnabled) {
+                inkFillProgress.value = 0;
+                // Steady, unhurried 2.2s left → right ink fill with constant speed across IRELAND.
+                inkFillProgress.value = withRepeat(
+                    withSequence(
+                        withTiming(1, { duration: 2200, easing: Easing.linear }),
+                        withDelay(220, withTiming(0, { duration: 0 })),
+                    ),
+                    -1,
+                    false,
+                );
+            } else {
+                inkFillProgress.value = 1;
+            }
+        } else if (pillWasRefreshingRef.current) {
+            pillWasRefreshingRef.current = false;
+            cancelAnimation(inkFillProgress);
+            // Finish any remaining tail smoothly to 100% solid white.
+            inkFillProgress.value = withTiming(1, {
+                duration: 320,
+                easing: Easing.out(Easing.cubic),
+            });
+            pillInkCleanupTimerRef.current = setTimeout(() => {
+                pillInkCleanupTimerRef.current = null;
+                setShowInkWipe(false);
+            }, 340);
+        }
+    }, [clearPillInkCleanupTimer, inkFillProgress, reducedMotionEnabled, refreshing]);
+
+    useEffect(() => {
+        return () => {
+            clearPillInkCleanupTimer();
+            cancelAnimation(inkFillProgress);
+        };
+    }, [clearPillInkCleanupTimer, inkFillProgress]);
+
+    const inkClipOuterStyle = useAnimatedStyle(() => {
+        const w = stampTrackWidthSV.value;
+        return {
+            transform: [{ translateX: -w * (1 - inkFillProgress.value) }],
+        };
+    });
+
+    const inkClipInnerStyle = useAnimatedStyle(() => {
+        const w = stampTrackWidthSV.value;
+        return {
+            transform: [{ translateX: w * (1 - inkFillProgress.value) }],
+        };
+    });
     const [showGazetteerTitle, setShowGazetteerTitle] = useState(true);
     const sheetInsets = useSafeAreaInsets();
     const [locationQuery, setLocationQuery] = useState('');
@@ -954,36 +1031,114 @@ function PillTabs({
                                 onPress={() => setMenuOpen((prev) => !prev)}
                                 style={FEED_HEADER_LOCATION_PILL}
                                 activeOpacity={0.85}
-                                accessibilityLabel="Change feed"
+                                accessibilityLabel={refreshing ? 'Updating feed' : 'Change feed'}
                             >
-                                <View style={styles.feedSwitchStampTopRow}>
-                                    <Text
-                                        style={FEED_HEADER_LOCATION_TITLE}
-                                        numberOfLines={1}
-                                        ellipsizeMode="tail"
-                                    >
-                                        {String(headerLabel || '').toUpperCase()}
-                                    </Text>
-                                    <Icon
-                                        name={menuOpen ? 'chevron-up-outline' : 'chevron-down-outline'}
-                                        size={ox(14)}
-                                        color="rgba(255,255,255,0.88)"
-                                    />
-                                </View>
-                                <Text
-                                    style={styles.feedSwitchStampSubtext}
-                                    numberOfLines={1}
-                                    adjustsFontSizeToFit
-                                    minimumFontScale={0.8}
-                                >
-                                    {feedHeaderStampReadout({
+                                {(() => {
+                                    const titleText = String(headerLabel || '').toUpperCase();
+                                    const readoutText = feedHeaderStampReadout({
                                         headerLabel,
                                         activeFeedKey,
                                         customLocation,
                                         customLocationLabel,
                                         showGazetteerTitle,
-                                    })}
-                                </Text>
+                                    });
+                                    return (
+                                        <View
+                                            style={styles.feedSwitchStampTrack}
+                                            onLayout={(e) => {
+                                                const w = Math.ceil(e.nativeEvent.layout.width);
+                                                if (w > 0 && w !== stampTrackWidth) {
+                                                    setStampTrackWidth(w);
+                                                    stampTrackWidthSV.value = w;
+                                                }
+                                            }}
+                                        >
+                                            {/* Base layer: crisp idle text, or dimmed dark-gray track during Threads-style ink fill */}
+                                            <View style={styles.feedSwitchStampTopRow}>
+                                                <Text
+                                                    style={[
+                                                        FEED_HEADER_LOCATION_TITLE,
+                                                        showInkWipe && styles.feedSwitchStampDimmedTitle,
+                                                    ]}
+                                                    numberOfLines={1}
+                                                    ellipsizeMode="tail"
+                                                >
+                                                    {titleText}
+                                                </Text>
+                                                <Icon
+                                                    name={menuOpen ? 'chevron-up-outline' : 'chevron-down-outline'}
+                                                    size={ox(14)}
+                                                    color={
+                                                        showInkWipe
+                                                            ? 'rgba(255,255,255,0.28)'
+                                                            : 'rgba(255,255,255,0.88)'
+                                                    }
+                                                />
+                                            </View>
+                                            <Text
+                                                style={[
+                                                    styles.feedSwitchStampSubtext,
+                                                    showInkWipe && styles.feedSwitchStampDimmedSub,
+                                                ]}
+                                                numberOfLines={1}
+                                                adjustsFontSizeToFit
+                                                minimumFontScale={0.8}
+                                            >
+                                                {readoutText}
+                                            </Text>
+
+                                            {/* Active layer: exact solid-white ink clipped left → right strictly across the letterforms */}
+                                            {showInkWipe && stampTrackWidth > 0 ? (
+                                                <Reanimated.View
+                                                    pointerEvents="none"
+                                                    style={[
+                                                        styles.feedSwitchStampInkClip,
+                                                        { width: stampTrackWidth },
+                                                        inkClipOuterStyle,
+                                                    ]}
+                                                >
+                                                    <Reanimated.View
+                                                        style={[
+                                                            styles.feedSwitchStampInkInner,
+                                                            { width: stampTrackWidth },
+                                                            inkClipInnerStyle,
+                                                        ]}
+                                                    >
+                                                        <View style={styles.feedSwitchStampTopRow}>
+                                                            <Text
+                                                                style={FEED_HEADER_LOCATION_TITLE}
+                                                                numberOfLines={1}
+                                                                ellipsizeMode="tail"
+                                                            >
+                                                                {titleText}
+                                                            </Text>
+                                                            <Icon
+                                                                name={
+                                                                    menuOpen
+                                                                        ? 'chevron-up-outline'
+                                                                        : 'chevron-down-outline'
+                                                                }
+                                                                size={ox(14)}
+                                                                color="rgba(255,255,255,0.88)"
+                                                            />
+                                                        </View>
+                                                        <Text
+                                                            style={[
+                                                                styles.feedSwitchStampSubtext,
+                                                                styles.feedSwitchStampInkSub,
+                                                            ]}
+                                                            numberOfLines={1}
+                                                            adjustsFontSizeToFit
+                                                            minimumFontScale={0.8}
+                                                        >
+                                                            {readoutText}
+                                                        </Text>
+                                                    </Reanimated.View>
+                                                </Reanimated.View>
+                                            ) : null}
+                                        </View>
+                                    );
+                                })()}
                             </TouchableOpacity>
                         </Reanimated.View>
                     </View>
@@ -2559,6 +2714,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const [end, setEnd] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [refreshing, setRefreshing] = useState(false);
+    const [refreshSource, setRefreshSource] = useState<'pull' | 'home_retap' | 'manual' | null>(null);
     const storyViewedVersion = useSyncExternalStore(subscribeStoryViewed, getStoryViewedVersion);
     const [showFollowingFeed, setShowFollowingFeed] = useState(false);
     const [customLocation, setCustomLocation] = useState<string | null>(null);
@@ -2953,8 +3109,19 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const feedScrollingRef = useRef(false);
     const feedScrollIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const feedVideoSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const homeTabScrollToTopPendingRef = useRef(false);
-    const homeTabSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const isScrollingToTopRef = useRef(false);
+    const scrollTopFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const inFlightRefreshRef = useRef(false);
+    const lastRefreshAtRef = useRef(0);
+    const refreshSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const refreshMinVisibleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const refreshFeedRef = useRef<
+        (opts: { source: 'pull' | 'home_retap' | 'manual'; showSpinner?: boolean }) => Promise<void>
+    >(async () => {});
+    const HOME_RETAP_COOLDOWN_MS = 700;
+    const SCROLL_TOP_FALLBACK_MS = 450;
+    const REFRESH_MIN_VISIBLE_MS = 1800;
+    const REFRESH_SAFETY_TIMEOUT_MS = 28000;
     const FEED_VIDEO_SETTLE_DEBOUNCE_MS = 65;
     const clearFeedVideoSettleTimer = () => {
         if (feedVideoSettleTimerRef.current) {
@@ -2962,13 +3129,40 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             feedVideoSettleTimerRef.current = null;
         }
     };
-    const clearHomeTabSettleTimer = () => {
-        homeTabScrollToTopPendingRef.current = false;
-        if (homeTabSettleTimerRef.current) {
-            clearTimeout(homeTabSettleTimerRef.current);
-            homeTabSettleTimerRef.current = null;
+    const clearScrollTopFallbackTimer = useCallback(() => {
+        if (scrollTopFallbackTimerRef.current) {
+            clearTimeout(scrollTopFallbackTimerRef.current);
+            scrollTopFallbackTimerRef.current = null;
         }
-    };
+    }, []);
+    const clearHomeTabSettleTimer = useCallback(() => {
+        isScrollingToTopRef.current = false;
+        clearScrollTopFallbackTimer();
+    }, [clearScrollTopFallbackTimer]);
+    const clearRefreshSafetyTimer = useCallback(() => {
+        if (refreshSafetyTimerRef.current) {
+            clearTimeout(refreshSafetyTimerRef.current);
+            refreshSafetyTimerRef.current = null;
+        }
+    }, []);
+    const clearRefreshMinVisibleTimer = useCallback(() => {
+        if (refreshMinVisibleTimerRef.current) {
+            clearTimeout(refreshMinVisibleTimerRef.current);
+            refreshMinVisibleTimerRef.current = null;
+        }
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            clearHomeTabSettleTimer();
+            clearRefreshSafetyTimer();
+            clearRefreshMinVisibleTimer();
+        };
+    }, [
+        clearHomeTabSettleTimer,
+        clearRefreshMinVisibleTimer,
+        clearRefreshSafetyTimer,
+    ]);
     /** Offset at touch-down and whether the finger has actually displaced the list. */
     const feedScrollDragOriginRef = useRef(0);
     const feedScrollDragMovedRef = useRef(false);
@@ -3754,7 +3948,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         }: {
             viewableItems: Array<{ isViewable?: boolean; item?: FeedListRow; index?: number | null }>;
         }) => {
-            if (suppressFeedViewabilityRef.current) return;
+            if (suppressFeedViewabilityRef.current || isScrollingToTopRef.current) return;
 
             for (const token of viewableItems) {
                 if (!token.isViewable || !token.item || token.item.kind !== 'post') continue;
@@ -3899,6 +4093,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         }: {
             viewableItems: Array<{ isViewable?: boolean; item?: FeedListRow }>;
         }) => {
+            if (isScrollingToTopRef.current) return;
             const ids: string[] = [];
             for (const token of viewableItems) {
                 if (!token.isViewable || !token.item || token.item.kind !== 'post') continue;
@@ -3925,6 +4120,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         }: {
             viewableItems: Array<{ isViewable?: boolean; item?: FeedListRow }>;
         }) => {
+            if (isScrollingToTopRef.current) return;
             const ids: string[] = [];
             for (const token of viewableItems) {
                 if (!token.isViewable || !token.item || token.item.kind !== 'post') continue;
@@ -4746,41 +4942,113 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
      * tracked separately from the navigator-facing clear.
      */
     const consumedResetHomeFeedTokenRef = React.useRef<number | string | null>(null);
+    const consumedHomeRetapTokenRef = React.useRef<number | string | null>(null);
+    const homeRetapPendingRefreshRef = React.useRef(false);
 
     /**
      * Complete programmatic Home-tab scroll-to-top: ensure offset is truly 0 (so the
      * `YOUR SHORTS` rail at the top is fully visible), clear scroll-busy state (Android
-     * does not reliably emit `onMomentumScrollEnd` for programmatic scrolls), and start
-     * the opening video immediately.
+     * does not reliably emit `onMomentumScrollEnd` for programmatic scrolls), re-evaluate
+     * the top video cleanly without tearing down mounted surfaces, and run the deferred
+     * Home re-tap refresh if armed.
      */
-    const finishHomeTabScrollToTop = useCallback(() => {
-        const hadResidualOffset = feedScrollYRef.current > 2;
-        clearHomeTabSettleTimer();
-        if (hadResidualOffset) {
-            scrollFeedToOffset('homeTabScrollToTopSnap', { offset: 0, animated: false });
+    const finishHomeTabScrollToTop = useCallback(
+        (opts?: { triggerRefresh?: boolean }) => {
+            const hadResidualOffset = feedScrollYRef.current > 2;
+            const shouldTriggerRefresh = Boolean(
+                opts?.triggerRefresh || homeRetapPendingRefreshRef.current,
+            );
+            homeRetapPendingRefreshRef.current = false;
+            clearHomeTabSettleTimer();
+            if (hadResidualOffset) {
+                scrollFeedToOffset('homeTabScrollToTopSnap', { offset: 0, animated: false });
+            }
+            feedFingerDownRef.current = false;
+            feedScrollDragMovedRef.current = false;
+            feedScrollYRef.current = 0;
+            feedScrollDragOriginRef.current = 0;
+            feedScrollRestOffsetRef.current = 0;
+            feedScrollGoingDownRef.current = false;
+            clearFeedVideoSettleTimer();
+            setFeedScrollBusy(false);
+            markFeedScrolling(false);
+            const firstVideoPostId = openingPostVideoIdForColdStart(flatForRenderRef.current);
+            if (
+                firstVideoPostId &&
+                isFeedFocusedRef.current &&
+                feedAutoplayAllowedRef.current &&
+                !feedAutoplayOverlayBlocks()
+            ) {
+                lastViewableVideoPostIdRef.current = firstVideoPostId;
+                clearFeedVideoSettleTimer();
+                setFeedAudioFocusPostId(firstVideoPostId);
+                scheduleActiveFeedVideoRef.current(firstVideoPostId, true);
+            }
+            if (shouldTriggerRefresh) {
+                void refreshFeedRef.current({ source: 'home_retap', showSpinner: true });
+            }
+        },
+        [clearHomeTabSettleTimer, feedAutoplayOverlayBlocks, scrollFeedToOffset],
+    );
+
+    /** Footer Home pill re-tap while already on the Newsfeed: scroll-to-top + deferred refresh. */
+    useEffect(() => {
+        const token = route?.params?.homeRetapAt;
+        if (token == null) return;
+        if (consumedHomeRetapTokenRef.current === token) return;
+        consumedHomeRetapTokenRef.current = token;
+
+        // Guard against rapid taps while an animated scroll-up or refresh is already active.
+        if (inFlightRefreshRef.current || isScrollingToTopRef.current) {
+            return;
         }
+        const curY = feedScrollYRef.current;
+        if (curY <= 2) {
+            void refreshFeedRef.current({ source: 'home_retap', showSpinner: true });
+            return;
+        }
+
+        clearPinScrollTimers();
+        clearFeedVideoSettleTimer();
+        clearHomeTabSettleTimer();
+        loadMoreScrollAnchorRef.current = null;
         feedFingerDownRef.current = false;
         feedScrollDragMovedRef.current = false;
-        feedScrollYRef.current = 0;
         feedScrollDragOriginRef.current = 0;
-        feedScrollRestOffsetRef.current = 0;
         feedScrollGoingDownRef.current = false;
-        clearFeedVideoSettleTimer();
-        setFeedScrollBusy(false);
-        markFeedScrolling(false);
+
+        // Mute audio while flying past intermediate cards, without releasing mounted surfaces.
         const firstVideoPostId = openingPostVideoIdForColdStart(flatForRenderRef.current);
         if (
-            firstVideoPostId &&
-            isFeedFocusedRef.current &&
-            feedAutoplayAllowedRef.current &&
-            !feedAutoplayOverlayBlocks()
+            activeVideoPostIdRef.current &&
+            String(activeVideoPostIdRef.current) !== String(firstVideoPostId ?? '')
         ) {
-            lastViewableVideoPostIdRef.current = firstVideoPostId;
-            clearFeedVideoSettleTimer();
-            setFeedAudioFocusPostId(firstVideoPostId);
-            scheduleActiveFeedVideoRef.current(firstVideoPostId, true);
+            setFeedAudioFocusPostId(null);
         }
-    }, [feedAutoplayOverlayBlocks, scrollFeedToOffset]);
+
+        isScrollingToTopRef.current = true;
+        homeRetapPendingRefreshRef.current = true;
+        scrollFeedToOffset('homeTabScrollToTop', { offset: 0, animated: true });
+        scrollTopFallbackTimerRef.current = setTimeout(() => {
+            finishHomeTabScrollToTop({ triggerRefresh: true });
+        }, SCROLL_TOP_FALLBACK_MS);
+    }, [
+        route?.params?.homeRetapAt,
+        clearHomeTabSettleTimer,
+        finishHomeTabScrollToTop,
+        scrollFeedToOffset,
+    ]);
+
+    useEffect(() => {
+        if (!isFeedFocused) return;
+        const token = route?.params?.homeRetapAt;
+        if (token == null) return;
+        try {
+            navigation?.setParams?.({ homeRetapAt: null });
+        } catch {
+            // ignore
+        }
+    }, [isFeedFocused, route?.params?.homeRetapAt, navigation]);
 
     /** Footer Home tab — same as web `goHomeFeed` / `resetFeed`. */
     useEffect(() => {
@@ -4815,8 +5083,6 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 activeVideoPostIdRef.current &&
                 String(activeVideoPostIdRef.current) !== String(firstVideoPostId ?? '')
             ) {
-                activeVideoPostIdRef.current = null;
-                setActiveFeedVideoPostId(null);
                 setFeedAudioFocusPostId(null);
             }
             feedFingerDownRef.current = false;
@@ -4824,14 +5090,14 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             feedScrollDragOriginRef.current = 0;
             feedScrollGoingDownRef.current = false;
             if (curY > 2) {
-                homeTabScrollToTopPendingRef.current = true;
+                isScrollingToTopRef.current = true;
+                homeRetapPendingRefreshRef.current = true;
                 scrollFeedToOffset('homeTabScrollToTop', { offset: 0, animated: true });
-                homeTabSettleTimerRef.current = setTimeout(() => {
-                    finishHomeTabScrollToTop();
-                }, 380);
+                scrollTopFallbackTimerRef.current = setTimeout(() => {
+                    finishHomeTabScrollToTop({ triggerRefresh: true });
+                }, SCROLL_TOP_FALLBACK_MS);
             } else {
-                scrollFeedToOffset('homeTabScrollToTop', { offset: 0, animated: true });
-                finishHomeTabScrollToTop();
+                finishHomeTabScrollToTop({ triggerRefresh: true });
             }
             return;
         }
@@ -5506,10 +5772,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     const reloadFeedFromStart = React.useCallback(async (opts?: { quiet?: boolean }) => {
         const gen = ++feedLoadGenRef.current;
-        loadedCursorsRef.current = new Set();
-        setEnd(false);
-        // Pull-to-refresh keeps existing cards visible (quiet); cold load shows skeleton.
+        // Pull-to-refresh / Home re-tap keeps existing cards and pagination state intact
+        // until a confirmed response commits; cold loads reset bookkeeping and show skeleton.
         if (!opts?.quiet) {
+            loadedCursorsRef.current = new Set();
+            setEnd(false);
             resetFeedListLayoutBookkeeping();
             setInitialLoading(true);
         }
@@ -5534,6 +5801,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         try {
             const result = await Promise.race([runFetch(), firstTimeout.promise]);
             if (gen !== feedLoadGenRef.current) return;
+            loadedCursorsRef.current = new Set();
             applyFeedPageResult(result.items, result.nextCursor);
         } catch (err) {
             if (gen !== feedLoadGenRef.current) return;
@@ -5574,6 +5842,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             try {
                 const retryResult = await Promise.race([runFetch(), retryTimeout.promise]);
                 if (gen !== feedLoadGenRef.current) return;
+                loadedCursorsRef.current = new Set();
                 applyFeedPageResult(retryResult.items, retryResult.nextCursor);
                 return;
             } catch (retryErr) {
@@ -5647,7 +5916,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     }, []);
 
     const loadMore = React.useCallback(async () => {
-        if (loadingMoreRef.current) return;
+        if (loadingMoreRef.current || isScrollingToTopRef.current || inFlightRefreshRef.current) {
+            return;
+        }
         if (initialLoading || end || cursor === null) {
             return;
         }
@@ -5804,6 +6075,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     useEffect(() => {
         const t = setTimeout(() => {
+            if (inFlightRefreshRef.current) return;
             void reloadFeedFromStartRef.current();
         }, 0);
         return () => clearTimeout(t);
@@ -5821,23 +6093,71 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         }, 800);
     }, []);
 
-    const refreshingLockRef = useRef(false);
-
-    const onRefresh = React.useCallback(async () => {
-        if (refreshingLockRef.current) return;
-        refreshingLockRef.current = true;
-        beginCarouselVisit();
-        setRefreshing(true);
-        try {
-            reloadStoriesRailRef.current();
-            await reloadFeedFromStartRef.current({ quiet: true });
-        } catch (err) {
-            console.error('Feed pull-to-refresh failed:', err);
-        } finally {
-            refreshingLockRef.current = false;
-            setRefreshing(false);
-        }
-    }, []);
+    const refreshFeed = React.useCallback(
+        async ({
+            source,
+            showSpinner = true,
+        }: {
+            source: 'pull' | 'home_retap' | 'manual';
+            showSpinner?: boolean;
+        }) => {
+            const now = Date.now();
+            if (inFlightRefreshRef.current) {
+                return;
+            }
+            if (source === 'home_retap' && isScrollingToTopRef.current) {
+                return;
+            }
+            if (
+                source === 'home_retap' &&
+                now - lastRefreshAtRef.current < HOME_RETAP_COOLDOWN_MS
+            ) {
+                return;
+            }
+            inFlightRefreshRef.current = true;
+            lastRefreshAtRef.current = now;
+            beginCarouselVisit();
+            setRefreshSource(source);
+            if (showSpinner) {
+                setRefreshing(true);
+            }
+            clearRefreshSafetyTimer();
+            clearRefreshMinVisibleTimer();
+            refreshSafetyTimerRef.current = setTimeout(() => {
+                refreshSafetyTimerRef.current = null;
+                clearRefreshMinVisibleTimer();
+                inFlightRefreshRef.current = false;
+                setRefreshing(false);
+                setRefreshSource(null);
+            }, REFRESH_SAFETY_TIMEOUT_MS);
+            try {
+                reloadStoriesRailRef.current();
+                await reloadFeedFromStartRef.current({ quiet: true });
+                if (showSpinner) {
+                    const remaining = REFRESH_MIN_VISIBLE_MS - (Date.now() - now);
+                    if (remaining > 0) {
+                        await new Promise<void>((resolve) => {
+                            refreshMinVisibleTimerRef.current = setTimeout(() => {
+                                refreshMinVisibleTimerRef.current = null;
+                                resolve();
+                            }, remaining);
+                        });
+                    }
+                }
+            } catch (err) {
+                console.error(`Feed refresh (${source}) failed:`, err);
+            } finally {
+                clearRefreshMinVisibleTimer();
+                clearRefreshSafetyTimer();
+                inFlightRefreshRef.current = false;
+                lastRefreshAtRef.current = Date.now();
+                setRefreshing(false);
+                setRefreshSource(null);
+            }
+        },
+        [clearRefreshMinVisibleTimer, clearRefreshSafetyTimer],
+    );
+    refreshFeedRef.current = refreshFeed;
 
     const handleTabChange = (tab: Tab) => {
         setError(null);
@@ -7941,6 +8261,7 @@ onVisitProfile={() =>
                         onSearchLocation={handleHeaderLocationSearch}
                         onHeaderPlacePick={handleHeaderPlacePick}
                         onClearCustom={clearCustomLocation}
+                        refreshing={refreshing}
                     />
                 }
             >
@@ -8066,6 +8387,10 @@ onVisitProfile={() =>
                     feedScrollYRef.current = endY;
                     feedScrollDragOriginRef.current = feedScrollYRef.current;
                     feedScrollDragMovedRef.current = false;
+                    if (isScrollingToTopRef.current && endY <= 2) {
+                        finishHomeTabScrollToTop();
+                        return;
+                    }
                     markFeedScrolling(false);
                 }}
                 onScrollEndDrag={(e) => {
@@ -8191,8 +8516,8 @@ onVisitProfile={() =>
                     if (y > feedScrollYRef.current + 2) feedScrollGoingDownRef.current = true;
                     else if (y < feedScrollYRef.current - 2) feedScrollGoingDownRef.current = false;
                     feedScrollYRef.current = y;
-                    if (homeTabScrollToTopPendingRef.current) {
-                        if (y <= 4) {
+                    if (isScrollingToTopRef.current) {
+                        if (y <= 2) {
                             finishHomeTabScrollToTop();
                         }
                         return;
@@ -8248,18 +8573,24 @@ onVisitProfile={() =>
                 decelerationRate="normal"
                 refreshControl={
                     <RefreshControl
-                        refreshing={refreshing}
+                        refreshing={false}
                         onRefresh={() => {
-                            void onRefresh();
+                            void refreshFeed({ source: 'pull', showSpinner: true });
                         }}
-                        tintColor="#FFFFFF"
-                        colors={['#FFFFFF']}
-                        progressBackgroundColor="#030712"
-                        progressViewOffset={Platform.OS === 'android' ? 12 : 0}
+                        tintColor="transparent"
+                        colors={['transparent']}
+                        progressBackgroundColor="transparent"
+                        progressViewOffset={Platform.OS === 'android' ? -200 : 0}
                     />
                 }
                 onEndReached={() => {
-                    if (loadingMoreRef.current) return;
+                    if (
+                        loadingMoreRef.current ||
+                        isScrollingToTopRef.current ||
+                        inFlightRefreshRef.current
+                    ) {
+                        return;
+                    }
                     if (!initialLoading && !end) {
                         loadMore();
                     }
@@ -9246,12 +9577,19 @@ const styles = StyleSheet.create({
         overflow: 'visible',
     },
     feedSwitchPillBorder: {
+        position: 'relative',
         borderRadius: 10,
         borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.32)',
+        borderColor: 'rgba(255, 255, 255, 0.24)',
         backgroundColor: 'rgba(255, 255, 255, 0.03)',
         overflow: 'hidden',
         zIndex: 1,
+    },
+    feedSwitchStampTrack: {
+        position: 'relative',
+        alignItems: 'center',
+        justifyContent: 'center',
+        maxWidth: '100%',
     },
     feedSwitchStampTopRow: {
         flexDirection: 'row',
@@ -9270,6 +9608,26 @@ const styles = StyleSheet.create({
         fontVariant: ['tabular-nums'],
         textAlign: 'center',
         includeFontPadding: false,
+    },
+    feedSwitchStampDimmedTitle: {
+        color: 'rgba(255, 255, 255, 0.28)',
+    },
+    feedSwitchStampDimmedSub: {
+        color: 'rgba(255, 255, 255, 0.18)',
+    },
+    feedSwitchStampInkSub: {
+        color: '#9A9A9A',
+    },
+    feedSwitchStampInkClip: {
+        position: 'absolute',
+        top: 0,
+        bottom: 0,
+        left: 0,
+        overflow: 'hidden',
+    },
+    feedSwitchStampInkInner: {
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     feedSwitchBadgeEdge: {
         borderRadius: ox(12),
