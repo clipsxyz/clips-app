@@ -65,3 +65,24 @@ export function isGroupSenderRunStart(input: {
         String(input.senderHandle || '').trim().toLowerCase()
     );
 }
+
+/**
+ * Show the Creator header above the first outgoing bubble of a run when
+ * the person who created the group chat posts into it.
+ */
+export function isGroupCreatorOutgoingRunStart(input: {
+    isGroup: boolean;
+    isFromMe: boolean;
+    isSystem?: boolean;
+    isSenderCreator: boolean;
+    senderHandle?: string | null;
+    previous?: RunNeighbor | null;
+}): boolean {
+    if (!input.isGroup || !input.isFromMe || input.isSystem || !input.isSenderCreator) return false;
+    const previous = input.previous;
+    if (!previous || previous.isSystem || !previous.isFromMe) return true;
+    return (
+        String(previous.senderHandle || '').trim().toLowerCase() !==
+        String(input.senderHandle || '').trim().toLowerCase()
+    );
+}

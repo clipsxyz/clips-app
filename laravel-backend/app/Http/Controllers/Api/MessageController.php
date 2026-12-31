@@ -42,6 +42,7 @@ class MessageController extends Controller
             ->orderBy('created_at', 'asc')
             ->get();
 
+        $this->attachSenderAccountTypes($messages);
         $this->markIncomingDirectMessagesRead($user, $otherHandle);
 
         return response()->json($messages);
@@ -97,6 +98,7 @@ class MessageController extends Controller
             );
         }
 
+        $this->attachSenderAccountTypes($rows);
         $this->markIncomingDirectMessagesRead($user, $otherHandle);
 
         return response()->json([
@@ -150,6 +152,7 @@ class MessageController extends Controller
                         'handle' => $otherUser->handle,
                         'display_name' => $otherUser->display_name,
                         'avatar_url' => $otherUser->avatar_url,
+                        'account_type' => $otherUser->account_type,
                     ],
                     'latest_message' => $latestMessage,
                     'unread_count' => Message::where('conversation_id', $conversationId)
@@ -169,7 +172,7 @@ class MessageController extends Controller
             ->where('user_id', $user->id)
             ->whereNull('left_at')
             ->whereHas('chatGroup', fn ($q) => $q->whereNull('deleted_at'))
-            ->with('chatGroup')
+            ->with('chatGroup.creator:id,handle,account_type')
             ->get();
 
         foreach ($memberships as $gm) {
@@ -195,6 +198,7 @@ class MessageController extends Controller
                     'name' => $group->name,
                     'avatar_url' => $group->avatar_url,
                     'creator_id' => $group->creator_id,
+                    'creator_handle' => $group->creator?->handle,
                 ],
                 'other_user' => null,
                 'latest_message' => $latestMessage,
@@ -350,10 +354,14 @@ class MessageController extends Controller
             return response()->json(['error' => 'Not a member of this group'], 403);
         }
 
+        $group->loadMissing('creator:id,handle,account_type');
+
         $messages = Message::where('chat_group_id', $group->id)
             ->with(['replyToMessage', 'reactions'])
             ->orderBy('created_at', 'asc')
             ->get();
+
+        $this->attachSenderAccountTypes($messages);
 
         return response()->json([
             'group' => [
@@ -362,6 +370,7 @@ class MessageController extends Controller
                 'avatar_url' => $group->avatar_url,
                 'conversation_id' => $group->conversation_id,
                 'creator_id' => $group->creator_id,
+                'creator_handle' => $group->creator?->handle,
             ],
             'messages' => $messages,
         ]);
@@ -423,6 +432,9 @@ class MessageController extends Controller
             );
         }
 
+        $group->loadMissing('creator:id,handle,account_type');
+        $this->attachSenderAccountTypes($rows);
+
         return response()->json([
             'group' => [
                 'id' => $group->id,
@@ -430,6 +442,7 @@ class MessageController extends Controller
                 'avatar_url' => $group->avatar_url,
                 'conversation_id' => $group->conversation_id,
                 'creator_id' => $group->creator_id,
+                'creator_handle' => $group->creator?->handle,
             ],
             'items' => $rows->sortBy('created_at')->values(),
             'nextCursor' => $nextCursor,
@@ -626,6 +639,7 @@ class MessageController extends Controller
             }
         }
 
+        $message->setRelation('sender', $user);
         $payload = $message->toArray();
         $payload['source_post_id'] = $message->source_post_id;
         $payload['sourcePostId'] = $message->source_post_id;
@@ -695,6 +709,8 @@ class MessageController extends Controller
                 ]);
             }
         }
+
+        $message->setRelation('sender', $user);
 
         return response()->json($message, 201);
     }
@@ -790,7 +806,11 @@ class MessageController extends Controller
         $message->text = $text;
         $message->save();
 
-        $payload = $message->fresh()->toArray();
+        $fresh = $message->fresh();
+        if ($fresh) {
+            $fresh->setRelation('sender', $user);
+        }
+        $payload = ($fresh ?? $message)->toArray();
         $payload['source_post_id'] = $message->source_post_id;
         $payload['sourcePostId'] = $message->source_post_id;
 
@@ -883,6 +903,45 @@ class MessageController extends Controller
 
         return strcasecmp((string) $message->sender_handle, (string) $user->handle) === 0
             || strcasecmp((string) $message->recipient_handle, (string) $user->handle) === 0;
+    }
+
+    /**
+     * Batch-attach sender `account_type` via case-insensitive handle lookup
+     * so DM & group thread payloads show the right coloured verification tick.
+     */
+    private function attachSenderAccountTypes(iterable $messages): void
+    {
+        $lowerHandles = [];
+        foreach ($messages as $message) {
+            if (! $message instanceof Message) {
+                continue;
+            }
+            $handle = strtolower(trim((string) $message->sender_handle));
+            if ($handle !== '' && $handle !== 'system') {
+                $lowerHandles[$handle] = true;
+            }
+        }
+
+        if (empty($lowerHandles)) {
+            return;
+        }
+
+        $users = User::query()
+            ->whereIn(DB::raw('LOWER(handle)'), array_keys($lowerHandles))
+            ->get(['id', 'handle', 'account_type']);
+
+        $byHandle = [];
+        foreach ($users as $sender) {
+            $byHandle[strtolower(trim((string) $sender->handle))] = $sender;
+        }
+
+        foreach ($messages as $message) {
+            if (! $message instanceof Message) {
+                continue;
+            }
+            $key = strtolower(trim((string) $message->sender_handle));
+            $message->setRelation('sender', $byHandle[$key] ?? null);
+        }
     }
 }
 

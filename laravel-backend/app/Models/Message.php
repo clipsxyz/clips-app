@@ -78,6 +78,12 @@ class Message extends Model
         if ($this->relationLoaded('reactions')) {
             $array['reactions'] = self::groupedReactions($this->getRelation('reactions'));
         }
+        if ($this->relationLoaded('sender')) {
+            $senderAccountType = $this->getRelation('sender')?->account_type ?? null;
+            $array['sender_account_type'] = $senderAccountType;
+            $array['senderAccountType'] = $senderAccountType;
+            unset($array['sender']);
+        }
 
         return $array;
     }

@@ -15,6 +15,8 @@ function useLiveInboxApi(): boolean {
 export interface ChatMessage {
     id: string;
     senderHandle: string;
+    /** Account type of the message sender (personal | business | general) for coloured tick rendering. */
+    senderAccountType?: string | null;
     text?: string;
     imageUrl?: string;
     audioUrl?: string; // For voice/audio messages
@@ -81,6 +83,8 @@ function laravelMsgToChatMessage(m: {
     id: string;
     sender_handle?: string;
     senderHandle?: string;
+    sender_account_type?: string | null;
+    senderAccountType?: string | null;
     text?: string | null;
     image_url?: string | null;
     imageUrl?: string | null;
@@ -105,9 +109,11 @@ function laravelMsgToChatMessage(m: {
               }))
               .filter((row) => row.emoji)
         : undefined;
+    const senderAccountType = m.sender_account_type ?? m.senderAccountType ?? null;
     return {
         id: m.id,
         senderHandle: String(m.sender_handle ?? m.senderHandle ?? ''),
+        senderAccountType: senderAccountType ? String(senderAccountType) : undefined,
         text: m.text ?? undefined,
         imageUrl: m.image_url ?? m.imageUrl ?? undefined,
         timestamp: m.created_at ? new Date(m.created_at).getTime() : Date.now(),
@@ -372,6 +378,7 @@ export function listMockChatGroupsAsSummaries(viewerHandle: string): Array<{
     avatar_url?: string | null;
     conversation_id: string;
     creator_id: string;
+    creator_handle?: string | null;
     is_admin: boolean;
     role: string;
     member_count: number;
@@ -385,6 +392,7 @@ export function listMockChatGroupsAsSummaries(viewerHandle: string): Array<{
             avatar_url: meta.avatar_url || null,
             conversation_id: meta.conversation_id,
             creator_id: 'mock',
+            creator_handle: meta.creatorHandle || null,
             is_admin: sameHandle(meta.creatorHandle, h),
             role: sameHandle(meta.creatorHandle, h) ? 'admin' : 'member',
             member_count: meta.memberHandles.length,
@@ -416,6 +424,7 @@ function buildMockGroupConversationSummaries(forHandle: string): ConversationSum
             chatGroupId: id,
             groupName: meta.name,
             groupAvatarUrl: meta.avatar_url || null,
+            groupCreatorHandle: meta.creatorHandle || null,
             otherHandle: '',
             lastMessage: last,
             unread,
@@ -786,10 +795,14 @@ export interface ConversationSummary {
     chatGroupId?: string;
     groupName?: string;
     groupAvatarUrl?: string | null;
+    /** Creator handle for a group conversation, from the inbox payload. */
+    groupCreatorHandle?: string | null;
     /** Profile photo for a direct conversation, from the inbox payload. */
     avatarUrl?: string | null;
     /** Display name for a direct conversation, from the inbox payload. */
     displayName?: string | null;
+    /** Account type for a direct conversation (personal | business | general). */
+    accountType?: string | null;
     lastMessage?: ChatMessage;
     unread: number;
     isPinned?: boolean;
@@ -802,6 +815,8 @@ export interface ConversationSummary {
 export type GroupThreadMessagesPage = {
     groupName: string;
     groupAvatarUrl?: string | null;
+    groupCreatorId?: string | null;
+    groupCreatorHandle?: string | null;
     items: ChatMessage[];
     nextCursor: string | null;
     hasMore: boolean;
@@ -816,19 +831,32 @@ export async function fetchGroupThreadMessagesPage(
         try {
             const apiClient = await import('./client');
             const page = (await apiClient.fetchGroupConversationPage(groupId, cursor, limit)) as {
-                group?: { id?: string; name?: string; avatar_url?: string | null; avatarUrl?: string | null };
+                group?: {
+                    id?: string;
+                    name?: string;
+                    avatar_url?: string | null;
+                    avatarUrl?: string | null;
+                    creator_id?: string | null;
+                    creatorId?: string | null;
+                    creator_handle?: string | null;
+                    creatorHandle?: string | null;
+                };
                 items?: unknown[];
                 nextCursor?: string | null;
                 hasMore?: boolean;
             };
             const groupName = page?.group?.name?.trim() || 'Group';
             const groupAvatarUrl = page?.group?.avatar_url || page?.group?.avatarUrl || null;
+            const groupCreatorId = page?.group?.creator_id || page?.group?.creatorId || null;
+            const groupCreatorHandle = page?.group?.creator_handle || page?.group?.creatorHandle || null;
             const items = Array.isArray(page?.items) ? page.items.map((m) => laravelMsgToChatMessage(m as any)) : [];
             const nextCursor = typeof page?.nextCursor === 'string' ? page.nextCursor : null;
             const hasMore = Boolean(page?.hasMore) || nextCursor !== null;
             return {
                 groupName,
                 groupAvatarUrl,
+                groupCreatorId,
+                groupCreatorHandle,
                 items: items.sort((m1, m2) => m1.timestamp - m2.timestamp),
                 nextCursor,
                 hasMore,
@@ -836,7 +864,7 @@ export async function fetchGroupThreadMessagesPage(
         } catch (e) {
             if ((e as any)?.name === 'ConnectionRefused' || (e as any)?.message === 'CONNECTION_REFUSED') throw e;
             console.warn('Laravel fetchGroupThreadMessagesPage failed:', e);
-            return { groupName: 'Group', groupAvatarUrl: null, items: [], nextCursor: null, hasMore: false };
+            return { groupName: 'Group', groupAvatarUrl: null, groupCreatorId: null, groupCreatorHandle: null, items: [], nextCursor: null, hasMore: false };
         }
     }
 
@@ -858,6 +886,8 @@ export async function fetchGroupThreadMessagesPage(
     return {
         groupName: fallback.groupName,
         groupAvatarUrl: fallback.groupAvatarUrl || null,
+        groupCreatorId: fallback.groupCreatorId || null,
+        groupCreatorHandle: fallback.groupCreatorHandle || null,
         items: slice,
         nextCursor,
         hasMore,
@@ -871,7 +901,13 @@ export async function fetchGroupChatMessages(_viewerHandle: string, groupId: str
 }
 
 /** Group thread payload from GET /messages/group/:id (name + messages). */
-export async function fetchGroupThread(groupId: string): Promise<{ groupName: string; groupAvatarUrl?: string | null; messages: ChatMessage[] }> {
+export async function fetchGroupThread(groupId: string): Promise<{
+    groupName: string;
+    groupAvatarUrl?: string | null;
+    groupCreatorId?: string | null;
+    groupCreatorHandle?: string | null;
+    messages: ChatMessage[];
+}> {
     if (isLaravelApiEnabled() && (await hasAuthTokenAsync())) {
         try {
             const apiClient = await import('./client');
@@ -880,18 +916,31 @@ export async function fetchGroupThread(groupId: string): Promise<{ groupName: st
             const stitched: ChatMessage[] = [];
             let groupName = 'Group';
             let groupAvatarUrl: string | null = null;
+            let groupCreatorId: string | null = null;
+            let groupCreatorHandle: string | null = null;
             let pages = 0;
             const maxPages = 20;
 
             do {
                 const page = await apiClient.fetchGroupConversationPage(groupId, cursor, 100) as {
-                    group?: { id?: string; name?: string; avatar_url?: string | null; avatarUrl?: string | null };
+                    group?: {
+                        id?: string;
+                        name?: string;
+                        avatar_url?: string | null;
+                        avatarUrl?: string | null;
+                        creator_id?: string | null;
+                        creatorId?: string | null;
+                        creator_handle?: string | null;
+                        creatorHandle?: string | null;
+                    };
                     items?: unknown[];
                     nextCursor?: string | null;
                     hasMore?: boolean;
                 };
                 groupName = page?.group?.name?.trim() || groupName;
                 groupAvatarUrl = page?.group?.avatar_url || page?.group?.avatarUrl || groupAvatarUrl;
+                groupCreatorId = page?.group?.creator_id || page?.group?.creatorId || groupCreatorId;
+                groupCreatorHandle = page?.group?.creator_handle || page?.group?.creatorHandle || groupCreatorHandle;
                 const items = Array.isArray(page?.items) ? page.items.map((m) => laravelMsgToChatMessage(m as any)) : [];
                 stitched.push(...items);
                 cursor = typeof page?.nextCursor === 'string' ? page.nextCursor : null;
@@ -900,30 +949,55 @@ export async function fetchGroupThread(groupId: string): Promise<{ groupName: st
             } while (cursor && pages < maxPages);
 
             if (stitched.length > 0) {
-                return { groupName, groupAvatarUrl, messages: stitched.sort((m1, m2) => m1.timestamp - m2.timestamp) };
+                return {
+                    groupName,
+                    groupAvatarUrl,
+                    groupCreatorId,
+                    groupCreatorHandle,
+                    messages: stitched.sort((m1, m2) => m1.timestamp - m2.timestamp),
+                };
             }
 
             // Fallback for older backend nodes that don't have /paged yet.
             const raw = (await apiClient.fetchGroupConversation(groupId)) as {
-                group?: { id?: string; name?: string; avatar_url?: string | null; avatarUrl?: string | null };
+                group?: {
+                    id?: string;
+                    name?: string;
+                    avatar_url?: string | null;
+                    avatarUrl?: string | null;
+                    creator_id?: string | null;
+                    creatorId?: string | null;
+                    creator_handle?: string | null;
+                    creatorHandle?: string | null;
+                };
                 messages?: unknown[];
             };
             groupName = raw?.group?.name?.trim() || 'Group';
             groupAvatarUrl = raw?.group?.avatar_url || raw?.group?.avatarUrl || null;
+            groupCreatorId = raw?.group?.creator_id || raw?.group?.creatorId || null;
+            groupCreatorHandle = raw?.group?.creator_handle || raw?.group?.creatorHandle || null;
             const list = Array.isArray(raw?.messages) ? raw.messages.map((m) => laravelMsgToChatMessage(m as any)) : [];
-            return { groupName, groupAvatarUrl, messages: list.sort((m1, m2) => m1.timestamp - m2.timestamp) };
+            return {
+                groupName,
+                groupAvatarUrl,
+                groupCreatorId,
+                groupCreatorHandle,
+                messages: list.sort((m1, m2) => m1.timestamp - m2.timestamp),
+            };
         } catch (e) {
             if ((e as any)?.name === 'ConnectionRefused' || (e as any)?.message === 'CONNECTION_REFUSED') throw e;
             console.warn('Laravel fetchGroupThread failed:', e);
-            return { groupName: 'Group', groupAvatarUrl: null, messages: [] };
+            return { groupName: 'Group', groupAvatarUrl: null, groupCreatorId: null, groupCreatorHandle: null, messages: [] };
         }
     }
     const meta = mockChatGroups.get(groupId);
-    if (!meta) return { groupName: 'Group', groupAvatarUrl: null, messages: [] };
+    if (!meta) return { groupName: 'Group', groupAvatarUrl: null, groupCreatorId: null, groupCreatorHandle: null, messages: [] };
     const list = mockGroupMessageLists.get(groupId) ?? [];
     return {
         groupName: meta.name,
         groupAvatarUrl: meta.avatar_url || null,
+        groupCreatorId: null,
+        groupCreatorHandle: meta.creatorHandle || null,
         messages: list.slice().sort((m1, m2) => m1.timestamp - m2.timestamp),
     };
 }
@@ -1026,17 +1100,27 @@ export async function listConversations(forHandle: string, viewerId?: string): P
                     async (row: {
                         type?: string;
                         chat_group_id?: string;
-                        group?: { id: string; name: string; avatar_url?: string | null; avatarUrl?: string | null; creator_id?: string };
+                        group?: {
+                            id: string;
+                            name: string;
+                            avatar_url?: string | null;
+                            avatarUrl?: string | null;
+                            creator_id?: string;
+                            creator_handle?: string | null;
+                            creatorHandle?: string | null;
+                        };
                         other_user?: {
                             handle: string;
                             display_name?: string | null;
                             displayName?: string | null;
                             avatar_url?: string | null;
                             avatarUrl?: string | null;
+                            account_type?: string | null;
+                            accountType?: string | null;
                         };
                         latest_message?: any;
                         unread_count?: number;
-                    }) => {
+                    }): Promise<ConversationSummary | null> => {
                         if (row.type === 'group' && row.chat_group_id) {
                             const lastMessage = row.latest_message ? laravelMsgToChatMessage(row.latest_message) : undefined;
                             const unread = effectiveThreadUnread({
@@ -1049,6 +1133,7 @@ export async function listConversations(forHandle: string, viewerId?: string): P
                                 chatGroupId: row.chat_group_id,
                                 groupName: row.group?.name ?? 'Group',
                                 groupAvatarUrl: row.group?.avatar_url || row.group?.avatarUrl || null,
+                                groupCreatorHandle: row.group?.creator_handle || row.group?.creatorHandle || null,
                                 otherHandle: '',
                                 lastMessage,
                                 unread,
@@ -1077,6 +1162,7 @@ export async function listConversations(forHandle: string, viewerId?: string): P
                             otherHandle,
                             avatarUrl: row.other_user?.avatar_url || row.other_user?.avatarUrl || null,
                             displayName: row.other_user?.display_name || row.other_user?.displayName || null,
+                            accountType: row.other_user?.account_type || row.other_user?.accountType || null,
                             lastMessage,
                             unread,
                             isPinned: false,

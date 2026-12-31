@@ -317,6 +317,92 @@ class ChatGroupControllerTest extends TestCase
         );
     }
 
+    public function test_dm_and_group_payloads_include_account_types_and_creator_handle(): void
+    {
+        $creator = User::factory()->create([
+            'handle' => 'Gavin@CA',
+            'account_type' => 'business',
+        ]);
+        $member = User::factory()->create([
+            'handle' => 'jojo@CountyDublin',
+            'account_type' => 'general',
+        ]);
+        $group = $this->makeGroupWithMember($creator, 'Dublin Crew');
+        ChatGroupMember::create([
+            'chat_group_id' => $group->id,
+            'user_id' => $member->id,
+            'role' => 'member',
+        ]);
+
+        // Send a DM from creator to member
+        $this->actingAs($creator, 'sanctum')
+            ->postJson('/api/messages/send', [
+                'recipient_handle' => $member->handle,
+                'text' => 'Hey Jojo',
+            ])
+            ->assertStatus(201)
+            ->assertJsonPath('sender_account_type', 'business')
+            ->assertJsonPath('senderAccountType', 'business');
+
+        // DM paged thread includes sender_account_type
+        $this->actingAs($member, 'sanctum')
+            ->getJson('/api/messages/conversation/' . urlencode($creator->handle) . '/paged')
+            ->assertOk()
+            ->assertJsonPath('items.0.sender_account_type', 'business');
+
+        // Send a group message from creator
+        $this->actingAs($creator, 'sanctum')
+            ->postJson('/api/messages/send', [
+                'chat_group_id' => $group->id,
+                'text' => 'Welcome to the group',
+            ])
+            ->assertStatus(201)
+            ->assertJsonPath('sender_account_type', 'business');
+
+        // Send a group message from member
+        $this->actingAs($member, 'sanctum')
+            ->postJson('/api/messages/send', [
+                'chat_group_id' => $group->id,
+                'text' => 'Thanks!',
+            ])
+            ->assertStatus(201)
+            ->assertJsonPath('sender_account_type', 'general');
+
+        // Group paged thread includes creator_handle and sender_account_type per message
+        $groupPage = $this->actingAs($member, 'sanctum')
+            ->getJson("/api/messages/group/{$group->id}/paged")
+            ->assertOk()
+            ->assertJsonPath('group.creator_handle', 'Gavin@CA')
+            ->json('items');
+
+        $bySender = collect($groupPage)->keyBy('sender_handle');
+        $this->assertSame('business', $bySender->get('Gavin@CA')['sender_account_type'] ?? null);
+        $this->assertSame('general', $bySender->get('jojo@CountyDublin')['sender_account_type'] ?? null);
+
+        // Group members endpoint includes creator_handle and member account_type
+        $memberItems = $this->actingAs($member, 'sanctum')
+            ->getJson("/api/chat-groups/{$group->id}/members")
+            ->assertOk()
+            ->assertJsonPath('creator_handle', 'Gavin@CA')
+            ->json('items');
+
+        $membersByHandle = collect($memberItems)->keyBy('handle');
+        $this->assertSame('business', $membersByHandle->get('Gavin@CA')['account_type'] ?? null);
+        $this->assertSame('general', $membersByHandle->get('jojo@CountyDublin')['account_type'] ?? null);
+
+        // Inbox conversations list includes other_user.account_type for DMs and group.creator_handle for groups
+        $conversations = $this->actingAs($member, 'sanctum')
+            ->getJson('/api/messages/conversations')
+            ->assertOk()
+            ->json('items');
+
+        $dmRow = collect($conversations)->firstWhere('type', 'dm');
+        $groupRow = collect($conversations)->firstWhere('type', 'group');
+
+        $this->assertSame('business', $dmRow['other_user']['account_type'] ?? null);
+        $this->assertSame('Gavin@CA', $groupRow['group']['creator_handle'] ?? null);
+    }
+
     private function makeGroupWithMember(User $creator, string $name): ChatGroup
     {
         $group = ChatGroup::create([

@@ -8,6 +8,7 @@ export interface ChatGroupSummary {
   avatar_url?: string | null;
   conversation_id: string;
   creator_id: string;
+  creator_handle?: string | null;
   is_admin: boolean;
   role: string;
   member_count: number;
@@ -141,6 +142,7 @@ export interface ChatGroupMemberRow {
   handle: string;
   display_name?: string | null;
   avatar_url?: string | null;
+  account_type?: string | null;
   role: string;
   is_creator: boolean;
 }
@@ -148,6 +150,7 @@ export interface ChatGroupMemberRow {
 export interface ChatGroupMembersPayload {
   name: string;
   creator_id: string;
+  creator_handle?: string | null;
   is_admin: boolean;
   items: ChatGroupMemberRow[];
 }
@@ -162,6 +165,7 @@ function normalizeMember(raw: unknown): ChatGroupMemberRow | null {
     handle: String(row.handle || '').trim(),
     display_name: (row.display_name || row.displayName || null) as string | null,
     avatar_url: (row.avatar_url || row.avatarUrl || null) as string | null,
+    account_type: (row.account_type || row.accountType || null) as string | null,
     role: String(row.role || 'member'),
     is_creator: row.is_creator === true || row.isCreator === true,
   };
@@ -179,17 +183,20 @@ export function chatGroupApiError(error: unknown, fallback: string): string {
 
 export async function fetchChatGroupMembers(groupId: string): Promise<ChatGroupMembersPayload> {
   if (!isLaravelApiEnabled() || !hasAuthToken()) {
-    return { name: '', creator_id: '', is_admin: false, items: [] };
+    return { name: '', creator_id: '', creator_handle: null, is_admin: false, items: [] };
   }
   const res = (await client.fetchChatGroupMembers(groupId)) as {
     name?: string;
     creator_id?: string;
+    creator_handle?: string | null;
+    creatorHandle?: string | null;
     is_admin?: boolean;
     items?: unknown[];
   };
   return {
     name: String(res?.name || ''),
     creator_id: String(res?.creator_id || ''),
+    creator_handle: (res?.creator_handle || res?.creatorHandle || null) as string | null,
     is_admin: res?.is_admin === true,
     items: (res?.items ?? []).map(normalizeMember).filter((row): row is ChatGroupMemberRow => !!row),
   };

@@ -2070,7 +2070,7 @@ const styles = StyleSheet.create({
         fontWeight: '400',
     },
     creatorLabel: {
-        color: SHEET_LAVENDER,
+        color: '#FF4D9A',
         fontWeight: '600',
     },
     commentTime: {

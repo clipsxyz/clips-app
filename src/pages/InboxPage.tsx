@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { FiChevronLeft, FiMessageCircle, FiCornerUpLeft, FiSmile, FiUserPlus, FiUser, FiX, FiCheck, FiBell, FiBellOff, FiTrash2, FiBookmark, FiHeart, FiRepeat, FiShare2, FiUsers } from 'react-icons/fi';
 import Avatar from '../components/Avatar';
+import VerifiedBadge from '../components/VerifiedBadge';
 import { useAuth } from '../context/Auth';
 import { getAvatarForHandle } from '../api/users';
 import { setAvatarForHandle } from '../api/users';
@@ -447,7 +448,10 @@ function ConversationItem({
                 className="min-w-0 flex-1 text-left"
             >
                 <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className={`truncate text-[16px] text-white ${conv.unread > 0 ? 'font-bold' : 'font-semibold'}`}>{displayTitle}</span>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                        <span className={`truncate text-[16px] text-white ${conv.unread > 0 ? 'font-bold' : 'font-semibold'}`}>{displayTitle}</span>
+                        {!isGroupRow ? <VerifiedBadge accountType={conv.accountType} size={14} /> : null}
+                    </span>
                     <span className="shrink-0 text-[13px] text-[#8E8E93]">{timestamp}</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -2237,8 +2241,9 @@ export default function InboxPage() {
                                     size="lg"
                                 />
                                 <div className="flex-1 min-w-0 pt-0.5">
-                                    <h2 id="inbox-chat-info-title" className="font-semibold text-lg text-white truncate">
-                                        {title}
+                                    <h2 id="inbox-chat-info-title" className="flex items-center gap-1.5 font-semibold text-lg text-white">
+                                        <span className="truncate">{title}</span>
+                                        {!isGroupRow ? <VerifiedBadge accountType={c.accountType} size={15} /> : null}
                                     </h2>
                                     {!isGroupRow && <p className="text-sm text-white/50 truncate">@{c.otherHandle}</p>}
                                     {c.lastMessage?.text ? (

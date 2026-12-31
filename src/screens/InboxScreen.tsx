@@ -862,7 +862,13 @@ export default function InboxScreen({ navigation, route }: any) {
         }
     };
 
-    const navigateToMessages = (params: { handle?: string; chatGroupId?: string; kind?: string }) => {
+    const navigateToMessages = (params: {
+        handle?: string;
+        chatGroupId?: string;
+        kind?: string;
+        otherAccountType?: string | null;
+        groupCreatorHandle?: string | null;
+    }) => {
         navigateRoot('Messages', params);
     };
 
@@ -1148,14 +1154,21 @@ export default function InboxScreen({ navigation, route }: any) {
                 } catch (e) {
                     console.warn('mark group read failed', e);
                 }
-                navigateToMessages({ chatGroupId: conv.chatGroupId, kind: 'group' });
+                navigateToMessages({
+                    chatGroupId: conv.chatGroupId,
+                    kind: 'group',
+                    groupCreatorHandle: conv.groupCreatorHandle ?? null,
+                });
             } else {
                 try {
                     await markConversationRead(user.handle, conv.otherHandle);
                 } catch (e) {
                     console.warn('mark dm read failed', e);
                 }
-                navigateToMessages({ handle: conv.otherHandle });
+                navigateToMessages({
+                    handle: conv.otherHandle,
+                    otherAccountType: conv.accountType ?? null,
+                });
             }
             setConversations((prev) =>
                 prev.map((c) =>
@@ -1169,9 +1182,16 @@ export default function InboxScreen({ navigation, route }: any) {
             console.error('Failed to open conversation:', error);
             // Still attempt navigation so the row isn't a dead end.
             if (conv.kind === 'group' && conv.chatGroupId) {
-                navigateToMessages({ chatGroupId: conv.chatGroupId, kind: 'group' });
+                navigateToMessages({
+                    chatGroupId: conv.chatGroupId,
+                    kind: 'group',
+                    groupCreatorHandle: conv.groupCreatorHandle ?? null,
+                });
             } else if (conv.otherHandle) {
-                navigateToMessages({ handle: conv.otherHandle });
+                navigateToMessages({
+                    handle: conv.otherHandle,
+                    otherAccountType: conv.accountType ?? null,
+                });
             }
         }
     };

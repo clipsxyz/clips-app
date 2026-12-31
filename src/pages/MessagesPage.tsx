@@ -52,8 +52,14 @@ import GazetteerAlertSheet from '../components/GazetteerAlertSheet';
 import InviteMemberToGroupModal from '../components/InviteMemberToGroupModal';
 import type { Post } from '../types';
 import VerifiedBadge from '../components/VerifiedBadge';
+import { accountTypeShownForHandle } from '../utils/verifiedBadge';
 import { timeAgo } from '../utils/timeAgo';
-import { groupSenderColor, groupSenderLabel, isGroupSenderRunStart } from '../utils/groupThreadSender';
+import {
+    groupSenderColor,
+    groupSenderLabel,
+    isGroupCreatorOutgoingRunStart,
+    isGroupSenderRunStart,
+} from '../utils/groupThreadSender';
 import { showToast } from '../utils/toast';
 import { getSocket } from '../services/socketio';
 import Swal from 'sweetalert2';
@@ -270,7 +276,7 @@ function CommentCard({ post, commentText, commenterHandle }: { post: Post; comme
                     <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 mb-1">
                             <span className="font-semibold text-xs" style={{ color: '#111827' }}>{post.userHandle}</span>
-                            <VerifiedBadge accountType="personal" size={10} />
+                            <VerifiedBadge accountType={post.userAccountType} size={10} />
                         </div>
                         {post.text && (
                             <p className="text-xs line-clamp-2 mb-2" style={{ color: '#4b5563' }}>{post.text}</p>
@@ -425,7 +431,7 @@ function SharedPostCard({ post, onTap }: { post: Post; onTap?: (post: Post) => v
                             <div className="flex-1">
                                 <h3 className="font-semibold flex items-center gap-1.5 text-sm" style={{ color: '#f8fafc' }}>
                                     <span>{post.userHandle}</span>
-                                    <VerifiedBadge accountType="personal" size={14} />
+                                    <VerifiedBadge accountType={post.userAccountType} size={14} />
                                 </h3>
                                 <div className="text-xs flex items-center gap-2 mt-0.5" style={{ color: '#cbd5e1' }}>
                                     {post.locationLabel && (
@@ -483,7 +489,7 @@ function SharedPostCard({ post, onTap }: { post: Post; onTap?: (post: Post) => v
                             size="sm"
                         />
                         <span className="font-semibold text-sm" style={{ color: '#f8fafc' }}>{post.userHandle}</span>
-                        <VerifiedBadge accountType="personal" size={12} />
+                        <VerifiedBadge accountType={post.userAccountType} size={12} />
                     </div>
                     <div className="text-xs flex items-center gap-2 mb-2" style={{ color: '#cbd5e1' }}>
                         {post.locationLabel && (
@@ -571,6 +577,7 @@ export default function MessagesPage() {
     const communityCreatedHandledRef = React.useRef(false);
     const [canInviteGroup, setCanInviteGroup] = React.useState(false);
     const [groupCreatorId, setGroupCreatorId] = React.useState<string | null>(null);
+    const [groupCreatorHandle, setGroupCreatorHandle] = React.useState<string | null>(null);
     const [groupMembers, setGroupMembers] = React.useState<ChatGroupMemberRow[]>([]);
     const [groupMembersLoading, setGroupMembersLoading] = React.useState(false);
     const [editingGroupName, setEditingGroupName] = React.useState(false);
@@ -583,6 +590,7 @@ export default function MessagesPage() {
     React.useEffect(() => {
         if (!isGroupThread || !groupId) {
             setCanInviteGroup(false);
+            setGroupCreatorHandle(null);
             return;
         }
         let cancelled = false;
@@ -593,6 +601,11 @@ export default function MessagesPage() {
                 if (!current) return;
                 setCanInviteGroup(isChatGroupAdmin(current, user?.id));
                 setGroupCreatorId(current.creator_id || null);
+                if (current.creator_handle?.trim()) {
+                    setGroupCreatorHandle(current.creator_handle.trim());
+                } else if (user?.id && current.creator_id && String(user.id) === String(current.creator_id) && user?.handle) {
+                    setGroupCreatorHandle(user.handle);
+                }
             })
             .catch(() => {
                 if (!cancelled) setCanInviteGroup(false);
@@ -612,6 +625,7 @@ export default function MessagesPage() {
         if (name) setGroupDisplayName(name);
         setCanInviteGroup(true);
         if (user?.id) setGroupCreatorId(user.id);
+        if (user?.handle) setGroupCreatorHandle(user.handle);
         setInviteMemberOpen(true);
         navigate(location.pathname, { replace: true, state: {} });
     }, [location.pathname, location.state, navigate, user?.id]);
@@ -673,6 +687,7 @@ export default function MessagesPage() {
     const [threadHasMore, setThreadHasMore] = useState(false);
     const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
     const [otherUserAvatar, setOtherUserAvatar] = useState<string | undefined>(undefined);
+    const [otherUserAccountType, setOtherUserAccountType] = useState<string | null>(null);
     const [hasUnviewedStories, setHasUnviewedStories] = useState(false);
     const [isFollowing, setIsFollowing] = useState(false);
     const [isFollowLoading, setIsFollowLoading] = useState(false);
@@ -825,6 +840,10 @@ export default function MessagesPage() {
                 if (payload.name.trim()) setGroupDisplayName(payload.name.trim());
                 setCanInviteGroup(payload.is_admin);
                 if (payload.creator_id) setGroupCreatorId(payload.creator_id);
+                const creatorRow = payload.items.find((m) => m.is_creator);
+                const resolvedCreatorHandle =
+                    payload.creator_handle?.trim() || creatorRow?.handle?.trim() || null;
+                if (resolvedCreatorHandle) setGroupCreatorHandle(resolvedCreatorHandle);
             })
             .catch(() => {
                 if (!cancelled) setGroupMembers([]);
@@ -1445,6 +1464,10 @@ export default function MessagesPage() {
                         if (profile && (profile.avatar_url || profile.avatarUrl)) {
                             setOtherUserAvatar(profile.avatar_url || profile.avatarUrl);
                         }
+                        const acctType = String(
+                            (profile as any)?.account_type || (profile as any)?.accountType || '',
+                        ).trim();
+                        setOtherUserAccountType(acctType || null);
                         const lastActive = (profile as { last_active_at?: string | null; lastActiveAt?: string | null } | null)?.last_active_at
                             ?? (profile as { lastActiveAt?: string | null } | null)?.lastActiveAt
                             ?? null;
@@ -1479,6 +1502,11 @@ export default function MessagesPage() {
                 if (hasToken) {
                     try {
                         const profile = await fetchUserProfile(handle, user.id);
+
+                        const acctType = String(
+                            (profile as any)?.account_type || (profile as any)?.accountType || '',
+                        ).trim();
+                        if (acctType) setOtherUserAccountType(acctType);
 
                         // 1) Try explicit places_traveled / placesTraveled from API
                         const apiPlaces =
@@ -1630,7 +1658,7 @@ export default function MessagesPage() {
         if (groupId) {
             setLoading(true);
             fetchGroupThreadMessagesPage(groupId, null, 50)
-                .then(({ groupName, groupAvatarUrl, items, nextCursor, hasMore }) => {
+                .then(({ groupName, groupAvatarUrl, groupCreatorId: pageCreatorId, groupCreatorHandle: pageCreatorHandle, items, nextCursor, hasMore }) => {
                     if (DEBUG_MESSAGE_PAGING) {
                         console.info('[Messages][group][initial-page]', {
                             groupId,
@@ -1641,6 +1669,8 @@ export default function MessagesPage() {
                     }
                     setGroupDisplayName(groupName);
                     setGroupAvatarUrl(groupAvatarUrl || undefined);
+                    if (pageCreatorId) setGroupCreatorId(pageCreatorId);
+                    if (pageCreatorHandle) setGroupCreatorHandle(pageCreatorHandle);
                     const sorted = [...items].sort((a, b) => a.timestamp - b.timestamp);
                     const mapped: MessageUI[] = sorted.map((m) => ({
                         ...m,
@@ -1715,8 +1745,10 @@ export default function MessagesPage() {
                     });
                     return;
                 }
-                fetchGroupThreadMessagesPage(groupId, null, 50).then(({ groupAvatarUrl, items, nextCursor, hasMore }) => {
+                fetchGroupThreadMessagesPage(groupId, null, 50).then(({ groupAvatarUrl, groupCreatorId: pageCreatorId, groupCreatorHandle: pageCreatorHandle, items, nextCursor, hasMore }) => {
                     setGroupAvatarUrl(groupAvatarUrl || undefined);
+                    if (pageCreatorId) setGroupCreatorId(pageCreatorId);
+                    if (pageCreatorHandle) setGroupCreatorHandle(pageCreatorHandle);
                     const sorted = [...items].sort((a, b) => a.timestamp - b.timestamp);
                     setMessages((prev) => {
                         const replyToMap = new Map(prev.map((m) => [m.id, m.replyTo]));
@@ -3028,9 +3060,22 @@ export default function MessagesPage() {
                             <div className="min-w-0 flex-1">
                                 <button
                                     onClick={() => navigate(`/user/${encodeURIComponent(handle)}`)}
-                                    className="block max-w-full truncate text-left text-base font-semibold text-white"
+                                    className="inline-flex max-w-full items-center gap-1.5 text-left text-base font-semibold text-white"
                                 >
-                                    {handle}
+                                    <span className="truncate">{handle}</span>
+                                    <VerifiedBadge
+                                        accountType={
+                                            otherUserAccountType ||
+                                            messages.find(
+                                                (m) =>
+                                                    !m.isFromMe &&
+                                                    m.senderAccountType &&
+                                                    String(m.senderHandle || '').trim().toLowerCase() ===
+                                                        String(handle || '').trim().toLowerCase(),
+                                            )?.senderAccountType
+                                        }
+                                        size={15}
+                                    />
                                 </button>
                                 {dmPresenceLabel ? (
                                     <span className="mt-px block truncate text-xs text-[#9CA3AF]">{dmPresenceLabel}</span>
@@ -3112,30 +3157,69 @@ export default function MessagesPage() {
                             msg.text.trim().toLowerCase().startsWith('replying to @') &&
                             msg.text.toLowerCase().includes('story');
                         const previous = idx > 0 ? messages[idx - 1] : null;
+                        const prevNeighbor = previous
+                            ? {
+                                  senderHandle: previous.senderHandle,
+                                  isFromMe: previous.isFromMe,
+                                  isSystem: !!previous.isSystemMessage,
+                              }
+                            : null;
+                        const isSenderGroupCreator =
+                            isGroupThread &&
+                            !msg.isSystemMessage &&
+                            ((msg.isFromMe && isGroupCreator) ||
+                                (Boolean(groupCreatorHandle) &&
+                                    String(msg.senderHandle || '').trim().toLowerCase() ===
+                                        String(groupCreatorHandle || '').trim().toLowerCase()));
+                        const memberAcctType = groupMembers.find(
+                            (m) =>
+                                String(m.handle || '').trim().toLowerCase() ===
+                                String(msg.senderHandle || '').trim().toLowerCase(),
+                        )?.account_type;
+                        const senderAccountType =
+                            accountTypeShownForHandle(
+                                msg.senderHandle,
+                                msg.senderAccountType || memberAcctType || (!isGroupThread && !msg.isFromMe ? otherUserAccountType : null),
+                                user,
+                            ) ??
+                            msg.senderAccountType ??
+                            memberAcctType ??
+                            null;
                         const showGroupSender = isGroupSenderRunStart({
                             isGroup: isGroupThread,
                             isFromMe: msg.isFromMe,
                             isSystem: !!msg.isSystemMessage,
                             senderHandle: msg.senderHandle,
-                            previous: previous
-                                ? {
-                                      senderHandle: previous.senderHandle,
-                                      isFromMe: previous.isFromMe,
-                                      isSystem: !!previous.isSystemMessage,
-                                  }
-                                : null,
+                            previous: prevNeighbor,
                         });
-                        const groupSender = showGroupSender && msg.senderHandle ? (
+                        const showGroupCreatorSelfHeader = isGroupCreatorOutgoingRunStart({
+                            isGroup: isGroupThread,
+                            isFromMe: msg.isFromMe,
+                            isSystem: !!msg.isSystemMessage,
+                            isSenderCreator: isSenderGroupCreator,
+                            senderHandle: msg.senderHandle,
+                            previous: prevNeighbor,
+                        });
+                        const groupSender = (showGroupSender || showGroupCreatorSelfHeader) && msg.senderHandle ? (
                             <button
                                 type="button"
-                                className="mb-0.5 max-w-full truncate text-left text-[13px] font-semibold leading-4"
-                                style={{ color: groupSenderColor(msg.senderHandle) }}
+                                className={`mb-0.5 inline-flex max-w-full items-center gap-1 text-left text-[13px] font-semibold leading-4 ${msg.isFromMe ? 'self-end justify-end' : ''}`}
+                                style={{ color: msg.isFromMe ? 'rgba(255,255,255,0.68)' : groupSenderColor(msg.senderHandle) }}
                                 onClick={(e) => {
                                     e.stopPropagation();
-                                    navigate(`/user/${encodeURIComponent(msg.senderHandle)}`);
+                                    if (!msg.isFromMe) {
+                                        navigate(`/user/${encodeURIComponent(msg.senderHandle)}`);
+                                    }
                                 }}
                             >
-                                {groupSenderLabel(msg.senderHandle)}
+                                <span className="truncate">{groupSenderLabel(msg.senderHandle)}</span>
+                                <VerifiedBadge accountType={senderAccountType} size={12} />
+                                {isGroupThread && isSenderGroupCreator ? (
+                                    <span className="shrink-0">
+                                        <span className="font-normal text-white/45"> · </span>
+                                        <span className="font-semibold text-[#FF4D9A]">Creator</span>
+                                    </span>
+                                ) : null}
                             </button>
                         ) : null;
 
@@ -3346,6 +3430,7 @@ export default function MessagesPage() {
                                                         style={msg.imageUrl ? { width: threadCardMaxWidth, maxWidth: threadCardMaxWidth } : undefined}
                                                     >
                                                         <div className="flex flex-col items-end gap-1 min-w-0 flex-1">
+                                                            {showGroupCreatorSelfHeader ? groupSender : null}
                                                             <IMessageDmBubbleShell
                                                                 isFromMe
                                                                 tailBgClassName=""
@@ -4815,8 +4900,27 @@ export default function MessagesPage() {
                                                 >
                                                     <Avatar src={member.avatar_url || getAvatarForHandle(label)} name={label.split('@')[0] || 'Member'} size={36} />
                                                     <span className="min-w-0 flex-1">
-                                                        <span className="block truncate text-sm font-semibold text-white">{label}</span>
-                                                        {roleLabel ? <span className="block text-xs text-[#94A3B8]">{roleLabel}</span> : null}
+                                                        <span className="flex items-center gap-1.5 text-sm font-semibold text-white">
+                                                            <span className="truncate">{label}</span>
+                                                            <VerifiedBadge
+                                                                accountType={
+                                                                    accountTypeShownForHandle(member.handle, member.account_type, user) ??
+                                                                    member.account_type
+                                                                }
+                                                                size={13}
+                                                            />
+                                                        </span>
+                                                        {roleLabel ? (
+                                                            <span
+                                                                className={`block text-xs ${
+                                                                    member.is_creator
+                                                                        ? 'font-semibold text-[#FF4D9A]'
+                                                                        : 'text-[#94A3B8]'
+                                                                }`}
+                                                            >
+                                                                {roleLabel}
+                                                            </span>
+                                                        ) : null}
                                                     </span>
                                                 </button>
                                             );
@@ -4997,7 +5101,24 @@ export default function MessagesPage() {
                                             size={56}
                                         />
                                         <div className="min-w-0 flex-1">
-                                            <h4 className="truncate text-lg font-semibold text-white">{handle ?? ''}</h4>
+                                            <h4 className="flex items-center gap-1.5 text-lg font-semibold text-white">
+                                                <span className="truncate">{handle ?? ''}</span>
+                                                {handle ? (
+                                                    <VerifiedBadge
+                                                        accountType={
+                                                            otherUserAccountType ||
+                                                            messages.find(
+                                                                (m) =>
+                                                                    !m.isFromMe &&
+                                                                    m.senderAccountType &&
+                                                                    String(m.senderHandle || '').trim().toLowerCase() ===
+                                                                        String(handle || '').trim().toLowerCase(),
+                                                            )?.senderAccountType
+                                                        }
+                                                        size={15}
+                                                    />
+                                                ) : null}
+                                            </h4>
                                             {dmPresenceLabel ? <p className="mt-0.5 text-sm text-[#E2E8F0]">{dmPresenceLabel}</p> : null}
                                         </div>
                                     </div>

@@ -104,8 +104,16 @@ import { followOrRequest } from '../utils/followOrRequest';
 import type { Post } from '../types';
 import { unifiedSearch } from '../api/search';
 import { timeAgo } from '../utils/timeAgo';
-import { groupSenderColor, groupSenderLabel, isGroupSenderRunStart, isIncomingSenderRunEnd } from '../utils/groupThreadSender';
+import {
+    groupSenderColor,
+    groupSenderLabel,
+    isGroupCreatorOutgoingRunStart,
+    isGroupSenderRunStart,
+    isIncomingSenderRunEnd,
+} from '../utils/groupThreadSender';
+import { accountTypeShownForHandle } from '../utils/verifiedBadge';
 import Avatar from '../components/Avatar';
+import VerifiedBadge from '../components/VerifiedBadge.native';
 import InboxComposeSheet, { type ComposeSuggestedUser } from '../components/InboxComposeSheet.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import PassportSheetCanvas from '../components/PassportSheetCanvas.native';
@@ -552,6 +560,9 @@ type DmMessageRowProps = {
     threadHandle?: string;
     isGroupThread: boolean;
     showGroupSenderName: boolean;
+    showGroupCreatorSelfHeader: boolean;
+    isSenderGroupCreator: boolean;
+    senderAccountType?: string | null;
     showIncomingAvatar: boolean;
     timeSeparatorLabel?: string | null;
     dmSentStyle: DmSentBubbleStyle;
@@ -639,6 +650,7 @@ function dmMessageContentEqual(a: ChatMessage, b: ChatMessage): boolean {
     return (
         a.id === b.id &&
         a.senderHandle === b.senderHandle &&
+        a.senderAccountType === b.senderAccountType &&
         a.text === b.text &&
         a.imageUrl === b.imageUrl &&
         a.audioUrl === b.audioUrl &&
@@ -662,6 +674,9 @@ function dmMessageRowPropsEqual(prev: DmMessageRowProps, next: DmMessageRowProps
         prev.threadHandle === next.threadHandle &&
         prev.isGroupThread === next.isGroupThread &&
         prev.showGroupSenderName === next.showGroupSenderName &&
+        prev.showGroupCreatorSelfHeader === next.showGroupCreatorSelfHeader &&
+        prev.isSenderGroupCreator === next.isSenderGroupCreator &&
+        prev.senderAccountType === next.senderAccountType &&
         prev.showIncomingAvatar === next.showIncomingAvatar &&
         prev.timeSeparatorLabel === next.timeSeparatorLabel &&
         prev.dmSentStyle === next.dmSentStyle &&
@@ -706,6 +721,9 @@ const DmMessageRow = React.memo(function DmMessageRow({
     threadHandle,
     isGroupThread,
     showGroupSenderName,
+    showGroupCreatorSelfHeader,
+    isSenderGroupCreator,
+    senderAccountType,
     showIncomingAvatar,
     timeSeparatorLabel,
     dmSentStyle,
@@ -731,10 +749,22 @@ const DmMessageRow = React.memo(function DmMessageRow({
     const isFromMe = sameDmHandle(item.senderHandle, userHandle);
     const senderAvatar = getAvatarForHandle(item.senderHandle);
     const senderColor = groupSenderColor(item.senderHandle);
-    const groupSenderName = showGroupSenderName && item.senderHandle ? (
+    const shouldShowSenderHeader = (showGroupSenderName || showGroupCreatorSelfHeader) && !!item.senderHandle;
+    const cleanSenderLabel = isGroupThread
+        ? String(item.senderHandle || '').replace(/^@/, '').trim()
+        : groupSenderLabel(item.senderHandle);
+    const groupSenderName = shouldShowSenderHeader ? (
         <TouchableOpacity
-            onPress={() => navigation.navigate('ViewProfile', { handle: item.senderHandle })}
+            onPress={() => {
+                if (isFromMe) return;
+                navigation.navigate('ViewProfile', { handle: item.senderHandle });
+            }}
+            disabled={isFromMe}
             hitSlop={6}
+            style={[
+                styles.groupSenderHeaderRow,
+                isFromMe && styles.groupSenderHeaderRowMe,
+            ]}
         >
             <Text
                 style={
@@ -744,10 +774,15 @@ const DmMessageRow = React.memo(function DmMessageRow({
                 }
                 numberOfLines={1}
             >
-                {isGroupThread
-                    ? String(item.senderHandle).replace(/^@/, '').trim()
-                    : groupSenderLabel(item.senderHandle)}
+                {cleanSenderLabel}
             </Text>
+            <VerifiedBadge accountType={senderAccountType} size={12} />
+            {isGroupThread && isSenderGroupCreator ? (
+                <Text style={styles.groupCreatorWrap} numberOfLines={1}>
+                    <Text style={styles.groupCreatorDot}> · </Text>
+                    <Text style={styles.groupCreatorLabel}>Creator</Text>
+                </Text>
+            ) : null}
         </TouchableOpacity>
     ) : null;
     const isStoryInteraction = Boolean(item.storyId);
@@ -1296,7 +1331,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
                         </Animated.View>
                     ) : null}
                     <View style={[styles.messageColumn, isFromMe ? styles.messageColumnMe : styles.messageColumnOther]}>
-                        {showGroupSenderName && (isGroupThread || isMediaOnlyMessage) ? groupSenderName : null}
+                        {shouldShowSenderHeader && (isGroupThread || isMediaOnlyMessage) ? groupSenderName : null}
                         <Animated.View
                             {...(!isFromMe ? bubblePanResponder.panHandlers : {})}
                             style={!isFromMe && isSwiping ? { transform: [{ translateX: swipeAnim }] } : undefined}
@@ -1393,6 +1428,8 @@ export default function MessagesScreen({ route, navigation }: any) {
         conversationId: routeConversationIdCamel,
         chatGroupId,
         groupName: routeGroupName,
+        otherAccountType: routeOtherAccountType,
+        groupCreatorHandle: routeGroupCreatorHandle,
         communityCreated,
         communityCreatedName,
     } = route.params || {};
@@ -1454,6 +1491,11 @@ export default function MessagesScreen({ route, navigation }: any) {
     const [inviteOpen, setInviteOpen] = useState(false);
     const [isGroupAdmin, setIsGroupAdmin] = useState(false);
     const [isGroupCreator, setIsGroupCreator] = useState(false);
+    const [groupCreatorHandle, setGroupCreatorHandle] = useState<string | null>(
+        typeof routeGroupCreatorHandle === 'string' && routeGroupCreatorHandle.trim()
+            ? routeGroupCreatorHandle.trim()
+            : null,
+    );
     const [groupMembers, setGroupMembers] = useState<ChatGroupMemberRow[]>([]);
     const [membersLoading, setMembersLoading] = useState(false);
     const [editingGroupName, setEditingGroupName] = useState(false);
@@ -1519,7 +1561,11 @@ export default function MessagesScreen({ route, navigation }: any) {
     );
     const [otherUserFavouritePlaces, setOtherUserFavouritePlaces] = useState<string[]>([]);
     const [otherUserPlacesName, setOtherUserPlacesName] = useState('');
-    const [otherUserAccountType, setOtherUserAccountType] = useState<string | null>(null);
+    const [otherUserAccountType, setOtherUserAccountType] = useState<string | null>(
+        typeof routeOtherAccountType === 'string' && routeOtherAccountType.trim()
+            ? routeOtherAccountType.trim()
+            : null,
+    );
     const [otherUserAvatarUrl, setOtherUserAvatarUrl] = useState<string | null>(null);
     const [placesSheetOpen, setPlacesSheetOpen] = useState(false);
 
@@ -1821,6 +1867,7 @@ export default function MessagesScreen({ route, navigation }: any) {
         }
         setIsGroupAdmin(true);
         setIsGroupCreator(true);
+        if (user?.handle) setGroupCreatorHandle(user.handle);
         setInviteOpen(true);
         navigation.setParams({
             communityCreated: undefined,
@@ -2050,6 +2097,7 @@ export default function MessagesScreen({ route, navigation }: any) {
             const incoming: ChatMessage = {
                 id: incomingId && incomingId !== 'undefined' ? incomingId : `echo-${Date.now()}`,
                 senderHandle: String(rawMsg.senderHandle ?? rawMsg.sender_handle ?? ''),
+                senderAccountType: rawMsg.senderAccountType ?? rawMsg.sender_account_type ?? undefined,
                 text: rawMsg.text ?? undefined,
                 imageUrl: rawMsg.imageUrl ?? rawMsg.image_url ?? undefined,
                 audioUrl: rawMsg.audioUrl ?? rawMsg.audio_url ?? undefined,
@@ -2137,6 +2185,7 @@ export default function MessagesScreen({ route, navigation }: any) {
         if (!isGroupThread || !chatGroupId) {
             setIsGroupAdmin(false);
             setIsGroupCreator(false);
+            setGroupCreatorHandle(null);
             return;
         }
         let cancelled = false;
@@ -2146,7 +2195,14 @@ export default function MessagesScreen({ route, navigation }: any) {
                 const current = (groups || []).find((g) => String(g.id) === String(chatGroupId));
                 const admin = isChatGroupAdmin(current, user?.id);
                 setIsGroupAdmin(admin);
-                setIsGroupCreator(!!user?.id && !!current?.creator_id && String(current.creator_id) === String(user.id));
+                const creatorMatch =
+                    !!user?.id && !!current?.creator_id && String(current.creator_id) === String(user.id);
+                setIsGroupCreator(creatorMatch);
+                if (current?.creator_handle?.trim()) {
+                    setGroupCreatorHandle(current.creator_handle.trim());
+                } else if (creatorMatch && user?.handle) {
+                    setGroupCreatorHandle(user.handle);
+                }
                 if (current?.name?.trim()) setGroupName(current.name.trim());
                 if (current?.avatar_url) setGroupAvatarUrl(current.avatar_url);
             })
@@ -2264,7 +2320,11 @@ export default function MessagesScreen({ route, navigation }: any) {
             }
             if (!cancelled) {
                 setOtherUserPlacesName('');
-                setOtherUserAccountType(null);
+                setOtherUserAccountType(
+                    typeof routeOtherAccountType === 'string' && routeOtherAccountType.trim()
+                        ? routeOtherAccountType.trim()
+                        : null,
+                );
                 setOtherUserAvatarUrl(null);
             }
             try {
@@ -2630,7 +2690,16 @@ export default function MessagesScreen({ route, navigation }: any) {
             setGroupMembers(payload.items);
             if (payload.name.trim()) setGroupName(payload.name.trim());
             setIsGroupAdmin(payload.is_admin);
-            setIsGroupCreator(!!user?.id && !!payload.creator_id && String(payload.creator_id) === String(user.id));
+            const creatorMatch =
+                !!user?.id && !!payload.creator_id && String(payload.creator_id) === String(user.id);
+            setIsGroupCreator(creatorMatch);
+            const creatorRow = payload.items.find((m) => m.is_creator);
+            const resolvedCreatorHandle =
+                payload.creator_handle?.trim() ||
+                creatorRow?.handle?.trim() ||
+                (creatorMatch ? user?.handle : null) ||
+                null;
+            if (resolvedCreatorHandle) setGroupCreatorHandle(resolvedCreatorHandle);
         } catch (error) {
             console.error('Error loading group members:', error);
         } finally {
@@ -2705,6 +2774,14 @@ export default function MessagesScreen({ route, navigation }: any) {
             if (isGroupThread && 'groupName' in page && typeof page.groupName === 'string' && page.groupName) {
                 setGroupName(page.groupName);
                 setGroupAvatarUrl((page as any).groupAvatarUrl || undefined);
+                const pageCreatorId = (page as any).groupCreatorId;
+                const pageCreatorHandle = (page as any).groupCreatorHandle;
+                if (pageCreatorId && user?.id && String(pageCreatorId) === String(user.id)) {
+                    setIsGroupCreator(true);
+                }
+                if (typeof pageCreatorHandle === 'string' && pageCreatorHandle.trim()) {
+                    setGroupCreatorHandle(pageCreatorHandle.trim());
+                }
             }
         } catch (error) {
             console.error('Error loading messages:', error);
@@ -3000,6 +3077,14 @@ export default function MessagesScreen({ route, navigation }: any) {
             if (isGroupThread && 'groupName' in page && typeof page.groupName === 'string' && page.groupName) {
                 setGroupName(page.groupName);
                 setGroupAvatarUrl((page as any).groupAvatarUrl || undefined);
+                const pageCreatorId = (page as any).groupCreatorId;
+                const pageCreatorHandle = (page as any).groupCreatorHandle;
+                if (pageCreatorId && user?.id && String(pageCreatorId) === String(user.id)) {
+                    setIsGroupCreator(true);
+                }
+                if (typeof pageCreatorHandle === 'string' && pageCreatorHandle.trim()) {
+                    setGroupCreatorHandle(pageCreatorHandle.trim());
+                }
             }
             const nextCursor = page.nextCursor && page.nextCursor !== cursor ? page.nextCursor : null;
             const nextHasMore = Boolean(page.hasMore) && Boolean(nextCursor) && page.items.length > 0;
@@ -4410,12 +4495,49 @@ export default function MessagesScreen({ route, navigation }: any) {
         [formatMessageClock],
     );
 
+    const groupMemberAccountTypes = useMemo(() => {
+        const map: Record<string, string> = {};
+        for (const member of groupMembers) {
+            const key = String(member.handle || '').replace(/^@/, '').trim().toLowerCase();
+            if (key && member.account_type) {
+                map[key] = member.account_type;
+            }
+        }
+        return map;
+    }, [groupMembers]);
+
+    const resolvedOtherAccountType = useMemo(() => {
+        if (otherUserAccountType) return otherUserAccountType;
+        if (!isGroupThread && handle) {
+            for (const msg of messages) {
+                if (sameDmHandle(msg.senderHandle, handle) && msg.senderAccountType) {
+                    return msg.senderAccountType;
+                }
+            }
+        }
+        return null;
+    }, [otherUserAccountType, isGroupThread, handle, messages]);
+
     const renderMessage = useCallback(({ item, index }: { item: ChatMessage; index: number }) => {
         const sharedRef = getMessageSharedRef(item);
         const sharedKey = sharedRef ? sharedPostRefKey(sharedRef) : null;
         const older = listMessages[index + 1];
         const newer = listMessages[index - 1];
         const fromMe = sameDmHandle(item.senderHandle, user?.handle);
+        const isSenderGroupCreator =
+            isGroupThread &&
+            !item.isSystemMessage &&
+            ((fromMe && isGroupCreator) ||
+                (Boolean(groupCreatorHandle) && sameDmHandle(item.senderHandle, groupCreatorHandle)));
+        const senderKey = String(item.senderHandle || '').replace(/^@/, '').trim().toLowerCase();
+        const storedSenderAccountType =
+            item.senderAccountType ||
+            groupMemberAccountTypes[senderKey] ||
+            (!isGroupThread && !fromMe ? resolvedOtherAccountType : null);
+        const resolvedSenderAccountType =
+            accountTypeShownForHandle(item.senderHandle, storedSenderAccountType, user) ??
+            storedSenderAccountType ??
+            null;
         let timeSeparatorLabel: string | null = null;
         if (isGroupThread && !item.isSystemMessage) {
             const gapMs = older ? item.timestamp - older.timestamp : Number.POSITIVE_INFINITY;
@@ -4426,18 +4548,27 @@ export default function MessagesScreen({ route, navigation }: any) {
                 timeSeparatorLabel = formatGroupTimeSeparator(item.timestamp);
             }
         }
+        const prevNeighbor = older
+            ? {
+                  senderHandle: older.senderHandle,
+                  isFromMe: sameDmHandle(older.senderHandle, user?.handle),
+                  isSystem: !!older.isSystemMessage,
+              }
+            : null;
         const showGroupSenderName = isGroupSenderRunStart({
             isGroup: isGroupThread,
             isFromMe: fromMe,
             isSystem: !!item.isSystemMessage,
             senderHandle: item.senderHandle,
-            previous: older
-                ? {
-                      senderHandle: older.senderHandle,
-                      isFromMe: sameDmHandle(older.senderHandle, user?.handle),
-                      isSystem: !!older.isSystemMessage,
-                  }
-                : null,
+            previous: prevNeighbor,
+        });
+        const showGroupCreatorSelfHeader = isGroupCreatorOutgoingRunStart({
+            isGroup: isGroupThread,
+            isFromMe: fromMe,
+            isSystem: !!item.isSystemMessage,
+            isSenderCreator: isSenderGroupCreator,
+            senderHandle: item.senderHandle,
+            previous: prevNeighbor,
         });
         const showIncomingAvatar = isIncomingSenderRunEnd({
             isFromMe: fromMe,
@@ -4459,6 +4590,9 @@ export default function MessagesScreen({ route, navigation }: any) {
                 threadHandle={handle}
                 isGroupThread={isGroupThread}
                 showGroupSenderName={showGroupSenderName}
+                showGroupCreatorSelfHeader={showGroupCreatorSelfHeader}
+                isSenderGroupCreator={isSenderGroupCreator}
+                senderAccountType={resolvedSenderAccountType}
                 showIncomingAvatar={showIncomingAvatar}
                 timeSeparatorLabel={timeSeparatorLabel}
                 dmSentStyle={dmSentStyle}
@@ -4492,8 +4626,11 @@ export default function MessagesScreen({ route, navigation }: any) {
         activeMessageIds,
         dmSentStyle,
         formatGroupTimeSeparator,
+        groupCreatorHandle,
+        groupMemberAccountTypes,
         handle,
         hydratedMessageIds,
+        isGroupCreator,
         isGroupThread,
         isScreenFocused,
         listMessages,
@@ -4503,13 +4640,13 @@ export default function MessagesScreen({ route, navigation }: any) {
         playingAudioId,
         reactionFly,
         reactionPillRefs,
+        resolvedOtherAccountType,
         rowHandlersRef,
         sharedPosts,
         swipeAnim,
         swipeMessageIdRef,
         swipingMessageId,
-        user?.handle,
-        user?.id,
+        user,
         windowWidth,
     ]);
 
@@ -4517,21 +4654,29 @@ export default function MessagesScreen({ route, navigation }: any) {
     const dmListExtraData = useMemo(
         () => ({
             activeMessageIds,
+            groupCreatorHandle,
+            groupMemberAccountTypes,
             hydratedMessageIds,
+            isGroupCreator,
             isScreenFocused,
             messageReactions,
             playingAudioId,
             reactionFly,
+            resolvedOtherAccountType,
             sharedPosts,
             swipingMessageId,
         }),
         [
             activeMessageIds,
+            groupCreatorHandle,
+            groupMemberAccountTypes,
             hydratedMessageIds,
+            isGroupCreator,
             isScreenFocused,
             messageReactions,
             playingAudioId,
             reactionFly,
+            resolvedOtherAccountType,
             sharedPosts,
             swipingMessageId,
         ],
@@ -4621,10 +4766,14 @@ export default function MessagesScreen({ route, navigation }: any) {
                                 navigation.navigate('ViewProfile', { handle });
                             }}
                             disabled={isGroupThread}
+                            style={styles.headerNameRow}
                         >
                             <Text style={styles.headerName} numberOfLines={1}>
                                 {isGroupThread ? groupName : handle}
                             </Text>
+                            {!isGroupThread && handle ? (
+                                <VerifiedBadge accountType={resolvedOtherAccountType} size={15} />
+                            ) : null}
                         </TouchableOpacity>
                         {dmPresenceLabel ? (
                             <Text style={styles.headerSubtitle}>{dmPresenceLabel}</Text>
@@ -5308,11 +5457,30 @@ export default function MessagesScreen({ route, navigation }: any) {
                                                     size={ox(36)}
                                                 />
                                                 <View style={styles.memberText}>
-                                                    <Text style={styles.memberHandle} numberOfLines={1}>
-                                                        {label}
-                                                    </Text>
+                                                    <View style={styles.memberHandleRow}>
+                                                        <Text style={styles.memberHandle} numberOfLines={1}>
+                                                            {label}
+                                                        </Text>
+                                                        <VerifiedBadge
+                                                            accountType={
+                                                                accountTypeShownForHandle(
+                                                                    member.handle,
+                                                                    member.account_type,
+                                                                    user,
+                                                                ) ?? member.account_type
+                                                            }
+                                                            size={13}
+                                                        />
+                                                    </View>
                                                     {roleLabel ? (
-                                                        <Text style={styles.memberRole}>{roleLabel}</Text>
+                                                        <Text
+                                                            style={[
+                                                                styles.memberRole,
+                                                                member.is_creator && styles.memberRoleCreator,
+                                                            ]}
+                                                        >
+                                                            {roleLabel}
+                                                        </Text>
                                                     ) : null}
                                                 </View>
                                                 {isGroupAdmin && member.user_id !== user?.id && !member.is_creator ? (
@@ -5357,7 +5525,14 @@ export default function MessagesScreen({ route, navigation }: any) {
                                         size={ox(56)}
                                     />
                                     <View style={styles.chatInfoProfileText}>
-                                        <Text style={styles.chatInfoName}>{handle}</Text>
+                                        <View style={styles.chatInfoNameRow}>
+                                            <Text style={styles.chatInfoName} numberOfLines={1}>
+                                                {handle}
+                                            </Text>
+                                            {handle ? (
+                                                <VerifiedBadge accountType={resolvedOtherAccountType} size={16} />
+                                            ) : null}
+                                        </View>
                                         {dmPresenceLabel ? (
                                             <Text style={styles.chatInfoSubtitle}>{dmPresenceLabel}</Text>
                                         ) : null}
@@ -5763,7 +5938,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                 avatarUrl={otherUserAvatarUrl || getAvatarForHandle(handle)}
                 name={otherUserPlacesName || handle?.split('@')[0] || 'User'}
                 handle={handle || ''}
-                accountType={otherUserAccountType}
+                accountType={resolvedOtherAccountType}
                 onDismiss={() => setPlacesSheetOpen(false)}
                 onSelectPlace={openPlaceNewsfeedFromDm}
             />
@@ -5898,10 +6073,16 @@ const styles = StyleSheet.create({
         flex: 1,
         minWidth: 0,
     },
+    headerNameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+    },
     headerName: {
         fontSize: ox(16),
         fontWeight: '600',
         color: '#FFFFFF',
+        flexShrink: 1,
     },
     headerSubtitle: {
         fontSize: ox(12),
@@ -6121,17 +6302,42 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         lineHeight: ox(16),
     },
+    groupSenderHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        marginBottom: 4,
+        marginLeft: 2,
+        maxWidth: '100%',
+    },
+    groupSenderHeaderRowMe: {
+        justifyContent: 'flex-end',
+        alignSelf: 'flex-end',
+        marginLeft: 0,
+        marginRight: 2,
+    },
     groupSenderName: {
         fontSize: ox(13),
         fontWeight: '700',
-        marginBottom: ox(2),
+        flexShrink: 1,
     },
     groupThreadsSenderName: {
         fontSize: 12,
         fontWeight: '500',
-        color: 'rgba(255, 255, 255, 0.45)',
-        marginBottom: 4,
-        marginLeft: 2,
+        color: 'rgba(255, 255, 255, 0.55)',
+        flexShrink: 1,
+    },
+    groupCreatorWrap: {
+        fontSize: 12,
+        flexShrink: 0,
+    },
+    groupCreatorDot: {
+        color: 'rgba(255, 255, 255, 0.4)',
+        fontWeight: '400',
+    },
+    groupCreatorLabel: {
+        color: '#FF4D9A',
+        fontWeight: '600',
     },
     groupThreadsMessageContainer: {
         marginBottom: 8,
@@ -7058,10 +7264,16 @@ const styles = StyleSheet.create({
         flex: 1,
         minWidth: 0,
     },
+    chatInfoNameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
     chatInfoName: {
         color: UCL_TEXT_PRIMARY,
         fontSize: ox(18),
         fontWeight: '600',
+        flexShrink: 1,
     },
     chatInfoSubtitle: {
         color: '#E2E8F0',
@@ -7134,15 +7346,25 @@ const styles = StyleSheet.create({
         flex: 1,
         minWidth: 0,
     },
+    memberHandleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+    },
     memberHandle: {
         color: '#FFFFFF',
         fontSize: ox(15),
         fontWeight: '600',
+        flexShrink: 1,
     },
     memberRole: {
         color: '#94A3B8',
         fontSize: ox(12),
         marginTop: ox(2),
+    },
+    memberRoleCreator: {
+        color: '#FF4D9A',
+        fontWeight: '600',
     },
     memberActionOverlay: {
         zIndex: 30,

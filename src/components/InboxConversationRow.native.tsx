@@ -4,6 +4,7 @@ import { Swipeable, TouchableOpacity as SwipeActionButton } from 'react-native-g
 import Icon from 'react-native-vector-icons/Ionicons';
 import Avatar from './Avatar';
 import StoryRingAvatar from './StoryRingAvatar.native';
+import VerifiedBadge from './VerifiedBadge.native';
 import { timeAgo } from '../utils/timeAgo';
 import type { ConversationSummary } from '../api/messages';
 
@@ -234,6 +235,11 @@ export default function InboxConversationRow({
                             <Text numberOfLines={1} style={[styles.nameText, unread > 0 && styles.nameTextUnread]}>
                                 {name}
                             </Text>
+                            {!isGroup ? (
+                                <View style={styles.verifiedTick}>
+                                    <VerifiedBadge accountType={conv.accountType} size={14} />
+                                </View>
+                            ) : null}
                             {conv.isPinned ? (
                                 <Icon name="pin" size={12} color="#7E828A" style={styles.metaIcon} />
                             ) : null}
@@ -311,6 +317,10 @@ const styles = StyleSheet.create({
     nameTextUnread: {
         fontWeight: '700',
         color: '#FFFFFF',
+    },
+    verifiedTick: {
+        marginLeft: 5,
+        flexShrink: 0,
     },
     metaIcon: {
         marginLeft: 5,

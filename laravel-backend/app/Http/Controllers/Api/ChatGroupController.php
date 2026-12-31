@@ -42,6 +42,7 @@ class ChatGroupController extends Controller
                 'avatar_url' => $g->avatar_url,
                 'conversation_id' => $g->conversation_id,
                 'creator_id' => $g->creator_id,
+                'creator_handle' => $g->creator?->handle,
                 'is_admin' => $g->isAdmin($user),
                 'role' => $m->role,
                 'member_count' => $g->activeMembers()->count(),
@@ -383,6 +384,8 @@ class ChatGroupController extends Controller
             return response()->json(['error' => 'You are not a member of this group'], 403);
         }
 
+        $group->loadMissing('creator:id,handle,account_type');
+
         $items = $group->activeMembers()
             ->with('user')
             ->orderBy('created_at')
@@ -395,6 +398,7 @@ class ChatGroupController extends Controller
                     'handle' => $person?->handle,
                     'display_name' => $person?->display_name,
                     'avatar_url' => $person?->avatar_url,
+                    'account_type' => $person?->account_type,
                     'role' => $group->creator_id === $member->user_id ? 'admin' : $member->role,
                     'is_creator' => $group->creator_id === $member->user_id,
                 ];
@@ -404,6 +408,7 @@ class ChatGroupController extends Controller
         return response()->json([
             'name' => $group->name,
             'creator_id' => $group->creator_id,
+            'creator_handle' => $group->creator?->handle,
             'is_admin' => $group->isAdmin($user),
             'items' => $items,
         ]);

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
     groupSenderColor,
     groupSenderLabel,
+    isGroupCreatorOutgoingRunStart,
     isGroupSenderRunStart,
     isIncomingSenderRunEnd,
 } from './groupThreadSender';
@@ -67,6 +68,45 @@ describe('group thread sender labels', () => {
                 isFromMe: true,
                 senderHandle: 'me',
                 next: null,
+            }),
+        ).toBe(false);
+    });
+
+    it('shows the Creator header on the first outgoing bubble of a run when the group creator posts', () => {
+        expect(
+            isGroupCreatorOutgoingRunStart({
+                isGroup: true,
+                isFromMe: true,
+                isSenderCreator: true,
+                senderHandle: 'Gavin@CA',
+                previous: null,
+            }),
+        ).toBe(true);
+        expect(
+            isGroupCreatorOutgoingRunStart({
+                isGroup: true,
+                isFromMe: true,
+                isSenderCreator: true,
+                senderHandle: 'Gavin@CA',
+                previous: { senderHandle: 'Gavin@CA', isFromMe: true },
+            }),
+        ).toBe(false);
+        expect(
+            isGroupCreatorOutgoingRunStart({
+                isGroup: true,
+                isFromMe: true,
+                isSenderCreator: true,
+                senderHandle: 'Gavin@CA',
+                previous: { senderHandle: 'jojo@CountyDublin', isFromMe: false },
+            }),
+        ).toBe(true);
+        expect(
+            isGroupCreatorOutgoingRunStart({
+                isGroup: true,
+                isFromMe: true,
+                isSenderCreator: false,
+                senderHandle: 'jojo@CountyDublin',
+                previous: null,
             }),
         ).toBe(false);
     });
