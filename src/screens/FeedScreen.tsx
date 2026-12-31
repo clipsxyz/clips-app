@@ -1873,7 +1873,7 @@ const FeedCard = React.memo(function FeedCard({
                         showShare
                         showReclip
                         showSaveLabel={false}
-                        distributed
+                        splitSaveRight
                         tone="feed"
                     />
                 </View>
@@ -2096,7 +2096,7 @@ const FeedCard = React.memo(function FeedCard({
                                 showShare
                                 showReclip
                                 showSaveLabel={false}
-                                distributed
+                                splitSaveRight
                                 tone="feed"
                             />
                         </View>
@@ -9079,8 +9079,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'space-between',
         paddingHorizontal: 12,
-        paddingTop: 2,
-        paddingBottom: 6,
+        paddingVertical: 8,
         backgroundColor: 'transparent',
         borderTopWidth: StyleSheet.hairlineWidth,
         borderTopColor: '#1F2937',

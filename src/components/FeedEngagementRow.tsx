@@ -10,9 +10,12 @@ import FeedLiveShareIcon from './FeedLiveShareIcon.native';
 import Icon from 'react-native-vector-icons/Ionicons';
 
 const ACTION_ICON = FEED_UI.icon.action;
+const SPLIT_ACTION_ICON = 21;
 const PILL_ACTION_ICON = 15;
 const RECLIP_INNER_ICON = Math.round(ACTION_ICON * 0.58);
+const SPLIT_RECLIP_INNER = Math.round(SPLIT_ACTION_ICON * 0.58);
 const PILL_RECLIP_INNER = Math.round(PILL_ACTION_ICON * 0.58);
+const SPLIT_HIT_SLOP = { top: 8, bottom: 8, left: 6, right: 6 } as const;
 
 type FeedEngagementRowProps = {
     likes: number;
@@ -33,6 +36,8 @@ type FeedEngagementRowProps = {
     showShare?: boolean;
     /** Spread actions evenly across the row (post detail / peek). */
     distributed?: boolean;
+    /** Newsfeed split layout: Like/Comment/Spark/Reclip/Share grouped left, Save pinned far right. */
+    splitSaveRight?: boolean;
     showShareToStories?: boolean;
     showViews?: boolean;
     showReclip?: boolean;
@@ -70,6 +75,7 @@ export default function FeedEngagementRow({
     onShare,
     showShare = false,
     distributed = false,
+    splitSaveRight = false,
     showShareToStories = true,
     showViews = false,
     showReclip = true,
@@ -90,11 +96,182 @@ export default function FeedEngagementRow({
     const likeIconColor = userLiked && tone !== 'muted' ? '#FFFFFF' : iconColor;
     const saveColor = tone === 'muted' ? (isSaved ? '#7A8AF0' : iconColor) : '#FFFFFF';
     const pillStyle = pillChrome ? styles.itemPill : null;
-    const iconSize = pillChrome ? PILL_ACTION_ICON : ACTION_ICON;
-    const strokeWidth = pillChrome ? 1.5 : 2;
-    const reclipInnerSize = pillChrome ? PILL_RECLIP_INNER : RECLIP_INNER_ICON;
-    const countTextStyle = pillChrome ? styles.textPill : slate ? styles.textSlate : styles.text;
-    const showSaveText = showSaveLabel && !pillChrome;
+    const iconSize = pillChrome
+        ? PILL_ACTION_ICON
+        : splitSaveRight
+          ? SPLIT_ACTION_ICON
+          : ACTION_ICON;
+    const strokeWidth = pillChrome ? 1.5 : splitSaveRight ? 1.75 : 2;
+    const reclipInnerSize = pillChrome
+        ? PILL_RECLIP_INNER
+        : splitSaveRight
+          ? SPLIT_RECLIP_INNER
+          : RECLIP_INNER_ICON;
+    const countTextStyle = pillChrome
+        ? styles.textPill
+        : splitSaveRight
+          ? styles.textSplit
+          : slate
+            ? styles.textSlate
+            : styles.text;
+    const showSaveText = showSaveLabel && !pillChrome && !splitSaveRight;
+    const hitSlop = splitSaveRight ? SPLIT_HIT_SLOP : undefined;
+
+    if (splitSaveRight) {
+        return (
+            <View style={styles.rowSplit}>
+                <View style={styles.splitLeftGroup}>
+                    <View ref={likeButtonRef} collapsable={false} style={styles.itemSplit}>
+                        <TouchableOpacity
+                            onPress={onLike}
+                            disabled={!onLike}
+                            activeOpacity={0.7}
+                            hitSlop={hitSlop}
+                            accessibilityLabel={`Like, ${likes}`}
+                        >
+                            <FeedLikeThumbsIcon
+                                size={iconSize}
+                                filled={userLiked}
+                                color={likeIconColor}
+                                strokeWidth={strokeWidth}
+                            />
+                        </TouchableOpacity>
+                        {likes > 0 ? (
+                            <TouchableOpacity
+                                onPress={onLikesPress || onLike}
+                                disabled={!(onLikesPress || onLike)}
+                                activeOpacity={0.7}
+                                hitSlop={hitSlop}
+                            >
+                                <Text style={[countTextStyle, { color: countColor }]}>{likes}</Text>
+                            </TouchableOpacity>
+                        ) : null}
+                    </View>
+
+                    <TouchableOpacity
+                        onPress={onComment}
+                        style={styles.itemSplit}
+                        disabled={!onComment}
+                        activeOpacity={0.7}
+                        hitSlop={hitSlop}
+                        accessibilityLabel={`Comments, ${comments}`}
+                    >
+                        <FeedMessageSquareIcon
+                            size={iconSize}
+                            color={iconColor}
+                            strokeWidth={strokeWidth}
+                        />
+                        {comments > 0 ? (
+                            <Text style={[countTextStyle, { color: countColor }]}>{comments}</Text>
+                        ) : null}
+                    </TouchableOpacity>
+
+                    {showShareToStories ? (
+                        <TouchableOpacity
+                            onPress={onShareToStories}
+                            style={styles.itemSplit}
+                            disabled={!onShareToStories}
+                            activeOpacity={0.7}
+                            hitSlop={hitSlop}
+                            accessibilityLabel={`Spark, ${shares}`}
+                            accessibilityState={{ selected: boosted }}
+                        >
+                            <Icon
+                                name={boosted ? 'sparkles' : 'sparkles-outline'}
+                                size={iconSize}
+                                color={iconColor}
+                            />
+                            {shares > 0 ? (
+                                <Text style={[countTextStyle, { color: countColor }]}>{shares}</Text>
+                            ) : null}
+                        </TouchableOpacity>
+                    ) : null}
+
+                    {showReclip ? (
+                        <TouchableOpacity
+                            onPress={onReclip}
+                            style={[styles.itemSplit, reclipDisabled && styles.itemDisabled]}
+                            disabled={!onReclip || reclipDisabled}
+                            activeOpacity={0.7}
+                            hitSlop={hitSlop}
+                            accessibilityLabel={`Reclip, ${reclips}`}
+                        >
+                            {userReclipped ? (
+                                <LinearGradient
+                                    colors={['#A78BFA', '#7C3AED', '#DB2777']}
+                                    start={{ x: 0, y: 0 }}
+                                    end={{ x: 1, y: 1 }}
+                                    style={styles.reclipGradientRing}
+                                >
+                                    <View
+                                        style={[
+                                            styles.reclipInner,
+                                            {
+                                                width: iconSize,
+                                                height: iconSize,
+                                                borderRadius: iconSize / 2,
+                                            },
+                                        ]}
+                                    >
+                                        <FeedRepeatIcon
+                                            size={reclipInnerSize}
+                                            color="#FFFFFF"
+                                            strokeWidth={strokeWidth}
+                                        />
+                                    </View>
+                                </LinearGradient>
+                            ) : (
+                                <FeedRepeatIcon
+                                    size={iconSize}
+                                    color={reclipIdleColor}
+                                    strokeWidth={strokeWidth}
+                                />
+                            )}
+                            {reclips > 0 ? (
+                                <Text style={[countTextStyle, { color: reclipCountColor }]}>
+                                    {reclips}
+                                </Text>
+                            ) : null}
+                        </TouchableOpacity>
+                    ) : null}
+
+                    {showShare && onShare ? (
+                        <TouchableOpacity
+                            onPress={onShare}
+                            style={styles.itemSplit}
+                            activeOpacity={0.7}
+                            hitSlop={hitSlop}
+                            accessibilityLabel={`Share post, ${shares} shares`}
+                        >
+                            <FeedLiveShareIcon size={iconSize} color={iconColor} />
+                            {shares > 0 ? (
+                                <Text style={[countTextStyle, { color: countColor }]}>{shares}</Text>
+                            ) : null}
+                        </TouchableOpacity>
+                    ) : null}
+                </View>
+
+                {showSave ? (
+                    <TouchableOpacity
+                        onPress={onSave}
+                        style={styles.splitSaveBtn}
+                        disabled={!onSave}
+                        activeOpacity={0.7}
+                        hitSlop={hitSlop}
+                        accessibilityLabel={isSaved ? 'Saved' : 'Save post'}
+                        accessibilityState={{ selected: isSaved }}
+                    >
+                        <FeedBookmarkIcon
+                            size={iconSize}
+                            color={saveColor}
+                            filled={isSaved}
+                            strokeWidth={strokeWidth}
+                        />
+                    </TouchableOpacity>
+                ) : null}
+            </View>
+        );
+    }
 
     return (
         <View
@@ -256,6 +433,44 @@ const styles = StyleSheet.create({
         minWidth: 0,
         justifyContent: 'space-between',
         columnGap: 8,
+    },
+    rowSplit: {
+        flex: 1,
+        minWidth: 0,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    splitLeftGroup: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        flexShrink: 1,
+        minWidth: 0,
+    },
+    itemSplit: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        minHeight: 32,
+        paddingHorizontal: 0,
+        flexShrink: 0,
+    },
+    splitSaveBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        minHeight: 32,
+        paddingHorizontal: 0,
+        flexShrink: 0,
+    },
+    textSplit: {
+        fontSize: 12.5,
+        fontWeight: '600',
+        marginLeft: 4,
+        color: '#FFFFFF',
+        fontVariant: ['tabular-nums'],
+        includeFontPadding: false,
+        textAlignVertical: 'center',
     },
     itemDistributed: {
         flexGrow: 0,
