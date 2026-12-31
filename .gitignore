@@ -32,6 +32,9 @@ laravel-backend/.env
 laravel-backend/vendor/
 laravel-backend/database/database.sqlite
 laravel-backend/storage/
+!laravel-backend/storage/app/
+!laravel-backend/storage/app/data/
+!laravel-backend/storage/app/data/locations.json
 laravel-backend/bootstrap/cache/*.php
 laravel-backend/build/
 laravel-backend/.phpunit.cache/
@@ -46,6 +49,7 @@ app-debug.apk
 # Android Studio local SDK path (machine-specific)
 android/local.properties
 android/.gradle/
+.gradle-cursor/
 android/.kotlin/
 android/build/
 android/app/build/
