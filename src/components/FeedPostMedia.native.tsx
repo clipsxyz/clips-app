@@ -1825,13 +1825,15 @@ const FeedPostMedia = React.memo(
             beginUrlLoad(rawUrl);
             return;
         }
-        console.warn('Video playback failed:', played, error);
+        console.warn('Video playback failed:', post.id, played, error);
         setPlayFailed(true);
+        setPlayerEpoch((n) => n + 1);
         markUrlLoaded(rawUrl);
     };
 
     const retryVideoPlayback = () => {
         setPlayFailed(false);
+        setPlayerEpoch((n) => n + 1);
         if (mediaUrl) beginUrlLoad(mediaUrl);
     };
 

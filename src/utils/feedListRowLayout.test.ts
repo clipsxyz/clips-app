@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Post } from '../types';
 import {
     buildFeedListRowPrefixLayout,
+    recoverFeedVideoLandingId,
     shouldSilenceFeedVideoForViewport,
     type FeedListLayoutRow,
 } from './feedListRowLayout';
@@ -78,5 +79,31 @@ describe('shouldSilenceFeedVideoForViewport', () => {
                 viewportHeight,
             ),
         ).toBe(false);
+    });
+});
+
+describe('recoverFeedVideoLandingId', () => {
+    const rows: FeedListLayoutRow[] = [
+        { kind: 'post', post: makeVideoPost('vid-1') },
+        { kind: 'post', post: makeTextPost('txt-1') },
+        { kind: 'post', post: makeVideoPost('vid-2') },
+    ];
+
+    it('picks the incoming visible MP4 after a wiped landing id', () => {
+        expect(
+            recoverFeedVideoLandingId(rows, ['vid-1', 'vid-2'], ['vid-1', 'vid-2'], ['vid-1', 'vid-2'], true),
+        ).toBe('vid-2');
+    });
+
+    it('does not leak a sliver MP4 when a still/text card already fills the 35% list', () => {
+        expect(
+            recoverFeedVideoLandingId(rows, ['txt-1'], ['txt-1', 'vid-2'], ['txt-1', 'vid-2'], true),
+        ).toBeNull();
+    });
+
+    it('falls back to a partial on-screen MP4 only when the 35% list is empty', () => {
+        expect(
+            recoverFeedVideoLandingId(rows, [], ['vid-2'], ['vid-1', 'vid-2'], true),
+        ).toBe('vid-2');
     });
 });

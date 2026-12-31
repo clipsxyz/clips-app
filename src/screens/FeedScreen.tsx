@@ -130,6 +130,7 @@ import {
     feedListRowLength,
     feedListRowOffset,
     feedListRowOuterHeight,
+    recoverFeedVideoLandingId,
     shouldSilenceFeedVideoForViewport,
     type FeedListRowPrefixLayout,
 } from '../utils/feedListRowLayout';
@@ -3109,6 +3110,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const feedScrollingRef = useRef(false);
     const feedScrollIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const feedVideoSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const armFeedScrollSettleRef = useRef<() => void>(() => {});
     const isScrollingToTopRef = useRef(false);
     const scrollTopFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const inFlightRefreshRef = useRef(false);
@@ -3518,7 +3520,11 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 return;
             }
             if (!feedAutoplayAllowedRef.current || !postId) {
-                lastViewableVideoPostIdRef.current = null;
+                // Silence the off-screen player, but keep the landing candidate.
+                // Clearing it here raced the 35% callback and left settle with video=none.
+                if (!feedAutoplayAllowedRef.current) {
+                    lastViewableVideoPostIdRef.current = null;
+                }
                 if (force) {
                     activeVideoPostIdRef.current = null;
                     setActiveFeedVideoPostId(null);
@@ -3703,15 +3709,12 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         setFeedListIsScrolling(false);
         feedScrollRestingRef.current = true;
         feedScrollRestOffsetRef.current = feedScrollYRef.current;
-        if (
-            feedAutoplayAllowedRef.current &&
-            !lastViewableVideoPostIdRef.current &&
-            lastVisiblePostIdsRef.current.length === 0
-        ) {
-            const recovered = fallbackOnScreenVideoId(
+        if (feedAutoplayAllowedRef.current && !lastViewableVideoPostIdRef.current) {
+            const recovered = recoverFeedVideoLandingId(
                 flatForRenderRef.current,
+                lastVisiblePostIdsRef.current,
                 lastPartialPostIdsRef.current,
-                lastPartialPostIdsRef.current[0] ?? null,
+                lastOnScreenPostIdsRef.current,
                 feedScrollGoingDownRef.current,
             );
             if (recovered) lastViewableVideoPostIdRef.current = recovered;
@@ -3758,25 +3761,49 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                     feedScrollYRef.current,
                     feedViewportHeightRef.current,
                 );
+                // FlatList already proved this card covers ≥35% of the viewport.
+                // Prefix-layout silence can disagree after a height commit and must
+                // not drop a video the viewability pass still reports as visible.
+                const layoutSilenceWins = silencedByViewport && !stillQualifying;
                 if (
                     !stillOnScreen ||
-                    silencedByViewport ||
+                    layoutSilenceWins ||
                     (visibleIds.length > 0 && !stillQualifying)
                 ) {
                     landingId = null;
                     lastViewableVideoPostIdRef.current = null;
                 }
             }
-            if (!landingId && visibleIds.length === 0) {
-                const preferred = fallbackOnScreenVideoId(
-                    flatForRenderRef.current,
+            if (!landingId) {
+                const rows = flatForRenderRef.current;
+                const preferred = recoverFeedVideoLandingId(
+                    rows,
+                    visibleIds,
                     partialIds,
-                    partialIds[0] ?? null,
+                    onScreenIds,
                     feedScrollGoingDownRef.current,
                 );
-                if (preferred) {
+                const preferredConfirmedVisible = Boolean(
+                    preferred && visibleIds.includes(String(preferred)),
+                );
+                if (
+                    preferred &&
+                    (preferredConfirmedVisible ||
+                        !shouldSilenceFeedVideoForViewport(
+                            rows,
+                            getFeedListPrefixLayout(
+                                rows,
+                                feedListCardWidthRef.current,
+                                feedListPaddingTopRef.current + feedListHeaderHeightRef.current,
+                            ),
+                            preferred,
+                            feedScrollYRef.current,
+                            feedViewportHeightRef.current,
+                        ))
+                ) {
                     landingId = preferred;
                     lastViewableVideoPostIdRef.current = preferred;
+                    console.log(`[feed-video] settle recover postId=${preferred}`);
                 }
             }
         }
@@ -3795,7 +3822,12 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             const targetId = String(landingId);
             feedVideoSettleTimerRef.current = setTimeout(() => {
                 feedVideoSettleTimerRef.current = null;
-                if (feedScrollingRef.current || feedFingerDownRef.current) return;
+                if (feedScrollingRef.current || feedFingerDownRef.current) {
+                    // A trailing Android settle event re-raised the scroll gate. Do not
+                    // drop the landing clip — arm another rest pass so N+1 still mounts.
+                    armFeedScrollSettleRef.current();
+                    return;
+                }
                 if (!feedAutoplayAllowedRef.current || feedAutoplayOverlayBlocks()) return;
                 scheduleActiveFeedVideoRef.current(targetId, true);
             }, FEED_VIDEO_SETTLE_DEBOUNCE_MS);
@@ -3884,6 +3916,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             releaseFeedScroll();
         }, FEED_SCROLL_SETTLE_MS);
     };
+    armFeedScrollSettleRef.current = armFeedScrollSettle;
 
     const markFeedScrolling = (scrolling: boolean = true) => {
         if (autoplayTimerRef.current) {
@@ -3958,6 +3991,17 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             for (const token of viewableItems) {
                 if (!token.isViewable || !token.item || token.item.kind !== 'post') continue;
                 visiblePostIds.push(String(token.item.post.id));
+            }
+            // Android pagination / row-height commits can emit a single empty
+            // viewability pass while a card is still filling the viewport. Wiping
+            // the last known ids made settle land on video=none and froze every
+            // later MP4 until the feed remounted.
+            if (
+                visiblePostIds.length === 0 &&
+                flatForRenderRef.current.length > 0 &&
+                lastVisiblePostIdsRef.current.length > 0
+            ) {
+                return;
             }
             syncSeenDwellRef.current(visiblePostIds);
             setVisibleFeedPostIds(visiblePostIds);
@@ -4036,7 +4080,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 );
             }
 
-            if (nextId) {
+            if (nextId && !visiblePostIds.includes(String(nextId))) {
                 const rows = flatForRenderRef.current;
                 if (
                     shouldSilenceFeedVideoForViewport(
@@ -4055,6 +4099,32 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 }
             }
 
+            if (!nextId) {
+                const recovered = recoverFeedVideoLandingId(
+                    flatForRenderRef.current,
+                    visiblePostIds,
+                    lastPartialPostIdsRef.current,
+                    lastOnScreenPostIdsRef.current,
+                    feedScrollGoingDownRef.current,
+                );
+                if (
+                    recovered &&
+                    (visiblePostIds.includes(String(recovered)) ||
+                        !shouldSilenceFeedVideoForViewport(
+                            flatForRenderRef.current,
+                            getFeedListPrefixLayout(
+                                flatForRenderRef.current,
+                                feedListCardWidthRef.current,
+                                feedListPaddingTopRef.current + feedListHeaderHeightRef.current,
+                            ),
+                            recovered,
+                            feedScrollYRef.current,
+                            feedViewportHeightRef.current,
+                        ))
+                ) {
+                    nextId = recovered;
+                }
+            }
             lastViewableVideoPostIdRef.current = nextId;
             // If no video is viewable anymore, stop audio immediately even while coasting
             // past the last MP4 onto trailing text-only cards.
@@ -4099,14 +4169,35 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 if (!token.isViewable || !token.item || token.item.kind !== 'post') continue;
                 ids.push(String(token.item.post.id));
             }
+            if (
+                ids.length === 0 &&
+                flatForRenderRef.current.length > 0 &&
+                lastOnScreenPostIdsRef.current.length > 0
+            ) {
+                return;
+            }
             lastOnScreenPostIdsRef.current = ids;
             setOnScreenFeedPostIds(ids);
             // Hard stop if the active video card scrolled completely off-screen.
+            // Keep lastViewableVideoPostId: the 35% callback may already have named
+            // the incoming MP4, and wiping it here left settle with video=none.
             const activeId = activeVideoPostIdRef.current;
             if (activeId && !ids.includes(String(activeId))) {
-                lastViewableVideoPostIdRef.current = null;
                 setFeedAudioFocusPostId(null);
                 scheduleActiveFeedVideoRef.current(null, true);
+                if (!feedScrollingRef.current && !feedFingerDownRef.current) {
+                    const recovered = recoverFeedVideoLandingId(
+                        flatForRenderRef.current,
+                        lastVisiblePostIdsRef.current,
+                        lastPartialPostIdsRef.current,
+                        ids,
+                        feedScrollGoingDownRef.current,
+                    );
+                    if (recovered) {
+                        lastViewableVideoPostIdRef.current = recovered;
+                        scheduleActiveFeedVideoRef.current(recovered, true);
+                    }
+                }
             }
         },
     ).current;
@@ -4125,6 +4216,13 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             for (const token of viewableItems) {
                 if (!token.isViewable || !token.item || token.item.kind !== 'post') continue;
                 ids.push(String(token.item.post.id));
+            }
+            if (
+                ids.length === 0 &&
+                flatForRenderRef.current.length > 0 &&
+                lastPartialPostIdsRef.current.length > 0
+            ) {
+                return;
             }
             lastPartialPostIdsRef.current = ids;
         },
@@ -6020,6 +6118,28 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 setEnd(walkCursor == null);
                 requestAnimationFrame(() => {
                     requestAnimationFrame(() => {
+                        // Pagination appends rows without a scroll. If the previous
+                        // owner was released during that handoff, re-arm the MP4
+                        // that is still sitting in the viewport.
+                        if (
+                            !feedScrollingRef.current &&
+                            !feedFingerDownRef.current &&
+                            !activeVideoPostIdRef.current &&
+                            feedAutoplayAllowedRef.current &&
+                            !feedAutoplayOverlayBlocks()
+                        ) {
+                            const recovered = recoverFeedVideoLandingId(
+                                flatForRenderRef.current,
+                                lastVisiblePostIdsRef.current,
+                                lastPartialPostIdsRef.current,
+                                lastOnScreenPostIdsRef.current,
+                                feedScrollGoingDownRef.current,
+                            );
+                            if (recovered) {
+                                lastViewableVideoPostIdRef.current = recovered;
+                                scheduleActiveFeedVideoRef.current(recovered, true);
+                            }
+                        }
                         const tPainted = performance.now();
                         const b = perfCommitBreakdownRef.current;
                         const rendersTotal = feedScreenRenderCountRef.current - rendersAtStart;
@@ -6066,6 +6186,10 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         prevFeedScopeRef.current = feedFetchFilter;
         resetFeedListLayoutBookkeeping();
         loadedCursorsRef.current = new Set();
+        lastViewableVideoPostIdRef.current = null;
+        activeVideoPostIdRef.current = null;
+        setActiveFeedVideoPostId(null);
+        setFeedAudioFocusPostId(null);
         setPages([]);
         setCursor(0);
         setEnd(false);
@@ -7047,11 +7171,39 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             return;
         }
         if (!feedAutoplayAllowed || !feedHasPosts) return;
-        const preferred =
+        const preferredCandidate =
             pendingCreatedAutoplayIdRef.current ??
             lastViewableVideoPostIdRef.current ??
             getActiveFeedVideoPostId();
+        const preferredOnScreen =
+            preferredCandidate != null &&
+            feedPostIdIsOnScreen(
+                String(preferredCandidate),
+                lastOnScreenPostIdsRef.current,
+                lastPartialPostIdsRef.current,
+            );
+        const preferred = preferredOnScreen || pendingCreatedAutoplayIdRef.current
+            ? preferredCandidate
+            : null;
         if (!preferred) {
+            if (
+                feedViewabilitySeenRef.current &&
+                !feedScrollingRef.current &&
+                !feedFingerDownRef.current
+            ) {
+                const recovered = recoverFeedVideoLandingId(
+                    flatForRenderRef.current,
+                    lastVisiblePostIdsRef.current,
+                    lastPartialPostIdsRef.current,
+                    lastOnScreenPostIdsRef.current,
+                    feedScrollGoingDownRef.current,
+                );
+                if (recovered) {
+                    lastViewableVideoPostIdRef.current = recovered;
+                    scheduleActiveFeedVideoRef.current(recovered, true);
+                    return;
+                }
+            }
             scheduleFirstFeedVideoSeedRef.current();
             return;
         }

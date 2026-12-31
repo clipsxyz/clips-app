@@ -233,3 +233,47 @@ export function shouldSilenceFeedVideoForViewport(
     const cRatio = cVisible / cLen;
     return (cRatio >= 0.75 && vCoverage < 0.48) || (vCoverage < 0.35 && vRatio < 0.45);
 }
+
+/** Video post ids, in feed order, among the given candidate ids. */
+export function videoPostIdsInOrder(
+    rows: FeedListLayoutRow[],
+    candidateIds: string[],
+): string[] {
+    if (!candidateIds.length || rows.length === 0) return [];
+    const wanted = new Set(candidateIds.map(String));
+    const ids: string[] = [];
+    for (const row of rows) {
+        if (row.kind !== 'post' || !row.post) continue;
+        const id = String(row.post.id);
+        if (!wanted.has(id)) continue;
+        if (!postHasVideoMedia(row.post)) continue;
+        ids.push(id);
+    }
+    return ids;
+}
+
+/**
+ * Recover the MP4 that should own playback after a missed viewability handoff.
+ *
+ * Prefer videos that already passed the 35% coverage test. Only fall back to
+ * partial / 1% on-screen videos when that stricter list is empty, so a still or
+ * text card filling the viewport cannot leak audio from a sliver of the next clip.
+ */
+export function recoverFeedVideoLandingId(
+    rows: FeedListLayoutRow[],
+    visibleIds: string[],
+    partialIds: string[],
+    onScreenIds: string[],
+    goingDown: boolean,
+): string | null {
+    const pick = (ids: string[]): string | null => {
+        if (!ids.length) return null;
+        return goingDown ? ids[ids.length - 1] : ids[0];
+    };
+    if (visibleIds.length > 0) {
+        return pick(videoPostIdsInOrder(rows, visibleIds));
+    }
+    const partialVideos = videoPostIdsInOrder(rows, partialIds);
+    if (partialVideos.length) return pick(partialVideos);
+    return pick(videoPostIdsInOrder(rows, onScreenIds));
+}
