@@ -61,6 +61,10 @@ import UserTaggingModalNative from './UserTaggingModal.native';
 import StorySafeVideo from './stories/StorySafeVideo.native';
 import { ox } from '../constants/nativeOpticalScale';
 
+/** Same page canvas as Discover: black hero, soft violet at the bottom. */
+const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
+const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
+
 type Props = {
     visible: boolean;
     post: Post | null;
@@ -446,21 +450,27 @@ export default function ShareToStoriesModal({
             setAlreadyLive(true);
             emitStoriesRefresh();
             overlay.success('The post is now live in Shorts.');
-            gazetteerAlert('Shared to Shorts', 'The post is now live in Shorts.');
+            gazetteerAlert('Shared to Shorts', 'The post is now live in Shorts.', undefined, {
+                tone: 'feed',
+            });
         } catch (e) {
             const message = e instanceof Error ? e.message : '';
             if (/already on your Stories/i.test(message)) {
                 rememberPostSharedToStories(String(user.id), post.id);
                 setAlreadyLive(true);
                 if (overlay) overlay.dismiss();
-                gazetteerAlert('Already on Shorts', STORY_SHARE_STILL_LIVE_MESSAGE);
+                gazetteerAlert('Already on Shorts', STORY_SHARE_STILL_LIVE_MESSAGE, undefined, {
+                    tone: 'feed',
+                });
                 return;
             }
             console.error('Failed to share to stories:', e);
             if (overlay) {
                 overlay.error('Failed to share to Shorts. Please try again.');
             }
-            gazetteerAlert('Could not share', 'Failed to share to Shorts. Please try again.');
+            gazetteerAlert('Could not share', 'Failed to share to Shorts. Please try again.', undefined, {
+                tone: 'feed',
+            });
         } finally {
             setIsSharing(false);
         }
@@ -525,24 +535,9 @@ export default function ShareToStoriesModal({
             ? Math.max(0, keyboardHeight - resizedByKeyboard)
             : 0;
     const previewBox = useMemo(() => {
-        const padX = ox(36) * 2;
-        const padY = ox(8) * 2;
-        const availW = Math.max(0, stageBox.width - padX);
-        const availH = Math.max(0, stageBox.height - padY);
-        if (availW <= 0 || availH <= 0) return { width: 0, height: 0 };
-        const minH = Math.min(ox(188), availH);
-        const maxW = Math.min(320, availW);
-        let width = maxW;
-        let height = width * (16 / 9);
-        if (height > availH) {
-            height = availH;
-            width = height * (9 / 16);
-        }
-        height = Math.max(height, minH);
-        if (height > availH) {
-            height = availH;
-            width = Math.min(availW, height * (9 / 16));
-        }
+        const width = Math.max(0, stageBox.width);
+        const height = Math.max(0, stageBox.height);
+        if (width <= 0 || height <= 0) return { width: 0, height: 0 };
         return { width, height };
     }, [stageBox.height, stageBox.width]);
 
@@ -566,7 +561,8 @@ export default function ShareToStoriesModal({
                 onDismiss={onDismiss}
             >
                 <LinearGradient
-                    colors={['#1a1208', '#0b0b10', '#07070c']}
+                    colors={[...DISCOVER_CANVAS_COLORS]}
+                    locations={[...DISCOVER_CANVAS_LOCATIONS]}
                     start={{ x: 0.5, y: 0 }}
                     end={{ x: 0.5, y: 1 }}
                     style={styles.root}
@@ -637,10 +633,11 @@ export default function ShareToStoriesModal({
                                     colors={
                                         showTextCard
                                             ? previewColors
-                                            : ['#2a2118', '#14141c', '#0b0b12']
+                                            : [...DISCOVER_CANVAS_COLORS]
                                     }
-                                    start={{ x: 0.2, y: 0 }}
-                                    end={{ x: 0.8, y: 1 }}
+                                    locations={showTextCard ? undefined : [...DISCOVER_CANVAS_LOCATIONS]}
+                                    start={{ x: 0.5, y: 0 }}
+                                    end={{ x: 0.5, y: 1 }}
                                     style={styles.stageBackdrop}
                                 />
                             )}
@@ -656,7 +653,6 @@ export default function ShareToStoriesModal({
                                         ? {
                                               width: previewBox.width,
                                               height: previewBox.height,
-                                              minHeight: Math.min(ox(188), previewBox.height),
                                           }
                                         : { minHeight: ox(188) },
                                 ]}
@@ -861,7 +857,7 @@ const styles = StyleSheet.create({
     tagOverlay: {
         ...StyleSheet.absoluteFillObject,
         zIndex: 30,
-        backgroundColor: '#07070c',
+        backgroundColor: '#000000',
     },
     topBar: {
         flexDirection: 'row',
@@ -901,10 +897,10 @@ const styles = StyleSheet.create({
     },
     stage: {
         flex: 1,
-        alignItems: 'center',
+        alignItems: 'stretch',
         justifyContent: 'center',
-        paddingHorizontal: ox(36),
-        paddingVertical: ox(8),
+        paddingHorizontal: 0,
+        paddingVertical: 0,
         overflow: 'hidden',
     },
     stageBackdrop: {
@@ -912,9 +908,9 @@ const styles = StyleSheet.create({
     },
     previewCard: {
         width: '100%',
-        maxWidth: 320,
+        alignSelf: 'stretch',
         minHeight: ox(188),
-        borderRadius: 16,
+        borderRadius: 0,
         overflow: 'hidden',
         backgroundColor: '#1a1a22',
         zIndex: 2,
