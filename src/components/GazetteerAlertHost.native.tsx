@@ -31,6 +31,7 @@ export default function GazetteerAlertHost() {
                 subtitle={request.message}
                 options={request.options}
                 cancelLabel={request.cancelText}
+                tone={request.tone === 'comment' ? 'comment' : 'default'}
                 onWillSelect={() => {
                     pickedRef.current = true;
                 }}
@@ -56,6 +57,7 @@ export default function GazetteerAlertHost() {
             cancelButtonText={request.cancelText}
             showCancelButton={request.showCancel}
             confirmDestructive={request.destructive}
+            tone={request.tone === 'feed' ? 'feed' : 'default'}
             onConfirm={() => {
                 const current = requestRef.current;
                 if (!current || current.id !== request.id) return;

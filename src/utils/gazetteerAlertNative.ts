@@ -13,6 +13,8 @@ export type GazetteerAlertButton = {
 export type GazetteerAlertOptions = {
     cancelable?: boolean;
     onDismiss?: () => void;
+    /** Flat monochrome comment action sheet. Other menus keep the default Gazetteer look. */
+    tone?: 'default' | 'comment' | 'feed';
 };
 
 type AlertRequest = {
@@ -25,6 +27,7 @@ type AlertRequest = {
     cancelText: string;
     showCancel: boolean;
     destructive: boolean;
+    tone?: 'default' | 'feed';
     onConfirm?: () => void;
     onDismiss?: () => void;
 };
@@ -36,6 +39,7 @@ type MenuRequest = {
     message?: string;
     cancelText: string;
     options: MenuChoice[];
+    tone?: 'default' | 'comment';
     onDismiss?: () => void;
 };
 
@@ -106,6 +110,7 @@ export function gazetteerAlert(
             cancelText: cancels[0]?.text || 'Cancel',
             showCancel: cancels.length > 0,
             destructive,
+            tone: options?.tone === 'feed' ? 'feed' : 'default',
             onConfirm: () => confirm.onPress?.(),
             onDismiss: () => {
                 if (cancels.length === 0) confirm.onPress?.();
@@ -121,6 +126,7 @@ export function gazetteerAlert(
         title,
         message: body,
         cancelText: cancels[0]?.text || 'Cancel',
+        tone: options?.tone === 'comment' ? 'comment' : 'default',
         options: actions.map((button) => ({
             label: button.text || 'OK',
             destructive: button.style === 'destructive',

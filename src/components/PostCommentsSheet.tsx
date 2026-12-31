@@ -26,7 +26,6 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
 import {
-    UCL_CANVAS_NAVY,
     UCL_TEXT_PLACEHOLDER,
     UCL_TEXT_PRIMARY,
     UCL_TEXT_SECONDARY,
@@ -37,7 +36,6 @@ import FeedChevronIcon from './FeedChevronIcon.native';
 import FeedCloseIcon from './FeedCloseIcon.native';
 import FeedLikeThumbsIcon from './FeedLikeThumbsIcon.native';
 import FeedMessageSquareIcon from './FeedMessageSquareIcon.native';
-import FeedSendIcon from './FeedSendIcon.native';
 import FeedSmileIcon from './FeedSmileIcon.native';
 import { resolveAvatarDimensions } from './avatarProps';
 import { getAvatarForHandle } from '../api/users';
@@ -64,6 +62,7 @@ const COMMENT_EMOJIS = [
     '😀', '😃', '😄', '😊', '🥰', '😍', '🤩', '😘', '😂', '🤣', '😅', '🙂', '😉', '😎', '🤔',
     '👍', '👏', '❤️', '🧡', '💛', '💚', '💙', '💜', '🔥', '✨', '🙌', '🙏',
 ];
+const QUICK_REACTION_EMOJIS = ['❤️', '🙌', '🔥', '👏', '😂', '😍', '😮', '😢'] as const;
 const HANDLE_REGEX = /\b[A-Za-z0-9._-]+@[A-Za-z0-9_-]+\b/g;
 /** Same page canvas as Discover: black hero, soft violet at the bottom. */
 const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
@@ -355,7 +354,7 @@ function CommentItem({
             });
         }
         buttons.push({ text: 'Cancel', style: 'cancel' });
-        gazetteerAlert(isReply ? 'Reply' : 'Comment', undefined, buttons);
+        gazetteerAlert(isReply ? 'Reply' : 'Comment', undefined, buttons, { tone: 'comment' });
     };
 
     const body = comment.text || '';
@@ -597,6 +596,14 @@ function CommentInput({
     };
 
     const InputComponent = useSheetTextInput ? BottomSheetTextInput : TextInput;
+    const hasDraft = text.trim().length > 0;
+
+    const handleInsertMention = () => {
+        const current = draftRef.current;
+        const prefix = current.length > 0 && !/\s$/.test(current) ? ' @' : '@';
+        applyDraft(current + prefix);
+        requestAnimationFrame(() => inputRef.current?.focus());
+    };
 
     return (
         <View style={[styles.commentInputShell, embedded && styles.commentInputShellEmbedded]}>
@@ -606,7 +613,7 @@ function CommentInput({
                         Replying to {replyingToHandle}
                     </Text>
                     <TouchableOpacity onPress={onCancelReply} hitSlop={8} accessibilityLabel="Cancel reply">
-                        <FeedCloseIcon size={16} color={P.text} />
+                        <FeedCloseIcon size={16} color="rgba(255,255,255,0.72)" />
                     </TouchableOpacity>
                 </View>
             ) : null}
@@ -626,38 +633,43 @@ function CommentInput({
                         ))}
                     </View>
                 </View>
+            ) : !embedded ? (
+                <View style={styles.quickEmojiStrip}>
+                    {QUICK_REACTION_EMOJIS.map((emoji) => (
+                        <Pressable
+                            key={emoji}
+                            style={({ pressed }) => [
+                                styles.quickEmojiBtn,
+                                pressed && styles.quickEmojiBtnPressed,
+                            ]}
+                            onPress={() => {
+                                applyDraft(draftRef.current + emoji);
+                                requestAnimationFrame(() => inputRef.current?.focus());
+                            }}
+                            hitSlop={4}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Add ${emoji} emoji`}
+                        >
+                            <Text style={styles.quickEmojiText}>{emoji}</Text>
+                        </Pressable>
+                    ))}
+                </View>
             ) : null}
             <View style={[styles.commentInputRow, embedded && styles.commentInputRowEmbedded]}>
-                <CommentAvatarRing size="sm" gap={embedded ? 0 : 12} centered={embedded}>
-                    <Avatar src={user?.avatarUrl} name={user?.name || 'User'} size="sm" />
-                </CommentAvatarRing>
-                <Pressable
-                    style={[
-                        styles.emojiToggle,
-                        embedded && styles.emojiToggleEmbedded,
-                        showEmojiPicker && styles.emojiToggleActive,
-                    ]}
-                    onPress={() => setShowEmojiPicker((open) => !open)}
-                    hitSlop={8}
-                    accessibilityRole="button"
-                    accessibilityLabel="Emoji"
-                >
-                    <FeedSmileIcon
-                        size={20}
-                        color={showEmojiPicker ? '#FFFFFF' : P.muted}
-                    />
-                </Pressable>
+                <View style={styles.composerAvatarWrap}>
+                    <Avatar src={user?.avatarUrl} name={user?.name || 'User'} size={34} hideBorder />
+                </View>
                 <View
                     style={[
-                        styles.commentInputGradientWrap,
-                        embedded && styles.commentInputGradientWrapEmbedded,
+                        styles.commentInputPill,
+                        embedded && styles.commentInputPillEmbedded,
                     ]}
                 >
                     <InputComponent
                         ref={inputRef as any}
                         style={[styles.commentInput, embedded && styles.commentInputEmbedded]}
                         placeholder={placeholder}
-                        placeholderTextColor={P.placeholder}
+                        placeholderTextColor="rgba(255,255,255,0.5)"
                         value={text}
                         onChangeText={applyDraft}
                         onChange={(event) => applyDraft(event.nativeEvent.text)}
@@ -668,20 +680,53 @@ function CommentInput({
                         onBlur={onBlur}
                         onSubmitEditing={handleSubmit}
                     />
+                    <View style={styles.composerTrailingActions}>
+                        {!hasDraft ? (
+                            <Pressable
+                                style={({ pressed }) => [
+                                    styles.composerIconBtn,
+                                    pressed && styles.composerIconBtnPressed,
+                                ]}
+                                onPress={handleInsertMention}
+                                hitSlop={6}
+                                accessibilityRole="button"
+                                accessibilityLabel="Mention user"
+                            >
+                                <Icon name="at-outline" size={20} color="rgba(255,255,255,0.72)" />
+                            </Pressable>
+                        ) : null}
+                        <Pressable
+                            style={({ pressed }) => [
+                                styles.composerIconBtn,
+                                showEmojiPicker && styles.composerIconBtnActive,
+                                pressed && styles.composerIconBtnPressed,
+                            ]}
+                            onPress={() => setShowEmojiPicker((open) => !open)}
+                            hitSlop={6}
+                            accessibilityRole="button"
+                            accessibilityLabel="Emoji"
+                        >
+                            <FeedSmileIcon
+                                size={20}
+                                color={showEmojiPicker ? '#FFFFFF' : 'rgba(255,255,255,0.72)'}
+                            />
+                        </Pressable>
+                        {hasDraft ? (
+                            <Pressable
+                                style={[
+                                    styles.sendButtonPill,
+                                    !canSend && styles.sendButtonDisabled,
+                                ]}
+                                onPressIn={handleSubmit}
+                                accessibilityRole="button"
+                                accessibilityLabel="Send comment"
+                                accessibilityState={{ disabled: !canSend }}
+                            >
+                                <Icon name="arrow-up" size={17} color="#0A0A0A" />
+                            </Pressable>
+                        ) : null}
+                    </View>
                 </View>
-                <Pressable
-                    style={[
-                        styles.sendButton,
-                        embedded && styles.sendButtonEmbedded,
-                        !canSend && styles.sendButtonDisabled,
-                    ]}
-                    onPressIn={handleSubmit}
-                    accessibilityRole="button"
-                    accessibilityLabel="Send comment"
-                    accessibilityState={{ disabled: !canSend }}
-                >
-                    <FeedSendIcon size={16} color={UCL_CANVAS_NAVY} />
-                </Pressable>
             </View>
         </View>
     );
@@ -1755,7 +1800,9 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     footerSolid: {
-        backgroundColor: 'transparent',
+        backgroundColor: '#141416',
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: 'rgba(255,255,255,0.08)',
         paddingBottom: 8,
     },
     modalOverlay: {
@@ -2262,39 +2309,41 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         paddingHorizontal: 0,
         paddingVertical: 8,
-        gap: 12,
     },
-    emojiToggleEmbedded: {
-        width: 44,
-        height: 44,
-        marginRight: 0,
-        padding: 0,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    commentInputGradientWrapEmbedded: {
-        marginRight: 0,
-        height: 44,
-        justifyContent: 'center',
+    commentInputPillEmbedded: {
+        minHeight: 42,
     },
     commentInputEmbedded: {
-        paddingVertical: 0,
+        paddingVertical: 8,
         textAlignVertical: 'center',
         includeFontPadding: false,
     },
-    sendButtonEmbedded: {
-        width: 44,
-        height: 44,
-        marginLeft: 0,
-        padding: 0,
-        borderRadius: 22,
+    quickEmojiStrip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 14,
+        paddingTop: 8,
+        paddingBottom: 2,
+    },
+    quickEmojiBtn: {
+        width: 34,
+        height: 30,
         alignItems: 'center',
         justifyContent: 'center',
+        borderRadius: 15,
+    },
+    quickEmojiBtnPressed: {
+        backgroundColor: 'rgba(255,255,255,0.08)',
+    },
+    quickEmojiText: {
+        fontSize: 20,
+        lineHeight: 24,
     },
     emojiPickerWrap: {
         maxHeight: 148,
         borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: '#FFFFFF',
+        borderBottomColor: 'rgba(255,255,255,0.08)',
         paddingHorizontal: 8,
         paddingVertical: 8,
     },
@@ -2317,36 +2366,62 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 12,
-        paddingVertical: 12,
+        paddingTop: 8,
+        paddingBottom: 8,
     },
-    emojiToggle: {
-        padding: 8,
-        borderRadius: 8,
-        marginRight: 12,
+    composerAvatarWrap: {
+        marginRight: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
     },
-    emojiToggleActive: {
-        backgroundColor: 'rgba(255,255,255,0.12)',
-    },
-    commentInputGradientWrap: {
+    commentInputPill: {
         flex: 1,
-        borderRadius: 999,
-        backgroundColor: 'rgba(30, 19, 68, 0.95)',
-        borderWidth: 1,
-        borderColor: '#FFFFFF',
-        marginRight: 8,
+        minHeight: 42,
+        flexDirection: 'row',
+        alignItems: 'center',
+        borderRadius: 22,
+        backgroundColor: '#242426',
+        paddingLeft: 16,
+        paddingRight: 6,
     },
     commentInput: {
-        paddingHorizontal: 16,
-        paddingVertical: 10,
-        color: SHEET_CREAM,
-        fontSize: 14,
+        flex: 1,
+        minWidth: 0,
+        paddingVertical: 9,
+        paddingRight: 6,
+        color: '#FFFFFF',
+        fontSize: 14.5,
     },
-    sendButton: {
-        padding: 10,
-        borderRadius: 12,
-        backgroundColor: UCL_TEXT_PRIMARY,
+    composerTrailingActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 2,
+        flexShrink: 0,
+    },
+    composerIconBtn: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    composerIconBtnActive: {
+        backgroundColor: 'rgba(255,255,255,0.12)',
+    },
+    composerIconBtnPressed: {
+        opacity: 0.65,
+    },
+    sendButtonPill: {
+        width: 30,
+        height: 30,
+        borderRadius: 15,
+        backgroundColor: '#FFFFFF',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginLeft: 2,
     },
     sendButtonDisabled: {
-        opacity: 0.5,
+        opacity: 0.45,
     },
 });

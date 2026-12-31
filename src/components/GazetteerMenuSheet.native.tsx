@@ -34,7 +34,7 @@ type Props = {
     options: GazetteerMenuOption[];
     cancelLabel?: string;
     /** Your Shorts chip aesthetic — spectrum edge + glass pills. */
-    tone?: 'default' | 'shorts' | 'feed';
+    tone?: 'default' | 'shorts' | 'feed' | 'comment';
     /** Runs before the sheet closes when a row is chosen, so cancel is not treated as a selection. */
     onWillSelect?: () => void;
     onDismiss: () => void;
@@ -53,6 +53,7 @@ export default function GazetteerMenuSheet({
 }: Props) {
     const shortsTone = tone === 'shorts';
     const feedTone = tone === 'feed';
+    const commentTone = tone === 'comment';
     const canvasTone = shortsTone || feedTone;
     const insets = useSafeAreaInsets();
     const { width } = useWindowDimensions();
@@ -90,6 +91,70 @@ export default function GazetteerMenuSheet({
     }, [visible, fade, rise]);
 
     if (!visible) return null;
+
+    if (commentTone) {
+        return (
+            <Modal visible transparent animationType="fade" onRequestClose={onDismiss} statusBarTranslucent>
+                <View style={styles.overlay}>
+                    <TouchableOpacity
+                        style={[styles.backdrop, styles.backdropComment]}
+                        activeOpacity={1}
+                        onPress={onDismiss}
+                    />
+                    <Animated.View
+                        style={[
+                            styles.sheetComment,
+                            {
+                                paddingBottom: Math.max(insets.bottom, 12),
+                                opacity: fade,
+                                transform: [{ translateY: rise }],
+                            },
+                        ]}
+                    >
+                        <View style={styles.handleWrapComment}>
+                            <View style={styles.handleComment} />
+                        </View>
+                        <Text style={styles.titleComment}>{title}</Text>
+                        {subtitle ? <Text style={styles.subtitleComment}>{subtitle}</Text> : null}
+                        <View style={styles.headerDividerComment} />
+                        <ScrollView style={styles.optionsScrollComment} bounces={false}>
+                            {options.map((option, index) => (
+                                <TouchableOpacity
+                                    key={`${index}-${option.label}`}
+                                    style={styles.optionRowComment}
+                                    onPress={() => {
+                                        onWillSelect?.();
+                                        onDismiss();
+                                        setTimeout(() => option.onPress(), 80);
+                                    }}
+                                    activeOpacity={0.7}
+                                    accessibilityRole="button"
+                                >
+                                    <Text
+                                        style={[
+                                            styles.optionTextComment,
+                                            option.destructive ? styles.optionTextCommentDestructive : null,
+                                        ]}
+                                    >
+                                        {option.label}
+                                    </Text>
+                                </TouchableOpacity>
+                            ))}
+                        </ScrollView>
+                        <View style={styles.cancelGapComment} />
+                        <TouchableOpacity
+                            style={styles.cancelRowComment}
+                            onPress={onDismiss}
+                            activeOpacity={0.7}
+                            accessibilityRole="button"
+                        >
+                            <Text style={styles.cancelTextComment}>{cancelLabel}</Text>
+                        </TouchableOpacity>
+                    </Animated.View>
+                </View>
+            </Modal>
+        );
+    }
 
     const body = (
         <>
@@ -412,5 +477,83 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 16,
         fontWeight: '700',
+    },
+    backdropComment: {
+        backgroundColor: 'rgba(0,0,0,0.65)',
+    },
+    sheetComment: {
+        width: '100%',
+        alignSelf: 'stretch',
+        maxHeight: '78%',
+        borderTopLeftRadius: 16,
+        borderTopRightRadius: 16,
+        overflow: 'hidden',
+        backgroundColor: '#141416',
+    },
+    handleWrapComment: {
+        alignItems: 'center',
+        paddingTop: 10,
+        paddingBottom: 8,
+    },
+    handleComment: {
+        width: 36,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: 'rgba(255,255,255,0.22)',
+    },
+    titleComment: {
+        fontSize: 14,
+        fontWeight: '500',
+        color: 'rgba(255,255,255,0.55)',
+        textAlign: 'center',
+        paddingHorizontal: 20,
+        paddingBottom: 10,
+    },
+    subtitleComment: {
+        fontSize: 13,
+        color: 'rgba(255,255,255,0.45)',
+        textAlign: 'center',
+        paddingHorizontal: 20,
+        paddingBottom: 8,
+    },
+    headerDividerComment: {
+        height: StyleSheet.hairlineWidth,
+        backgroundColor: 'rgba(255,255,255,0.08)',
+    },
+    optionsScrollComment: {
+        maxHeight: 320,
+    },
+    optionRowComment: {
+        minHeight: 52,
+        paddingHorizontal: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    optionTextComment: {
+        fontSize: 16,
+        fontWeight: '500',
+        color: '#FFFFFF',
+        textAlign: 'center',
+    },
+    optionTextCommentDestructive: {
+        color: '#FF453A',
+    },
+    cancelGapComment: {
+        height: 8,
+        backgroundColor: '#0D0D0F',
+        marginTop: 4,
+    },
+    cancelRowComment: {
+        minHeight: 52,
+        paddingHorizontal: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#141416',
+    },
+    cancelTextComment: {
+        fontSize: 16,
+        fontWeight: '600',
+        color: '#FFFFFF',
+        textAlign: 'center',
     },
 });
