@@ -6,13 +6,15 @@ import {
     StyleSheet,
     Image,
     TouchableOpacity,
+    Pressable,
     ActivityIndicator,
     ScrollView,
-    KeyboardAvoidingView,
     Platform,
     DeviceEventEmitter,
     useWindowDimensions,
+    type GestureResponderEvent,
 } from 'react-native';
+import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,9 +28,16 @@ import {
     reclipPost,
     setReclipState,
     upsertLocalPost,
+    toggleFollowForPost,
 } from '../api/posts';
+import { getAvatarForHandle } from '../api/users';
 import { blockUser } from '../api/messages';
-import { getCollectionsForPost, getPostFromCollectionPreviews, savePostToDefaultCollection, unsavePost } from '../api/collections';
+import {
+    getCollectionsForPost,
+    getPostFromCollectionPreviews,
+    savePostToDefaultCollection,
+    unsavePost,
+} from '../api/collections';
 import {
     markFeedPostArchivedMobile,
     hasPostNotificationsPrefMobile,
@@ -39,10 +48,20 @@ import FeedPostMedia from '../components/FeedPostMedia.native';
 import BoostSelectionModal from '../components/BoostSelectionModal.native';
 import VideoMuteToggle from '../components/VideoMuteToggle.native';
 import FeedMediaCarouselThumbs from '../components/FeedMediaCarouselThumbs.native';
-import FeedPostHeader from '../components/FeedPostHeader.native';
-import FeedCaptionText from '../components/FeedCaptionText.native';
-import FeedEngagementRow from '../components/FeedEngagementRow';
-import FeedTextOnlyFeedLayout from '../components/FeedTextOnlyFeedLayout.native';
+import StoryRingAvatar from '../components/StoryRingAvatar.native';
+import VerifiedBadge from '../components/VerifiedBadge.native';
+import TaggedAvatars from '../components/TaggedAvatars.native';
+import FeedStickerOverlays from '../components/FeedStickerOverlays.native';
+import FeedDoubleTapLikeBurst, {
+    FEED_LIKE_LOCATION_BURST_MS,
+} from '../components/FeedDoubleTapLikeBurst.native';
+import FeedLearnMoreSticker from '../components/FeedLearnMoreSticker.native';
+import InAppLinkBrowserSheet from '../components/InAppLinkBrowserSheet.native';
+import FeedLikeThumbsIcon from '../components/FeedLikeThumbsIcon.native';
+import FeedMessageSquareIcon from '../components/FeedMessageSquareIcon.native';
+import FeedRepeatIcon from '../components/FeedRepeatIcon.native';
+import FeedBookmarkIcon from '../components/FeedBookmarkIcon.native';
+import FeedLiveShareIcon from '../components/FeedLiveShareIcon.native';
 import {
     blockFeedAuthorMobile,
     hideFeedPostMobile,
@@ -50,18 +69,28 @@ import {
     muteFeedAuthorMobile,
 } from '../utils/feedContentPrefsMobile';
 import type { Post } from '../types';
-import { isTextOnlyPost, isVideoPost } from '../utils/effectiveTextPostStyleNative';
-import { applyEditedPostFields, getPostDisplayCaption } from '../utils/feedPostMeta';
-import { feedMediaHeight, RATIO_PORTRAIT_9_16 } from '../utils/mediaAspectRatio';
-import FeedShareModal from '../components/FeedShareModal';
 import {
-    FEED_CARD_BG,
-    FEED_CARD_HEADER_WRAP,
-    FEED_CARD_RADIUS,
-    FEED_CARD_SHELL_BORDER_COLOR,
-    FEED_CARD_SHELL_BORDER_WIDTH,
-    FEED_PAGE_BG,
-} from '../components/FeedPageLayout.native';
+    getPostBodyText,
+    isTextOnlyPost,
+    isVideoPost,
+} from '../utils/effectiveTextPostStyleNative';
+import {
+    applyEditedPostFields,
+    getPostDisplayCaption,
+    getReclipDisplay,
+    isCuratedPost,
+} from '../utils/feedPostMeta';
+import { isTextCardStyleId, TEXT_CARD_STYLES } from '../utils/textCardStyles';
+import { FEED_TEXT_CARD_FONT_NATIVE, feedTextCardType } from '../utils/textCardFeedType';
+import { extractFirstHttpUrl, normalizeHttpUrl } from '../utils/linkPreview';
+import { isLikelyLightTextColor } from '../utils/feedTextBubble';
+import {
+    isEditorialLongCopy,
+    splitEditorialTextCardCopy,
+} from '../utils/editorialTextCard';
+import { hasFinitePoint, safeLayoutNumber } from '../utils/safeLayoutNative';
+import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
+import FeedShareModal from '../components/FeedShareModal';
 import PostOverflowMenuModal from '../components/PostOverflowMenuModal';
 import DeletePostConfirmSheet from '../components/DeletePostConfirmSheet.native';
 import EditPostModal from '../components/EditPostModal.native';
@@ -71,7 +100,6 @@ import CreateGroupModal from '../components/CreateGroupModal.native';
 import PickGroupToInviteFeedUserModal from '../components/PickGroupToInviteFeedUserModal.native';
 import PostCommentsSheet from '../components/PostCommentsSheet';
 import { updatePost as apiUpdatePost } from '../api/client';
-import { toggleFollowForPost } from '../api/posts';
 import { flushScenesPostUpdates, setScenesPostUpdate } from '../utils/scenesPostSyncNative';
 import { ox } from '../constants/nativeOpticalScale';
 import { setActiveFeedVideoPostId } from '../utils/feedActiveVideoNative';
@@ -81,6 +109,294 @@ import {
     subscribeGlobalVideoMuted,
 } from '../utils/globalVideoMuteNative';
 
+const CANVAS_BG = '#000000';
+const DOUBLE_TAP_MS = 300;
+const ACTION_ICON_SIZE = ox(22);
+const RECLIP_INNER_SIZE = Math.round(ACTION_ICON_SIZE * 0.58);
+/** Instagram-style single-post media cap: 4:5 portrait max, 16:9 landscape min. */
+const MAX_PORTRAIT_HEIGHT_RATIO = 5 / 4;
+const MIN_LANDSCAPE_HEIGHT_RATIO = 9 / 16;
+
+function parseCreatedAtMs(value: number | string | null | undefined): number | null {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+        return value < 1e12 ? value * 1000 : value;
+    }
+    if (typeof value === 'string' && value.trim()) {
+        const asNum = Number(value);
+        if (Number.isFinite(asNum) && asNum > 0) {
+            return asNum < 1e12 ? asNum * 1000 : asNum;
+        }
+        const parsed = Date.parse(value);
+        if (!Number.isNaN(parsed)) return parsed;
+    }
+    return null;
+}
+
+/** Short timestamp for the author subtext row, e.g. `2w`, `3d`, `5h`, `now`. */
+function formatCompactAge(createdAt: number | string | null | undefined): string {
+    const ts = parseCreatedAtMs(createdAt);
+    if (ts == null) return '';
+    const seconds = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (seconds < 60) return 'now';
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return `${minutes}m`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `${hours}h`;
+    const days = Math.floor(hours / 24);
+    if (days < 7) return `${days}d`;
+    const weeks = Math.floor(days / 7);
+    if (weeks < 5) return `${weeks}w`;
+    const months = Math.floor(days / 30);
+    if (months < 12) return `${months}mo`;
+    return `${Math.max(1, Math.floor(days / 365))}y`;
+}
+
+/** Full muted timestamp below the action/meta block, e.g. `2 weeks ago`. */
+function formatLongRelativeAge(createdAt: number | string | null | undefined): string {
+    const ts = parseCreatedAtMs(createdAt);
+    if (ts == null) return '';
+    const seconds = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (seconds < 60) return 'Just now';
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'} ago`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'} ago`;
+    const days = Math.floor(hours / 24);
+    if (days < 7) return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+    const weeks = Math.floor(days / 7);
+    if (weeks < 5) return `${weeks} ${weeks === 1 ? 'week' : 'weeks'} ago`;
+    const months = Math.floor(days / 30);
+    if (months < 12) return `${months} ${months === 1 ? 'month' : 'months'} ago`;
+    const years = Math.max(1, Math.floor(days / 365));
+    return `${years} ${years === 1 ? 'year' : 'years'} ago`;
+}
+
+function cleanPlaceLabel(value?: string | null): string {
+    const cleaned = String(value || '')
+        .replace(/^(venue:|landmark:)/i, '')
+        .trim();
+    if (!cleaned || cleaned.toLowerCase() === 'unknown location' || cleaned.toLowerCase() === 'unknown') {
+        return '';
+    }
+    return cleaned;
+}
+
+function buildAuthorSubtext(post: Post): string {
+    const primaryLabel = cleanPlaceLabel(post.locationLabel).split(',')[0]?.trim() || '';
+    const place =
+        cleanPlaceLabel(post.locationLocal) ||
+        primaryLabel ||
+        cleanPlaceLabel(post.locationRegional) ||
+        cleanPlaceLabel(post.userRegional) ||
+        cleanPlaceLabel(post.userLocal);
+    const age = formatCompactAge(post.createdAt);
+    if (place && age) return `${place} · ${age}`;
+    return place || age;
+}
+
+function clampSinglePostMediaHeight(
+    width: number,
+    naturalW?: number | null,
+    naturalH?: number | null,
+    maxViewportHeight?: number,
+): number {
+    const ratioCapHeight = Math.round(width * MAX_PORTRAIT_HEIGHT_RATIO);
+    const maxAllowed =
+        maxViewportHeight && maxViewportHeight > 0
+            ? Math.min(ratioCapHeight, Math.max(Math.round(width * 0.75), Math.round(maxViewportHeight)))
+            : ratioCapHeight;
+    const minAllowed = Math.round(width * MIN_LANDSCAPE_HEIGHT_RATIO);
+
+    if (
+        typeof naturalW === 'number' &&
+        typeof naturalH === 'number' &&
+        Number.isFinite(naturalW) &&
+        Number.isFinite(naturalH) &&
+        naturalW > 0 &&
+        naturalH > 0
+    ) {
+        const scaled = Math.round((width * naturalH) / naturalW);
+        return Math.max(minAllowed, Math.min(maxAllowed, scaled));
+    }
+
+    return Math.min(width, maxAllowed);
+}
+
+function resolveDetailTextLinkUrl(post: Post): string | null {
+    const fromFields =
+        normalizeHttpUrl(post.linkUrl) ||
+        normalizeHttpUrl(post.sourceUrl) ||
+        normalizeHttpUrl(post.linkPreview?.url);
+    if (fromFields) return fromFields;
+    return normalizeHttpUrl(extractFirstHttpUrl(getPostBodyText(post)) || null);
+}
+
+const PostDetailTextBody = React.memo(function PostDetailTextBody({
+    post,
+    onDoubleLike,
+}: {
+    post: Post;
+    onDoubleLike: () => void;
+}) {
+    const [tapPosition, setTapPosition] = useState<{ x: number; y: number } | null>(null);
+    const [burstKey, setBurstKey] = useState(0);
+    const [bodySize, setBodySize] = useState({ width: 0, height: 0 });
+    const [browserOpen, setBrowserOpen] = useState(false);
+    const lastTapRef = useRef(0);
+    const clearBurstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    useEffect(() => {
+        return () => {
+            if (clearBurstTimerRef.current) clearTimeout(clearBurstTimerRef.current);
+        };
+    }, []);
+
+    const text = getPostBodyText(post);
+    const linkUrl = useMemo(() => resolveDetailTextLinkUrl(post), [post]);
+    const curated = isCuratedPost(post);
+    const copy = useMemo(
+        () =>
+            curated
+                ? splitEditorialTextCardCopy(text, post.sourceTitle)
+                : { headline: null, body: text },
+        [curated, post.sourceTitle, text],
+    );
+
+    const handlePress = useCallback(
+        (e: GestureResponderEvent) => {
+            const now = Date.now();
+            if (now - lastTapRef.current < DOUBLE_TAP_MS) {
+                const { locationX, locationY } = e.nativeEvent;
+                const x =
+                    typeof locationX === 'number' && hasFinitePoint(locationX, locationY)
+                        ? safeLayoutNumber(locationX)
+                        : bodySize.width / 2;
+                const y =
+                    typeof locationY === 'number' && hasFinitePoint(locationX, locationY)
+                        ? safeLayoutNumber(locationY)
+                        : bodySize.height / 2;
+                if (hasFinitePoint(x, y)) {
+                    setTapPosition({ x, y });
+                    setBurstKey((k) => k + 1);
+                }
+                onDoubleLike();
+                if (clearBurstTimerRef.current) clearTimeout(clearBurstTimerRef.current);
+                clearBurstTimerRef.current = setTimeout(() => {
+                    setTapPosition(null);
+                    clearBurstTimerRef.current = null;
+                }, FEED_LIKE_LOCATION_BURST_MS + 80);
+            }
+            lastTapRef.current = now;
+        },
+        [bodySize.height, bodySize.width, onDoubleLike],
+    );
+
+    if (!text) return null;
+
+    const card = isTextCardStyleId(post.cardStyle) ? TEXT_CARD_STYLES[post.cardStyle] : null;
+    const textColor = card?.textColor || '#F1F5F9';
+    const lightInk = isLikelyLightTextColor(textColor);
+    const longCopy = isEditorialLongCopy(copy.body, copy.headline);
+    const type = feedTextCardType(copy.headline ? `${copy.headline}\n${copy.body}` : copy.body);
+    const fontSize = Math.min(type.fontSize, longCopy ? 17 : 22);
+    const lineHeight = Math.round(fontSize * (longCopy ? 1.42 : 1.32));
+    const accentColor = lightInk ? 'rgba(255,255,255,0.28)' : 'rgba(26,18,6,0.28)';
+    const ruleColor = lightInk ? 'rgba(255,255,255,0.16)' : 'rgba(26,18,6,0.16)';
+    const fontFamily = Platform.select(FEED_TEXT_CARD_FONT_NATIVE);
+
+    const inner = (
+        <View
+            style={styles.textBodyInner}
+            onLayout={(ev) => {
+                const { width: w, height: h } = ev.nativeEvent.layout;
+                if (w > 0 && h > 0) setBodySize({ width: w, height: h });
+            }}
+        >
+            <View style={styles.textAccentWrap}>
+                <View style={[styles.textAccentBar, { backgroundColor: accentColor }]} />
+                <View style={styles.textCopyStack}>
+                    {copy.headline ? (
+                        <>
+                            <Text style={[styles.textHeadline, { color: textColor, fontFamily }]}>
+                                {copy.headline}
+                            </Text>
+                            <View style={[styles.textRule, { backgroundColor: ruleColor }]} />
+                        </>
+                    ) : null}
+                    <Text
+                        style={[
+                            styles.textBodyCopy,
+                            { color: textColor, fontSize, lineHeight, fontFamily },
+                        ]}
+                    >
+                        {copy.body}
+                    </Text>
+                </View>
+            </View>
+
+            {linkUrl ? (
+                <View style={styles.textLinkWrap}>
+                    <FeedLearnMoreSticker
+                        onPress={() => setBrowserOpen(true)}
+                        align="start"
+                        size="compact"
+                    />
+                </View>
+            ) : null}
+
+            {post.stickers && post.stickers.length > 0 && bodySize.width > 0 ? (
+                <FeedStickerOverlays
+                    stickers={post.stickers}
+                    containerWidth={bodySize.width}
+                    containerHeight={bodySize.height}
+                />
+            ) : null}
+
+            {tapPosition ? (
+                <FeedDoubleTapLikeBurst key={burstKey} x={tapPosition.x} y={tapPosition.y} />
+            ) : null}
+        </View>
+    );
+
+    return (
+        <>
+            <Pressable
+                onPress={handlePress}
+                accessibilityLabel="Double tap to like"
+                style={styles.textBodyPressable}
+            >
+                {card && card.colors.length >= 2 ? (
+                    <LinearGradient colors={card.colors} style={styles.textSurface}>
+                        {inner}
+                    </LinearGradient>
+                ) : (
+                    <View
+                        style={[
+                            styles.textSurface,
+                            { backgroundColor: card?.colors[0] || '#0E1117' },
+                        ]}
+                    >
+                        {inner}
+                    </View>
+                )}
+            </Pressable>
+            {post.taggedUsers && post.taggedUsers.length > 0 ? (
+                <View style={styles.taggedWrap}>
+                    <TaggedAvatars
+                        taggedUserHandles={post.taggedUsers}
+                        onShowTaggedUsers={() => {}}
+                    />
+                </View>
+            ) : null}
+            <InAppLinkBrowserSheet
+                visible={browserOpen}
+                url={linkUrl}
+                onClose={() => setBrowserOpen(false)}
+            />
+        </>
+    );
+});
+
 export default function PostDetailScreen({ route, navigation }: any) {
     const { postId, openComments, fromCollection, initialPost } = route.params || {};
     const isFocused = useIsFocused();
@@ -88,25 +404,22 @@ export default function PostDetailScreen({ route, navigation }: any) {
     const { user } = useAuth();
     const userId = user?.id ?? 'anon';
     const { width: screenWidth, height: windowHeight } = useWindowDimensions();
-    const bottomSafePad = Math.max(insets.bottom, ox(12));
+    const bottomSafePad = Math.max(insets.bottom, ox(16));
     const hideSaveAction = Boolean(fromCollection);
 
     const [post, setPost] = useState<Post | null>(() =>
         initialPost && String(initialPost.id) === String(postId) ? (initialPost as Post) : null,
     );
-    /** Latest post for the fullscreen route's handlers (they outlive a single render). */
     const postRef = useRef<Post | null>(null);
     postRef.current = post;
     const [loading, setLoading] = useState(
         () => !(initialPost && String(initialPost.id) === String(postId)),
     );
-    const [mediaHeight, setMediaHeight] = useState(() =>
-        Math.round(screenWidth / RATIO_PORTRAIT_9_16),
-    );
+    const [measuredDims, setMeasuredDims] = useState<{ width: number; height: number } | null>(null);
     const [isMuted, setIsMuted] = useState(true);
     const [shareModalOpen, setShareModalOpen] = useState(false);
-    const [composerFocusNonce, setComposerFocusNonce] = useState(0);
-    const scrollRef = useRef<ScrollView>(null);
+    const [commentsSheetOpen, setCommentsSheetOpen] = useState(Boolean(openComments));
+    const [captionExpanded, setCaptionExpanded] = useState(false);
     const [overflowVisible, setOverflowVisible] = useState(false);
     const [boostSheetOpen, setBoostSheetOpen] = useState(false);
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -120,8 +433,18 @@ export default function PostDetailScreen({ route, navigation }: any) {
     const [carouselIndex, setCarouselIndex] = useState(0);
 
     useEffect(() => {
-        loadPost();
+        setCaptionExpanded(false);
+        setCarouselIndex(0);
+        setMeasuredDims(null);
+        void loadPost();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [postId]);
+
+    useEffect(() => {
+        if (openComments) {
+            setCommentsSheetOpen(true);
+        }
+    }, [openComments, postId]);
 
     useEffect(() => {
         let mounted = true;
@@ -140,35 +463,6 @@ export default function PostDetailScreen({ route, navigation }: any) {
         setIsMuted(next);
         void setGlobalVideoMutedNative(next);
     }, [isMuted]);
-
-    const focusCommentComposer = useCallback(() => {
-        setComposerFocusNonce((nonce) => nonce + 1);
-    }, []);
-
-    const composerScrollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const scrollComposerIntoView = useCallback(() => {
-        if (composerScrollTimer.current) clearTimeout(composerScrollTimer.current);
-        // One settle after the keyboard inset, so focus does not jump twice.
-        composerScrollTimer.current = setTimeout(() => {
-            composerScrollTimer.current = null;
-            scrollRef.current?.scrollToEnd({ animated: true });
-        }, Platform.OS === 'ios' ? 60 : 120);
-    }, []);
-
-    useEffect(() => {
-        return () => {
-            if (composerScrollTimer.current) clearTimeout(composerScrollTimer.current);
-        };
-    }, []);
-
-    useEffect(() => {
-        if (!openComments) return;
-        setComposerFocusNonce(1);
-    }, [openComments, postId]);
-
-    useEffect(() => {
-        setCarouselIndex(0);
-    }, [postId]);
 
     useFocusEffect(
         useCallback(() => {
@@ -223,22 +517,25 @@ export default function PostDetailScreen({ route, navigation }: any) {
 
     useEffect(() => {
         if (!mediaSizingUrl || !isLikelyImageUri(mediaSizingUrl)) {
-            setMediaHeight(Math.round(screenWidth / RATIO_PORTRAIT_9_16));
+            setMeasuredDims(null);
             return;
         }
+        let cancelled = false;
         Image.getSize(
             mediaSizingUrl,
             (width, height) => {
-                const next = feedMediaHeight(screenWidth, width, height, {
-                    fullscreenPortrait: true,
-                });
-                setMediaHeight(next);
+                if (!cancelled && width > 0 && height > 0) {
+                    setMeasuredDims({ width, height });
+                }
             },
             () => {
-                setMediaHeight(Math.round(screenWidth / RATIO_PORTRAIT_9_16));
-            }
+                if (!cancelled) setMeasuredDims(null);
+            },
         );
-    }, [mediaSizingUrl, screenWidth, postId]);
+        return () => {
+            cancelled = true;
+        };
+    }, [mediaSizingUrl, postId]);
 
     useEffect(() => {
         if (!overflowVisible || !post) return;
@@ -287,7 +584,6 @@ export default function PostDetailScreen({ route, navigation }: any) {
         try {
             let loadedPost: Post | null = null;
 
-            // Prefer the grid snapshot so MP4 URLs from the profile list are not lost.
             if (initialPost && String(initialPost.id) === String(postId)) {
                 loadedPost = initialPost as Post;
             }
@@ -301,9 +597,10 @@ export default function PostDetailScreen({ route, navigation }: any) {
                 upsertLocalPost(loadedPost);
                 const fresh = await getPostById(postId, userId);
                 if (fresh) {
-                    const snapshot = initialPost && String(initialPost.id) === String(postId)
-                        ? (initialPost as Post)
-                        : loadedPost;
+                    const snapshot =
+                        initialPost && String(initialPost.id) === String(postId)
+                            ? (initialPost as Post)
+                            : loadedPost;
                     loadedPost = {
                         ...fresh,
                         mediaUrl: fresh.mediaUrl || snapshot.mediaUrl,
@@ -330,12 +627,13 @@ export default function PostDetailScreen({ route, navigation }: any) {
         }
     };
 
-    const toggleCollectionsSave = async () => {
-        if (!post || hideSaveAction) return;
+    const toggleCollectionsSave = useCallback(async () => {
+        const current = postRef.current;
+        if (!current || hideSaveAction) return;
         try {
-            const cols = await getCollectionsForPost(userId, post.id);
+            const cols = await getCollectionsForPost(userId, current.id);
             if (cols.length > 0) {
-                await unsavePost(userId, post.id);
+                await unsavePost(userId, current.id);
                 setPost((p) => {
                     const next = p ? { ...p, isBookmarked: false } : null;
                     syncPostOut(next);
@@ -343,7 +641,7 @@ export default function PostDetailScreen({ route, navigation }: any) {
                 });
                 setOverflowSaved(false);
             } else {
-                await savePostToDefaultCollection(userId, post.id, post);
+                await savePostToDefaultCollection(userId, current.id, current);
                 setPost((p) => {
                     const next = p ? { ...p, isBookmarked: true } : null;
                     syncPostOut(next);
@@ -354,14 +652,18 @@ export default function PostDetailScreen({ route, navigation }: any) {
         } catch (err) {
             console.error('Save toggle failed:', err);
         }
-    };
+    }, [hideSaveAction, syncPostOut, userId]);
 
-    const openShare = async () => {
-        if (!post) return;
+    const openShare = useCallback(() => {
+        if (!postRef.current) return;
         setShareModalOpen(true);
-    };
+    }, []);
 
-    const handleLike = async () => {
+    const openCommentsSheet = useCallback(() => {
+        setCommentsSheetOpen(true);
+    }, []);
+
+    const handleLike = useCallback(async () => {
         const p = postRef.current;
         if (!p) return;
         try {
@@ -372,9 +674,9 @@ export default function PostDetailScreen({ route, navigation }: any) {
         } catch (err) {
             console.error('Error liking post:', err);
         }
-    };
+    }, [syncPostOut, userId]);
 
-    const tryReclip = async () => {
+    const tryReclip = useCallback(async () => {
         const p = postRef.current;
         if (!p || !user?.handle) return;
         const norm = (h?: string) => String(h || '').trim().toLowerCase();
@@ -432,11 +734,11 @@ export default function PostDetailScreen({ route, navigation }: any) {
             );
             gazetteerAlert('Could not reclip', err?.message || 'Please try again.');
         }
-    };
+    }, [syncPostOut, user?.handle, userId]);
 
-    const hideAndPopAfterArchiveOrDelete = () => {
+    const hideAndPopAfterArchiveOrDelete = useCallback(() => {
         navigation.goBack();
-    };
+    }, [navigation]);
 
     if (loading) {
         return (
@@ -466,25 +768,49 @@ export default function PostDetailScreen({ route, navigation }: any) {
     const hasVisualMedia = Boolean(
         post.mediaUrl || (post.mediaItems && post.mediaItems.length > 0),
     );
-    const pageGutter = ox(16);
-    const cardMediaWidth = fromCollection
-        ? screenWidth - ox(48)
-        : screenWidth - pageGutter * 2;
-    const portraitFillHeight = feedMediaHeight(cardMediaWidth, post.width, post.height, {
-        fullscreenPortrait: true,
-    });
-    const maxPortraitHeight = Math.round(cardMediaWidth / RATIO_PORTRAIT_9_16);
-    const detailMediaHeight = textOnlyPost
-        ? Math.min(cardMediaWidth * 0.55, windowHeight * 0.32)
-        : Math.min(portraitFillHeight || mediaHeight, maxPortraitHeight);
+    const mediaWidth = screenWidth;
+    // Reserve space for header (~52) + author row (~56) + action row (~48) + meta (~72)
+    // so media stays crisp (1:1 or 4:5 max) and the action bar stays above the fold.
+    const availableMediaViewport = windowHeight - insets.top - bottomSafePad - ox(228);
+    const detailMediaHeight = clampSinglePostMediaHeight(
+        mediaWidth,
+        post.width ?? measuredDims?.width,
+        post.height ?? measuredDims?.height,
+        availableMediaViewport,
+    );
+
+    const { isReclip, displayHandle, profileHandle, reclipperHandle } = getReclipDisplay(
+        post,
+        user?.handle,
+    );
+    const safeHandle = String(displayHandle || post.userHandle || 'User').trim() || 'User';
+    const safeProfileHandle =
+        String(profileHandle || post.userHandle || safeHandle).trim() || safeHandle;
     const isCurrentUser = Boolean(
         user?.handle &&
-            String(user.handle).trim().toLowerCase() ===
-                String(post.userHandle).trim().toLowerCase(),
+            String(user.handle).trim().toLowerCase() === safeProfileHandle.toLowerCase(),
     );
+    const avatarSrc = isReclip
+        ? post.originalUserAvatarUrl || getAvatarForHandle(safeProfileHandle)
+        : isCurrentUser
+          ? user?.avatarUrl || post.avatarUrl || getAvatarForHandle(safeProfileHandle)
+          : post.avatarUrl || getAvatarForHandle(safeProfileHandle);
+    const verifiedAccountType = resolveVerifiedAccountType(
+        isCurrentUser ? user?.accountType : post.userAccountType,
+    );
+    const authorSubtext = buildAuthorSubtext(post);
     const displayCaption = getPostDisplayCaption(post);
+    const captionNeedsToggle = displayCaption.length > 100 || displayCaption.includes('\n');
+    const likesCount = post.stats?.likes ?? 0;
+    const commentsCount = post.stats?.comments ?? post.comments_count ?? 0;
+    const reclipsCount = post.stats?.reclips ?? 0;
+    const sharesCount = post.stats?.shares ?? 0;
+    const viewsCount = post.stats?.views ?? post.views_count ?? 0;
+    const showStatsLine = viewsCount > 0 || reclipsCount > 0;
+    const longAgeLabel = formatLongRelativeAge(post.createdAt);
+    const viewerId = user?.id != null ? String(user.id) : undefined;
     const openProfile = () =>
-        navigation.navigate('ViewProfile', { handle: post.userHandle });
+        navigation.navigate('ViewProfile', { handle: safeProfileHandle });
 
     return (
         <GazetteerScreenShell
@@ -492,182 +818,303 @@ export default function PostDetailScreen({ route, navigation }: any) {
             ambientVariant="passport"
             contentStyle={styles.pageFill}
         >
-            <KeyboardAvoidingView
-                style={styles.keyboardWrap}
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            >
+            {/* 1. Compact left-aligned top navigation header */}
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerSide}>
+                <TouchableOpacity
+                    onPress={() => navigation.goBack()}
+                    style={styles.backBtn}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
+                >
                     <Icon name="arrow-back" size={ox(24)} color="#FFFFFF" />
                 </TouchableOpacity>
-                <Text style={styles.headerTitle}>Post</Text>
-                <View style={styles.headerSide} />
+                <Text style={styles.headerTitle} numberOfLines={1}>
+                    Post
+                </Text>
             </View>
 
             <ScrollView
-                ref={scrollRef}
                 style={styles.page}
-                contentContainerStyle={{
-                    paddingTop: ox(12),
-                    paddingBottom: bottomSafePad,
-                }}
-                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{ paddingBottom: bottomSafePad }}
                 showsVerticalScrollIndicator={false}
             >
-                <View style={styles.card} collapsable={false}>
-                    {textOnlyPost ? (
-                        <FeedTextOnlyFeedLayout
+                {/* 2. Flat, full-width author header row */}
+                <View style={styles.authorRow}>
+                    <View style={styles.authorLeft}>
+                        <StoryRingAvatar
+                            handle={safeProfileHandle}
+                            src={avatarSrc}
+                            name={safeHandle.replace(/^@/, '').split('@')[0] || 'User'}
+                            size={35}
+                            viewerId={viewerId}
+                            onPress={openProfile}
+                        />
+                        <TouchableOpacity
+                            onPress={openProfile}
+                            activeOpacity={0.8}
+                            style={styles.authorTextBlock}
+                        >
+                            {isReclip && reclipperHandle ? (
+                                <Text style={styles.reclipEyebrow} numberOfLines={1}>
+                                    {`${String(reclipperHandle).replace(/^@/, '')} reclipped`}
+                                </Text>
+                            ) : null}
+                            <View style={styles.authorNameLine}>
+                                <Text style={styles.authorHandle} numberOfLines={1}>
+                                    {safeHandle}
+                                </Text>
+                                <VerifiedBadge accountType={verifiedAccountType} size={14} />
+                            </View>
+                            {authorSubtext ? (
+                                <Text style={styles.authorSubtext} numberOfLines={1}>
+                                    {authorSubtext}
+                                </Text>
+                            ) : null}
+                        </TouchableOpacity>
+                    </View>
+
+                    <TouchableOpacity
+                        onPress={() => setOverflowVisible(true)}
+                        style={styles.menuBtn}
+                        activeOpacity={0.75}
+                        hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Post options"
+                    >
+                        <Icon name="flash" size={11} color="#FFFFFF" />
+                        <Text style={styles.menuBtnText}>Menu</Text>
+                    </TouchableOpacity>
+                </View>
+
+                {/* 3. Main post body (frameless, full-width, above the fold) */}
+                {textOnlyPost ? (
+                    <PostDetailTextBody
+                        post={post}
+                        onDoubleLike={() => {
+                            void handleLike();
+                        }}
+                    />
+                ) : hasVisualMedia ? (
+                    <View
+                        style={[styles.mediaStage, { width: mediaWidth, height: detailMediaHeight }]}
+                        collapsable={false}
+                        renderToHardwareTextureAndroid={false}
+                    >
+                        <FeedPostMedia
                             post={post}
-                            viewerHandle={user?.handle}
-                            cardWidth={cardMediaWidth}
-                            isCurrentUser={isCurrentUser}
-                            onAvatarPress={openProfile}
-                            onProfileMenuPress={openProfile}
-                            onOverflowPress={() => setOverflowVisible(true)}
-                            onDoubleLike={() => {
+                            carouselIndex={carouselIndex}
+                            onCarouselIndexChange={setCarouselIndex}
+                            width={mediaWidth}
+                            height={detailMediaHeight}
+                            mode="detail"
+                            isActive={isFocused}
+                            immediateVideoSurface
+                            muted={isMuted || !isFocused}
+                        />
+                        {carouselThumbItems.length > 1 ? (
+                            <FeedMediaCarouselThumbs
+                                items={carouselThumbItems}
+                                post={post}
+                                activeIndex={carouselIndex}
+                                onSelect={setCarouselIndex}
+                                onShare={openShare}
+                            />
+                        ) : null}
+                        {isVideoPost(post) ? (
+                            <VideoMuteToggle muted={isMuted} onToggle={toggleVideoMute} />
+                        ) : null}
+                    </View>
+                ) : null}
+
+                {/* 4. Compact action row (outline icons + inline counts left, bookmark pinned right) */}
+                <View style={styles.actionRow}>
+                    <View style={styles.actionGroupLeft}>
+                        <TouchableOpacity
+                            onPress={() => {
                                 void handleLike();
                             }}
-                        />
-                    ) : (
-                    <>
-                    <View style={FEED_CARD_HEADER_WRAP}>
-                        <FeedPostHeader
-                            post={post}
-                            viewerHandle={user?.handle}
-                            isCurrentUser={isCurrentUser}
-                            onAvatarPress={openProfile}
-                            onProfileMenuPress={openProfile}
-                            onOverflowPress={() => setOverflowVisible(true)}
-                        />
-                    </View>
-                    {hasVisualMedia ? (
-                        <View
-                            style={[styles.mediaStage, { height: detailMediaHeight }]}
-                            collapsable={false}
-                            renderToHardwareTextureAndroid={false}
+                            style={styles.actionBtn}
+                            activeOpacity={0.7}
+                            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Like, ${likesCount}`}
                         >
-                            <FeedPostMedia
-                                post={post}
-                                carouselIndex={carouselIndex}
-                                onCarouselIndexChange={setCarouselIndex}
-                                width={cardMediaWidth}
-                                height={detailMediaHeight}
-                                mode="detail"
-                                isActive={isFocused}
-                                immediateVideoSurface
-                                muted={isMuted || !isFocused}
+                            <FeedLikeThumbsIcon
+                                size={ACTION_ICON_SIZE}
+                                filled={Boolean(post.userLiked)}
+                                color="#FFFFFF"
+                                strokeWidth={1.9}
                             />
-                            {carouselThumbItems.length > 1 ? (
-                                <FeedMediaCarouselThumbs
-                                    items={carouselThumbItems}
-                                    post={post}
-                                    activeIndex={carouselIndex}
-                                    onSelect={setCarouselIndex}
-                                    onShare={() => {
-                                        void openShare();
-                                    }}
+                            <Text style={styles.actionCount}>{likesCount}</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            onPress={openCommentsSheet}
+                            style={styles.actionBtn}
+                            activeOpacity={0.7}
+                            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Comments, ${commentsCount}`}
+                        >
+                            <FeedMessageSquareIcon
+                                size={ACTION_ICON_SIZE}
+                                color="#FFFFFF"
+                                strokeWidth={1.9}
+                            />
+                            <Text style={styles.actionCount}>{commentsCount}</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            onPress={() => {
+                                void tryReclip();
+                            }}
+                            style={[styles.actionBtn, isCurrentUser && styles.actionBtnMuted]}
+                            activeOpacity={0.7}
+                            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Reclip, ${reclipsCount}`}
+                        >
+                            {post.userReclipped ? (
+                                <LinearGradient
+                                    colors={['#A78BFA', '#7C3AED', '#DB2777']}
+                                    start={{ x: 0, y: 0 }}
+                                    end={{ x: 1, y: 1 }}
+                                    style={styles.reclipActiveRing}
+                                >
+                                    <View style={styles.reclipActiveInner}>
+                                        <FeedRepeatIcon
+                                            size={RECLIP_INNER_SIZE}
+                                            color="#FFFFFF"
+                                            strokeWidth={1.9}
+                                        />
+                                    </View>
+                                </LinearGradient>
+                            ) : (
+                                <FeedRepeatIcon
+                                    size={ACTION_ICON_SIZE}
+                                    color="#FFFFFF"
+                                    strokeWidth={1.9}
                                 />
-                            ) : null}
-                            {isVideoPost(post) ? (
-                                <VideoMuteToggle
-                                    muted={isMuted}
-                                    onToggle={toggleVideoMute}
-                                />
+                            )}
+                            <Text style={styles.actionCount}>{reclipsCount}</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            onPress={openShare}
+                            style={styles.actionBtn}
+                            activeOpacity={0.7}
+                            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Share, ${sharesCount}`}
+                        >
+                            <FeedLiveShareIcon size={ACTION_ICON_SIZE} color="#FFFFFF" />
+                            <Text style={styles.actionCount}>{sharesCount}</Text>
+                        </TouchableOpacity>
+                    </View>
+
+                    {!hideSaveAction ? (
+                        <TouchableOpacity
+                            onPress={() => {
+                                void toggleCollectionsSave();
+                            }}
+                            style={styles.saveBtn}
+                            activeOpacity={0.7}
+                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            accessibilityRole="button"
+                            accessibilityLabel={post.isBookmarked ? 'Saved' : 'Save post'}
+                            accessibilityState={{ selected: Boolean(post.isBookmarked) }}
+                        >
+                            <FeedBookmarkIcon
+                                size={ACTION_ICON_SIZE}
+                                color="#FFFFFF"
+                                filled={Boolean(post.isBookmarked)}
+                                strokeWidth={1.9}
+                            />
+                        </TouchableOpacity>
+                    ) : null}
+                </View>
+
+                {/* Understated meta, caption, comments trigger, and timestamp */}
+                <View style={styles.metaSection}>
+                    {showStatsLine ? (
+                        <Text style={styles.viewsLine}>
+                            {`${viewsCount} ${viewsCount === 1 ? 'view' : 'views'} · ${reclipsCount} ${reclipsCount === 1 ? 'reclip' : 'reclips'}`}
+                        </Text>
+                    ) : null}
+
+                    {!textOnlyPost && displayCaption.length > 0 ? (
+                        <View style={styles.captionBlock}>
+                            <Text
+                                style={styles.captionText}
+                                numberOfLines={captionExpanded ? undefined : 2}
+                            >
+                                <Text style={styles.captionHandle} onPress={openProfile}>
+                                    {`${safeHandle} `}
+                                </Text>
+                                {displayCaption}
+                            </Text>
+                            {captionNeedsToggle ? (
+                                <TouchableOpacity
+                                    onPress={() => setCaptionExpanded((v) => !v)}
+                                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                                >
+                                    <Text style={styles.captionMore}>
+                                        {captionExpanded ? 'less' : '... more'}
+                                    </Text>
+                                </TouchableOpacity>
                             ) : null}
                         </View>
                     ) : null}
-                    </>
-                    )}
 
-                    <View style={styles.metaBlock}>
-                        {!textOnlyPost && displayCaption.length > 0 && hasVisualMedia ? (
-                            <View style={styles.captionWrap}>
-                                <FeedCaptionText caption={displayCaption} />
-                            </View>
-                        ) : null}
-
-                        <View style={styles.engagementBar}>
-                            <FeedEngagementRow
-                                likes={post.stats?.likes ?? 0}
-                                comments={post.stats?.comments ?? 0}
-                                shares={post.stats?.shares ?? 0}
-                                reclips={post.stats?.reclips ?? 0}
-                                userLiked={post.userLiked}
-                                userReclipped={post.userReclipped}
-                                isSaved={post.isBookmarked}
-                                onLike={() => {
-                                    void handleLike();
-                                }}
-                                onComment={focusCommentComposer}
-                                onReclip={() => {
-                                    void tryReclip();
-                                }}
-                                onShare={() => {
-                                    void openShare();
-                                }}
-                                onSave={
-                                    hideSaveAction
-                                        ? undefined
-                                        : () => {
-                                              void toggleCollectionsSave();
-                                          }
-                                }
-                                showShareToStories={false}
-                                showShare
-                                showReclip
-                                showSave={!hideSaveAction}
-                                showSaveLabel={false}
-                                distributed
-                                tone="feed"
-                            />
-                        </View>
-
-                        <View style={styles.statsContainer}>
-                            <Text style={styles.statsText}>
-                                {post?.stats?.views ?? post?.views_count ?? 0} views
+                    {commentsCount > 0 ? (
+                        <TouchableOpacity
+                            onPress={openCommentsSheet}
+                            activeOpacity={0.7}
+                            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                        >
+                            <Text style={styles.viewCommentsLink}>
+                                {commentsCount === 1
+                                    ? 'View 1 comment'
+                                    : `View all ${commentsCount} comments`}
                             </Text>
-                            <Text style={styles.statsText}>
-                                {post?.stats?.reclips ?? 0} reclips
-                            </Text>
-                        </View>
-                    </View>
-                </View>
+                        </TouchableOpacity>
+                    ) : null}
 
-                <View>
-                    <PostCommentsSheet
-                        postId={post.id}
-                        post={post}
-                        isOpen
-                        variant="detailInline"
-                        commentAuthorHandle={user?.handle ?? ''}
-                        currentUserHandle={user?.handle}
-                        focusComposerNonce={composerFocusNonce}
-                        onComposerFocus={scrollComposerIntoView}
-                        onCommentCountChange={(_pid, count) => {
-                            setPost((p) => {
-                                if (!p) return p;
-                                const next = {
-                                    ...p,
-                                    comments_count: count,
-                                    stats: { ...p.stats, comments: count },
-                                };
-                                syncPostOut(next);
-                                return next;
-                            });
-                        }}
-                        onClose={() => {}}
-                    />
+                    {longAgeLabel ? <Text style={styles.timestampText}>{longAgeLabel}</Text> : null}
                 </View>
             </ScrollView>
-            </KeyboardAvoidingView>
+
+            {/* 5. Existing Gazetteer comments experience inside a bottom sheet modal */}
+            <PostCommentsSheet
+                postId={post.id}
+                post={post}
+                isOpen={commentsSheetOpen}
+                variant="modal"
+                commentAuthorHandle={user?.handle ?? ''}
+                currentUserHandle={user?.handle}
+                onCommentCountChange={(_pid, count) => {
+                    setPost((p) => {
+                        if (!p) return p;
+                        const next = {
+                            ...p,
+                            comments_count: count,
+                            stats: { ...p.stats, comments: count },
+                        };
+                        syncPostOut(next);
+                        return next;
+                    });
+                }}
+                onClose={() => setCommentsSheetOpen(false)}
+            />
 
             <FeedShareModal
                 post={post}
                 isOpen={shareModalOpen}
                 onClose={() => setShareModalOpen(false)}
-                onShareSuccess={(postId) => {
+                onShareSuccess={(sharedPostId) => {
                     setPost((p) =>
-                        p && String(p.id) === String(postId)
+                        p && String(p.id) === String(sharedPostId)
                             ? { ...p, stats: { ...p.stats, shares: p.stats.shares + 1 } }
                             : p,
                     );
@@ -716,9 +1163,14 @@ export default function PostDetailScreen({ route, navigation }: any) {
                     setEditModalVisible(true);
                 }}
                 onUnfollow={async () => {
-                    const updated = await toggleFollowForPost(userId, post.id, post.userHandle, user?.handle);
+                    const updated = await toggleFollowForPost(
+                        userId,
+                        post.id,
+                        post.userHandle,
+                        user?.handle,
+                    );
                     setPost((p) =>
-                        p ? { ...p, isFollowing: updated?.isFollowing ?? !p.isFollowing } : null
+                        p ? { ...p, isFollowing: updated?.isFollowing ?? !p.isFollowing } : null,
                     );
                 }}
                 onMute={async () => {
@@ -779,7 +1231,7 @@ export default function PostDetailScreen({ route, navigation }: any) {
                                         gazetteerAlert(
                                             'Blocked',
                                             `${post.userHandle} was blocked.`,
-                                            [{ text: 'OK', onPress: () => navigation.goBack() }]
+                                            [{ text: 'OK', onPress: () => navigation.goBack() }],
                                         );
                                         resolve();
                                     })();
@@ -869,21 +1321,22 @@ export default function PostDetailScreen({ route, navigation }: any) {
                             if (!offline) throw err;
                         }
                         setPost((p) =>
-                            p ? applyEditedPostFields(p, { text, location, venue, landmark }) : null
+                            p ? applyEditedPostFields(p, { text, location, venue, landmark }) : null,
                         );
                     }}
                 />
             ) : null}
+
             <BoostSelectionModal
                 isOpen={boostSheetOpen && post != null}
                 post={post}
                 selectedPost={post}
                 onClose={() => setBoostSheetOpen(false)}
                 onSelect={(feedType, price, meta) => {
-                    const postId = post?.id;
+                    const boostedPostId = post?.id;
                     setBoostSheetOpen(false);
                     navigation.navigate('Payment', {
-                        postId,
+                        postId: boostedPostId,
                         boostFeedType: feedType,
                         boostAmount: price,
                         boostMeta: meta,
@@ -897,89 +1350,238 @@ export default function PostDetailScreen({ route, navigation }: any) {
 const styles = StyleSheet.create({
     pageFill: {
         flex: 1,
-        backgroundColor: FEED_PAGE_BG,
+        backgroundColor: CANVAS_BG,
     },
     centeredShell: {
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
-        backgroundColor: FEED_PAGE_BG,
+        backgroundColor: CANVAS_BG,
     },
     header: {
+        height: ox(52),
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: ox(16),
-        paddingVertical: ox(8),
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: 'rgba(255,255,255,0.12)',
-        backgroundColor: FEED_PAGE_BG,
+        gap: ox(16),
+        paddingHorizontal: ox(12),
+        backgroundColor: CANVAS_BG,
     },
-    headerSide: {
-        width: ox(44),
-        height: ox(44),
+    backBtn: {
+        width: ox(36),
+        height: ox(36),
         alignItems: 'center',
         justifyContent: 'center',
     },
     headerTitle: {
-        fontSize: ox(18),
-        fontWeight: 'bold',
+        fontSize: ox(19),
+        fontWeight: '700',
         color: '#FFFFFF',
+        letterSpacing: 0.1,
     },
     page: {
         flex: 1,
-        backgroundColor: FEED_PAGE_BG,
-        paddingHorizontal: ox(16),
+        backgroundColor: CANVAS_BG,
     },
-    card: {
-        backgroundColor: FEED_CARD_BG,
-        borderRadius: FEED_CARD_RADIUS,
-        borderWidth: FEED_CARD_SHELL_BORDER_WIDTH,
-        borderColor: FEED_CARD_SHELL_BORDER_COLOR,
-        overflow: 'hidden',
+    authorRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: ox(12),
+        paddingVertical: ox(10),
+        backgroundColor: CANVAS_BG,
+    },
+    authorLeft: {
+        flex: 1,
+        minWidth: 0,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(10),
+        marginRight: ox(10),
+    },
+    authorTextBlock: {
+        flex: 1,
+        minWidth: 0,
+        justifyContent: 'center',
+    },
+    reclipEyebrow: {
+        fontSize: ox(11),
+        color: 'rgba(255,255,255,0.52)',
+        marginBottom: 1,
+    },
+    authorNameLine: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(5),
+    },
+    authorHandle: {
+        flexShrink: 1,
+        fontSize: ox(14),
+        fontWeight: '700',
+        color: '#FFFFFF',
+        includeFontPadding: false,
+    },
+    authorSubtext: {
+        marginTop: 2,
+        fontSize: ox(12),
+        color: 'rgba(255,255,255,0.6)',
+        includeFontPadding: false,
+    },
+    menuBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(4),
+        paddingHorizontal: ox(10),
+        paddingVertical: ox(6),
+        borderRadius: 999,
+        backgroundColor: 'rgba(255,255,255,0.08)',
+    },
+    menuBtnText: {
+        fontSize: ox(12),
+        fontWeight: '600',
+        color: '#FFFFFF',
+        includeFontPadding: false,
     },
     mediaStage: {
-        width: '100%',
-        backgroundColor: '#000000',
+        backgroundColor: CANVAS_BG,
         overflow: 'hidden',
     },
-    metaBlock: {
-        flexGrow: 0,
-        flexShrink: 0,
-        backgroundColor: FEED_CARD_BG,
+    textBodyPressable: {
+        width: '100%',
     },
-    captionWrap: {
+    textSurface: {
+        width: '100%',
+        paddingHorizontal: ox(16),
+        paddingVertical: ox(20),
+        overflow: 'hidden',
+    },
+    textBodyInner: {
+        position: 'relative',
+        width: '100%',
+    },
+    textAccentWrap: {
+        flexDirection: 'row',
+        alignItems: 'stretch',
+        gap: ox(12),
+    },
+    textAccentBar: {
+        width: 3,
+        borderRadius: 2,
+    },
+    textCopyStack: {
+        flex: 1,
+        minWidth: 0,
+    },
+    textHeadline: {
+        fontSize: ox(18),
+        lineHeight: ox(24),
+        fontWeight: '700',
+        marginBottom: ox(8),
+    },
+    textRule: {
+        height: StyleSheet.hairlineWidth,
+        width: '100%',
+        marginBottom: ox(10),
+    },
+    textBodyCopy: {
+        fontWeight: '500',
+    },
+    textLinkWrap: {
+        marginTop: ox(14),
+        alignItems: 'flex-start',
+    },
+    taggedWrap: {
         paddingHorizontal: ox(12),
         paddingTop: ox(8),
-        paddingBottom: ox(4),
+        alignItems: 'flex-start',
     },
-    engagementBar: {
+    actionRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        width: '100%',
         paddingHorizontal: ox(12),
-        paddingVertical: ox(8),
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: 'rgba(255,255,255,0.06)',
-        minWidth: 0,
-        backgroundColor: FEED_CARD_BG,
+        paddingVertical: ox(10),
+        backgroundColor: CANVAS_BG,
     },
-    statsContainer: {
+    actionGroupLeft: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: ox(16),
-        paddingBottom: ox(10),
-        paddingTop: ox(2),
+        gap: ox(18),
     },
-    statsText: {
-        fontSize: ox(13),
-        color: '#94A3B8',
+    actionBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: ox(5),
+        minHeight: ox(32),
+    },
+    actionBtnMuted: {
+        opacity: 0.4,
+    },
+    actionCount: {
+        fontSize: ox(13.5),
         fontWeight: '600',
+        color: '#FFFFFF',
+        fontVariant: ['tabular-nums'],
+        includeFontPadding: false,
     },
-    keyboardWrap: {
-        flex: 1,
+    reclipActiveRing: {
+        width: ACTION_ICON_SIZE + 4,
+        height: ACTION_ICON_SIZE + 4,
+        borderRadius: (ACTION_ICON_SIZE + 4) / 2,
+        padding: 1.5,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    reclipActiveInner: {
+        width: ACTION_ICON_SIZE + 1,
+        height: ACTION_ICON_SIZE + 1,
+        borderRadius: (ACTION_ICON_SIZE + 1) / 2,
+        backgroundColor: CANVAS_BG,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    saveBtn: {
+        minHeight: ox(32),
+        minWidth: ox(32),
+        alignItems: 'flex-end',
+        justifyContent: 'center',
+    },
+    metaSection: {
+        paddingHorizontal: ox(12),
+        paddingBottom: ox(12),
+        gap: ox(5),
+    },
+    viewsLine: {
+        fontSize: ox(12.5),
+        fontWeight: '500',
+        color: 'rgba(255,255,255,0.62)',
+    },
+    captionBlock: {
+        marginTop: ox(1),
+    },
+    captionHandle: {
+        fontWeight: '700',
+        color: '#FFFFFF',
+    },
+    captionText: {
+        fontSize: ox(14),
+        lineHeight: ox(20),
+        color: '#F3F4F6',
+    },
+    captionMore: {
+        marginTop: ox(2),
+        fontSize: ox(13),
+        fontWeight: '500',
+        color: 'rgba(255,255,255,0.55)',
+    },
+    viewCommentsLink: {
+        marginTop: ox(2),
+        fontSize: ox(13.5),
+        color: 'rgba(255,255,255,0.58)',
+    },
+    timestampText: {
+        marginTop: ox(2),
+        fontSize: ox(11.5),
+        color: 'rgba(255,255,255,0.45)',
     },
     errorText: {
         fontSize: ox(16),
