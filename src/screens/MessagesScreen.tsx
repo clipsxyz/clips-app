@@ -41,7 +41,12 @@ import AudioRecorderPlayer from 'react-native-audio-recorder-player';
 import { useAuth } from '../context/Auth';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
-import { collapseStoryPostCopies, dedupeChatMessages, upsertChatMessage } from '../utils/dedupeChatMessages';
+import {
+    collapseStoryPostCopies,
+    dedupeChatMessages,
+    isSameChatMessage,
+    upsertChatMessage,
+} from '../utils/dedupeChatMessages';
 import { formatDmPresenceLabel } from '../utils/dmThreadStatus';
 import { peerHandleFromConversationId } from '../utils/pushNotificationNavigationNative';
 import {
@@ -76,6 +81,7 @@ import {
     removeChatGroupMember,
     renameChatGroup,
     setChatGroupMemberRole,
+    updateChatGroupAvatar,
     type ChatGroupMemberRow,
 } from '../api/chatGroups';
 import { connectSocket, joinGroupChat, leaveGroupChat } from '../services/socketio';
@@ -100,6 +106,7 @@ import { unifiedSearch } from '../api/search';
 import { timeAgo } from '../utils/timeAgo';
 import { groupSenderColor, groupSenderLabel, isGroupSenderRunStart, isIncomingSenderRunEnd } from '../utils/groupThreadSender';
 import Avatar from '../components/Avatar';
+import InboxComposeSheet, { type ComposeSuggestedUser } from '../components/InboxComposeSheet.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import PassportSheetCanvas from '../components/PassportSheetCanvas.native';
 import {
@@ -546,6 +553,7 @@ type DmMessageRowProps = {
     isGroupThread: boolean;
     showGroupSenderName: boolean;
     showIncomingAvatar: boolean;
+    timeSeparatorLabel?: string | null;
     dmSentStyle: DmSentBubbleStyle;
     reactions?: DmReaction[];
     isPlayingAudio: boolean;
@@ -655,6 +663,7 @@ function dmMessageRowPropsEqual(prev: DmMessageRowProps, next: DmMessageRowProps
         prev.isGroupThread === next.isGroupThread &&
         prev.showGroupSenderName === next.showGroupSenderName &&
         prev.showIncomingAvatar === next.showIncomingAvatar &&
+        prev.timeSeparatorLabel === next.timeSeparatorLabel &&
         prev.dmSentStyle === next.dmSentStyle &&
         dmReactionsEqual(prev.reactions, next.reactions) &&
         prev.isPlayingAudio === next.isPlayingAudio &&
@@ -698,6 +707,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
     isGroupThread,
     showGroupSenderName,
     showIncomingAvatar,
+    timeSeparatorLabel,
     dmSentStyle,
     reactions,
     isPlayingAudio,
@@ -726,8 +736,17 @@ const DmMessageRow = React.memo(function DmMessageRow({
             onPress={() => navigation.navigate('ViewProfile', { handle: item.senderHandle })}
             hitSlop={6}
         >
-            <Text style={[styles.groupSenderName, senderNameColorStyle(senderColor)]} numberOfLines={1}>
-                {groupSenderLabel(item.senderHandle)}
+            <Text
+                style={
+                    isGroupThread
+                        ? styles.groupThreadsSenderName
+                        : [styles.groupSenderName, senderNameColorStyle(senderColor)]
+                }
+                numberOfLines={1}
+            >
+                {isGroupThread
+                    ? String(item.senderHandle).replace(/^@/, '').trim()
+                    : groupSenderLabel(item.senderHandle)}
             </Text>
         </TouchableOpacity>
     ) : null;
@@ -814,6 +833,44 @@ const DmMessageRow = React.memo(function DmMessageRow({
 
     const renderReactionPills = (placement: 'media' | 'text' = 'media') => {
         if (!reactions?.length) return null;
+        if (isGroupThread) {
+            return (
+                <View
+                    style={[
+                        styles.groupThreadsReactionsRow,
+                        isFromMe ? styles.groupThreadsReactionsRowMe : styles.groupThreadsReactionsRowOther,
+                    ]}
+                    pointerEvents="box-none"
+                >
+                    {reactions.map((reaction) => {
+                        const pillKey = `${item.id}::${reaction.emoji}`;
+                        return (
+                            <View
+                                key={pillKey}
+                                ref={(node) => {
+                                    reactionPillRefs.current[pillKey] = node;
+                                }}
+                                collapsable={false}
+                            >
+                                <TouchableOpacity
+                                    style={styles.groupThreadsReactionPill}
+                                    onPress={() => {
+                                        if (suppressTapRef.current) return;
+                                        ctx.handleToggleReaction(item.id, reaction.emoji);
+                                    }}
+                                    activeOpacity={0.75}
+                                >
+                                    <Text style={styles.groupThreadsReactionEmoji}>{reaction.emoji}</Text>
+                                    {reaction.users.length > 0 && (
+                                        <Text style={styles.groupThreadsReactionCount}>{reaction.users.length}</Text>
+                                    )}
+                                </TouchableOpacity>
+                            </View>
+                        );
+                    })}
+                </View>
+            );
+        }
         return (
             <View
                 style={[
@@ -858,18 +915,28 @@ const DmMessageRow = React.memo(function DmMessageRow({
         );
     };
 
-    const withReactionOverlay = (node: React.ReactNode, placement: 'media' | 'text' = 'media') => (
-        <View
-            style={[
-                styles.reactionAnchor,
-                placement === 'text' && reactions?.length ? styles.reactionAnchorText : null,
-            ]}
-            pointerEvents="box-none"
-        >
-            {node}
-            {renderReactionPills(placement)}
-        </View>
-    );
+    const withReactionOverlay = (node: React.ReactNode, placement: 'media' | 'text' = 'media') => {
+        if (isGroupThread) {
+            return (
+                <View style={styles.groupThreadsReactionWrap} pointerEvents="box-none">
+                    {node}
+                    {renderReactionPills(placement)}
+                </View>
+            );
+        }
+        return (
+            <View
+                style={[
+                    styles.reactionAnchor,
+                    placement === 'text' && reactions?.length ? styles.reactionAnchorText : null,
+                ]}
+                pointerEvents="box-none"
+            >
+                {node}
+                {renderReactionPills(placement)}
+            </View>
+        );
+    };
 
     const onDoubleTap = () => ctx.handleReactWithAnimation(item.id, '❤️');
 
@@ -1016,16 +1083,18 @@ const DmMessageRow = React.memo(function DmMessageRow({
                                 {item.text.trim()}
                             </Text>
                         ) : null}
-                        <View
-                            style={[
-                                styles.messageMetaRow,
-                                isFromMe ? styles.messageMetaRowMe : styles.messageMetaRowOther,
-                            ]}
-                        >
-                            <Text style={styles.messageTimeOutside}>
-                                {ctx.formatMessageClock(item.timestamp)}
-                            </Text>
-                        </View>
+                        {!isGroupThread ? (
+                            <View
+                                style={[
+                                    styles.messageMetaRow,
+                                    isFromMe ? styles.messageMetaRowMe : styles.messageMetaRowOther,
+                                ]}
+                            >
+                                <Text style={styles.messageTimeOutside}>
+                                    {ctx.formatMessageClock(item.timestamp)}
+                                </Text>
+                            </View>
+                        ) : null}
                     </View>
                 </>
             );
@@ -1084,9 +1153,11 @@ const DmMessageRow = React.memo(function DmMessageRow({
                                 {storyShare.caption}
                             </Text>
                         ) : null}
-                        <View style={[styles.messageMetaRow, isFromMe ? styles.messageMetaRowMe : styles.messageMetaRowOther]}>
-                            <Text style={styles.messageTimeOutside}>{ctx.formatMessageClock(item.timestamp)}</Text>
-                        </View>
+                        {!isGroupThread ? (
+                            <View style={[styles.messageMetaRow, isFromMe ? styles.messageMetaRowMe : styles.messageMetaRowOther]}>
+                                <Text style={styles.messageTimeOutside}>{ctx.formatMessageClock(item.timestamp)}</Text>
+                            </View>
+                        ) : null}
                     </View>
                 </>
             );
@@ -1098,24 +1169,32 @@ const DmMessageRow = React.memo(function DmMessageRow({
             const isMediaOnlyMessage = Boolean(
                 hasMedia && !hasText && !item.audioUrl && !(item as any).replyTo
             );
-            const bubbleFill = isFromMe ? sentBubbleColor : DM_RECEIVED;
+            const bubbleFill = isGroupThread
+                ? isFromMe
+                    ? '#262629'
+                    : '#1E1E20'
+                : isFromMe
+                  ? sentBubbleColor
+                  : DM_RECEIVED;
 
             const mediaBlock = item.imageUrl ? (
                 <DmCompactMediaCard
                     uri={item.imageUrl}
                     isVideo={ctx.isLikelyVideoUrl(item.imageUrl)}
                     hydrate={hydrateMedia}
+                    variant={isGroupThread ? 'threads' : 'default'}
                 />
             ) : null;
 
             const bubbleContent = (
                 <>
-                    {showGroupSenderName && !isMediaOnlyMessage ? groupSenderName : null}
+                    {!isGroupThread && showGroupSenderName && !isMediaOnlyMessage ? groupSenderName : null}
                     {replyPreview ? <DmQuotedReply preview={replyPreview} /> : null}
                     {hasText ? (
                         <Text
                             style={[
                                 styles.messageText,
+                                isGroupThread && styles.groupThreadsMessageText,
                                 isFromMe ? styles.messageTextFromMe : styles.messageTextFromOther,
                             ]}
                         >
@@ -1143,10 +1222,17 @@ const DmMessageRow = React.memo(function DmMessageRow({
                 </>
             );
 
-            const messageMeta = (
-                <View style={[styles.messageMetaRow, isFromMe ? styles.messageMetaRowMe : styles.messageMetaRowOther]}>
-                    <Text style={styles.messageTimeOutside}>{ctx.formatMessageClock(item.timestamp)}</Text>
-                    {isFromMe && !isGroupThread ? (
+            const messageMeta = isGroupThread ? null : (
+                <View
+                    style={[
+                        styles.messageMetaRow,
+                        isFromMe ? styles.messageMetaRowMe : styles.messageMetaRowOther,
+                    ]}
+                >
+                    <Text style={styles.messageTimeOutside}>
+                        {ctx.formatMessageClock(item.timestamp)}
+                    </Text>
+                    {isFromMe ? (
                         <Icon
                             name="checkmark-done"
                             size={ox(11)}
@@ -1161,8 +1247,15 @@ const DmMessageRow = React.memo(function DmMessageRow({
                     isFromMe={isFromMe}
                     tailBackgroundColor={bubbleFill}
                     showTail={false}
-                    gradientColors={isFromMe ? [...sentGradient] : undefined}
-                    bubbleStyle={replyPreview ? styles.replyBubbleStretch : null}
+                    gradientColors={isFromMe && !isGroupThread ? [...sentGradient] : undefined}
+                    bubbleStyle={[
+                        isGroupThread
+                            ? isFromMe
+                                ? styles.groupThreadsBubbleMe
+                                : styles.groupThreadsBubbleOther
+                            : null,
+                        replyPreview ? styles.replyBubbleStretch : null,
+                    ]}
                 >
                     {bubbleContent}
                 </IMessageDmBubbleShell>
@@ -1172,7 +1265,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
                 <>
                     {!isFromMe ? (
                         showIncomingAvatar ? (
-                            <Avatar src={senderAvatar} name={item.senderHandle.split('@')[0]} size={ox(28)} />
+                            <Avatar src={senderAvatar} name={item.senderHandle.split('@')[0]} size={28} />
                         ) : (
                             <View style={styles.incomingAvatarSpacer} />
                         )
@@ -1203,7 +1296,7 @@ const DmMessageRow = React.memo(function DmMessageRow({
                         </Animated.View>
                     ) : null}
                     <View style={[styles.messageColumn, isFromMe ? styles.messageColumnMe : styles.messageColumnOther]}>
-                        {showGroupSenderName && isMediaOnlyMessage ? groupSenderName : null}
+                        {showGroupSenderName && (isGroupThread || isMediaOnlyMessage) ? groupSenderName : null}
                         <Animated.View
                             {...(!isFromMe ? bubblePanResponder.panHandlers : {})}
                             style={!isFromMe && isSwiping ? { transform: [{ translateX: swipeAnim }] } : undefined}
@@ -1227,15 +1320,23 @@ const DmMessageRow = React.memo(function DmMessageRow({
     }
 
     return (
-        <Animated.View
-            style={[
-                styles.messageContainer,
-                isFromMe ? styles.messageFromMe : styles.messageFromOther,
-                entryStyle,
-            ]}
-        >
-            {inner}
-        </Animated.View>
+        <View>
+            {timeSeparatorLabel ? (
+                <View style={styles.groupTimeSeparatorWrap}>
+                    <Text style={styles.groupTimeSeparatorText}>{timeSeparatorLabel}</Text>
+                </View>
+            ) : null}
+            <Animated.View
+                style={[
+                    styles.messageContainer,
+                    isGroupThread && styles.groupThreadsMessageContainer,
+                    isFromMe ? styles.messageFromMe : styles.messageFromOther,
+                    entryStyle,
+                ]}
+            >
+                {inner}
+            </Animated.View>
+        </View>
     );
 }, dmMessageRowPropsEqual);
 
@@ -1257,6 +1358,14 @@ const DM_THREAD_FILL_MAX_PASSES = 4;
 const DM_THREAD_INITIAL_RENDER = 14;
 const DM_THREAD_RENDER_BATCH = 8;
 const DM_THREAD_WINDOW_SIZE = 8;
+
+/** Group chat batching & 90Hz list performance tuning. */
+const GROUP_THREAD_PAGE_SIZE = 28;
+const GROUP_THREAD_INITIAL_RENDER = 16;
+const GROUP_THREAD_RENDER_BATCH = 6;
+const GROUP_THREAD_WINDOW_SIZE = 7;
+const GROUP_BOTTOM_ANCHOR_PX = 80;
+const GROUP_LIVE_POLL_INTERVAL_MS = 18_000;
 
 /** Voice notes / gold mic — off for now (text + images only). */
 const ENABLE_VOICE_NOTES = false;
@@ -1350,6 +1459,8 @@ export default function MessagesScreen({ route, navigation }: any) {
     const [editingGroupName, setEditingGroupName] = useState(false);
     const [renameDraft, setRenameDraft] = useState('');
     const [renameBusy, setRenameBusy] = useState(false);
+    const [groupAvatarBusy, setGroupAvatarBusy] = useState(false);
+    const [inviteSuggestedUsers, setInviteSuggestedUsers] = useState<ComposeSuggestedUser[]>([]);
     const [managedMember, setManagedMember] = useState<ChatGroupMemberRow | null>(null);
     const [memberActionBusy, setMemberActionBusy] = useState(false);
     const [inviteHandle, setInviteHandle] = useState('');
@@ -1433,11 +1544,26 @@ export default function MessagesScreen({ route, navigation }: any) {
     const [leaveGroupBusy, setLeaveGroupBusy] = useState(false);
     const flatListRef = useRef<FlatList>(null);
     const shouldAutoScrollRef = useRef(true);
+    const messagesRef = useRef<ChatMessage[]>(messages);
+    messagesRef.current = messages;
+    const isMountedRef = useRef(true);
+    const threadRequestEpochRef = useRef(0);
+    const inFlightInitialLoadRef = useRef(false);
     /** Inverted lists fire onEndReached on mount; ignore until the user scrolls toward older rows. */
     const allowOlderLoadRef = useRef(false);
     const threadCursorRef = useRef<string | null>(null);
-    const threadHasMoreRef = useRef(false);
-    const loadingOlderRef = useRef(false);
+    const hasMoreOlderRef = useRef(false);
+    const threadHasMoreRef = hasMoreOlderRef;
+    const isLoadingOlderRef = useRef(false);
+    const loadingOlderRef = isLoadingOlderRef;
+    const requestedOlderCursorsRef = useRef<Set<string>>(new Set());
+    const distanceFromBottomRef = useRef(0);
+    const isNearBottomRef = useRef(true);
+    const isInspectingMediaRef = useRef(false);
+    const pendingUpdatesRef = useRef<ChatMessage[]>([]);
+    const [pendingUpdateCount, setPendingUpdateCount] = useState(0);
+    const livePollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const attachActionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const fillPassCountRef = useRef(0);
     const [dmListViewportH, setDmListViewportH] = useState(0);
     const [dmListContentH, setDmListContentH] = useState(0);
@@ -1764,19 +1890,119 @@ export default function MessagesScreen({ route, navigation }: any) {
     }, []);
 
     useEffect(() => {
+        isInspectingMediaRef.current = Boolean(
+            imageCompose != null || dmCameraMode != null || playingAudioId != null || attachSheetOpen,
+        );
+    }, [imageCompose, dmCameraMode, playingAudioId, attachSheetOpen]);
+
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+            threadRequestEpochRef.current += 1;
+            inFlightInitialLoadRef.current = false;
+            isLoadingOlderRef.current = false;
+            hasMoreOlderRef.current = false;
+            threadCursorRef.current = null;
+            requestedOlderCursorsRef.current.clear();
+            pendingUpdatesRef.current = [];
+            if (olderLoaderHideTimerRef.current) {
+                clearTimeout(olderLoaderHideTimerRef.current);
+                olderLoaderHideTimerRef.current = null;
+            }
+            if (livePollTimerRef.current) {
+                clearInterval(livePollTimerRef.current);
+                livePollTimerRef.current = null;
+            }
+            if (attachActionTimerRef.current) {
+                clearTimeout(attachActionTimerRef.current);
+                attachActionTimerRef.current = null;
+            }
+        };
+    }, []);
+
+    const routeIncomingGroupMessages = useCallback(
+        (incomingBatch: ChatMessage[]) => {
+            if (!incomingBatch.length || !isMountedRef.current) return;
+            const current = messagesRef.current;
+            const immediate: ChatMessage[] = [];
+            const freshFromOthers: ChatMessage[] = [];
+
+            for (const item of incomingBatch) {
+                const isOwn = sameDmHandle(item.senderHandle, user?.handle);
+                const alreadyRendered = current.some((m) => isSameChatMessage(m, item));
+                if (isOwn || alreadyRendered) {
+                    immediate.push(item);
+                } else {
+                    freshFromOthers.push(item);
+                }
+            }
+
+            if (immediate.length > 0) {
+                setMessages((prev) => dedupeChatMessages([...prev, ...immediate]));
+            }
+
+            if (freshFromOthers.length === 0) return;
+
+            const anchoredAtBottom =
+                distanceFromBottomRef.current <= GROUP_BOTTOM_ANCHOR_PX && !isInspectingMediaRef.current;
+
+            if (anchoredAtBottom) {
+                setMessages((prev) => dedupeChatMessages([...prev, ...freshFromOthers]));
+                shouldAutoScrollRef.current = true;
+                return;
+            }
+
+            const mergedPending = dedupeChatMessages([...pendingUpdatesRef.current, ...freshFromOthers]).filter(
+                (msg) => !messagesRef.current.some((cur) => isSameChatMessage(cur, msg)),
+            );
+            pendingUpdatesRef.current = mergedPending;
+            setPendingUpdateCount(mergedPending.length);
+        },
+        [user?.handle],
+    );
+
+    const flushPendingUpdates = useCallback(
+        (scrollToLatest = true) => {
+            const queued = pendingUpdatesRef.current;
+            pendingUpdatesRef.current = [];
+            setPendingUpdateCount(0);
+            if (queued.length > 0) {
+                setMessages((prev) => dedupeChatMessages([...prev, ...queued]));
+            }
+            if (scrollToLatest) {
+                distanceFromBottomRef.current = 0;
+                isNearBottomRef.current = true;
+                shouldAutoScrollRef.current = true;
+                scrollMessagesToBottom(true);
+            }
+        },
+        [scrollMessagesToBottom],
+    );
+
+    useEffect(() => {
         if (!isGroupThread) {
             setGroupAvatarUrl(undefined);
         }
         // Flush the previous thread completely on open/switch: stale rows (and the
         // FlatList's retained native offset) must never leak into the new thread.
+        threadRequestEpochRef.current += 1;
+        inFlightInitialLoadRef.current = false;
+        isLoadingOlderRef.current = false;
+        hasMoreOlderRef.current = false;
+        threadCursorRef.current = null;
+        requestedOlderCursorsRef.current.clear();
+        pendingUpdatesRef.current = [];
+        setPendingUpdateCount(0);
+        distanceFromBottomRef.current = 0;
+        isNearBottomRef.current = true;
         setMessages([]);
         setOtherUserLastActiveAt(null);
         setReplyingTo(null);
         setEditingMessage(null);
         setThreadCursor(null);
         setThreadHasMore(false);
-        threadCursorRef.current = null;
-        threadHasMoreRef.current = false;
+        setLoadingOlder(false);
         fillPassCountRef.current = 0;
         setHydratedMessageIds(new Set());
         setActiveMessageIds(new Set());
@@ -1839,6 +2065,11 @@ export default function MessagesScreen({ route, navigation }: any) {
             };
             if (!incoming.senderHandle) return;
 
+            if (isGroupThread) {
+                routeIncomingGroupMessages([incoming]);
+                return;
+            }
+
             setMessages((prev) => upsertChatMessage(prev, incoming));
             if (incoming.senderHandle !== user.handle) {
                 shouldAutoScrollRef.current = true;
@@ -1868,6 +2099,13 @@ export default function MessagesScreen({ route, navigation }: any) {
                 if (isGroupThread) {
                     const gid = data.chatGroupId ?? data.chat_group_id;
                     if (gid && String(gid) !== String(chatGroupId)) return;
+                    if (pendingUpdatesRef.current.length > 0) {
+                        const filteredPending = pendingUpdatesRef.current.filter((m) => m.id !== deletedId);
+                        if (filteredPending.length !== pendingUpdatesRef.current.length) {
+                            pendingUpdatesRef.current = filteredPending;
+                            setPendingUpdateCount(filteredPending.length);
+                        }
+                    }
                 } else if (participants.length > 0 && !participants.includes(user.handle)) {
                     return;
                 }
@@ -1893,7 +2131,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                 leaveGroupChat(String(chatGroupId));
             }
         };
-    }, [user?.handle, handle, chatGroupId, isGroupThread]);
+    }, [user?.handle, handle, chatGroupId, isGroupThread, routeIncomingGroupMessages]);
 
     useEffect(() => {
         if (!isGroupThread || !chatGroupId) {
@@ -1921,43 +2159,52 @@ export default function MessagesScreen({ route, navigation }: any) {
     }, [isGroupThread, chatGroupId, user?.handle, user?.id]);
 
     useEffect(() => {
-        if (!inviteOpen) return;
-        const q = inviteHandle.trim().replace(/^@/, '');
-        if (q.length < 2) {
-            setInviteSuggestions([]);
-            setInviteSearching(false);
-            return;
-        }
+        if (!inviteOpen || !isGroupThread || !user?.handle) return;
         let cancelled = false;
-        const timer = setTimeout(async () => {
-            setInviteSearching(true);
+        void (async () => {
             try {
-                const result = await unifiedSearch({ q, types: 'users', usersLimit: 6 });
-                const items = ((result as any)?.sections?.users?.items || []) as any[];
-                if (!cancelled) {
-                    setInviteSuggestions(
-                        items
-                            .map((u) => ({
-                                handle: String(u?.handle || '').trim(),
-                                displayName: String(u?.display_name || u?.displayName || '').trim() || undefined,
-                                avatarUrl: (u?.avatar_url || u?.avatarUrl) as string | undefined,
-                            }))
-                            .filter((u) => !!u.handle)
-                            .slice(0, 6),
-                    );
+                const [convos, followed] = await Promise.all([
+                    listConversations(user.handle).catch(() => []),
+                    Promise.resolve(getFollowedUsers(user.id || user.handle)).catch(() => []),
+                ]);
+                if (cancelled) return;
+                const seen = new Set<string>();
+                const out: ComposeSuggestedUser[] = [];
+                const pushUser = (
+                    rawHandle?: string | null,
+                    displayName?: string | null,
+                    avatarUrl?: string | null,
+                ) => {
+                    const clean = String(rawHandle || '').replace(/^@/, '').trim();
+                    const key = clean.toLowerCase();
+                    if (!key || key === user.handle.replace(/^@/, '').trim().toLowerCase() || seen.has(key)) return;
+                    seen.add(key);
+                    out.push({
+                        handle: clean,
+                        displayName: displayName || undefined,
+                        avatarUrl: avatarUrl || getAvatarForHandle(clean),
+                    });
+                };
+                for (const c of convos || []) {
+                    if (c.kind === 'group') continue;
+                    pushUser(c.otherHandle, c.displayName, c.avatarUrl);
                 }
+                for (const f of followed || []) {
+                    if (typeof f === 'string') pushUser(f);
+                    else if (f && typeof f === 'object') {
+                        const row = f as any;
+                        pushUser(row.handle, row.displayName || row.display_name, row.avatarUrl || row.avatar_url);
+                    }
+                }
+                if (!cancelled) setInviteSuggestedUsers(out);
             } catch {
-                if (!cancelled) setInviteSuggestions([]);
-            } finally {
-                if (!cancelled) setInviteSearching(false);
+                // Keep existing suggestions on failure.
             }
-        }, 220);
-
+        })();
         return () => {
             cancelled = true;
-            clearTimeout(timer);
         };
-    }, [inviteHandle, inviteOpen]);
+    }, [inviteOpen, isGroupThread, user?.handle, user?.id]);
 
     useEffect(() => {
         if (!isScreenFocused || !user?.handle) return;
@@ -2392,25 +2639,34 @@ export default function MessagesScreen({ route, navigation }: any) {
     }, [chatGroupId, user?.id]);
 
     useEffect(() => {
-        if (!showChatInfo || !isGroupThread || !chatGroupId) return;
+        if ((!showChatInfo && !inviteOpen) || !isGroupThread || !chatGroupId) return;
         void loadGroupMembers();
-    }, [showChatInfo, isGroupThread, chatGroupId, loadGroupMembers]);
+    }, [showChatInfo, inviteOpen, isGroupThread, chatGroupId, loadGroupMembers]);
 
     const loadMessages = async (reset: boolean = false) => {
         if (!user?.handle) return;
+        if (!reset && inFlightInitialLoadRef.current) return;
+        const pageSize = isGroupThread ? GROUP_THREAD_PAGE_SIZE : DM_THREAD_PAGE_SIZE;
+        const epoch = reset ? ++threadRequestEpochRef.current : threadRequestEpochRef.current;
+        inFlightInitialLoadRef.current = true;
         if (reset) {
             setThreadCursor(null);
             setThreadHasMore(false);
             threadCursorRef.current = null;
-            threadHasMoreRef.current = false;
+            hasMoreOlderRef.current = false;
+            isLoadingOlderRef.current = false;
+            requestedOlderCursorsRef.current.clear();
+            pendingUpdatesRef.current = [];
+            setPendingUpdateCount(0);
             fillPassCountRef.current = 0;
             shouldAutoScrollRef.current = true;
             setLoading(true);
         }
         try {
             const page = isGroupThread && chatGroupId
-                ? await fetchGroupThreadMessagesPage(chatGroupId, null, DM_THREAD_PAGE_SIZE)
-                : await fetchConversationMessagesPage(user.handle, handle, null, DM_THREAD_PAGE_SIZE);
+                ? await fetchGroupThreadMessagesPage(chatGroupId, null, pageSize)
+                : await fetchConversationMessagesPage(user.handle, handle, null, pageSize);
+            if (!isMountedRef.current || epoch !== threadRequestEpochRef.current) return;
             if (DEBUG_MESSAGE_PAGING) {
                 console.info('[RN Messages][dm][initial-page]', {
                     handle: isGroupThread ? chatGroupId : handle,
@@ -2419,7 +2675,17 @@ export default function MessagesScreen({ route, navigation }: any) {
                     hasMore: page.hasMore,
                 });
             }
-            setMessages(dedupeChatMessages(page.items));
+            if (!reset && isGroupThread && messagesRef.current.length > 0) {
+                // Non-destructive refresh/poll: keep paginated older history intact and
+                // route any genuinely new incoming messages through the bottom-anchor queue.
+                routeIncomingGroupMessages(page.items);
+            } else {
+                setMessages(dedupeChatMessages(page.items));
+                setThreadCursor(page.nextCursor);
+                setThreadHasMore(page.hasMore);
+                threadCursorRef.current = page.nextCursor;
+                hasMoreOlderRef.current = page.hasMore;
+            }
             // Re-bind an armed reply target across the reload: if the user tapped
             // Reply on an optimistic/locally-rendered message, its temporary ID
             // no longer exists once server rows land. Swap in the matching server
@@ -2440,14 +2706,15 @@ export default function MessagesScreen({ route, navigation }: any) {
                 setGroupName(page.groupName);
                 setGroupAvatarUrl((page as any).groupAvatarUrl || undefined);
             }
-            setThreadCursor(page.nextCursor);
-            setThreadHasMore(page.hasMore);
-            threadCursorRef.current = page.nextCursor;
-            threadHasMoreRef.current = page.hasMore;
         } catch (error) {
             console.error('Error loading messages:', error);
         } finally {
-            setLoading(false);
+            if (epoch === threadRequestEpochRef.current) {
+                inFlightInitialLoadRef.current = false;
+            }
+            if (isMountedRef.current) {
+                setLoading(false);
+            }
         }
     };
 
@@ -2463,6 +2730,106 @@ export default function MessagesScreen({ route, navigation }: any) {
         }
         void loadMessagesRef.current(false);
     }, [isScreenFocused, isGroupThread, chatGroupId, handle]);
+
+    useEffect(() => {
+        if (livePollTimerRef.current) {
+            clearInterval(livePollTimerRef.current);
+            livePollTimerRef.current = null;
+        }
+        if (!isGroupThread || !chatGroupId || !isScreenFocused || !user?.handle) return;
+        livePollTimerRef.current = setInterval(() => {
+            if (!isMountedRef.current || inFlightInitialLoadRef.current) return;
+            void loadMessagesRef.current(false);
+        }, GROUP_LIVE_POLL_INTERVAL_MS);
+        return () => {
+            if (livePollTimerRef.current) {
+                clearInterval(livePollTimerRef.current);
+                livePollTimerRef.current = null;
+            }
+        };
+    }, [isGroupThread, chatGroupId, isScreenFocused, user?.handle]);
+
+    const handlePickAndUpdateGroupAvatar = () => {
+        if (!chatGroupId || !isGroupAdmin || groupAvatarBusy) return;
+        launchImageLibrary(
+            {
+                mediaType: 'photo',
+                selectionLimit: 1,
+                quality: 0.8,
+            },
+            trackPickerCallback((response) => {
+                if (response.didCancel) return;
+                if (response.errorCode) {
+                    showAlert({
+                        title: 'Photo error',
+                        message: response.errorMessage || 'Could not open your photo library.',
+                        icon: 'alert',
+                        confirmButtonText: 'OK',
+                    });
+                    return;
+                }
+                const uri = response.assets?.[0]?.uri;
+                if (!uri) return;
+                void (async () => {
+                    setGroupAvatarBusy(true);
+                    try {
+                        let hostedUrl = uri;
+                        if (isLaravelApiEnabled()) {
+                            let uploadUri = uri;
+                            try {
+                                const { compressImageForUploadNative } = await import(
+                                    '../utils/transcodeVideoForUploadNative'
+                                );
+                                const { AVATAR_IMAGE_MAX_EDGE } = await import('../utils/compressImageForUpload');
+                                uploadUri = await compressImageForUploadNative(uri, {
+                                    maxEdge: AVATAR_IMAGE_MAX_EDGE,
+                                });
+                            } catch {
+                                // Keep original picker URI if compression fails.
+                            }
+                            const upload = await uploadFileFromUri(uploadUri, 'image/jpeg');
+                            const resolved = upload.fileUrl || upload.url || '';
+                            if (!resolved) {
+                                throw new Error('Could not upload group photo.');
+                            }
+                            hostedUrl = resolved;
+                        }
+                        const saved = await updateChatGroupAvatar(chatGroupId, hostedUrl);
+                        setGroupAvatarUrl(saved?.avatar_url || hostedUrl);
+                        void loadMessages(false);
+                    } catch (error) {
+                        showAlert({
+                            title: 'Could not update photo',
+                            message: chatGroupApiError(error, 'Could not update group photo right now.'),
+                            icon: 'alert',
+                            confirmButtonText: 'OK',
+                        });
+                    } finally {
+                        setGroupAvatarBusy(false);
+                    }
+                })();
+            }),
+        );
+    };
+
+    const handleRemoveGroupAvatar = async () => {
+        if (!chatGroupId || !isGroupAdmin || groupAvatarBusy) return;
+        setGroupAvatarBusy(true);
+        try {
+            await updateChatGroupAvatar(chatGroupId, null);
+            setGroupAvatarUrl(undefined);
+            void loadMessages(false);
+        } catch (error) {
+            showAlert({
+                title: 'Could not remove photo',
+                message: chatGroupApiError(error, 'Could not remove group photo right now.'),
+                icon: 'alert',
+                confirmButtonText: 'OK',
+            });
+        } finally {
+            setGroupAvatarBusy(false);
+        }
+    };
 
     const handleRenameGroup = async () => {
         if (!chatGroupId || renameBusy) return;
@@ -2605,14 +2972,19 @@ export default function MessagesScreen({ route, navigation }: any) {
 
     const loadOlderMessages = async () => {
         const cursor = threadCursorRef.current;
-        if (!user?.handle || !threadHasMoreRef.current || !cursor || loadingOlderRef.current) return;
-        loadingOlderRef.current = true;
+        if (!user?.handle || !hasMoreOlderRef.current || !cursor || isLoadingOlderRef.current) return;
+        if (requestedOlderCursorsRef.current.has(cursor)) return;
+        const epoch = threadRequestEpochRef.current;
+        const pageSize = isGroupThread ? GROUP_THREAD_PAGE_SIZE : DM_THREAD_PAGE_SIZE;
+        isLoadingOlderRef.current = true;
+        requestedOlderCursorsRef.current.add(cursor);
         setLoadingOlder(true);
-        if (allowOlderLoadRef.current) revealOlderLoader();
+        if (!isGroupThread && allowOlderLoadRef.current) revealOlderLoader();
         try {
             const page = isGroupThread && chatGroupId
-                ? await fetchGroupThreadMessagesPage(chatGroupId, cursor, DM_THREAD_PAGE_SIZE)
-                : await fetchConversationMessagesPage(user.handle, handle, cursor, DM_THREAD_PAGE_SIZE);
+                ? await fetchGroupThreadMessagesPage(chatGroupId, cursor, pageSize)
+                : await fetchConversationMessagesPage(user.handle, handle, cursor, pageSize);
+            if (!isMountedRef.current || epoch !== threadRequestEpochRef.current) return;
             if (DEBUG_MESSAGE_PAGING) {
                 console.info('[RN Messages][dm][older-page]', {
                     handle: isGroupThread ? chatGroupId : handle,
@@ -2629,17 +3001,24 @@ export default function MessagesScreen({ route, navigation }: any) {
                 setGroupName(page.groupName);
                 setGroupAvatarUrl((page as any).groupAvatarUrl || undefined);
             }
-            threadCursorRef.current = page.nextCursor;
-            threadHasMoreRef.current = page.hasMore;
-            setThreadCursor(page.nextCursor);
-            setThreadHasMore(page.hasMore);
+            const nextCursor = page.nextCursor && page.nextCursor !== cursor ? page.nextCursor : null;
+            const nextHasMore = Boolean(page.hasMore) && Boolean(nextCursor) && page.items.length > 0;
+            threadCursorRef.current = nextCursor;
+            hasMoreOlderRef.current = nextHasMore;
+            setThreadCursor(nextCursor);
+            setThreadHasMore(nextHasMore);
             setNearOlderEnd(false);
         } catch (error) {
+            requestedOlderCursorsRef.current.delete(cursor);
             console.error('Error loading older messages:', error);
         } finally {
-            loadingOlderRef.current = false;
-            setLoadingOlder(false);
-            hideOlderLoader();
+            if (epoch === threadRequestEpochRef.current) {
+                isLoadingOlderRef.current = false;
+            }
+            if (isMountedRef.current) {
+                setLoadingOlder(false);
+                if (!isGroupThread) hideOlderLoader();
+            }
         }
     };
 
@@ -2722,6 +3101,14 @@ export default function MessagesScreen({ route, navigation }: any) {
                 merged,
             ),
         );
+        if (merged.id) {
+            setHydratedMessageIds((prev) => {
+                if (prev.has(merged.id)) return prev;
+                const next = new Set(prev);
+                next.add(merged.id);
+                return next;
+            });
+        }
     };
 
     const handleSend = async () => {
@@ -2779,6 +3166,11 @@ export default function MessagesScreen({ route, navigation }: any) {
             replyTo: replyToPayload,
         };
 
+        if (isGroupThread && pendingUpdatesRef.current.length > 0) {
+            flushPendingUpdates(false);
+        }
+        distanceFromBottomRef.current = 0;
+        isNearBottomRef.current = true;
         shouldAutoScrollRef.current = true;
         setMessages((prev) => upsertChatMessage(prev, newMessage));
         setMessageText('');
@@ -3313,7 +3705,11 @@ export default function MessagesScreen({ route, navigation }: any) {
 
     const runAfterAttachSheet = (action: () => void) => {
         setAttachSheetOpen(false);
-        setTimeout(action, 280);
+        if (attachActionTimerRef.current) clearTimeout(attachActionTimerRef.current);
+        attachActionTimerRef.current = setTimeout(() => {
+            attachActionTimerRef.current = null;
+            if (isMountedRef.current) action();
+        }, 280);
     };
 
     const openDmCamera = () => {
@@ -3997,12 +4393,39 @@ export default function MessagesScreen({ route, navigation }: any) {
         }
     }, [showAlert]);
 
+    const formatGroupTimeSeparator = useCallback(
+        (ts: number): string => {
+            const d = new Date(ts);
+            if (Number.isNaN(d.getTime())) return '';
+            const now = new Date();
+            const sameDay =
+                d.getFullYear() === now.getFullYear() &&
+                d.getMonth() === now.getMonth() &&
+                d.getDate() === now.getDate();
+            const clock = formatMessageClock(ts);
+            if (sameDay) return clock;
+            const datePart = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+            return `${datePart} · ${clock}`;
+        },
+        [formatMessageClock],
+    );
+
     const renderMessage = useCallback(({ item, index }: { item: ChatMessage; index: number }) => {
         const sharedRef = getMessageSharedRef(item);
         const sharedKey = sharedRef ? sharedPostRefKey(sharedRef) : null;
         const older = listMessages[index + 1];
         const newer = listMessages[index - 1];
         const fromMe = sameDmHandle(item.senderHandle, user?.handle);
+        let timeSeparatorLabel: string | null = null;
+        if (isGroupThread && !item.isSystemMessage) {
+            const gapMs = older ? item.timestamp - older.timestamp : Number.POSITIVE_INFINITY;
+            const dayChanged = older
+                ? new Date(older.timestamp).toDateString() !== new Date(item.timestamp).toDateString()
+                : true;
+            if (!older || dayChanged || gapMs >= 20 * 60 * 1000) {
+                timeSeparatorLabel = formatGroupTimeSeparator(item.timestamp);
+            }
+        }
         const showGroupSenderName = isGroupSenderRunStart({
             isGroup: isGroupThread,
             isFromMe: fromMe,
@@ -4037,6 +4460,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                 isGroupThread={isGroupThread}
                 showGroupSenderName={showGroupSenderName}
                 showIncomingAvatar={showIncomingAvatar}
+                timeSeparatorLabel={timeSeparatorLabel}
                 dmSentStyle={dmSentStyle}
                 reactions={messageReactions[item.id] ?? item.reactions}
                 isPlayingAudio={Boolean(item.audioUrl) && playingAudioId === item.audioUrl}
@@ -4044,7 +4468,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                 isActive={isScreenFocused && activeMessageIds.has(item.id)}
                 hydrateMedia={
                     isScreenFocused &&
-                    (hydratedMessageIds.has(item.id) || activeMessageIds.has(item.id))
+                    (index < 12 || hydratedMessageIds.has(item.id) || activeMessageIds.has(item.id))
                 }
                 replyPreview={resolveReplyPreview(item, messagesById, sharedPosts)}
                 reactionFlyEmoji={
@@ -4067,6 +4491,7 @@ export default function MessagesScreen({ route, navigation }: any) {
     }, [
         activeMessageIds,
         dmSentStyle,
+        formatGroupTimeSeparator,
         handle,
         hydratedMessageIds,
         isGroupThread,
@@ -4124,10 +4549,13 @@ export default function MessagesScreen({ route, navigation }: any) {
     };
 
     return (
-        <GazetteerScreenShell ambient={false} style={styles.pageShell}>
-            <View style={styles.header}>
+        <GazetteerScreenShell
+            ambient={false}
+            style={isGroupThread ? styles.groupThreadsPageShell : styles.pageShell}
+        >
+            <View style={[styles.header, isGroupThread && styles.groupThreadsHeader]}>
                 <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerBackBtn} hitSlop={8}>
-                    <Icon name="chevron-back" size={ox(26)} color="#FFFFFF" />
+                    <Icon name="chevron-back" size={ox(26)} color="#F3F5F7" />
                 </TouchableOpacity>
                 <View style={styles.headerInfo}>
                     <View style={styles.headerAvatarWrap}>
@@ -4145,7 +4573,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                                         ? groupName || 'Group'
                                         : handle?.split('@')[0] || 'User'
                                 }
-                                size={ox(36)}
+                                size={isGroupThread ? 34 : ox(36)}
                             />
                         </TouchableOpacity>
                         {!isGroupThread &&
@@ -4219,12 +4647,12 @@ export default function MessagesScreen({ route, navigation }: any) {
                             style={styles.inviteChip}
                             accessibilityLabel="Invite people"
                         >
-                            <Icon name="person-add-outline" size={ox(14)} color="#000000" />
+                            <Icon name="person-add-outline" size={14} color="#F3F5F7" />
                             <Text style={styles.inviteChipText}>Invite</Text>
                         </TouchableOpacity>
                     ) : null}
                     <TouchableOpacity style={styles.headerActionButton} onPress={openHeaderActions}>
-                        <Icon name="ellipsis-horizontal" size={ox(22)} color="#FFFFFF" />
+                        <Icon name="ellipsis-horizontal" size={ox(22)} color="#F3F5F7" />
                     </TouchableOpacity>
                 </View>
             </View>
@@ -4244,11 +4672,12 @@ export default function MessagesScreen({ route, navigation }: any) {
                     renderItem={renderMessage}
                     keyExtractor={keyExtractor}
                     style={styles.messagesList}
-                    initialNumToRender={DM_THREAD_INITIAL_RENDER}
-                    maxToRenderPerBatch={DM_THREAD_RENDER_BATCH}
-                    windowSize={DM_THREAD_WINDOW_SIZE}
-                    updateCellsBatchingPeriod={50}
-                    removeClippedSubviews={false}
+                    initialNumToRender={isGroupThread ? GROUP_THREAD_INITIAL_RENDER : DM_THREAD_INITIAL_RENDER}
+                    maxToRenderPerBatch={isGroupThread ? GROUP_THREAD_RENDER_BATCH : DM_THREAD_RENDER_BATCH}
+                    windowSize={isGroupThread ? GROUP_THREAD_WINDOW_SIZE : DM_THREAD_WINDOW_SIZE}
+                    updateCellsBatchingPeriod={isGroupThread ? 40 : 50}
+                    removeClippedSubviews={isGroupThread ? Platform.OS === 'android' : false}
+                    maintainVisibleContentPosition={isGroupThread ? { minIndexForVisible: 0 } : undefined}
                     keyboardShouldPersistTaps="handled"
                     viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
                     onLayout={(event) => {
@@ -4256,6 +4685,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                     }}
                     contentContainerStyle={[
                         styles.messagesContent,
+                        isGroupThread && styles.groupThreadsMessagesContent,
                         listMessages.length === 0 ? styles.messagesContentEmpty : null,
                     ]}
                     onContentSizeChange={(_width, height) => {
@@ -4268,8 +4698,11 @@ export default function MessagesScreen({ route, navigation }: any) {
                     }}
                     onScroll={(e) => {
                         const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-                        // Inverted list: y grows as the finger moves up toward older DMs.
-                        if (contentOffset.y > 64) {
+                        // Inverted list: y grows as the finger moves up toward older messages.
+                        const distanceFromBottom = Math.max(0, contentOffset.y);
+                        distanceFromBottomRef.current = distanceFromBottom;
+                        isNearBottomRef.current = distanceFromBottom <= GROUP_BOTTOM_ANCHOR_PX;
+                        if (distanceFromBottom > 64) {
                             allowOlderLoadRef.current = true;
                             setUserScrolledOlder((prev) => (prev ? prev : true));
                         }
@@ -4278,18 +4711,30 @@ export default function MessagesScreen({ route, navigation }: any) {
                         const approachingOlder =
                             remainingToOlder <= Math.max(layoutMeasurement.height * 0.55, 240);
                         setNearOlderEnd((prev) => (prev === approachingOlder ? prev : approachingOlder));
-                        if (approachingOlder && allowOlderLoadRef.current && threadHasMoreRef.current) {
+                        if (
+                            approachingOlder &&
+                            allowOlderLoadRef.current &&
+                            hasMoreOlderRef.current &&
+                            !isLoadingOlderRef.current
+                        ) {
                             void loadOlderMessages();
                         }
                     }}
                     onEndReached={() => {
-                        if (!allowOlderLoadRef.current) return;
+                        if (!allowOlderLoadRef.current || !hasMoreOlderRef.current || isLoadingOlderRef.current) return;
                         void loadOlderMessages();
                     }}
                     onEndReachedThreshold={0.6}
                     scrollEventThrottle={16}
                     ListFooterComponent={
-                        threadHasMore ? (
+                        isGroupThread ? (
+                            loadingOlder ? (
+                                <View style={styles.groupOlderLoaderWrap}>
+                                    <ActivityIndicator size="small" color="rgba(255,255,255,0.65)" />
+                                    <Text style={styles.groupOlderLoaderText}>Loading earlier messages…</Text>
+                                </View>
+                            ) : null
+                        ) : threadHasMore ? (
                             <View style={styles.loadingOlderWrap}>
                                 {(loadingOlder || nearOlderEnd) && !olderLoaderVisible ? (
                                     <>
@@ -4303,17 +4748,35 @@ export default function MessagesScreen({ route, navigation }: any) {
                     ListEmptyComponent={
                         loading ? (
                             <View style={[styles.threadLoadingWrap, styles.invertedEmpty]}>
-                                <ActivityIndicator size="large" color="#f472b6" />
+                                <ActivityIndicator
+                                    size="large"
+                                    color={isGroupThread ? 'rgba(255,255,255,0.7)' : '#f472b6'}
+                                />
                             </View>
                         ) : null
                     }
                 />
-                {userScrolledOlder && olderLoaderVisible ? (
+                {!isGroupThread && userScrolledOlder && olderLoaderVisible ? (
                     <View pointerEvents="none" style={styles.olderBatchLoaderOverlay}>
                         <ActivityIndicator size="small" color="#8B5CF6" />
                         <Text style={styles.loadingOlderText} numberOfLines={1}>
                             Loading older messages...
                         </Text>
+                    </View>
+                ) : null}
+                {isGroupThread && pendingUpdateCount > 0 ? (
+                    <View pointerEvents="box-none" style={styles.groupPendingUpdatesWrap}>
+                        <TouchableOpacity
+                            style={styles.groupPendingUpdatesPill}
+                            onPress={() => flushPendingUpdates(true)}
+                            activeOpacity={0.7}
+                            accessibilityRole="button"
+                            accessibilityLabel={`See ${pendingUpdateCount} ${pendingUpdateCount === 1 ? 'update' : 'updates'}`}
+                        >
+                            <Text style={styles.groupPendingUpdatesText}>
+                                See {pendingUpdateCount} {pendingUpdateCount === 1 ? 'update' : 'updates'}
+                            </Text>
+                        </TouchableOpacity>
                     </View>
                 ) : null}
                 </View>
@@ -4440,7 +4903,8 @@ export default function MessagesScreen({ route, navigation }: any) {
                 <View
                     style={[
                         styles.inputContainer,
-                        { paddingBottom: composerBottomPad },
+                        styles.groupThreadsInputContainer,
+                        { paddingBottom: Math.max(composerBottomPad, 10) },
                     ]}
                 >
                     <View style={styles.inputRow}>
@@ -4466,58 +4930,50 @@ export default function MessagesScreen({ route, navigation }: any) {
                                 </View>
                             </View>
                         ) : (
-                            <>
-                                <TouchableOpacity
-                                    onPress={openDmCamera}
-                                    hitSlop={8}
-                                    accessibilityLabel="Open camera"
-                                    style={styles.composerCameraBtn}
-                                >
-                                    <LinearGradient
-                                        colors={[...STORY_GRADIENT_RING_COLORS]}
-                                        start={STORY_GRADIENT_RING_START}
-                                        end={STORY_GRADIENT_RING_END}
-                                        style={styles.composerCameraEdge}
+                            <View style={styles.groupComposerBar}>
+                                <TextInput
+                                    ref={composerInputRef}
+                                    value={messageText}
+                                    onChangeText={setMessageText}
+                                    placeholder={composerPlaceholder}
+                                    placeholderTextColor="rgba(255,255,255,0.45)"
+                                    style={styles.groupComposerInput}
+                                    multiline
+                                    maxLength={1000}
+                                />
+                                <View style={styles.groupComposerActions}>
+                                    <TouchableOpacity
+                                        onPress={openDmCamera}
+                                        hitSlop={6}
+                                        activeOpacity={0.82}
+                                        accessibilityLabel="Open camera"
+                                        style={styles.groupComposerCircleBtn}
                                     >
-                                        <View style={styles.composerCameraFace}>
-                                            <Icon name="camera-outline" size={ox(22)} color="#F5F5F5" />
-                                        </View>
-                                    </LinearGradient>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    onPress={openAttachSheet}
-                                    hitSlop={8}
-                                    accessibilityLabel="Attach a file"
-                                    style={styles.composerClipBtn}
-                                >
-                                    <View style={styles.composerClipEdge}>
-                                        <View style={styles.composerClipFace}>
-                                            <Icon name="attach-outline" size={ox(22)} color="#F5F5F5" />
-                                        </View>
-                                    </View>
-                                </TouchableOpacity>
-                                <View style={styles.inputShell}>
-                                    <TextInput
-                                        ref={composerInputRef}
-                                        value={messageText}
-                                        onChangeText={setMessageText}
-                                        placeholder={composerPlaceholder}
-                                        placeholderTextColor="#8E8E93"
-                                        style={styles.input}
-                                        multiline
-                                        maxLength={1000}
-                                    />
+                                        <Icon name="camera-outline" size={20} color="#000000" />
+                                    </TouchableOpacity>
                                     {messageText.trim() && !(ENABLE_VOICE_NOTES && isRecordingVoice) ? (
                                         <TouchableOpacity
                                             onPress={handleSend}
-                                            style={styles.sendButton}
+                                            hitSlop={6}
+                                            activeOpacity={0.82}
                                             accessibilityLabel="Send"
+                                            style={styles.groupComposerCircleBtn}
                                         >
-                                            <Icon name="send" size={ox(16)} color="#FFFFFF" />
+                                            <Icon name="arrow-up" size={20} color="#000000" />
                                         </TouchableOpacity>
-                                    ) : null}
+                                    ) : (
+                                        <TouchableOpacity
+                                            onPress={openAttachSheet}
+                                            hitSlop={6}
+                                            activeOpacity={0.82}
+                                            accessibilityLabel="Attach a file"
+                                            style={styles.groupComposerCircleBtn}
+                                        >
+                                            <Icon name="attach-outline" size={20} color="#000000" />
+                                        </TouchableOpacity>
+                                    )}
                                 </View>
-                            </>
+                            </View>
                         )}
                         {ENABLE_VOICE_NOTES ? (
                         <View
@@ -4625,74 +5081,29 @@ export default function MessagesScreen({ route, navigation }: any) {
                 </View>
             </View>
 
-            <View style={[styles.sheetOverlay, !(inviteOpen && isGroupAdmin) && styles.hidden]}>
-                <View
-                    style={[
-                        styles.sheetCard,
-                        { paddingBottom: Math.max(insets.bottom, 16) },
-                    ]}
-                >
-                    <PassportSheetCanvas tone="ucl" contentStyle={styles.sheetCanvasInner}>
-                        <Text style={styles.sheetTitle}>Invite member</Text>
-                        <Text style={styles.sheetLabel}>Handle</Text>
-                        <TextInput
-                            value={inviteHandle}
-                            onChangeText={setInviteHandle}
-                            placeholder="@username"
-                            placeholderTextColor={UCL_TEXT_PLACEHOLDER}
-                            style={styles.sheetInput}
-                            autoCapitalize="none"
-                            autoCorrect={false}
-                        />
-                        {inviteSearching ? (
-                            <Text style={styles.suggestionsHint}>Searching...</Text>
-                        ) : inviteSuggestions.length > 0 ? (
-                            <View style={styles.suggestionsList}>
-                                {inviteSuggestions.map((u) => (
-                                    <TouchableOpacity
-                                        key={u.handle}
-                                        style={styles.suggestionRow}
-                                        onPress={() => setInviteHandle(u.handle)}
-                                    >
-                                        <Avatar src={u.avatarUrl} name={u.handle} size={ox(28)} />
-                                        <View style={{ flex: 1 }}>
-                                            <Text style={styles.suggestionHandle}>{u.handle}</Text>
-                                            {!!u.displayName && (
-                                                <Text style={styles.suggestionName}>{u.displayName}</Text>
-                                            )}
-                                        </View>
-                                    </TouchableOpacity>
-                                ))}
-                            </View>
-                        ) : (
-                            <Text style={styles.suggestionsHint}>
-                                Type at least 2 characters to see suggestions.
-                            </Text>
-                        )}
-                        <View style={styles.sheetActionsRow}>
-                            <TouchableOpacity
-                                style={styles.sheetSecondaryBtn}
-                                onPress={() => {
-                                    setInviteOpen(false);
-                                    setInviteHandle('');
-                                    setInviteSuggestions([]);
-                                }}
-                            >
-                                <Text style={styles.sheetSecondaryBtnText}>Cancel</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={[styles.sheetPrimaryBtn, inviteBusy && styles.sheetPrimaryBtnDisabled]}
-                                onPress={handleInviteMember}
-                                disabled={inviteBusy}
-                            >
-                                <Text style={styles.sheetPrimaryBtnText}>
-                                    {inviteBusy ? 'Sending...' : 'Send invite'}
-                                </Text>
-                            </TouchableOpacity>
-                        </View>
-                    </PassportSheetCanvas>
-                </View>
-            </View>
+            <InboxComposeSheet
+                visible={inviteOpen && isGroupAdmin && isGroupThread}
+                initialMode="invite_members"
+                currentUserHandle={user?.handle}
+                suggestedUsers={inviteSuggestedUsers}
+                inviteGroupId={chatGroupId}
+                inviteGroupName={groupName}
+                existingMemberHandles={groupMembers.map((m) => m.handle).filter(Boolean)}
+                onClose={() => setInviteOpen(false)}
+                onInvitedMembers={(invitedHandles) => {
+                    if (invitedHandles.length > 0) {
+                        showAlert({
+                            title: invitedHandles.length === 1 ? 'Invite sent' : 'Invites sent',
+                            message:
+                                invitedHandles.length === 1
+                                    ? `Invited @${invitedHandles[0].replace(/^@/, '')} to "${groupName}".`
+                                    : `Sent ${invitedHandles.length} invites to "${groupName}".`,
+                            icon: 'success',
+                            confirmButtonText: 'OK',
+                        });
+                    }
+                }}
+            />
 
             <View style={[styles.sheetOverlay, !showChatInfo && styles.hidden]}>
                 <TouchableOpacity
@@ -4703,10 +5114,26 @@ export default function MessagesScreen({ route, navigation }: any) {
                 <View
                     style={[
                         styles.chatInfoSheet,
+                        isGroupThread && styles.chatInfoSheetDiscover,
                         { paddingBottom: Math.max(insets.bottom, 16) },
                     ]}
                 >
-                    <PassportSheetCanvas tone="ucl" style={styles.chatInfoCanvas}>
+                    {isGroupThread ? (
+                        <LinearGradient
+                            colors={[...DISCOVER_CANVAS_COLORS]}
+                            locations={[...DISCOVER_CANVAS_LOCATIONS]}
+                            start={{ x: 0.5, y: 0 }}
+                            end={{ x: 0.5, y: 1 }}
+                            pointerEvents="none"
+                            style={StyleSheet.absoluteFill}
+                        />
+                    ) : null}
+                    <View style={styles.chatInfoCanvas}>
+                        {!isGroupThread ? (
+                            <PassportSheetCanvas tone="ucl" style={StyleSheet.absoluteFill}>
+                                {null}
+                            </PassportSheetCanvas>
+                        ) : null}
                         <View style={styles.chatInfoHeader}>
                             <Text style={styles.chatInfoTitle}>Chat Info</Text>
                             <TouchableOpacity onPress={() => setShowChatInfo(false)}>
@@ -4720,11 +5147,35 @@ export default function MessagesScreen({ route, navigation }: any) {
                                 bounces={false}
                             >
                                 <View style={styles.chatInfoProfileRow}>
-                                    <Avatar
-                                        src={groupAvatarUrl}
-                                        name={groupName || 'Group'}
-                                        size={ox(56)}
-                                    />
+                                    <TouchableOpacity
+                                        activeOpacity={isGroupAdmin ? 0.8 : 1}
+                                        disabled={!isGroupAdmin || groupAvatarBusy}
+                                        onPress={handlePickAndUpdateGroupAvatar}
+                                        style={styles.chatInfoAvatarWrap}
+                                        accessibilityRole={isGroupAdmin ? 'button' : undefined}
+                                        accessibilityLabel={
+                                            isGroupAdmin
+                                                ? groupAvatarUrl
+                                                    ? 'Change group profile photo'
+                                                    : 'Add group profile photo'
+                                                : undefined
+                                        }
+                                    >
+                                        <Avatar
+                                            src={groupAvatarUrl}
+                                            name={groupName || 'Group'}
+                                            size={ox(56)}
+                                        />
+                                        {isGroupAdmin ? (
+                                            <View style={styles.chatInfoAvatarCameraBadge}>
+                                                {groupAvatarBusy ? (
+                                                    <ActivityIndicator size="small" color="#FFFFFF" />
+                                                ) : (
+                                                    <Icon name="camera-outline" size={14} color="#FFFFFF" />
+                                                )}
+                                            </View>
+                                        ) : null}
+                                    </TouchableOpacity>
                                     <View style={styles.chatInfoProfileText}>
                                         <Text style={styles.chatInfoName}>{groupName}</Text>
                                         <Text style={styles.chatInfoSubtitle}>Group chat</Text>
@@ -4746,6 +5197,40 @@ export default function MessagesScreen({ route, navigation }: any) {
                                         Only a group admin can invite people to this chat.
                                     </Text>
                                 )}
+                                {isGroupAdmin ? (
+                                    <>
+                                        <TouchableOpacity
+                                            style={styles.chatInfoActionRow}
+                                            onPress={handlePickAndUpdateGroupAvatar}
+                                            disabled={groupAvatarBusy}
+                                        >
+                                            {groupAvatarBusy ? (
+                                                <ActivityIndicator size="small" color="#FFFFFF" />
+                                            ) : (
+                                                <Icon name="image-outline" size={ox(20)} color="#FFFFFF" />
+                                            )}
+                                            <Text style={styles.chatInfoActionText}>
+                                                {groupAvatarBusy
+                                                    ? 'Updating group photo...'
+                                                    : groupAvatarUrl
+                                                      ? 'Change group photo'
+                                                      : 'Add group photo'}
+                                            </Text>
+                                        </TouchableOpacity>
+                                        {groupAvatarUrl ? (
+                                            <TouchableOpacity
+                                                style={styles.chatInfoActionRow}
+                                                onPress={() => {
+                                                    void handleRemoveGroupAvatar();
+                                                }}
+                                                disabled={groupAvatarBusy}
+                                            >
+                                                <Icon name="trash-outline" size={ox(20)} color="rgba(255,255,255,0.7)" />
+                                                <Text style={styles.chatInfoActionText}>Remove group photo</Text>
+                                            </TouchableOpacity>
+                                        ) : null}
+                                    </>
+                                ) : null}
                                 {isGroupAdmin ? (
                                     editingGroupName ? (
                                         <View style={styles.renameBox}>
@@ -4959,7 +5444,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                                 </TouchableOpacity>
                             </ScrollView>
                         )}
-                    </PassportSheetCanvas>
+                    </View>
                 </View>
             </View>
 
@@ -4969,8 +5454,29 @@ export default function MessagesScreen({ route, navigation }: any) {
                     activeOpacity={1}
                     onPress={() => setManagedMember(null)}
                 />
-                <View style={[styles.chatInfoSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-                    <PassportSheetCanvas tone="ucl" style={styles.chatInfoCanvas}>
+                <View
+                    style={[
+                        styles.chatInfoSheet,
+                        isGroupThread && styles.chatInfoSheetDiscover,
+                        { paddingBottom: Math.max(insets.bottom, 16) },
+                    ]}
+                >
+                    {isGroupThread ? (
+                        <LinearGradient
+                            colors={[...DISCOVER_CANVAS_COLORS]}
+                            locations={[...DISCOVER_CANVAS_LOCATIONS]}
+                            start={{ x: 0.5, y: 0 }}
+                            end={{ x: 0.5, y: 1 }}
+                            pointerEvents="none"
+                            style={StyleSheet.absoluteFill}
+                        />
+                    ) : null}
+                    <View style={styles.chatInfoCanvas}>
+                        {!isGroupThread ? (
+                            <PassportSheetCanvas tone="ucl" style={StyleSheet.absoluteFill}>
+                                {null}
+                            </PassportSheetCanvas>
+                        ) : null}
                         <View style={styles.chatInfoHeader}>
                             <Text style={styles.chatInfoTitle} numberOfLines={1}>
                                 {managedMember?.handle || 'Member'}
@@ -5018,7 +5524,7 @@ export default function MessagesScreen({ route, navigation }: any) {
                                 <Text style={styles.chatInfoActionDangerText}>Remove from group</Text>
                             </TouchableOpacity>
                         </View>
-                    </PassportSheetCanvas>
+                    </View>
                 </View>
             </View>
 
@@ -5331,6 +5837,9 @@ const styles = StyleSheet.create({
     pageShell: {
         backgroundColor: '#000000',
     },
+    groupThreadsPageShell: {
+        backgroundColor: '#0A0A0A',
+    },
     threadLoadingWrap: {
         flexGrow: 1,
         justifyContent: 'center',
@@ -5344,6 +5853,11 @@ const styles = StyleSheet.create({
         paddingHorizontal: ox(12),
         paddingVertical: ox(10),
         backgroundColor: '#000000',
+    },
+    groupThreadsHeader: {
+        backgroundColor: '#0A0A0A',
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: 'rgba(255, 255, 255, 0.08)',
     },
     headerBackBtn: {
         width: ox(36),
@@ -5402,16 +5916,18 @@ const styles = StyleSheet.create({
     inviteChip: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: ox(4),
-        height: ox(32),
-        paddingHorizontal: ox(10),
-        borderRadius: ox(16),
-        backgroundColor: '#FFFFFF',
+        gap: 5,
+        height: 31,
+        paddingHorizontal: 11,
+        borderRadius: 999,
+        backgroundColor: '#1A1A1A',
+        borderWidth: 1,
+        borderColor: 'rgba(255, 255, 255, 0.18)',
     },
     inviteChipText: {
-        color: '#000000',
-        fontSize: ox(12),
-        fontWeight: '700',
+        color: '#F3F5F7',
+        fontSize: 12.5,
+        fontWeight: '600',
     },
     invitePeopleBtn: {
         flexDirection: 'row',
@@ -5462,6 +5978,10 @@ const styles = StyleSheet.create({
         paddingHorizontal: ox(12),
         paddingVertical: ox(12),
     },
+    groupThreadsMessagesContent: {
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+    },
     messagesContentEmpty: {
         flexGrow: 1,
     },
@@ -5478,6 +5998,34 @@ const styles = StyleSheet.create({
     loadingOlderText: {
         color: '#9CA3AF',
         fontSize: ox(12),
+    },
+    groupOlderLoaderWrap: {
+        paddingVertical: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    groupOlderLoaderText: {
+        color: 'rgba(255,255,255,0.5)',
+        fontSize: 12,
+        fontWeight: '500',
+    },
+    groupPendingUpdatesWrap: {
+        paddingVertical: 6,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    groupPendingUpdatesPill: {
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    groupPendingUpdatesText: {
+        color: 'rgba(255, 255, 255, 0.45)',
+        fontSize: 13,
+        fontWeight: '500',
     },
     incomingAvatarSpacer: {
         width: ox(28),
@@ -5577,6 +6125,92 @@ const styles = StyleSheet.create({
         fontSize: ox(13),
         fontWeight: '700',
         marginBottom: ox(2),
+    },
+    groupThreadsSenderName: {
+        fontSize: 12,
+        fontWeight: '500',
+        color: 'rgba(255, 255, 255, 0.45)',
+        marginBottom: 4,
+        marginLeft: 2,
+    },
+    groupThreadsMessageContainer: {
+        marginBottom: 8,
+    },
+    groupTimeSeparatorWrap: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 10,
+    },
+    groupTimeSeparatorText: {
+        fontSize: 11,
+        fontWeight: '500',
+        color: 'rgba(255, 255, 255, 0.38)',
+    },
+    groupThreadsBubbleMe: {
+        borderRadius: 18,
+        borderTopLeftRadius: 18,
+        borderTopRightRadius: 18,
+        borderBottomLeftRadius: 18,
+        borderBottomRightRadius: 18,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        backgroundColor: '#262629',
+        borderWidth: 0,
+    },
+    groupThreadsBubbleOther: {
+        borderRadius: 18,
+        borderTopLeftRadius: 18,
+        borderTopRightRadius: 18,
+        borderBottomLeftRadius: 18,
+        borderBottomRightRadius: 18,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        backgroundColor: '#1E1E20',
+        borderWidth: 0,
+    },
+    groupThreadsReactionWrap: {
+        alignItems: 'stretch',
+    },
+    groupThreadsReactionsRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 6,
+        marginTop: 4,
+    },
+    groupThreadsReactionsRowMe: {
+        justifyContent: 'flex-end',
+    },
+    groupThreadsReactionsRowOther: {
+        justifyContent: 'flex-start',
+    },
+    groupThreadsReactionPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        backgroundColor: '#1E1E20',
+        borderRadius: 12,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+    },
+    groupThreadsReactionEmoji: {
+        fontSize: 12,
+    },
+    groupThreadsReactionCount: {
+        color: 'rgba(255, 255, 255, 0.72)',
+        fontSize: 11,
+        fontWeight: '600',
+    },
+    groupThreadsMessageText: {
+        fontSize: 15,
+        lineHeight: 20,
+    },
+    groupThreadsMetaRow: {
+        paddingTop: 3,
+        paddingHorizontal: 4,
+    },
+    groupThreadsTime: {
+        fontSize: 11,
+        color: 'rgba(255, 255, 255, 0.4)',
     },
     messageText: {
         fontSize: ox(15),
@@ -5731,6 +6365,45 @@ const styles = StyleSheet.create({
         backgroundColor: '#000000',
         borderTopWidth: StyleSheet.hairlineWidth,
         borderTopColor: 'rgba(255,255,255,0.08)',
+    },
+    groupThreadsInputContainer: {
+        paddingHorizontal: 16,
+        paddingTop: 10,
+        backgroundColor: '#0A0A0A',
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: 'rgba(255, 255, 255, 0.08)',
+    },
+    groupComposerBar: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        minHeight: 40,
+    },
+    groupComposerInput: {
+        flex: 1,
+        fontSize: 15,
+        lineHeight: 20,
+        color: '#FFFFFF',
+        paddingVertical: 8,
+        paddingHorizontal: 0,
+        marginRight: 12,
+        maxHeight: 104,
+        backgroundColor: 'transparent',
+    },
+    groupComposerActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        flexShrink: 0,
+    },
+    groupComposerCircleBtn: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: '#FFFFFF',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
     },
     inputRow: {
         flexDirection: 'row',
@@ -6330,6 +7003,26 @@ const styles = StyleSheet.create({
         maxHeight: '80%',
         overflow: 'hidden',
         width: '100%',
+    },
+    chatInfoSheetDiscover: {
+        backgroundColor: '#000000',
+        borderColor: 'rgba(255,255,255,0.08)',
+    },
+    chatInfoAvatarWrap: {
+        position: 'relative',
+    },
+    chatInfoAvatarCameraBadge: {
+        position: 'absolute',
+        right: -2,
+        bottom: -2,
+        width: 24,
+        height: 24,
+        borderRadius: 12,
+        backgroundColor: '#1A1A1C',
+        borderWidth: 1.5,
+        borderColor: '#000000',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     chatInfoCanvas: {
         width: '100%',

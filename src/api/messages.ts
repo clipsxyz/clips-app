@@ -841,12 +841,26 @@ export async function fetchGroupThreadMessagesPage(
     }
 
     const fallback = await fetchGroupThread(groupId);
+    const ordered = fallback.messages.slice().sort((m1, m2) => m1.timestamp - m2.timestamp);
+    const safeLimit = Math.max(1, Math.min(100, limit || 28));
+    let endIdx = ordered.length;
+    if (cursor) {
+        const beforeId = cursor.startsWith('before:') ? cursor.slice('before:'.length) : cursor;
+        const foundIdx = ordered.findIndex((m) => String(m.id) === beforeId);
+        if (foundIdx >= 0) {
+            endIdx = foundIdx;
+        }
+    }
+    const startIdx = Math.max(0, endIdx - safeLimit);
+    const slice = ordered.slice(startIdx, endIdx);
+    const hasMore = startIdx > 0;
+    const nextCursor = hasMore && slice.length > 0 ? `before:${slice[0].id}` : null;
     return {
         groupName: fallback.groupName,
         groupAvatarUrl: fallback.groupAvatarUrl || null,
-        items: fallback.messages,
-        nextCursor: null,
-        hasMore: false,
+        items: slice,
+        nextCursor,
+        hasMore,
     };
 }
 

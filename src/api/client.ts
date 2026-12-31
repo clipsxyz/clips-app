@@ -1774,6 +1774,13 @@ export async function renameChatGroup(id: string, name: string) {
     });
 }
 
+export async function updateChatGroupAvatar(id: string, avatarUrl: string | null) {
+    return apiRequest(`/chat-groups/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ avatar_url: avatarUrl }),
+    });
+}
+
 export async function removeChatGroupMember(groupId: string, userId: string) {
     return apiRequest(
         `/chat-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}/remove`,

@@ -17,6 +17,8 @@ import {
     ActivityIndicator,
     Pressable,
     FlatList as RNFlatList,
+    Modal,
+    TextInput,
 } from 'react-native';
 import { FlatList } from 'react-native-gesture-handler';
 import { CommonActions, useFocusEffect } from '@react-navigation/native';
@@ -26,6 +28,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import GazetteerScreenShell from '../components/GazetteerScreenShell.native';
 import InboxConversationRow, { inboxConversationRowId } from '../components/InboxConversationRow.native';
 import InboxChatInfoSheet from '../components/InboxChatInfoSheet.native';
+import InboxComposeSheet, { type ComposeSuggestedUser } from '../components/InboxComposeSheet.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
 import InboxLoadingSkeleton from '../components/InboxLoadingSkeleton.native';
 import { useAuth } from '../context/Auth';
@@ -116,7 +119,7 @@ import {
 const insightsSeenKey = (handle: string) =>
     `clips:insights-seen:${String(handle || '').trim().toLowerCase()}`;
 
-type MessageFilter = 'all' | 'groups' | 'unread' | 'requests' | 'pinned';
+type MessageFilter = 'all' | 'groups' | 'unread' | 'unanswered' | 'requests' | 'pinned';
 type InboxTab = 'messages' | 'groups' | 'notifications' | 'insights';
 
 type InboxAlertConfig = {
@@ -247,6 +250,11 @@ export default function InboxScreen({ navigation, route }: any) {
     const [loadError, setLoadError] = useState<string | null>(null);
     const [activeTab, setActiveTab] = useState<InboxTab>('messages');
     const [messageFilter, setMessageFilter] = useState<MessageFilter>('all');
+    const [searchQuery, setSearchQuery] = useState('');
+    const [filterSheetVisible, setFilterSheetVisible] = useState(false);
+    const [composeVisible, setComposeVisible] = useState(false);
+    const [composeInitialMode, setComposeInitialMode] = useState<'new_message' | 'create_group'>('new_message');
+    const [followedHandles, setFollowedHandles] = useState<string[]>([]);
     const [refreshing, setRefreshing] = useState(false);
     const [insightAvatarMap, setInsightAvatarMap] = useState<Record<string, string>>({});
     const [dmAvatarMap, setDmAvatarMap] = useState<Record<string, string>>({});
@@ -1217,30 +1225,148 @@ export default function InboxScreen({ navigation, route }: any) {
 
     const getNotificationIcon = (item: Notification) => notificationKindIonicon(item);
 
-    const sortedConversations = [...conversations].sort((a, b) => {
-        if (a.isPinned && !b.isPinned) return -1;
-        if (!a.isPinned && b.isPinned) return 1;
-        return (b.lastMessage?.timestamp || 0) - (a.lastMessage?.timestamp || 0);
-    });
-    const groupMessages = sortedConversations.filter((c) => c.kind === 'group');
+    const sortedConversations = useMemo(
+        () =>
+            [...conversations].sort((a, b) => {
+                if (a.isPinned && !b.isPinned) return -1;
+                if (!a.isPinned && b.isPinned) return 1;
+                return (b.lastMessage?.timestamp || 0) - (a.lastMessage?.timestamp || 0);
+            }),
+        [conversations],
+    );
+
+    const normalizedSearch = searchQuery.trim().toLowerCase();
+    const matchesConversationQuery = useCallback(
+        (conv: ConversationSummary) => {
+            if (!normalizedSearch) return true;
+            const label =
+                conv.kind === 'group'
+                    ? (conv.groupName || '').toLowerCase()
+                    : `${conv.displayName || ''} ${conv.otherHandle || ''}`.toLowerCase();
+            const preview = (conv.lastMessage?.text || '').toLowerCase();
+            return label.includes(normalizedSearch) || preview.includes(normalizedSearch);
+        },
+        [normalizedSearch],
+    );
+
+    const groupMessages = useMemo(
+        () => sortedConversations.filter((c) => c.kind === 'group' && matchesConversationQuery(c)),
+        [sortedConversations, matchesConversationQuery],
+    );
+
+    const viewerHandleNorm = normalizeHandleKey(user?.handle);
 
     const filterConversationList = (list: ConversationSummary[]) => {
         if (messageFilter === 'groups') return list.filter((c) => c.kind === 'group');
-        if (messageFilter === 'unread') return list.filter((c) => (c.unread || 0) > 0);
+        if (messageFilter === 'unread') {
+            return list.filter((c) => !(c.kind !== 'group' && c.isRequest) && (c.unread || 0) > 0);
+        }
+        if (messageFilter === 'unanswered') {
+            return list.filter((c) => {
+                if (c.kind !== 'group' && c.isRequest) return false;
+                const sender = normalizeHandleKey(c.lastMessage?.senderHandle);
+                return !!sender && sender !== viewerHandleNorm;
+            });
+        }
         if (messageFilter === 'requests') return list.filter((c) => c.kind !== 'group' && !!c.isRequest);
         if (messageFilter === 'pinned') return list.filter((c) => !!c.isPinned);
-        // Main inbox hides requests — they live behind the header "Requests" affordance.
+        // Main inbox hides requests — they live behind the Requests pill.
         return list.filter((c) => !(c.kind !== 'group' && c.isRequest));
     };
 
     const queriedItems = sortedConversations;
     const queriedRequestItems = queriedItems.filter((c) => c.kind !== 'group' && !!c.isRequest);
+    const mainInboxBaseItems = useMemo(
+        () => sortedConversations.filter((c) => !(c.kind !== 'group' && c.isRequest)),
+        [sortedConversations],
+    );
+    const unreadFilterCount = useMemo(
+        () => mainInboxBaseItems.filter((c) => (c.unread || 0) > 0).length,
+        [mainInboxBaseItems],
+    );
+    const unansweredFilterCount = useMemo(
+        () =>
+            mainInboxBaseItems.filter((c) => {
+                const sender = normalizeHandleKey(c.lastMessage?.senderHandle);
+                return !!sender && sender !== viewerHandleNorm;
+            }).length,
+        [mainInboxBaseItems, viewerHandleNorm],
+    );
+    const pinnedFilterCount = useMemo(
+        () => mainInboxBaseItems.filter((c) => !!c.isPinned).length,
+        [mainInboxBaseItems],
+    );
 
-    const messagesTabItems = filterConversationList(sortedConversations);
+    const messagesTabItems = filterConversationList(sortedConversations).filter(matchesConversationQuery);
+
+    const filteredNotificationRows = useMemo(() => {
+        if (!normalizedSearch) return notificationRows;
+        return notificationRows.filter((row) => {
+            if (row.kind === 'header') return false;
+            const hay = `${row.item.fromHandle || ''} ${row.item.message || ''} ${row.item.groupName || ''}`.toLowerCase();
+            return hay.includes(normalizedSearch);
+        });
+    }, [notificationRows, normalizedSearch]);
+
+    const composeSuggestedUsers = useMemo<ComposeSuggestedUser[]>(() => {
+        const seen = new Set<string>();
+        const out: ComposeSuggestedUser[] = [];
+        const add = (entry: ComposeSuggestedUser) => {
+            const key = normalizeHandleKey(entry.handle);
+            if (!key || key === viewerHandleNorm || seen.has(key)) return;
+            seen.add(key);
+            out.push(entry);
+        };
+        for (const c of sortedConversations) {
+            if (c.kind === 'group' || !c.otherHandle) continue;
+            add({
+                handle: c.otherHandle,
+                displayName: c.displayName || undefined,
+                avatarUrl:
+                    dmAvatarMap[c.otherHandle] || c.avatarUrl || getAvatarForHandle(c.otherHandle),
+                subtitle: c.isFollowing ? 'Following' : undefined,
+            });
+        }
+        for (const g of orderedStoryGroups) {
+            if (!g.userHandle) continue;
+            add({
+                handle: g.userHandle,
+                avatarUrl: g.avatarUrl || getAvatarForHandle(g.userHandle),
+                subtitle: 'Following',
+            });
+        }
+        for (const h of followedHandles) {
+            if (!h) continue;
+            add({
+                handle: h,
+                avatarUrl: getAvatarForHandle(h),
+                subtitle: 'Following',
+            });
+        }
+        return out;
+    }, [sortedConversations, orderedStoryGroups, followedHandles, dmAvatarMap, viewerHandleNorm]);
+
+    const openComposeSheet = useCallback(
+        (mode: 'new_message' | 'create_group' = 'new_message') => {
+            setComposeInitialMode(mode);
+            setComposeVisible(true);
+            if (user?.id && followedHandles.length === 0) {
+                void getFollowedUsers(user.id)
+                    .then((handles) => {
+                        if (Array.isArray(handles) && handles.length > 0) {
+                            setFollowedHandles(handles);
+                        }
+                    })
+                    .catch(() => {});
+            }
+        },
+        [followedHandles.length, user?.id],
+    );
 
     const pinnedSection = messagesTabItems.filter((c) => !!c.isPinned && !c.isRequest);
     const regularSection = messagesTabItems.filter((c) => !c.isPinned);
-    const showMessageSections = activeTab === 'messages' && messageFilter === 'all';
+    const showMessageSections =
+        activeTab === 'messages' && messageFilter === 'all' && !normalizedSearch;
 
     const updateConversationRow = (target: ConversationSummary, updater: (row: ConversationSummary) => ConversationSummary) => {
         setConversations((prev) =>
@@ -1407,51 +1533,56 @@ export default function InboxScreen({ navigation, route }: any) {
         );
     }
 
-    return (
-        <GazetteerScreenShell ambient={false} style={styles.pageShell}>
-            <View style={styles.header}>
-                <Text style={styles.headerTitle}>
-                    {activeTab === 'messages' && messageFilter === 'requests'
-                        ? 'Requests'
-                        : activeTab === 'notifications'
-                          ? 'Notifications'
-                          : activeTab === 'insights'
-                            ? 'Insights'
-                            : 'Messages'}
-                </Text>
-                {activeTab === 'messages' && queriedRequestItems.length > 0 ? (
-                    <TouchableOpacity
-                        onPress={() =>
-                            setMessageFilter((prev) => (prev === 'requests' ? 'all' : 'requests'))
-                        }
-                        hitSlop={8}
-                    >
-                        <Text
-                            style={[
-                                styles.headerRequests,
-                                messageFilter === 'requests' && styles.headerRequestsActive,
-                            ]}
-                        >
-                            {messageFilter === 'requests'
-                                ? 'Chats'
-                                : queriedRequestItems.length > 0
-                                  ? `Requests (${queriedRequestItems.length})`
-                                  : 'Requests'}
-                        </Text>
-                    </TouchableOpacity>
-                ) : null}
-            </View>
-            {loadError ? (
-                <View style={styles.loadErrorBanner}>
-                    <Text style={styles.loadErrorTitle}>Could not load inbox</Text>
-                    <Text style={styles.loadErrorText}>{loadError}</Text>
-                </View>
-            ) : null}
+    const isFilterPredicateActive =
+        activeTab === 'messages' &&
+        (messageFilter === 'unread' || messageFilter === 'unanswered' || messageFilter === 'pinned');
 
-            {/* Stories rail, then tabs, then list — column stack, no overlay. */}
-            <View style={styles.inboxTopStack}>
-            {orderedStoryGroups.length > 0 ? (
-                <View style={styles.storiesRailWrap}>
+    const renderEmptyCard = ({
+        icon,
+        title,
+        subtitle,
+        ctaLabel,
+        onCtaPress,
+        primaryCta = false,
+    }: {
+        icon: string;
+        title: string;
+        subtitle: string;
+        ctaLabel?: string;
+        onCtaPress?: () => void;
+        primaryCta?: boolean;
+    }) => (
+        <View style={styles.emptyCardWrap}>
+            <View style={styles.emptyIconCircle}>
+                <Icon name={icon} size={26} color="#7E828A" />
+            </View>
+            <Text style={styles.emptyHeadline}>{title}</Text>
+            <Text style={styles.emptySubtitle}>{subtitle}</Text>
+            {ctaLabel && onCtaPress ? (
+                <TouchableOpacity
+                    style={[styles.emptyCtaBtn, primaryCta && styles.emptyCtaBtnPrimary]}
+                    onPress={onCtaPress}
+                    activeOpacity={0.82}
+                >
+                    <Text
+                        style={[
+                            styles.emptyCtaText,
+                            primaryCta && styles.emptyCtaTextPrimary,
+                        ]}
+                    >
+                        {ctaLabel}
+                    </Text>
+                </TouchableOpacity>
+            ) : null}
+        </View>
+    );
+
+    const renderStoriesRailHeader = () => {
+        if (orderedStoryGroups.length === 0 || normalizedSearch || messageFilter === 'requests') {
+            return null;
+        }
+        return (
+            <View style={styles.storiesRailWrap}>
                 <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
@@ -1495,59 +1626,277 @@ export default function InboxScreen({ navigation, route }: any) {
                         );
                     })}
                 </ScrollView>
+            </View>
+        );
+    };
+
+    const isRequestsView = activeTab === 'messages' && messageFilter === 'requests';
+
+    return (
+        <GazetteerScreenShell ambient={false} style={styles.pageShell}>
+            {/* Threads-style top header */}
+            <View style={styles.header}>
+                <View style={styles.headerLeftGroup}>
+                    {isRequestsView ? (
+                        <TouchableOpacity
+                            onPress={() => setMessageFilter('all')}
+                            style={styles.headerBackBtn}
+                            hitSlop={10}
+                            accessibilityLabel="Back to Messages"
+                        >
+                            <Icon name="arrow-back" size={22} color="#F3F5F7" />
+                        </TouchableOpacity>
+                    ) : null}
+                    <Text style={isRequestsView ? styles.headerSubTitle : styles.headerTitle}>
+                        {isRequestsView
+                            ? 'Requests'
+                            : activeTab === 'notifications'
+                              ? 'Activity'
+                              : activeTab === 'insights'
+                                ? 'Insights'
+                                : 'Messages'}
+                    </Text>
+                    {!isRequestsView ? (
+                        <TouchableOpacity
+                            onPress={() => navigateRoot('Settings')}
+                            style={styles.headerMuteBtn}
+                            hitSlop={10}
+                            accessibilityLabel="Inbox notification settings"
+                        >
+                            <Icon name="notifications-outline" size={20} color="#7E828A" />
+                        </TouchableOpacity>
+                    ) : null}
+                </View>
+
+                <TouchableOpacity
+                    onPress={() =>
+                        openComposeSheet(activeTab === 'groups' ? 'create_group' : 'new_message')
+                    }
+                    style={styles.headerComposeBtn}
+                    hitSlop={10}
+                    accessibilityLabel="New message"
+                >
+                    <Icon name="create-outline" size={24} color="#F3F5F7" />
+                </TouchableOpacity>
+            </View>
+
+            {loadError ? (
+                <View style={styles.loadErrorBanner}>
+                    <Text style={styles.loadErrorTitle}>Could not load inbox</Text>
+                    <Text style={styles.loadErrorText}>{loadError}</Text>
                 </View>
             ) : null}
 
-            <View style={styles.tabs}>
-                <TouchableOpacity
-                    onPress={() => setActiveTab('messages')}
-                    style={[styles.tab, activeTab === 'messages' && styles.tabActive]}
+            {/* Search bar + Threads capsule filter strip directly under Messages */}
+            <View style={styles.inboxTopStack}>
+                <View style={styles.searchBarWrap}>
+                    <Icon name="search-outline" size={18} color="#7E828A" />
+                    <TextInput
+                        style={styles.searchInput}
+                        value={searchQuery}
+                        onChangeText={setSearchQuery}
+                        placeholder="Search"
+                        placeholderTextColor="#7E828A"
+                        returnKeyType="search"
+                        autoCorrect={false}
+                    />
+                    {searchQuery.length > 0 ? (
+                        <TouchableOpacity
+                            onPress={() => setSearchQuery('')}
+                            hitSlop={8}
+                            accessibilityLabel="Clear search"
+                        >
+                            <Icon name="close-circle" size={17} color="#7E828A" />
+                        </TouchableOpacity>
+                    ) : null}
+                </View>
+
+                <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.filterPillsScroll}
+                    contentContainerStyle={styles.filterPillsRow}
                 >
-                    <Text style={[styles.tabText, activeTab === 'messages' && styles.tabTextActive]}>Messages</Text>
-                    {unreadMessages > 0 && (
-                        <View style={styles.badge}>
-                            <Text style={styles.badgeText}>{unreadMessages > 9 ? '9+' : unreadMessages}</Text>
-                        </View>
-                    )}
-                </TouchableOpacity>
-                <TouchableOpacity
-                    onPress={() => setActiveTab('groups')}
-                    style={[styles.tab, activeTab === 'groups' && styles.tabActive]}
-                >
-                    <Text style={[styles.tabText, activeTab === 'groups' && styles.tabTextActive]}>Groups</Text>
-                    {(unreadGroups > 0 || pendingInvites.length > 0) && (
-                        <View style={styles.badge}>
-                            <Text style={styles.badgeText}>
-                                {unreadGroups + pendingInvites.length > 9
-                                    ? '9+'
-                                    : unreadGroups + pendingInvites.length}
-                            </Text>
-                        </View>
-                    )}
-                </TouchableOpacity>
-                <TouchableOpacity
-                    onPress={() => setActiveTab('notifications')}
-                    style={[styles.tab, activeTab === 'notifications' && styles.tabActive]}
-                >
-                    <Text style={[styles.tabText, activeTab === 'notifications' && styles.tabTextActive]}>Notifs</Text>
-                    {unreadNotifications > 0 && (
-                        <View style={styles.badge}>
-                            <Text style={styles.badgeText}>{unreadNotifications > 9 ? '9+' : unreadNotifications}</Text>
-                        </View>
-                    )}
-                </TouchableOpacity>
-                <TouchableOpacity
-                    onPress={() => setActiveTab('insights')}
-                    style={[styles.tab, activeTab === 'insights' && styles.tabActive]}
-                >
-                    <Text style={[styles.tabText, activeTab === 'insights' && styles.tabTextActive]}>Insights</Text>
-                    {unseenInsightsCount > 0 && (
-                        <View style={styles.badge}>
-                            <Text style={styles.badgeText}>{unseenInsightsCount > 9 ? '9+' : unseenInsightsCount}</Text>
-                        </View>
-                    )}
-                </TouchableOpacity>
-            </View>
+                    <TouchableOpacity
+                        onPress={() => {
+                            if (activeTab !== 'messages') {
+                                setActiveTab('messages');
+                            }
+                            setFilterSheetVisible(true);
+                        }}
+                        style={[
+                            styles.filterIconPill,
+                            isFilterPredicateActive && styles.filterPillActive,
+                        ]}
+                        activeOpacity={0.78}
+                        accessibilityLabel="Filter messages"
+                    >
+                        <Icon
+                            name="filter-outline"
+                            size={16}
+                            color={isFilterPredicateActive ? '#F3F5F7' : '#C8CBD0'}
+                        />
+                        {isFilterPredicateActive ? <View style={styles.filterActiveDot} /> : null}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        onPress={() => {
+                            setActiveTab('messages');
+                            if (messageFilter === 'requests') setMessageFilter('all');
+                        }}
+                        style={[
+                            styles.filterPill,
+                            activeTab === 'messages' &&
+                                messageFilter !== 'requests' &&
+                                styles.filterPillActive,
+                        ]}
+                        activeOpacity={0.78}
+                    >
+                        <Text
+                            style={[
+                                styles.filterPillText,
+                                activeTab === 'messages' &&
+                                    messageFilter !== 'requests' &&
+                                    styles.filterPillTextActive,
+                            ]}
+                        >
+                            Inbox
+                        </Text>
+                        {unreadMessages > 0 ? (
+                            <View style={styles.badge}>
+                                <Text style={styles.badgeText}>
+                                    {unreadMessages > 9 ? '9+' : unreadMessages}
+                                </Text>
+                            </View>
+                        ) : null}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        onPress={() => setActiveTab('groups')}
+                        style={[
+                            styles.filterPill,
+                            activeTab === 'groups' && styles.filterPillActive,
+                        ]}
+                        activeOpacity={0.78}
+                    >
+                        <Text
+                            style={[
+                                styles.filterPillText,
+                                activeTab === 'groups' && styles.filterPillTextActive,
+                            ]}
+                        >
+                            Groups
+                        </Text>
+                        {unreadGroups > 0 || pendingInvites.length > 0 ? (
+                            <View style={styles.badge}>
+                                <Text style={styles.badgeText}>
+                                    {unreadGroups + pendingInvites.length > 9
+                                        ? '9+'
+                                        : unreadGroups + pendingInvites.length}
+                                </Text>
+                            </View>
+                        ) : null}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        onPress={() => {
+                            setActiveTab('messages');
+                            setMessageFilter('requests');
+                        }}
+                        style={[
+                            styles.filterPill,
+                            isRequestsView && styles.filterPillActive,
+                        ]}
+                        activeOpacity={0.78}
+                    >
+                        <Text
+                            style={[
+                                styles.filterPillText,
+                                isRequestsView && styles.filterPillTextActive,
+                            ]}
+                        >
+                            Requests
+                        </Text>
+                        {queriedRequestItems.length > 0 ? (
+                            <View style={styles.badge}>
+                                <Text style={styles.badgeText}>
+                                    {queriedRequestItems.length > 9
+                                        ? '9+'
+                                        : queriedRequestItems.length}
+                                </Text>
+                            </View>
+                        ) : null}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        onPress={() => setActiveTab('notifications')}
+                        style={[
+                            styles.filterPill,
+                            activeTab === 'notifications' && styles.filterPillActive,
+                        ]}
+                        activeOpacity={0.78}
+                    >
+                        <Text
+                            style={[
+                                styles.filterPillText,
+                                activeTab === 'notifications' && styles.filterPillTextActive,
+                            ]}
+                        >
+                            Activity
+                        </Text>
+                        {unreadNotifications > 0 ? (
+                            <View style={styles.badge}>
+                                <Text style={styles.badgeText}>
+                                    {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                                </Text>
+                            </View>
+                        ) : null}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        onPress={() => setActiveTab('insights')}
+                        style={[
+                            styles.filterPill,
+                            activeTab === 'insights' && styles.filterPillActive,
+                        ]}
+                        activeOpacity={0.78}
+                    >
+                        <Text
+                            style={[
+                                styles.filterPillText,
+                                activeTab === 'insights' && styles.filterPillTextActive,
+                            ]}
+                        >
+                            Insights
+                        </Text>
+                        {unseenInsightsCount > 0 ? (
+                            <View style={styles.badge}>
+                                <Text style={styles.badgeText}>
+                                    {unseenInsightsCount > 9 ? '9+' : unseenInsightsCount}
+                                </Text>
+                            </View>
+                        ) : null}
+                    </TouchableOpacity>
+                </ScrollView>
+
+                {isFilterPredicateActive ? (
+                    <View style={styles.activeFilterBar}>
+                        <Text style={styles.activeFilterLabel}>
+                            Showing{' '}
+                            {messageFilter === 'unread'
+                                ? 'Unread'
+                                : messageFilter === 'unanswered'
+                                  ? 'Unanswered'
+                                  : 'Pinned'}
+                        </Text>
+                        <TouchableOpacity
+                            onPress={() => setMessageFilter('all')}
+                            hitSlop={8}
+                        >
+                            <Text style={styles.activeFilterReset}>Reset</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : null}
             </View>
 
             {/* Content */}
@@ -1555,7 +1904,7 @@ export default function InboxScreen({ navigation, route }: any) {
                 <RNFlatList
                     key="notifications"
                     style={styles.listFlex}
-                    data={notificationRows}
+                    data={filteredNotificationRows}
                     keyExtractor={(row) => (row.kind === 'header' ? row.id : row.item.id)}
                     keyboardShouldPersistTaps="handled"
                     removeClippedSubviews={false}
@@ -1842,11 +2191,15 @@ export default function InboxScreen({ navigation, route }: any) {
                             </FadeCollapseRow>
                         );
                     }}
-                    ListEmptyComponent={
-                        <View style={styles.emptyContainer}>
-                            <Text style={styles.emptyText}>No notifications yet.</Text>
-                        </View>
-                    }
+                    ListEmptyComponent={renderEmptyCard({
+                        icon: 'notifications-outline',
+                        title: normalizedSearch ? 'No matching activity' : 'No activity yet',
+                        subtitle: normalizedSearch
+                            ? 'Try another search term to find replies, mentions, or invites.'
+                            : 'Likes, replies, follows, and group invites will show up here.',
+                        ctaLabel: normalizedSearch ? 'Clear search' : undefined,
+                        onCtaPress: normalizedSearch ? () => setSearchQuery('') : undefined,
+                    })}
                 />
             ) : activeTab === 'insights' ? (
                 <FlatList
@@ -2002,14 +2355,12 @@ export default function InboxScreen({ navigation, route }: any) {
                             </View>
                         </TouchableOpacity>
                     );}}
-                    ListEmptyComponent={
-                        <View style={styles.emptyContainer}>
-                            <Text style={styles.emptyText}>No story activity from others yet.</Text>
-                            <Text style={[styles.emptyText, { marginTop: 8, opacity: 0.7, fontSize: ox(12) }]}>
-                                Replies and reactions from other people show in Messages. Insights list which of your stories got activity.
-                            </Text>
-                        </View>
-                    }
+                    ListEmptyComponent={renderEmptyCard({
+                        icon: 'sparkles-outline',
+                        title: 'No Short activity yet',
+                        subtitle:
+                            'Replies and reactions from other people appear in Messages. Insights summarize activity on your Shorts.',
+                    })}
                 />
             ) : activeTab === 'groups' ? (
                 <FlatList
@@ -2071,19 +2422,24 @@ export default function InboxScreen({ navigation, route }: any) {
                     }
                     renderItem={({ item }) => renderConversationRow(item)}
                     ListEmptyComponent={
-                        pendingInvites.length > 0 ? (
-                            <View style={styles.emptyContainer}>
-                                <Text style={styles.emptyText}>
-                                    Accept an invite above to join the group chat.
-                                </Text>
-                            </View>
-                        ) : (
-                            <View style={styles.emptyContainer}>
-                                <Text style={styles.emptyText}>
-                                    No group chats yet. Use New group on your profile or Create group on your own post (⋯ menu), then invite people from the + button in the group or from their profile.
-                                </Text>
-                            </View>
-                        )
+                        pendingInvites.length > 0
+                            ? renderEmptyCard({
+                                  icon: 'people-outline',
+                                  title: 'Accept an invite above',
+                                  subtitle: 'Join a pending group invite to start chatting together.',
+                              })
+                            : renderEmptyCard({
+                                  icon: 'people-outline',
+                                  title: normalizedSearch ? 'No groups found' : 'No group chats yet',
+                                  subtitle: normalizedSearch
+                                      ? 'Try a different group name or start a new group chat.'
+                                      : 'Start a group chat to share clips and talk with people in one thread.',
+                                  ctaLabel: normalizedSearch ? 'Clear search' : 'Create group chat',
+                                  onCtaPress: normalizedSearch
+                                      ? () => setSearchQuery('')
+                                      : () => openComposeSheet('create_group'),
+                                  primaryCta: !normalizedSearch,
+                              })
                     }
                 />
             ) : (
@@ -2098,11 +2454,12 @@ export default function InboxScreen({ navigation, route }: any) {
                             : messagesTabItems
                     }
                     keyExtractor={(item, idx) => inboxConversationRowId(item) || String(idx)}
+                    ListHeaderComponent={renderStoriesRailHeader}
                     refreshControl={
                         <RefreshControl
                             refreshing={refreshing}
                             onRefresh={() => { void refreshData(); }}
-                            tintColor="#FFFFFF"
+                            tintColor="#F3F5F7"
                         />
                     }
                     renderItem={({ item, index }) => {
@@ -2125,15 +2482,136 @@ export default function InboxScreen({ navigation, route }: any) {
                         );
                     }}
                     ListEmptyComponent={
-                        <View style={styles.emptyContainer}>
-                            <Text style={styles.emptyText}>
-                                {loadError ? loadError : 'No messages yet.'}
-                            </Text>
-                        </View>
+                        loadError
+                            ? renderEmptyCard({
+                                  icon: 'alert-circle-outline',
+                                  title: 'Could not load inbox',
+                                  subtitle: loadError,
+                                  ctaLabel: 'Try again',
+                                  onCtaPress: () => {
+                                      void refreshData();
+                                  },
+                              })
+                            : isRequestsView
+                              ? renderEmptyCard({
+                                    icon: 'paper-plane-outline',
+                                    title: 'No message requests yet',
+                                    subtitle:
+                                        "Messages from people you don't follow will appear here.",
+                                    ctaLabel: 'Back to Inbox',
+                                    onCtaPress: () => setMessageFilter('all'),
+                                })
+                              : isFilterPredicateActive || normalizedSearch
+                                ? renderEmptyCard({
+                                      icon: 'search-outline',
+                                      title: 'No matching chats',
+                                      subtitle: normalizedSearch
+                                          ? `No conversations matched "${searchQuery.trim()}".`
+                                          : 'Nothing matches this filter right now.',
+                                      ctaLabel: 'Clear filter',
+                                      onCtaPress: () => {
+                                          setSearchQuery('');
+                                          setMessageFilter('all');
+                                      },
+                                  })
+                                : renderEmptyCard({
+                                      icon: 'paper-plane-outline',
+                                      title: 'No messages yet',
+                                      subtitle:
+                                          'Start a direct conversation or create a group chat with people you follow.',
+                                      ctaLabel: 'New message',
+                                      onCtaPress: () => openComposeSheet('new_message'),
+                                      primaryCta: true,
+                                  })
                     }
                 />
                 </>
             )}
+
+            {/* Threads-style filter popover modal */}
+            <Modal
+                visible={filterSheetVisible}
+                transparent
+                animationType="fade"
+                statusBarTranslucent
+                onRequestClose={() => setFilterSheetVisible(false)}
+            >
+                <Pressable
+                    style={styles.filterModalBackdrop}
+                    onPress={() => setFilterSheetVisible(false)}
+                >
+                    <Pressable
+                        style={styles.filterSheetCard}
+                        onPress={(e) => e.stopPropagation()}
+                    >
+                        <View style={styles.filterSheetHandle} />
+                        <Text style={styles.filterSheetTitle}>Filter messages</Text>
+                        {(
+                            [
+                                { key: 'all', label: 'All', count: mainInboxBaseItems.length },
+                                { key: 'unread', label: 'Unread', count: unreadFilterCount },
+                                { key: 'unanswered', label: 'Unanswered', count: unansweredFilterCount },
+                                { key: 'pinned', label: 'Pinned', count: pinnedFilterCount },
+                            ] as const
+                        ).map((opt) => {
+                            const selected = messageFilter === opt.key;
+                            return (
+                                <TouchableOpacity
+                                    key={opt.key}
+                                    style={styles.filterOptionRow}
+                                    activeOpacity={0.75}
+                                    onPress={() => {
+                                        setActiveTab('messages');
+                                        setMessageFilter(opt.key);
+                                        setFilterSheetVisible(false);
+                                    }}
+                                >
+                                    <View style={styles.filterOptionLeft}>
+                                        <Text
+                                            style={[
+                                                styles.filterOptionLabel,
+                                                selected && styles.filterOptionLabelActive,
+                                            ]}
+                                        >
+                                            {opt.label}
+                                        </Text>
+                                        {opt.count > 0 ? (
+                                            <Text style={styles.filterOptionCount}>{opt.count}</Text>
+                                        ) : null}
+                                    </View>
+                                    <View
+                                        style={[
+                                            styles.filterRadio,
+                                            selected && styles.filterRadioSelected,
+                                        ]}
+                                    >
+                                        {selected ? (
+                                            <Icon name="checkmark" size={14} color="#101010" />
+                                        ) : null}
+                                    </View>
+                                </TouchableOpacity>
+                            );
+                        })}
+                    </Pressable>
+                </Pressable>
+            </Modal>
+
+            <InboxComposeSheet
+                visible={composeVisible}
+                initialMode={composeInitialMode}
+                currentUserHandle={user?.handle}
+                suggestedUsers={composeSuggestedUsers}
+                onClose={() => setComposeVisible(false)}
+                onSelectDirectUser={(handle) => {
+                    setComposeVisible(false);
+                    navigateToMessages({ handle });
+                }}
+                onGroupCreated={(group) => {
+                    setComposeVisible(false);
+                    void refreshData();
+                    navigateToMessages({ chatGroupId: group.id, kind: 'group' });
+                }}
+            />
 
             <InboxChatInfoSheet
                 visible={!!inboxChatInfo}
@@ -2237,7 +2715,7 @@ export default function InboxScreen({ navigation, route }: any) {
 
 const styles = StyleSheet.create({
     pageShell: {
-        backgroundColor: '#070a12',
+        backgroundColor: '#101010',
     },
     loadingShell: {
         flex: 1,
@@ -2245,17 +2723,134 @@ const styles = StyleSheet.create({
         justifyContent: 'flex-start',
     },
     header: {
-        paddingHorizontal: ox(16),
-        paddingTop: ox(8),
-        paddingBottom: ox(10),
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        paddingBottom: 10,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
     },
+    headerLeftGroup: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    headerBackBtn: {
+        paddingRight: 2,
+    },
     headerTitle: {
-        fontSize: ox(22),
+        fontSize: 27,
+        fontWeight: '800',
+        letterSpacing: -0.4,
+        color: '#F3F5F7',
+    },
+    headerSubTitle: {
+        fontSize: 20,
         fontWeight: '700',
-        color: '#FFFFFF',
+        color: '#F3F5F7',
+    },
+    headerMuteBtn: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    headerComposeBtn: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    searchBarWrap: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginHorizontal: 16,
+        marginBottom: 10,
+        paddingHorizontal: 14,
+        height: 44,
+        borderRadius: 14,
+        backgroundColor: '#1E1E1E',
+        gap: 9,
+    },
+    searchInput: {
+        flex: 1,
+        color: '#F3F5F7',
+        fontSize: 15,
+        paddingVertical: 0,
+    },
+    filterPillsScroll: {
+        flexGrow: 0,
+        marginBottom: 8,
+    },
+    filterPillsRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        gap: 8,
+    },
+    filterIconPill: {
+        position: 'relative',
+        height: 34,
+        minWidth: 44,
+        paddingHorizontal: 12,
+        borderRadius: 999,
+        backgroundColor: '#101010',
+        borderWidth: 1,
+        borderColor: '#323333',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    filterActiveDot: {
+        position: 'absolute',
+        top: 6,
+        right: 8,
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: '#F3F5F7',
+    },
+    filterPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: 34,
+        paddingHorizontal: 15,
+        borderRadius: 999,
+        backgroundColor: '#101010',
+        borderWidth: 1,
+        borderColor: '#323333',
+        gap: 6,
+    },
+    filterPillActive: {
+        backgroundColor: '#262626',
+        borderColor: '#F3F5F7',
+    },
+    filterPillText: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#D5D8DC',
+    },
+    filterPillTextActive: {
+        color: '#F3F5F7',
+    },
+    activeFilterBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 16,
+        paddingBottom: 6,
+    },
+    activeFilterLabel: {
+        color: '#7E828A',
+        fontSize: 12.5,
+        fontWeight: '600',
+    },
+    activeFilterReset: {
+        color: '#F3F5F7',
+        fontSize: 12.5,
+        fontWeight: '600',
     },
     headerRequests: {
         color: 'rgba(255, 255, 255, 0.62)',
@@ -2292,8 +2887,10 @@ const styles = StyleSheet.create({
     },
     storiesRailWrap: {
         flexDirection: 'column',
-        marginBottom: ox(16),
-        paddingBottom: ox(12),
+        paddingTop: 6,
+        paddingBottom: 10,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#202020',
     },
     storiesRail: {
         flexDirection: 'row',
@@ -2416,10 +3013,10 @@ const styles = StyleSheet.create({
         padding: ox(12),
         marginHorizontal: 0,
         marginBottom: ox(8),
-        borderRadius: 12,
-        backgroundColor: '#161b22',
+        borderRadius: 14,
+        backgroundColor: '#181818',
         borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.08)',
+        borderColor: '#262626',
         gap: ox(10),
         minHeight: ox(72),
     },
@@ -2617,7 +3214,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         borderWidth: 2,
-        borderColor: '#070a12',
+        borderColor: '#101010',
     },
     followRequestPrivate: {
         marginTop: ox(2),
@@ -2793,10 +3390,134 @@ const styles = StyleSheet.create({
     },
     emptyText: {
         fontSize: ox(14),
-        color: '#6B7280',
+        color: '#7E828A',
         textAlign: 'center',
         lineHeight: ox(20),
         paddingHorizontal: ox(12),
+    },
+    emptyCardWrap: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 32,
+        paddingTop: 72,
+        paddingBottom: 48,
+    },
+    emptyIconCircle: {
+        width: 64,
+        height: 64,
+        borderRadius: 32,
+        backgroundColor: '#181818',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 18,
+    },
+    emptyHeadline: {
+        color: '#F3F5F7',
+        fontSize: 19,
+        fontWeight: '700',
+        textAlign: 'center',
+        letterSpacing: -0.2,
+    },
+    emptySubtitle: {
+        color: '#7E828A',
+        fontSize: 14,
+        lineHeight: 20,
+        textAlign: 'center',
+        marginTop: 8,
+        maxWidth: 280,
+    },
+    emptyCtaBtn: {
+        marginTop: 20,
+        height: 36,
+        paddingHorizontal: 18,
+        borderRadius: 10,
+        backgroundColor: '#101010',
+        borderWidth: 1,
+        borderColor: '#323333',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    emptyCtaBtnPrimary: {
+        backgroundColor: '#F3F5F7',
+        borderColor: '#F3F5F7',
+    },
+    emptyCtaText: {
+        color: '#F3F5F7',
+        fontSize: 14,
+        fontWeight: '600',
+    },
+    emptyCtaTextPrimary: {
+        color: '#101010',
+        fontWeight: '700',
+    },
+    filterModalBackdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(0, 0, 0, 0.62)',
+        justifyContent: 'flex-end',
+    },
+    filterSheetCard: {
+        backgroundColor: '#181818',
+        borderTopLeftRadius: 20,
+        borderTopRightRadius: 20,
+        borderTopWidth: 1,
+        borderColor: '#2A2A2A',
+        paddingHorizontal: 20,
+        paddingTop: 10,
+        paddingBottom: 32,
+    },
+    filterSheetHandle: {
+        width: 36,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: '#3A3B3E',
+        alignSelf: 'center',
+        marginBottom: 14,
+    },
+    filterSheetTitle: {
+        color: '#F3F5F7',
+        fontSize: 16,
+        fontWeight: '700',
+        marginBottom: 10,
+    },
+    filterOptionRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingVertical: 14,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#262626',
+    },
+    filterOptionLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    filterOptionLabel: {
+        color: '#D5D8DC',
+        fontSize: 15,
+        fontWeight: '500',
+    },
+    filterOptionLabelActive: {
+        color: '#F3F5F7',
+        fontWeight: '700',
+    },
+    filterOptionCount: {
+        color: '#7E828A',
+        fontSize: 13,
+        fontWeight: '600',
+    },
+    filterRadio: {
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        borderWidth: 1.5,
+        borderColor: '#4A4C50',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    filterRadioSelected: {
+        backgroundColor: '#F3F5F7',
+        borderColor: '#F3F5F7',
     },
 });
 

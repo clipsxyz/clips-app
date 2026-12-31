@@ -298,10 +298,17 @@ type CompactMediaProps = {
     isVideo?: boolean;
     caption?: string;
     hydrate?: boolean;
+    variant?: 'default' | 'threads';
 };
 
-/** Compact raw photo/video tile matching the Scene embed frame. */
-export function DmCompactMediaCard({ uri, isVideo = false, caption, hydrate = true }: CompactMediaProps) {
+/** Compact raw photo/video tile matching the Scene embed frame (or Threads monochrome card). */
+export function DmCompactMediaCard({
+    uri,
+    isVideo = false,
+    caption,
+    hydrate = true,
+    variant = 'default',
+}: CompactMediaProps) {
     const suppressTap = useDmTapSuppressed();
     const insets = useSafeAreaInsets();
     const mediaUri = rewriteMediaUrlForClient(uri) || uri;
@@ -348,6 +355,7 @@ export function DmCompactMediaCard({ uri, isVideo = false, caption, hydrate = tr
     const title = (caption || '').trim() || (isVideo ? 'Video' : 'Photo');
     const showPlaceholder = !still || !imageReady;
     const fsTop = Math.max(insets.top, ox(24)) + ox(12);
+    const isThreadsVariant = variant === 'threads';
 
     return (
         <>
@@ -357,20 +365,14 @@ export function DmCompactMediaCard({ uri, isVideo = false, caption, hydrate = tr
                     if (suppressTap?.current) return;
                     setViewerOpen(true);
                 }}
-                style={styles.tapWrap}
+                style={isThreadsVariant ? styles.threadsTapWrap : styles.tapWrap}
             >
-                <LinearGradient
-                    colors={[...DM_EMBED_CARD_GRADIENT]}
-                    start={DM_EMBED_CARD_GRADIENT_START}
-                    end={DM_EMBED_CARD_GRADIENT_END}
-                    style={styles.card}
-                >
-                    <View style={styles.thumb}>
-                        {showPlaceholder ? <View style={styles.thumbPlaceholder} /> : null}
+                {isThreadsVariant ? (
+                    <View style={styles.threadsMediaCard}>
                         {still && hydrate ? (
                             <CachedImage
                                 source={{ uri: still }}
-                                style={styles.thumbImage}
+                                style={StyleSheet.absoluteFill}
                                 resizeMode="cover"
                                 onLoad={() => {
                                     markDmSceneThumbLoaded(still);
@@ -385,26 +387,72 @@ export function DmCompactMediaCard({ uri, isVideo = false, caption, hydrate = tr
                                 }}
                             />
                         ) : null}
-                        {isVideo ? (
-                            <View style={styles.thumbPlay} pointerEvents="none">
-                                <Icon name="play" size={ox(12)} color="#FFFFFF" />
+                        {showPlaceholder ? (
+                            <View style={styles.threadsMediaPlaceholder} pointerEvents="none">
+                                <Icon
+                                    name={isVideo ? 'videocam-outline' : 'image-outline'}
+                                    size={22}
+                                    color="rgba(255, 255, 255, 0.42)"
+                                />
+                                <Text style={styles.threadsMediaPlaceholderText}>
+                                    {isVideo ? 'Video' : 'Photo'}
+                                </Text>
+                            </View>
+                        ) : null}
+                        {isVideo && imageReady ? (
+                            <View style={styles.threadsPlayBadge} pointerEvents="none">
+                                <Icon name="play" size={16} color="#FFFFFF" />
                             </View>
                         ) : null}
                     </View>
-                    <View style={styles.meta}>
-                        <View style={styles.scenesPill}>
-                            <Icon
-                                name={isVideo ? 'videocam-outline' : 'image-outline'}
-                                size={ox(11)}
-                                color="#E9D5FF"
-                            />
-                            <Text style={styles.scenesPillText}>{isVideo ? 'Video' : 'Photo'}</Text>
+                ) : (
+                    <LinearGradient
+                        colors={[...DM_EMBED_CARD_GRADIENT]}
+                        start={DM_EMBED_CARD_GRADIENT_START}
+                        end={DM_EMBED_CARD_GRADIENT_END}
+                        style={styles.card}
+                    >
+                        <View style={styles.thumb}>
+                            {showPlaceholder ? <View style={styles.thumbPlaceholder} /> : null}
+                            {still && hydrate ? (
+                                <CachedImage
+                                    source={{ uri: still }}
+                                    style={styles.thumbImage}
+                                    resizeMode="cover"
+                                    onLoad={() => {
+                                        markDmSceneThumbLoaded(still);
+                                        setImageReady(true);
+                                    }}
+                                    onError={() => {
+                                        setImageReady(false);
+                                        if (!isVideo) return;
+                                        void loadDmVideoPoster(mediaUri).then((poster) => {
+                                            if (poster) applyStill(poster);
+                                        });
+                                    }}
+                                />
+                            ) : null}
+                            {isVideo ? (
+                                <View style={styles.thumbPlay} pointerEvents="none">
+                                    <Icon name="play" size={ox(12)} color="#FFFFFF" />
+                                </View>
+                            ) : null}
                         </View>
-                        <Text style={styles.title} numberOfLines={1}>
-                            {title}
-                        </Text>
-                    </View>
-                </LinearGradient>
+                        <View style={styles.meta}>
+                            <View style={styles.scenesPill}>
+                                <Icon
+                                    name={isVideo ? 'videocam-outline' : 'image-outline'}
+                                    size={ox(11)}
+                                    color="#E9D5FF"
+                                />
+                                <Text style={styles.scenesPillText}>{isVideo ? 'Video' : 'Photo'}</Text>
+                            </View>
+                            <Text style={styles.title} numberOfLines={1}>
+                                {title}
+                            </Text>
+                        </View>
+                    </LinearGradient>
+                )}
             </TouchableOpacity>
             <Modal
                 visible={viewerOpen}
@@ -452,6 +500,46 @@ const styles = StyleSheet.create({
     tapWrap: {
         width: SCENE_CARD_WIDTH,
         maxWidth: '100%',
+    },
+    threadsTapWrap: {
+        width: 236,
+        maxWidth: '100%',
+    },
+    threadsMediaCard: {
+        width: 236,
+        maxWidth: '100%',
+        height: 176,
+        borderRadius: 16,
+        overflow: 'hidden',
+        backgroundColor: '#1A1A1C',
+        borderWidth: 1,
+        borderColor: 'rgba(255, 255, 255, 0.08)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    threadsMediaPlaceholder: {
+        position: 'absolute',
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        backgroundColor: '#1A1A1C',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+    },
+    threadsMediaPlaceholderText: {
+        color: 'rgba(255, 255, 255, 0.48)',
+        fontSize: 13,
+        fontWeight: '500',
+    },
+    threadsPlayBadge: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: 'rgba(0, 0, 0, 0.58)',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     card: {
         width: SCENE_CARD_WIDTH,

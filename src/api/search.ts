@@ -12,6 +12,8 @@ export type SearchUser = {
     displayName?: string;
     avatarUrl?: string;
     username?: string;
+    accountType?: string;
+    verified?: boolean;
 };
 
 /** Flatten Laravel `/search` user payloads into a stable client list. */
@@ -31,11 +33,20 @@ export function parseSearchUsers(result: unknown): SearchUser[] {
             const displayName = String(
                 row?.display_name || row?.displayName || row?.name || handle,
             ).trim();
+            const accountType = row?.account_type ?? row?.accountType ?? undefined;
+            const verified =
+                typeof row?.is_verified === 'boolean'
+                    ? row.is_verified
+                    : typeof row?.verified === 'boolean'
+                      ? row.verified
+                      : Boolean(accountType);
             return {
                 handle,
                 displayName: displayName || undefined,
                 avatarUrl: row?.avatar_url || row?.avatarUrl || undefined,
                 username: row?.username ? String(row.username) : undefined,
+                accountType: accountType ? String(accountType) : undefined,
+                verified,
             };
         })
         .filter((u: SearchUser) => !!u.handle);

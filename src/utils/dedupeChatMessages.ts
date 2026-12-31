@@ -49,13 +49,34 @@ function mergePreferringServer(existing: ChatMessage, incoming: ChatMessage): Ch
 /** Collapse duplicate ids / matching sender+body+time, preferring the server UUID. */
 export function dedupeChatMessages(list: ChatMessage[]): ChatMessage[] {
     const out: ChatMessage[] = [];
+    const byId = new Map<string, number>();
+
     for (const msg of list) {
-        const idx = out.findIndex((m) => isSameChatMessage(m, msg));
+        const msgId = String(msg.id || '').trim();
+        let idx =
+            msgId && msgId !== 'undefined' && msgId !== 'null'
+                ? (byId.get(msgId) ?? -1)
+                : -1;
         if (idx < 0) {
+            idx = out.findIndex((m) => isSameChatMessage(m, msg));
+        }
+        if (idx < 0) {
+            const nextIdx = out.length;
             out.push(msg);
+            if (msgId && msgId !== 'undefined' && msgId !== 'null') {
+                byId.set(msgId, nextIdx);
+            }
             continue;
         }
-        out[idx] = mergePreferringServer(out[idx], msg);
+        const merged = mergePreferringServer(out[idx], msg);
+        out[idx] = merged;
+        const mergedId = String(merged.id || '').trim();
+        if (mergedId && mergedId !== 'undefined' && mergedId !== 'null') {
+            byId.set(mergedId, idx);
+        }
+        if (msgId && msgId !== 'undefined' && msgId !== 'null') {
+            byId.set(msgId, idx);
+        }
     }
     return out.sort((a, b) => a.timestamp - b.timestamp);
 }

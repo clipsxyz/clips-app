@@ -409,15 +409,20 @@ class ChatGroupController extends Controller
         ]);
     }
 
-    /** Rename. Admins only, same as WhatsApp group subject. */
+    /** Rename or update group avatar. Admins only. */
     public function update(Request $request, string $id): JsonResponse
     {
         $validator = Validator::make($request->all(), [
-            'name' => 'required|string|min:1|max:120',
+            'name' => 'sometimes|required|string|min:1|max:120',
+            'avatar_url' => 'sometimes|nullable|string|max:65535',
         ]);
 
         if ($validator->fails()) {
             return response()->json(['errors' => $validator->errors()], 400);
+        }
+
+        if (! $request->has('name') && ! $request->has('avatar_url')) {
+            return response()->json(['error' => 'Nothing to update'], 400);
         }
 
         $user = Auth::user();
@@ -431,20 +436,44 @@ class ChatGroupController extends Controller
             return response()->json(['error' => 'Only group admins can edit this group.'], 403);
         }
 
-        $name = trim((string) $request->input('name'));
-        if ($name === '') {
-            return response()->json(['error' => 'Group name is required'], 400);
+        $dirty = false;
+        $notices = [];
+
+        if ($request->has('name')) {
+            $name = trim((string) $request->input('name'));
+            if ($name === '') {
+                return response()->json(['error' => 'Group name is required'], 400);
+            }
+            if ($name !== $group->name) {
+                $group->name = $name;
+                $dirty = true;
+                $notices[] = $user->handle.' changed the group name to "'.$name.'"';
+            }
         }
 
-        if ($name !== $group->name) {
-            $group->name = $name;
+        if ($request->has('avatar_url')) {
+            $rawAvatar = $request->input('avatar_url');
+            $nextAvatar = is_string($rawAvatar) && trim($rawAvatar) !== '' ? trim($rawAvatar) : null;
+            if ($nextAvatar !== $group->avatar_url) {
+                $group->avatar_url = $nextAvatar;
+                $dirty = true;
+                $notices[] = $nextAvatar
+                    ? $user->handle.' updated the group photo'
+                    : $user->handle.' removed the group photo';
+            }
+        }
+
+        if ($dirty) {
             $group->save();
-            $this->postGroupNotice($group, $user, $user->handle.' changed the group name to "'.$name.'"');
+            foreach ($notices as $notice) {
+                $this->postGroupNotice($group, $user, $notice);
+            }
         }
 
         return response()->json([
             'id' => $group->id,
             'name' => $group->name,
+            'avatar_url' => $group->avatar_url,
         ]);
     }
 

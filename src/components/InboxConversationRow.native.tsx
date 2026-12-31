@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Animated, useWindowDimensions } from 'react-native';
 import { Swipeable, TouchableOpacity as SwipeActionButton } from 'react-native-gesture-handler';
+import Icon from 'react-native-vector-icons/Ionicons';
 import Avatar from './Avatar';
 import StoryRingAvatar from './StoryRingAvatar.native';
 import { timeAgo } from '../utils/timeAgo';
@@ -213,14 +214,14 @@ export default function InboxConversationRow({
                 <View style={styles.avatarWrapper}>
                     {isGroup || !storyHandle ? (
                         <TouchableOpacity activeOpacity={0.85} onPress={onAvatarPress || handleOpen}>
-                            <Avatar src={avatarSrc} name={name} size={52} hideBorder />
+                            <Avatar src={avatarSrc} name={name} size={54} hideBorder />
                         </TouchableOpacity>
                     ) : (
                         <StoryRingAvatar
                             handle={storyHandle}
                             src={avatarSrc}
                             name={name}
-                            size={52}
+                            size={54}
                             initialUnseen={!!conv.hasUnviewedStories}
                             onPress={() => (onAvatarPress || handleOpen)()}
                         />
@@ -229,10 +230,18 @@ export default function InboxConversationRow({
 
                 <View style={styles.contentContainer}>
                     <View style={styles.topRow}>
-                        <Text numberOfLines={1} style={[styles.nameText, unread > 0 && styles.nameTextUnread]}>
-                            {name}
-                        </Text>
-                        <Text style={styles.timeText}>{timestamp}</Text>
+                        <View style={styles.nameCluster}>
+                            <Text numberOfLines={1} style={[styles.nameText, unread > 0 && styles.nameTextUnread]}>
+                                {name}
+                            </Text>
+                            {conv.isPinned ? (
+                                <Icon name="pin" size={12} color="#7E828A" style={styles.metaIcon} />
+                            ) : null}
+                            {conv.isMuted ? (
+                                <Icon name="notifications-off-outline" size={13} color="#7E828A" style={styles.metaIcon} />
+                            ) : null}
+                        </View>
+                        <Text style={[styles.timeText, unread > 0 && styles.timeTextUnread]}>{timestamp}</Text>
                     </View>
                     <View style={styles.previewRow}>
                         <Text
@@ -263,10 +272,8 @@ const styles = StyleSheet.create({
         width: '100%',
         flexDirection: 'row',
         alignItems: 'center',
-        paddingVertical: 12,
+        paddingVertical: 13,
         paddingHorizontal: 16,
-        borderBottomWidth: 1,
-        borderBottomColor: 'rgba(255, 255, 255, 0.06)',
         backgroundColor: 'transparent',
     },
     avatarWrapper: {
@@ -287,20 +294,37 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         marginBottom: 4,
     },
-    nameText: {
-        fontSize: 16,
-        fontWeight: '600',
-        color: '#FFFFFF',
+    nameCluster: {
+        flexDirection: 'row',
+        alignItems: 'center',
         flex: 1,
         minWidth: 0,
-        marginRight: 8,
+        marginRight: 10,
+    },
+    nameText: {
+        fontSize: 15,
+        lineHeight: 20,
+        fontWeight: '600',
+        color: '#F3F5F7',
+        flexShrink: 1,
     },
     nameTextUnread: {
         fontWeight: '700',
+        color: '#FFFFFF',
+    },
+    metaIcon: {
+        marginLeft: 5,
+        flexShrink: 0,
     },
     timeText: {
-        fontSize: 13,
-        color: '#8E8E93',
+        fontSize: 12.5,
+        color: '#7E828A',
+        fontVariant: ['tabular-nums'],
+        flexShrink: 0,
+    },
+    timeTextUnread: {
+        color: '#B5B8BE',
+        fontWeight: '600',
     },
     previewRow: {
         flexDirection: 'row',
@@ -311,23 +335,24 @@ const styles = StyleSheet.create({
         flex: 1,
         minWidth: 0,
         fontSize: 14,
-        color: '#8E8E93',
+        lineHeight: 19,
+        color: '#7E828A',
     },
     previewTextUnread: {
-        color: '#FFFFFF',
+        color: '#F3F5F7',
         fontWeight: '600',
     },
     unreadBadge: {
-        minWidth: 18,
-        height: 18,
-        borderRadius: 9,
+        minWidth: 19,
+        height: 19,
+        borderRadius: 9.5,
         paddingHorizontal: 5,
-        backgroundColor: '#FFFFFF',
+        backgroundColor: '#F3F5F7',
         alignItems: 'center',
         justifyContent: 'center',
     },
     unreadBadgeText: {
-        color: '#000000',
+        color: '#101010',
         fontSize: 11,
         fontWeight: '700',
     },
@@ -341,7 +366,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 4,
     },
     swipeActionText: {
-        color: '#FFFFFF',
+        color: '#F3F5F7',
         fontSize: 10,
         fontWeight: '600',
         textAlign: 'center',

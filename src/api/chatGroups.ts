@@ -195,8 +195,22 @@ export async function fetchChatGroupMembers(groupId: string): Promise<ChatGroupM
   };
 }
 
-export async function renameChatGroup(groupId: string, name: string): Promise<{ id: string; name: string }> {
-  return client.renameChatGroup(groupId, name) as Promise<{ id: string; name: string }>;
+export async function renameChatGroup(groupId: string, name: string): Promise<{ id: string; name: string; avatar_url?: string | null }> {
+  return client.renameChatGroup(groupId, name) as Promise<{ id: string; name: string; avatar_url?: string | null }>;
+}
+
+export async function updateChatGroupAvatar(
+  groupId: string,
+  avatarUrl: string | null,
+): Promise<{ id: string; name: string; avatar_url?: string | null }> {
+  if (!isLaravelApiEnabled() || !hasAuthToken()) {
+    return { id: groupId, name: '', avatar_url: avatarUrl };
+  }
+  return client.updateChatGroupAvatar(groupId, avatarUrl) as Promise<{
+    id: string;
+    name: string;
+    avatar_url?: string | null;
+  }>;
 }
 
 export async function removeChatGroupMember(groupId: string, userId: string): Promise<unknown> {
