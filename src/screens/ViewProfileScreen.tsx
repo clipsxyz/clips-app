@@ -31,8 +31,9 @@ import {
 import { PASSPORT_PALETTE } from '../utils/discoverAmbientPalette';
 import { normalizeStoredAccountType } from '../utils/verifiedBadge';
 import { useAuth } from '../context/Auth';
-import { fetchPostsByUser, getFollowedUsers, posts as allPosts, mapLaravelProfilePosts } from '../api/posts';
+import { fetchPostsByUser, fetchUserReclipsPage, getFollowedUsers, posts as allPosts, mapLaravelProfilePosts } from '../api/posts';
 import { fetchUserProfile, fetchFollowers, fetchFollowing, removeFollower } from '../api/client';
+import ProfileIconTabBar from '../components/ProfileIconTabBar.native';
 import { followOrRequest } from '../utils/followOrRequest';
 import { emitFollowStatusChanged } from '../hooks/useFollowState';
 import { getAvatarForHandle, getFlagForHandle } from '../api/users';
@@ -147,7 +148,12 @@ export default function ViewProfileScreen({ route, navigation }: any) {
     const [connectionActionLoadingMap, setConnectionActionLoadingMap] = useState<Record<string, boolean>>({});
     const [dismissedSuggested, setDismissedSuggested] = useState<Record<string, boolean>>({});
     const connectionCountDeltaRef = useRef({ followers: 0, following: 0 });
-    const [contentTab, setContentTab] = useState<'all' | 'videos' | 'photos' | 'text'>('all');
+    const [contentTab, setContentTab] = useState<'all' | 'videos' | 'photos' | 'text' | 'reclips'>('all');
+    const [reclipPosts, setReclipPosts] = useState<Post[]>([]);
+    const [reclipsLoading, setReclipsLoading] = useState(false);
+    const [reclipsError, setReclipsError] = useState(false);
+    const [reclipsCursor, setReclipsCursor] = useState<string | null>(null);
+    const [reclipsHasMore, setReclipsHasMore] = useState(false);
     const [postNotifyLevel, setPostNotifyLevel] = useState<ProfilePostNotifyLevel>('off');
     const [postNotifySheetMode, setPostNotifySheetMode] = useState<ProfilePostNotifySheetMode | null>(null);
     const [showShareProfileSheet, setShowShareProfileSheet] = useState(false);
@@ -808,12 +814,15 @@ const result = await followOrRequest({
         void Promise.all([loadConnections('followers', true), loadConnections('following', true)]);
     };
 
-    const filteredPosts = posts.filter((p) => {
-        if (contentTab === 'videos') return isVideoPost(p);
-        if (contentTab === 'photos') return !!p.mediaUrl && !isVideoPost(p);
-        if (contentTab === 'text') return isTextOnlyPost(p);
-        return true;
-    });
+    const filteredPosts =
+        contentTab === 'reclips'
+            ? reclipPosts
+            : posts.filter((p) => {
+                  if (contentTab === 'videos') return isVideoPost(p);
+                  if (contentTab === 'photos') return !!p.mediaUrl && !isVideoPost(p);
+                  if (contentTab === 'text') return isTextOnlyPost(p);
+                  return true;
+              });
 
     // Instagram-style mutuals: people the profile follows that the viewer also follows.
     const mutualList = React.useMemo(
@@ -1088,31 +1097,61 @@ const result = await followOrRequest({
         else setShowProfileMenu(true);
     };
 
-    const renderFilterTabs = () => (
-        <View style={styles.contentTabsRow}>
-            {[
-                { id: 'all', label: 'All' },
-                { id: 'videos', label: 'Videos' },
-                { id: 'photos', label: 'Photos' },
-                { id: 'text', label: 'Text' },
-            ].map((tab) => {
-                const active = contentTab === tab.id;
-                return (
-                    <TouchableOpacity
-                        key={tab.id}
-                        style={[styles.contentTabButton, active && styles.contentTabButtonActive]}
-                        onPress={() => setContentTab(tab.id as 'all' | 'videos' | 'photos' | 'text')}
-                        activeOpacity={0.85}
-                        accessibilityRole="tab"
-                        accessibilityState={{ selected: active }}
-                    >
-                        <Text style={[styles.contentTabText, active && styles.contentTabTextActive]}>
-                            {tab.label}
-                        </Text>
-                    </TouchableOpacity>
+    const loadReclips = useCallback(
+        async (opts?: { append?: boolean }) => {
+            if (!decodedHandle) return;
+            const append = opts?.append === true;
+            if (!append) {
+                setReclipsLoading(true);
+                setReclipsError(false);
+            }
+            try {
+                const page = await fetchUserReclipsPage(
+                    decodedHandle,
+                    20,
+                    user?.id,
+                    append ? reclipsCursor : null,
                 );
-            })}
-        </View>
+                setReclipPosts((prev) => {
+                    if (!append) return page.posts;
+                    const seen = new Set(prev.map((p) => String(p.id)));
+                    return [...prev, ...page.posts.filter((p) => !seen.has(String(p.id)))];
+                });
+                setReclipsCursor(page.nextCursor);
+                setReclipsHasMore(page.hasMore);
+                setReclipsError(false);
+            } catch (error) {
+                console.error('Error loading profile reclips:', error);
+                if (!append) {
+                    setReclipPosts([]);
+                    setReclipsError(true);
+                }
+            } finally {
+                setReclipsLoading(false);
+            }
+        },
+        [decodedHandle, reclipsCursor, user?.id],
+    );
+
+    useEffect(() => {
+        if (contentTab !== 'reclips') return;
+        void loadReclips();
+        // Load the first reclips page when the tab is selected.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [contentTab, decodedHandle, user?.id]);
+
+    const renderFilterTabs = () => (
+        <ProfileIconTabBar
+            activeId={contentTab}
+            onChange={(id) => setContentTab(id as 'all' | 'videos' | 'photos' | 'text' | 'reclips')}
+            tabs={[
+                { id: 'all', accessibilityLabel: 'All', icon: 'grid-outline' },
+                { id: 'videos', accessibilityLabel: 'Videos', icon: 'play-outline' },
+                { id: 'photos', accessibilityLabel: 'Photos', icon: 'images-outline' },
+                { id: 'text', accessibilityLabel: 'Text', icon: 'document-text-outline' },
+                { id: 'reclips', accessibilityLabel: 'Reclips', icon: 'reclip' },
+            ]}
+        />
     );
 
     if (loading) {
@@ -1278,7 +1317,7 @@ const result = await followOrRequest({
                 onScroll={profileScrollHandler}
                 scrollEventThrottle={16}
                 keyboardShouldPersistTaps="handled"
-                extraData={`${contentTab}-${profilePostsLoadingMore ? 1 : 0}`}
+                extraData={`${contentTab}-${profilePostsLoadingMore ? 1 : 0}-${reclipPosts.length}-${reclipsLoading ? 1 : 0}`}
                 initialNumToRender={12}
                 maxToRenderPerBatch={6}
                 windowSize={5}
@@ -1466,14 +1505,30 @@ const result = await followOrRequest({
                 }
                 ListEmptyComponent={
                     <View style={styles.emptyGrid}>
-                        <Text style={styles.emptyGridTitle}>
-                            {contentTab === 'all' ? 'No posts yet' : `No ${contentTab} yet`}
-                        </Text>
-                        <Text style={styles.emptyGridSubtext}>
-                            {contentTab === 'all'
-                                ? "When this user posts, you'll see them here."
-                                : 'Switch tabs to view other content.'}
-                        </Text>
+                        {contentTab === 'reclips' && reclipsLoading ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                            <>
+                                <Text style={styles.emptyGridTitle}>
+                                    {contentTab === 'all'
+                                        ? 'No posts yet'
+                                        : contentTab === 'reclips'
+                                          ? reclipsError
+                                              ? 'Couldn’t load reclips'
+                                              : 'No reclips yet'
+                                          : `No ${contentTab} yet`}
+                                </Text>
+                                <Text style={styles.emptyGridSubtext}>
+                                    {contentTab === 'all'
+                                        ? "When this user posts, you'll see them here."
+                                        : contentTab === 'reclips'
+                                          ? reclipsError
+                                              ? 'Switch tabs and try Reclips again.'
+                                              : 'When this user reclips, you’ll see them here.'
+                                          : 'Switch tabs to view other content.'}
+                                </Text>
+                            </>
+                        )}
                     </View>
                 }
                 ListFooterComponent={
@@ -1487,6 +1542,18 @@ const result = await followOrRequest({
                                 <ActivityIndicator size="small" color="#000000" />
                             ) : (
                                 <Text style={styles.loadMoreGridBtnText}>Load more posts</Text>
+                            )}
+                        </TouchableOpacity>
+                    ) : contentTab === 'reclips' && reclipsHasMore ? (
+                        <TouchableOpacity
+                            style={styles.loadMoreGridBtn}
+                            onPress={() => void loadReclips({ append: true })}
+                            disabled={reclipsLoading}
+                        >
+                            {reclipsLoading ? (
+                                <ActivityIndicator size="small" color="#000000" />
+                            ) : (
+                                <Text style={styles.loadMoreGridBtnText}>Load more reclips</Text>
                             )}
                         </TouchableOpacity>
                     ) : null
@@ -1751,9 +1818,8 @@ const styles = StyleSheet.create({
         right: 0,
         zIndex: 20,
         backgroundColor: '#000000',
-        paddingHorizontal: 16,
         paddingTop: 0,
-        paddingBottom: 10,
+        paddingBottom: 4,
     },
     headerIconBtn: {
         width: 44,
@@ -2079,32 +2145,8 @@ secondaryActionBtn: {
         fontWeight: '600',
     },
     contentTabsWrap: {
-        marginTop: 14,
-        paddingHorizontal: 16,
-        paddingBottom: 12,
-    },
-    contentTabsRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-    },
-    contentTabButton: {
-        height: 32,
-        paddingHorizontal: 14,
-        borderRadius: 999,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    contentTabButtonActive: {
-        backgroundColor: '#FFFFFF',
-    },
-    contentTabText: {
-        color: '#8E8E93',
-        fontSize: 14,
-        fontWeight: '600',
-    },
-    contentTabTextActive: {
-        color: '#000000',
+        marginTop: 10,
+        paddingBottom: 4,
     },
     postsContainer: {
         paddingHorizontal: ox(8),

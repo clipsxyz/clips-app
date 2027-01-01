@@ -165,7 +165,7 @@ class UserController extends Controller
 
     /**
      * GET /api/users/{id}/posts — profile grid. {id} is handle or user UUID.
-     * Query: tab=all|videos|photos|text, postsLimit, postsCursor, userId (viewer).
+     * Query: tab=all|videos|photos|text|reclips, postsLimit, postsCursor, userId (viewer).
      */
     public function posts(Request $request, string $handle): JsonResponse
     {
@@ -682,14 +682,28 @@ class UserController extends Controller
         $postsLimit = max(1, min((int) $request->get('postsLimit', 20), 50));
         $postsCursor = $this->decodePostsCursor((string) $request->get('postsCursor', ''));
         $tab = strtolower(trim((string) $request->get('tab', 'all')));
-        if (!in_array($tab, ['all', 'videos', 'photos', 'text'], true)) {
+        if (!in_array($tab, ['all', 'videos', 'photos', 'text', 'reclips'], true)) {
             $tab = 'all';
         }
+        $isReclipsTab = $tab === 'reclips';
 
-        $query = \App\Models\Post::query()
-            ->where('posts.user_id', $user->id)
-            ->notReclipped()
-            ->published()
+        $query = \App\Models\Post::query();
+        if ($isReclipsTab) {
+            // Profile reclips are the original posts this user saved via post_reclips.
+            $query
+                ->join('post_reclips', function ($join) use ($user) {
+                    $join->on('post_reclips.post_id', '=', 'posts.id')
+                        ->where('post_reclips.user_id', '=', $user->id);
+                })
+                ->where('posts.status', 'published');
+        } else {
+            $query
+                ->where('posts.user_id', $user->id)
+                ->notReclipped()
+                ->published();
+        }
+
+        $query
             ->with([
                 'user:id,handle,display_name,username,avatar_url,location_local,location_regional,location_national',
             ])
@@ -730,17 +744,26 @@ class UserController extends Controller
                 'posts.subtitle_text',
                 'posts.created_at',
                 'posts.updated_at',
-            ])
-            ->orderBy('posts.created_at', 'desc')
-            ->orderBy('posts.id', 'desc');
+            ]);
 
-        $this->applyProfilePostsTab($query, $tab);
+        if ($isReclipsTab) {
+            $query
+                ->addSelect('post_reclips.created_at as reclipped_at')
+                ->orderBy('post_reclips.created_at', 'desc')
+                ->orderBy('posts.id', 'desc');
+        } else {
+            $query
+                ->orderBy('posts.created_at', 'desc')
+                ->orderBy('posts.id', 'desc');
+            $this->applyProfilePostsTab($query, $tab);
+        }
 
         if ($postsCursor['created_at'] && $postsCursor['id']) {
-            $query->where(function ($q) use ($postsCursor) {
-                $q->where('posts.created_at', '<', $postsCursor['created_at'])
-                    ->orWhere(function ($q2) use ($postsCursor) {
-                        $q2->where('posts.created_at', '=', $postsCursor['created_at'])
+            $cursorColumn = $isReclipsTab ? 'post_reclips.created_at' : 'posts.created_at';
+            $query->where(function ($q) use ($postsCursor, $cursorColumn) {
+                $q->where($cursorColumn, '<', $postsCursor['created_at'])
+                    ->orWhere(function ($q2) use ($postsCursor, $cursorColumn) {
+                        $q2->where($cursorColumn, '=', $postsCursor['created_at'])
                             ->where('posts.id', '<', $postsCursor['id']);
                     });
             });
@@ -798,8 +821,14 @@ class UserController extends Controller
         $lastPost = $posts->last();
         $postsNextCursor = null;
         if ($postsHasMore && $lastPost) {
+            $cursorAt = $isReclipsTab
+                ? (string) ($lastPost->reclipped_at ?: $lastPost->created_at)
+                : $lastPost->created_at;
+            $cursorAt = $cursorAt instanceof \DateTimeInterface
+                ? $cursorAt->format('Y-m-d H:i:s')
+                : (string) $cursorAt;
             $postsNextCursor = $this->encodePostsCursor(
-                $lastPost->created_at->format('Y-m-d H:i:s'),
+                $cursorAt,
                 (string) $lastPost->id
             );
         }

@@ -4295,7 +4295,7 @@ export async function fetchPostsByUser(
   viewerUserId?: string,
   tab: string = 'all',
 ): Promise<Post[]> {
-  // Live mode: profile grid comes from Laravel GET /users/{handle|id}/posts?tab=
+  // Live mode: profile grid comes from Laravel GET /users/{handle|id}/posts?tab=all|videos|photos|text|reclips
   if (!isMockMode()) {
     try {
       const identifier = String(userHandle || '').trim();
@@ -4390,10 +4390,46 @@ export async function fetchPostsByUser(
     // Ignore storage sync errors and proceed with in-memory posts.
   }
   const handle = userHandle.trim().toLowerCase();
-  const filtered = posts.filter(p => !isDeletedPostId(p.id) && p.userHandle.toLowerCase() === handle);
+  const tabKey = String(tab || 'all').trim().toLowerCase();
+  const filtered = posts.filter((p) => {
+    if (isDeletedPostId(p.id)) return false;
+    if (tabKey === 'reclips') {
+      return p.isReclipped === true && p.userHandle.toLowerCase() === handle;
+    }
+    return p.userHandle.toLowerCase() === handle && p.isReclipped !== true;
+  });
   // newest first (ids include timestamp; also fallback to original order)
   const sorted = filtered.slice().reverse();
   return sorted.slice(0, limit);
+}
+
+/** Profile Reclips grid: GET /users/{handle|id}/posts?tab=reclips */
+export async function fetchUserReclipsPage(
+  userHandle: string,
+  limit = 30,
+  viewerUserId?: string,
+  cursor?: string | number | null,
+): Promise<{ posts: Post[]; nextCursor: string | null; hasMore: boolean }> {
+  if (!isMockMode()) {
+    const identifier = String(userHandle || '').trim();
+    const payload = await apiClient.fetchUserPosts(identifier, {
+      viewerId: viewerUserId,
+      postsLimit: limit,
+      postsCursor: cursor,
+      tab: 'reclips',
+    });
+    const transformed = mapLaravelProfilePosts(payload?.posts).filter(
+      (p) => !isDeletedPostId(p.id),
+    );
+    return {
+      posts: transformed.slice(0, limit),
+      nextCursor: payload?.postsNextCursor ? String(payload.postsNextCursor) : null,
+      hasMore: Boolean(payload?.postsHasMore),
+    };
+  }
+
+  const postsForTab = await fetchPostsByUser(userHandle, limit, viewerUserId, 'reclips');
+  return { posts: postsForTab, nextCursor: null, hasMore: false };
 }
 
 export async function addComment(postId: string, userHandle: string, text: string): Promise<Comment> {

@@ -55,7 +55,8 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { useAuth } from '../context/Auth';
 import { resetRootToScreen } from '../navigation/rootNavigationRef';
-import { fetchPostsByUser, getFollowedUsers, posts as catalogPosts } from '../api/posts';
+import { fetchPostsByUser, fetchUserReclipsPage, getFollowedUsers, posts as catalogPosts } from '../api/posts';
+import ProfileIconTabBar from '../components/ProfileIconTabBar.native';
 import {
     getUserCollections,
     savePostToDefaultCollection,
@@ -174,7 +175,12 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     const [collections, setCollections] = useState<Collection[]>([]);
     const [drafts, setDrafts] = useState<Draft[]>([]);
     const [loading, setLoading] = useState(true);
-    const [activeTab, setActiveTab] = useState<'saved' | 'videos' | 'photos' | 'text'>('videos');
+    const [activeTab, setActiveTab] = useState<'saved' | 'videos' | 'photos' | 'text' | 'reclips'>('videos');
+    const [reclipPosts, setReclipPosts] = useState<Post[]>([]);
+    const [reclipsLoading, setReclipsLoading] = useState(false);
+    const [reclipsError, setReclipsError] = useState(false);
+    const [reclipsCursor, setReclipsCursor] = useState<string | null>(null);
+    const [reclipsHasMore, setReclipsHasMore] = useState(false);
     const [profileMenuOpen, setProfileMenuOpen] = useState(false);
     const [placesSheetOpen, setPlacesSheetOpen] = useState(false);
     const [shareProfileOpen, setShareProfileOpen] = useState(false);
@@ -209,11 +215,12 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
     const favouritePlaces = user?.favouritePlaces ?? [];
     const gridPosts = useMemo(() => {
         if (activeTab === 'saved') return [];
+        if (activeTab === 'reclips') return reclipPosts;
         if (activeTab === 'videos') return posts.filter(isVideoPost);
         if (activeTab === 'photos') return posts.filter((post) => !!post.mediaUrl && !isVideoPost(post));
         if (activeTab === 'text') return posts.filter(isTextOnlyPost);
         return posts;
-    }, [activeTab, posts]);
+    }, [activeTab, posts, reclipPosts]);
     const openExternalProfileLink = (url?: string) => {
         const value = String(url || '').trim();
         if (!value) return;
@@ -281,30 +288,62 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         setProfileMenuOpen(false);
         action();
     };
-    const renderMediaTabs = () => (
-        <View style={styles.mediaTabsRow}>
-            {(
-                [
-                    ['videos', 'Videos'],
-                    ['photos', 'Photos'],
-                    ['text', 'Text'],
-                    ['saved', 'Collections'],
-                ] as const
-            ).map(([id, label]) => {
-                const selected = activeTab === id;
-                return (
-                    <TouchableOpacity
-                        key={id}
-                        style={[styles.mediaTab, selected && styles.mediaTabActive]}
-                        onPress={() => setActiveTab(id)}
-                        accessibilityRole="tab"
-                        accessibilityState={{ selected }}
-                    >
-                        <Text style={[styles.mediaTabText, selected && styles.mediaTabTextActive]}>{label}</Text>
-                    </TouchableOpacity>
+    const loadReclips = useCallback(
+        async (opts?: { append?: boolean }) => {
+            const identifier = String(user?.handle || user?.id || '').trim();
+            if (!identifier) return;
+            const append = opts?.append === true;
+            if (!append) {
+                setReclipsLoading(true);
+                setReclipsError(false);
+            }
+            try {
+                const page = await fetchUserReclipsPage(
+                    identifier,
+                    30,
+                    user?.id,
+                    append ? reclipsCursor : null,
                 );
-            })}
-        </View>
+                setReclipPosts((prev) => {
+                    if (!append) return page.posts;
+                    const seen = new Set(prev.map((p) => String(p.id)));
+                    return [...prev, ...page.posts.filter((p) => !seen.has(String(p.id)))];
+                });
+                setReclipsCursor(page.nextCursor);
+                setReclipsHasMore(page.hasMore);
+                setReclipsError(false);
+            } catch (error) {
+                console.error('Error loading profile reclips:', error);
+                if (!append) {
+                    setReclipPosts([]);
+                    setReclipsError(true);
+                }
+            } finally {
+                setReclipsLoading(false);
+            }
+        },
+        [reclipsCursor, user?.handle, user?.id],
+    );
+
+    useEffect(() => {
+        if (activeTab !== 'reclips') return;
+        void loadReclips();
+        // Load the first reclips page when the tab is selected.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, user?.handle, user?.id]);
+
+    const renderMediaTabs = () => (
+        <ProfileIconTabBar
+            activeId={activeTab}
+            onChange={(id) => setActiveTab(id as 'saved' | 'videos' | 'photos' | 'text' | 'reclips')}
+            tabs={[
+                { id: 'videos', accessibilityLabel: 'Videos', icon: 'play-outline' },
+                { id: 'photos', accessibilityLabel: 'Photos', icon: 'images-outline' },
+                { id: 'text', accessibilityLabel: 'Text', icon: 'document-text-outline' },
+                { id: 'saved', accessibilityLabel: 'Collections', icon: 'albums-outline' },
+                { id: 'reclips', accessibilityLabel: 'Reclips', icon: 'reclip' },
+            ]}
+        />
     );
     const [createGroupOpen, setCreateGroupOpen] = useState(false);
     const [isTogglingPrivacy, setIsTogglingPrivacy] = useState(false);
@@ -1363,7 +1402,7 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                 style={styles.profileScroll}
                 contentContainerStyle={styles.profileScrollContent}
                 keyboardShouldPersistTaps="handled"
-                extraData={activeTab}
+                extraData={`${activeTab}-${reclipPosts.length}-${reclipsLoading ? 1 : 0}`}
                 initialNumToRender={12}
                 maxToRenderPerBatch={6}
                 windowSize={5}
@@ -1563,13 +1602,38 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
                     </>
                 }
                 ListEmptyComponent={
-                    activeTab === 'saved' ? null : (
+                    activeTab === 'saved' ? null : activeTab === 'reclips' ? (
+                        <View style={styles.postsEmptyState}>
+                            {reclipsLoading ? (
+                                <ActivityIndicator size="small" color="#FFFFFF" />
+                            ) : (
+                                <Text style={styles.emptyText}>
+                                    {reclipsError ? 'Couldn’t load reclips' : 'No reclips yet'}
+                                </Text>
+                            )}
+                        </View>
+                    ) : (
                         <View style={styles.postsEmptyState}>
                             <Text style={styles.emptyText}>
                                 {`No ${activeTab} yet`}
                             </Text>
                         </View>
                     )
+                }
+                ListFooterComponent={
+                    activeTab === 'reclips' && reclipsHasMore ? (
+                        <TouchableOpacity
+                            style={styles.postsEmptyState}
+                            onPress={() => void loadReclips({ append: true })}
+                            disabled={reclipsLoading}
+                        >
+                            {reclipsLoading ? (
+                                <ActivityIndicator size="small" color="#FFFFFF" />
+                            ) : (
+                                <Text style={styles.emptyText}>Load more reclips</Text>
+                            )}
+                        </TouchableOpacity>
+                    ) : null
                 }
             />
 
@@ -2746,38 +2810,12 @@ const ProfileScreen: React.FC = ({ navigation }: any) => {
         fontSize: ox(18),
         fontWeight: '700',
     },
-    mediaTabsRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        paddingBottom: 12,
-    },
-    mediaTab: {
-        height: 32,
-        paddingHorizontal: 14,
-        borderRadius: 999,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(255,255,255,0.08)',
-    },
-    mediaTabActive: {
-        backgroundColor: '#FFFFFF',
-    },
-    mediaTabText: {
-        color: '#FFFFFF',
-        fontSize: 14,
-        fontWeight: '600',
-    },
-    mediaTabTextActive: {
-        color: '#000000',
-    },
     pinnedMediaTabs: {
         position: 'absolute',
         left: 0,
         right: 0,
         zIndex: 8,
-        paddingHorizontal: 16,
-        paddingTop: 8,
+        paddingTop: 4,
         backgroundColor: UCL_CANVAS_NAVY,
     },
     menuOverlay: {
