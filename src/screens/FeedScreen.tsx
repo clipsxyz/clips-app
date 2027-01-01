@@ -356,7 +356,7 @@ import {
     subscribeFeedPostVisible,
 } from '../utils/carouselResumeNative';
 import { useMutualFollow } from '../hooks/useMutualFollow';
-import { onFollowStatusChanged } from '../hooks/useFollowState';
+import { getFollowStatusCache, onFollowStatusChanged } from '../hooks/useFollowState';
 import { hasPendingFollowRequest, isProfilePrivate } from '../api/privacy';
 
 function confirmPrivateAccountFollow() {
@@ -8083,10 +8083,16 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                     onFollow={async () => {
                         if (isPendingUpload || !user) return;
                         const { profileHandle: followHandle, authorFollowing, isReclip } = getReclipDisplay(mergedPost);
-                        const alreadyRequested = isReclip
-                            ? mergedPost.originalAuthorFollowRequested === true
-                            : mergedPost.isFollowRequested === true;
-                        if (!(await shouldSendFollow(followHandle, user.handle, authorFollowing === true, alreadyRequested))) return;
+                        const cachedFollow = getFollowStatusCache(followHandle);
+                        const liveAuthorFollowing = cachedFollow
+                            ? cachedFollow.isFollowing === true
+                            : authorFollowing === true;
+                        const alreadyRequested = cachedFollow
+                            ? cachedFollow.hasPendingRequest === true
+                            : isReclip
+                              ? mergedPost.originalAuthorFollowRequested === true
+                              : mergedPost.isFollowRequested === true;
+                        if (!(await shouldSendFollow(followHandle, user.handle, liveAuthorFollowing, alreadyRequested))) return;
                         try {
                             const updated = await toggleFollowForPost(
                                 userId,
@@ -8105,7 +8111,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                             } as Partial<Post>);
                         } catch (err) {
                             console.error('Error toggling follow in FeedScreen:', err);
-                            patchFollowForHandle(followHandle, authorFollowing);
+                            patchFollowForHandle(followHandle, liveAuthorFollowing);
                         }
                         if (showFollowingFeed || currentFilter.toLowerCase() === 'discover') {
                             setReloadTick((t) => t + 1);

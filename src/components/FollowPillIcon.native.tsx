@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, type Insets, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, View, type Insets, type StyleProp, type ViewStyle } from 'react-native';
 import { Pressable as GesturePressable } from 'react-native-gesture-handler';
 import Animated, {
     cancelAnimation,
@@ -18,14 +18,13 @@ const PRESS_SCALE = 0.86;
 const PRESS_MS = 70;
 const SETTLE_SPRING = { damping: 16, stiffness: 280, mass: 0.6 };
 const DEFAULT_HIT_SLOP: Insets = { top: 10, bottom: 10, left: 10, right: 10 };
-/** Smaller than the fullscreen rail squircle (44 / radius 13). */
-const PILL_SIZE = 28;
-const PILL_RADIUS = 8;
-const GLYPH_SIZE = 20;
-const GLYPH_COLOR = '#0B0C0E';
+/** Match the newsfeed Menu viewfinder height so the two pills sit on one row. */
+const PILL_SIZE = 22;
+const GLYPH_SIZE = 14;
+const GLYPH_COLOR = 'rgba(255,255,255,0.92)';
 
 export type FollowPillIconProps = {
-    /** Followed state swaps the person-plus for a viewfinder tick. */
+    /** Followed state swaps the person-plus for a tick inside the viewfinder. */
     following?: boolean;
     size?: number;
     color?: string;
@@ -65,35 +64,7 @@ function FollowGlyph({
                 fill="none"
             >
                 <Path
-                    d="M4.1 8.7V6.15Q4.1 3.7 6.55 3.7H9.1"
-                    stroke={color}
-                    strokeWidth={strokeWidth}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                />
-                <Path
-                    d="M14.9 3.7H17.45Q19.9 3.7 19.9 6.15V8.7"
-                    stroke={color}
-                    strokeWidth={strokeWidth}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                />
-                <Path
-                    d="M19.9 15.3V17.85Q19.9 20.3 17.45 20.3H14.9"
-                    stroke={color}
-                    strokeWidth={strokeWidth}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                />
-                <Path
-                    d="M9.1 20.3H6.55Q4.1 20.3 4.1 17.85V15.3"
-                    stroke={color}
-                    strokeWidth={strokeWidth}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                />
-                <Path
-                    d="M8.15 12.15L10.85 14.85L16.05 9.2"
+                    d="M6.4 12.2L10.3 16.1L17.8 8.2"
                     stroke={color}
                     strokeWidth={strokeWidth}
                     strokeLinecap="round"
@@ -137,8 +108,8 @@ function FollowGlyph({
 }
 
 /**
- * Newsfeed follow control: white squircle with a person-plus, swapping to a
- * viewfinder tick once the viewer is following.
+ * Newsfeed follow control: same viewfinder Menu pill, with a person-plus
+ * that swaps to a tick once the viewer is following.
  */
 export default function FollowPillIcon({
     following = false,
@@ -198,6 +169,10 @@ export default function FollowPillIcon({
             style={[styles.hit, style]}
         >
             <Animated.View style={[styles.pill, motion]} pointerEvents="none">
+                <View pointerEvents="none" style={[styles.vfCorner, styles.vfTL]} />
+                <View pointerEvents="none" style={[styles.vfCorner, styles.vfTR]} />
+                <View pointerEvents="none" style={[styles.vfCorner, styles.vfBL]} />
+                <View pointerEvents="none" style={[styles.vfCorner, styles.vfBR]} />
                 <FollowGlyph
                     following={following}
                     size={size}
@@ -219,9 +194,43 @@ const styles = StyleSheet.create({
     pill: {
         width: PILL_SIZE,
         height: PILL_SIZE,
-        borderRadius: PILL_RADIUS,
-        backgroundColor: '#FFFFFF',
+        borderRadius: 3,
+        backgroundColor: 'rgba(0,0,0,0.22)',
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    vfCorner: {
+        position: 'absolute',
+        width: 6,
+        height: 6,
+        borderColor: 'rgba(255,255,255,0.92)',
+    },
+    vfTL: {
+        top: 0,
+        left: 0,
+        borderTopWidth: 1.8,
+        borderLeftWidth: 1.8,
+        borderTopLeftRadius: 3,
+    },
+    vfTR: {
+        top: 0,
+        right: 0,
+        borderTopWidth: 1.8,
+        borderRightWidth: 1.8,
+        borderTopRightRadius: 3,
+    },
+    vfBL: {
+        bottom: 0,
+        left: 0,
+        borderBottomWidth: 1.8,
+        borderLeftWidth: 1.8,
+        borderBottomLeftRadius: 3,
+    },
+    vfBR: {
+        bottom: 0,
+        right: 0,
+        borderBottomWidth: 1.8,
+        borderRightWidth: 1.8,
+        borderBottomRightRadius: 3,
     },
 });

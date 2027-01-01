@@ -29,7 +29,7 @@ export type FeedPostHeaderProps = {
     isOverlaid?: boolean;
     /** Top chrome for text-only feed (avatar + handle on transparent canvas). */
     variant?: 'default' | 'textOnlyChrome';
-    /** Newsfeed-only: white person-plus pill, swapping to a viewfinder tick when following. */
+    /** Newsfeed-only: viewfinder follow pill matching the Menu pill, swapping to a tick when following. */
     inlineFollowIcon?: boolean;
     onFollow?: () => Promise<void>;
     onProfileMenuPress?: () => void;
@@ -285,7 +285,11 @@ export default function FeedPostHeader({
                                 accessibilityLabel={followLabel}
                                 accessibilityState={{ busy: followBusy, selected: isFollowing }}
                             >
-                                <Icon name="time-outline" size={20} color="#0B0C0E" />
+                                <View pointerEvents="none" style={[styles.vfCorner, styles.vfTL]} />
+                                <View pointerEvents="none" style={[styles.vfCorner, styles.vfTR]} />
+                                <View pointerEvents="none" style={[styles.vfCorner, styles.vfBL]} />
+                                <View pointerEvents="none" style={[styles.vfCorner, styles.vfBR]} />
+                                <Icon name="time-outline" size={13} color="rgba(255,255,255,0.92)" />
                             </GesturePressable>
                         ) : (
                             <FollowPillIcon
@@ -302,7 +306,6 @@ export default function FeedPostHeader({
                                     pressFollow();
                                 }}
                                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                                style={followBusy ? styles.inlineFollowBtnBusy : undefined}
                                 accessibilityLabel={followLabel}
                                 accessibilityState={{ busy: followBusy, selected: isFollowing }}
                             />
@@ -448,10 +451,10 @@ const styles = StyleSheet.create({
         flexShrink: 0,
     },
     inlineFollowPending: {
-        width: 28,
-        height: 28,
-        borderRadius: 8,
-        backgroundColor: '#FFFFFF',
+        width: 22,
+        height: 22,
+        borderRadius: 3,
+        backgroundColor: 'rgba(0,0,0,0.22)',
         alignItems: 'center',
         justifyContent: 'center',
     },

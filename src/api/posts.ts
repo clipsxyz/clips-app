@@ -1154,7 +1154,7 @@ export async function syncFollowsFromServer(userId: string, handle: string): Pro
     // A follow tap in the last 20s wins over this hydrate so the pill does not flicker.
     for (const key of followChangedAt.keys()) {
       const changedAt = followChangedAt.get(key) || 0;
-      if (Date.now() - changedAt >= 20000) continue;
+      if (Date.now() - changedAt >= RECENT_FOLLOW_CHANGE_MS) continue;
       setFollowStateKey(next, key, getFollowState(previous, key));
     }
     s.follows = next;
@@ -1170,6 +1170,8 @@ export async function syncFollowsFromServer(userId: string, handle: string): Pro
       if (!wasFollowing) continue;
       const key = normFollowHandle(prevHandle);
       if (!key || seen.has(key)) continue;
+      // A following-list response that started before the tap must not paint Follow.
+      if (recentLocalFollowChange(prevHandle)) continue;
       emitFollowStatusChanged({ handle: prevHandle, isFollowing: false, skipStoriesRefresh: true });
     }
   } catch {
@@ -1333,6 +1335,14 @@ function readApiFollowFlag(raw: unknown): boolean | undefined {
 
 /** When the viewer last tapped follow/unfollow. A feed response that started earlier must not undo it. */
 const followChangedAt = new Map<string, number>();
+const RECENT_FOLLOW_CHANGE_MS = 20000;
+
+function recentLocalFollowChange(handle: string | null | undefined): boolean {
+  const key = normFollowHandle(handle);
+  if (!key) return false;
+  const changedAt = followChangedAt.get(key) || 0;
+  return changedAt > 0 && Date.now() - changedAt < RECENT_FOLLOW_CHANGE_MS;
+}
 
 /** Set follow state; merges with existing key if same handle (case-insensitive) to avoid duplicates.
  *  Unfollow stores `false` (does not delete) so decorateForUser won't fall back to a stale post.isFollowing. */
@@ -1538,7 +1548,7 @@ export function decorateForUser(
   // A tap stamps followChangedAt. The in-memory post can still carry the previous
   // is_following flag, and decorateForUser after follow/unfollow must not write
   // that stale flag back over the tap — that made Unfollow look like a no-op.
-  const recentLocalChange = changedAt > 0 && Date.now() - changedAt < 20000;
+  const recentLocalChange = recentLocalFollowChange(p.userHandle);
   let isFollowing = fromApi;
   if (!apiFollowKnown) {
     // Payload omitted the flag: keep a stored follow, otherwise keep the post prop.
@@ -1560,9 +1570,7 @@ export function decorateForUser(
       ? p.originalAuthorFollowStateFromApi === true
       : p.originalAuthorIsFollowing === true;
     const originalFromLocal = getFollowState(s.follows, p.originalUserHandle);
-    const originalKey = normFollowHandle(p.originalUserHandle);
-    const originalChangedAt = originalKey ? followChangedAt.get(originalKey) || 0 : 0;
-    const originalRecentChange = originalChangedAt > 0 && Date.now() - originalChangedAt < 20000;
+    const originalRecentChange = recentLocalFollowChange(p.originalUserHandle);
     if (!originalApiKnown) {
       // Keep the stored original-author follow when the payload omitted the flag.
       originalAuthorIsFollowing =
@@ -1856,7 +1864,10 @@ export function transformLaravelPost(response: any): Post {
   const pendingFollow = readApiFollowFlag(response.has_pending_follow ?? response.hasPendingFollow);
   const followingFlag = readApiFollowFlag(response.is_following ?? response.isFollowing);
   const followingAuthor = followingFlag ?? existing?.isFollowing === true;
-  if (mappedHandle && followingFlag !== undefined) {
+  // Feed headers read this cache, not the decorated post. A USA/location page that
+  // left the server before the tap still carries is_following:false and used to
+  // emit Follow over the tick the viewer just got.
+  if (mappedHandle && followingFlag !== undefined && !recentLocalFollowChange(String(mappedHandle))) {
     if (followingAuthor || pendingFollow === false) clearFollowRequestTo(String(mappedHandle));
     emitFollowStatusChanged({
       handle: String(mappedHandle),
@@ -1864,7 +1875,11 @@ export function transformLaravelPost(response: any): Post {
       hasPendingRequest: !followingAuthor && pendingFollow === true,
       skipStoriesRefresh: true,
     });
-  } else if (mappedHandle && pendingFollow === true) {
+  } else if (
+    mappedHandle &&
+    pendingFollow === true &&
+    !recentLocalFollowChange(String(mappedHandle))
+  ) {
     emitFollowStatusChanged({
       handle: String(mappedHandle),
       isFollowing: followingAuthor,
@@ -1879,7 +1894,11 @@ export function transformLaravelPost(response: any): Post {
     response.original_author_is_following ?? response.originalAuthorIsFollowing,
   );
   const originalFollowing = originalFollowingFlag ?? existing?.originalAuthorIsFollowing === true;
-  if (originalHandle && originalFollowingFlag !== undefined) {
+  if (
+    originalHandle &&
+    originalFollowingFlag !== undefined &&
+    !recentLocalFollowChange(String(originalHandle))
+  ) {
     if (originalFollowing || originalPending === false) clearFollowRequestTo(String(originalHandle));
     emitFollowStatusChanged({
       handle: String(originalHandle),

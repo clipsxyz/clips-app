@@ -2433,7 +2433,11 @@ const FeedPostMedia = React.memo(
             {renderFeedTapOverlay()}
             {showFeedTwoPlayOverlay ? (
                 <View style={styles.twoPlayOverlay} pointerEvents="box-none">
-                    <View style={styles.twoPlayCardEdge}>
+                    <View style={styles.twoPlayCardFrame}>
+                    <View pointerEvents="none" style={[styles.twoPlayVfCorner, styles.twoPlayVfTL]} />
+                    <View pointerEvents="none" style={[styles.twoPlayVfCorner, styles.twoPlayVfTR]} />
+                    <View pointerEvents="none" style={[styles.twoPlayVfCorner, styles.twoPlayVfBL]} />
+                    <View pointerEvents="none" style={[styles.twoPlayVfCorner, styles.twoPlayVfBR]} />
                     <View style={styles.twoPlayCard}>
                         <View style={styles.twoPlayStamp}>
                             <Avatar
@@ -2652,18 +2656,51 @@ const styles = StyleSheet.create({
         elevation: Platform.OS === 'android' ? 90 : 0,
         paddingHorizontal: 24,
     },
-    twoPlayCardEdge: {
+    twoPlayCardFrame: {
         width: 255,
-        borderRadius: 22,
-        padding: 1.5,
-        backgroundColor: '#FFFFFF',
+        position: 'relative',
+        padding: 7,
     },
     twoPlayCard: {
-        borderRadius: 20.5,
+        borderRadius: 16,
         backgroundColor: '#000000',
         paddingHorizontal: 14,
         paddingTop: 10,
         paddingBottom: 8,
+    },
+    twoPlayVfCorner: {
+        position: 'absolute',
+        width: 18,
+        height: 18,
+        borderColor: '#FFFFFF',
+    },
+    twoPlayVfTL: {
+        top: 0,
+        left: 0,
+        borderTopWidth: 2,
+        borderLeftWidth: 2,
+        borderTopLeftRadius: 7,
+    },
+    twoPlayVfTR: {
+        top: 0,
+        right: 0,
+        borderTopWidth: 2,
+        borderRightWidth: 2,
+        borderTopRightRadius: 7,
+    },
+    twoPlayVfBL: {
+        bottom: 0,
+        left: 0,
+        borderBottomWidth: 2,
+        borderLeftWidth: 2,
+        borderBottomLeftRadius: 7,
+    },
+    twoPlayVfBR: {
+        bottom: 0,
+        right: 0,
+        borderBottomWidth: 2,
+        borderRightWidth: 2,
+        borderBottomRightRadius: 7,
     },
     twoPlayStamp: {
         alignSelf: 'center',

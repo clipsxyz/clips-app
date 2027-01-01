@@ -7,7 +7,7 @@ import {
   getFollowState,
   getState,
 } from './posts';
-import { clearFollowStatusCache, emitFollowStatusChanged } from '../hooks/useFollowState';
+import { clearFollowStatusCache, emitFollowStatusChanged, getFollowStatusCache } from '../hooks/useFollowState';
 
 /**
  * Regression guards for the media-dimension passthrough.
@@ -178,6 +178,7 @@ describe('transformLaravelPost follow flags', () => {
     const decorated = decorateForUser('viewer-1', stale);
     expect(decorated.isFollowing).toBe(true);
     expect(getFollowState(getState('viewer-1').follows, 'FollowKeep@NY')).toBe(true);
+    expect(getFollowStatusCache('FollowKeep@NY')?.isFollowing).toBe(true);
   });
 
   it('does not let a stale Following flag undo a just-saved unfollow', () => {
