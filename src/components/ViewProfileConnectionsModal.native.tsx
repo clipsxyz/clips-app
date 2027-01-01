@@ -19,11 +19,12 @@ import LinearGradient from 'react-native-linear-gradient';
 import Avatar from './Avatar';
 import {
     UCL_CANVAS_NAVY,
-    UCL_SHEET_GRADIENT,
-    UCL_SHEET_GRADIENT_LOCATIONS,
     UCL_TEXT_PLACEHOLDER,
     UCL_TEXT_PRIMARY,
 } from '../theme/gazetteerAmbientNative';
+
+const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
+const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 
 export type ConnectionsScope = 'mutual' | 'followers' | 'following' | 'suggested';
 
@@ -184,7 +185,7 @@ function scopeTitle(scope: ConnectionsScope): string {
     }
 }
 
-/** Web ViewProfile connections modal — full-screen Mutual / Followers / Following / Suggested. */
+/** Full-screen Mutual / Followers / Following / Suggested on the Discover canvas. */
 export default function ViewProfileConnectionsModal({
     visible,
     onClose,
@@ -241,10 +242,10 @@ export default function ViewProfileConnectionsModal({
     return (
         <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
             <LinearGradient
-                colors={[...UCL_SHEET_GRADIENT]}
-                locations={[...UCL_SHEET_GRADIENT_LOCATIONS]}
-                start={{ x: 0.1, y: 0 }}
-                end={{ x: 0.9, y: 1 }}
+                colors={[...DISCOVER_CANVAS_COLORS]}
+                locations={[...DISCOVER_CANVAS_LOCATIONS]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
                 style={[styles.root, { paddingTop: topPad }]}
             >
                 <View style={styles.header}>
@@ -426,7 +427,7 @@ export default function ViewProfileConnectionsModal({
 const styles = StyleSheet.create({
     root: {
         flex: 1,
-        backgroundColor: UCL_CANVAS_NAVY,
+        backgroundColor: '#000000',
     },
     header: {
         flexDirection: 'row',

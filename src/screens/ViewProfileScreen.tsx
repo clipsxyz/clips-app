@@ -1588,6 +1588,7 @@ const result = await followOrRequest({
                 title={profileDisplayName}
                 subtitle={String(profileUser?.handle || decodedHandle).replace(/^@/, '')}
                 cancelLabel="Cancel"
+                tone="feed"
                 onDismiss={() => setShowProfileMenu(false)}
                 options={[
                     ...(profileHasShorts
