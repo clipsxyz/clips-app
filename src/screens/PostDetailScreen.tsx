@@ -11,6 +11,8 @@ import {
     ScrollView,
     Platform,
     DeviceEventEmitter,
+    Animated,
+    Easing,
     useWindowDimensions,
     type GestureResponderEvent,
 } from 'react-native';
@@ -26,6 +28,7 @@ import {
     incrementViews,
     deletePost,
     reclipPost,
+    unreclipPost,
     setReclipState,
     upsertLocalPost,
     toggleFollowForPost,
@@ -60,6 +63,7 @@ import InAppLinkBrowserSheet from '../components/InAppLinkBrowserSheet.native';
 import FeedLikeThumbsIcon from '../components/FeedLikeThumbsIcon.native';
 import FeedMessageSquareIcon from '../components/FeedMessageSquareIcon.native';
 import FeedRepeatIcon from '../components/FeedRepeatIcon.native';
+import ReclipConfirmSheet from '../components/ReclipConfirmSheet.native';
 import FeedBookmarkIcon from '../components/FeedBookmarkIcon.native';
 import FeedLiveShareIcon from '../components/FeedLiveShareIcon.native';
 import {
@@ -112,7 +116,6 @@ import {
 const CANVAS_BG = '#000000';
 const DOUBLE_TAP_MS = 300;
 const ACTION_ICON_SIZE = ox(22);
-const RECLIP_INNER_SIZE = Math.round(ACTION_ICON_SIZE * 0.58);
 /** Instagram-style single-post media cap: 4:5 portrait max, 16:9 landscape min. */
 const MAX_PORTRAIT_HEIGHT_RATIO = 5 / 4;
 const MIN_LANDSCAPE_HEIGHT_RATIO = 9 / 16;
@@ -423,6 +426,8 @@ export default function PostDetailScreen({ route, navigation }: any) {
     const [overflowVisible, setOverflowVisible] = useState(false);
     const [boostSheetOpen, setBoostSheetOpen] = useState(false);
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    const [reclipConfirmOpen, setReclipConfirmOpen] = useState(false);
+    const reclipSpin = useRef(new Animated.Value(0)).current;
     const [editModalVisible, setEditModalVisible] = useState(false);
     const [saveModalVisible, setSaveModalVisible] = useState(false);
     const [qrVisible, setQrVisible] = useState(false);
@@ -680,16 +685,78 @@ export default function PostDetailScreen({ route, navigation }: any) {
         const p = postRef.current;
         if (!p || !user?.handle) return;
         const norm = (h?: string) => String(h || '').trim().toLowerCase();
-        if (norm(p.userHandle) === norm(user.handle)) {
+        const sourceHandle = p.isReclipped && p.originalUserHandle ? p.originalUserHandle : p.userHandle;
+        if (norm(p.userHandle) === norm(user.handle) || norm(sourceHandle) === norm(user.handle)) {
             gazetteerAlert('Cannot reclip', 'You cannot reclip your own post.');
             return;
         }
-        if (p.userReclipped) {
-            gazetteerAlert('Already reclipped', 'You have already reclipped this post.');
+        if (!p.userReclipped) {
+            setReclipConfirmOpen(true);
             return;
         }
+        reclipSpin.setValue(0);
+        Animated.timing(reclipSpin, {
+            toValue: -1,
+            duration: 420,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+        }).start();
         const prevReclips = p.stats?.reclips ?? 0;
-        const newReclips = prevReclips + 1;
+        const nextReclips = Math.max(0, prevReclips - 1);
+        setReclipState(userId, p.id, false);
+        setPost((prev) => {
+            const next = prev
+                ? {
+                      ...prev,
+                      userReclipped: false,
+                      stats: {
+                          likes: prev.stats?.likes ?? 0,
+                          views: prev.stats?.views ?? prev.views_count ?? 0,
+                          comments: prev.stats?.comments ?? 0,
+                          shares: prev.stats?.shares ?? 0,
+                          reclips: nextReclips,
+                      },
+                  }
+                : null;
+            syncPostOut(next);
+            return next;
+        });
+        try {
+            const result = await unreclipPost(userId, p.id, user.handle);
+            if (result.originalPost) {
+                setPost(result.originalPost);
+                upsertLocalPost(result.originalPost);
+            }
+        } catch (err: any) {
+            console.warn('Unreclip failed:', err);
+            setReclipState(userId, p.id, true);
+            reclipSpin.setValue(0);
+            setPost((prev) =>
+                prev
+                    ? {
+                          ...prev,
+                          userReclipped: true,
+                          stats: {
+                              likes: prev.stats?.likes ?? 0,
+                              views: prev.stats?.views ?? prev.views_count ?? 0,
+                              comments: prev.stats?.comments ?? 0,
+                              shares: prev.stats?.shares ?? 0,
+                              reclips: prevReclips,
+                          },
+                      }
+                    : null,
+            );
+            gazetteerAlert('Could not undo reclip', err?.message || 'Please try again.');
+        }
+    }, [reclipSpin, syncPostOut, user?.handle, userId]);
+
+    const confirmPostDetailReclip = useCallback(async () => {
+        const p = postRef.current;
+        if (!p || !user?.handle) return;
+        setReclipConfirmOpen(false);
+        reclipSpin.setValue(0);
+        const prevReclips = p.stats?.reclips ?? 0;
+        const nextReclips = prevReclips + 1;
         setReclipState(userId, p.id, true);
         setPost((prev) => {
             const next = prev
@@ -701,7 +768,7 @@ export default function PostDetailScreen({ route, navigation }: any) {
                           views: prev.stats?.views ?? prev.views_count ?? 0,
                           comments: prev.stats?.comments ?? 0,
                           shares: prev.stats?.shares ?? 0,
-                          reclips: newReclips,
+                          reclips: nextReclips,
                       },
                   }
                 : null;
@@ -717,6 +784,7 @@ export default function PostDetailScreen({ route, navigation }: any) {
         } catch (err: any) {
             console.warn('Reclip failed:', err);
             setReclipState(userId, p.id, false);
+            reclipSpin.setValue(0);
             setPost((prev) =>
                 prev
                     ? {
@@ -734,7 +802,11 @@ export default function PostDetailScreen({ route, navigation }: any) {
             );
             gazetteerAlert('Could not reclip', err?.message || 'Please try again.');
         }
-    }, [syncPostOut, user?.handle, userId]);
+    }, [reclipSpin, syncPostOut, user?.handle, userId]);
+
+    useEffect(() => {
+        reclipSpin.setValue(0);
+    }, [post?.id, reclipSpin]);
 
     const hideAndPopAfterArchiveOrDelete = useCallback(() => {
         navigation.goBack();
@@ -966,37 +1038,64 @@ export default function PostDetailScreen({ route, navigation }: any) {
                         </TouchableOpacity>
 
                         <TouchableOpacity
+                            disabled={
+                                isCurrentUser ||
+                                Boolean(
+                                    user?.handle &&
+                                        String(user.handle).trim().toLowerCase() ===
+                                            String(post.userHandle || '')
+                                                .trim()
+                                                .toLowerCase(),
+                                ) ||
+                                Boolean(
+                                    post.isReclipped &&
+                                        post.originalUserHandle &&
+                                        user?.handle &&
+                                        String(user.handle).trim().toLowerCase() ===
+                                            String(post.originalUserHandle).trim().toLowerCase(),
+                                )
+                            }
                             onPress={() => {
                                 void tryReclip();
                             }}
-                            style={[styles.actionBtn, isCurrentUser && styles.actionBtnMuted]}
+                            style={[
+                                styles.actionBtn,
+                                (isCurrentUser ||
+                                    Boolean(
+                                        post.isReclipped &&
+                                            post.originalUserHandle &&
+                                            user?.handle &&
+                                            String(user.handle).trim().toLowerCase() ===
+                                                String(post.originalUserHandle).trim().toLowerCase(),
+                                    )) &&
+                                    styles.actionBtnMuted,
+                            ]}
                             activeOpacity={0.7}
                             hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
                             accessibilityRole="button"
-                            accessibilityLabel={`Reclip, ${reclipsCount}`}
+                            accessibilityLabel={
+                                post.userReclipped ? `Undo reclip, ${reclipsCount}` : `Reclip, ${reclipsCount}`
+                            }
                         >
-                            {post.userReclipped ? (
-                                <LinearGradient
-                                    colors={['#A78BFA', '#7C3AED', '#DB2777']}
-                                    start={{ x: 0, y: 0 }}
-                                    end={{ x: 1, y: 1 }}
-                                    style={styles.reclipActiveRing}
-                                >
-                                    <View style={styles.reclipActiveInner}>
-                                        <FeedRepeatIcon
-                                            size={RECLIP_INNER_SIZE}
-                                            color="#FFFFFF"
-                                            strokeWidth={1.9}
-                                        />
-                                    </View>
-                                </LinearGradient>
-                            ) : (
+                            <Animated.View
+                                style={{
+                                    transform: [
+                                        {
+                                            rotate: reclipSpin.interpolate({
+                                                inputRange: [-1, 0, 1],
+                                                outputRange: ['-180deg', '0deg', '180deg'],
+                                            }),
+                                        },
+                                    ],
+                                }}
+                            >
                                 <FeedRepeatIcon
                                     size={ACTION_ICON_SIZE}
                                     color="#FFFFFF"
                                     strokeWidth={1.9}
+                                    checked={post.userReclipped === true}
                                 />
-                            )}
+                            </Animated.View>
                             <Text style={styles.actionCount}>{reclipsCount}</Text>
                         </TouchableOpacity>
 
@@ -1240,6 +1339,14 @@ export default function PostDetailScreen({ route, navigation }: any) {
                         ]);
                     })
                 }
+            />
+
+            <ReclipConfirmSheet
+                visible={reclipConfirmOpen}
+                onCancel={() => setReclipConfirmOpen(false)}
+                onConfirm={() => {
+                    void confirmPostDetailReclip();
+                }}
             />
 
             <DeletePostConfirmSheet
@@ -1522,22 +1629,6 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontVariant: ['tabular-nums'],
         includeFontPadding: false,
-    },
-    reclipActiveRing: {
-        width: ACTION_ICON_SIZE + 4,
-        height: ACTION_ICON_SIZE + 4,
-        borderRadius: (ACTION_ICON_SIZE + 4) / 2,
-        padding: 1.5,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    reclipActiveInner: {
-        width: ACTION_ICON_SIZE + 1,
-        height: ACTION_ICON_SIZE + 1,
-        borderRadius: (ACTION_ICON_SIZE + 1) / 2,
-        backgroundColor: CANVAS_BG,
-        alignItems: 'center',
-        justifyContent: 'center',
     },
     saveBtn: {
         minHeight: ox(32),

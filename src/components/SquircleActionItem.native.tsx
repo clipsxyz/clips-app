@@ -1,6 +1,5 @@
 import React, { useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
-import LinearGradient from 'react-native-linear-gradient';
 
 export function formatRailCount(n: number | undefined): string {
     const v = Math.max(0, Number(n) || 0);
@@ -16,7 +15,7 @@ type SquircleActionItemProps = {
     children: React.ReactNode;
     /** Warm pastel fill for the primary like badge. */
     highlight?: boolean;
-    /** Shorts-spectrum ring — used when the viewer has already reclipped. */
+    /** Already reclipped — keeps the badge readable. */
     reclipped?: boolean;
     disabled?: boolean;
 };
@@ -44,16 +43,7 @@ export default function SquircleActionItem({
         }).start();
     };
 
-    const badge = reclipped ? (
-        <LinearGradient
-            colors={['#A78BFA', '#7C3AED', '#DB2777']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.reclipRing}
-        >
-            <View style={styles.reclipInner}>{children}</View>
-        </LinearGradient>
-    ) : (
+    const badge = (
         <View style={[styles.badge, highlight ? styles.highlight : null]}>{children}</View>
     );
 
@@ -63,12 +53,12 @@ export default function SquircleActionItem({
                 <Pressable
                     onPress={onPress}
                     onPressIn={() => {
-                        if (!disabled && !reclipped) springTo(0.86);
+                        if (!disabled) springTo(0.86);
                     }}
                     onPressOut={() => springTo(1)}
-                    disabled={disabled || reclipped}
+                    disabled={disabled}
                     accessibilityLabel={accessibilityLabel}
-                    accessibilityState={{ disabled: disabled || reclipped, selected: reclipped }}
+                    accessibilityState={{ disabled, selected: reclipped }}
                     style={faded ? styles.disabled : null}
                 >
                     {badge}
@@ -95,22 +85,6 @@ const styles = StyleSheet.create({
     highlight: {
         backgroundColor: '#FFF5B8',
     },
-    reclipRing: {
-        width: 44,
-        height: 44,
-        borderRadius: 13,
-        padding: 2,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    reclipInner: {
-        flex: 1,
-        alignSelf: 'stretch',
-        borderRadius: 11,
-        backgroundColor: '#0B0C0E',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
     disabled: {
         opacity: 0.4,
     },
@@ -122,6 +96,6 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     labelReclipped: {
-        color: '#C084FC',
+        color: '#FFFFFF',
     },
 });

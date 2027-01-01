@@ -306,6 +306,35 @@ function resolveCommentsPostId(postId: string): string {
 /** Comments created this session, so a reopen still shows them if the refetch lags or misses. */
 const postedCommentsByPost = new Map<string, Comment[]>();
 
+function forgetPostedComment(commentId: string): void {
+  const target = String(commentId || '').trim();
+  if (!target) return;
+  for (const [key, rows] of postedCommentsByPost.entries()) {
+    const next = rows
+      .filter((row) => String(row.id) !== target)
+      .map((row) => {
+        const replies = (row.replies || []).filter((reply) => String(reply.id) !== target);
+        if (replies.length === (row.replies || []).length) return row;
+        return {
+          ...row,
+          replies,
+          replyCount: Math.max(0, replies.length),
+        };
+      });
+    postedCommentsByPost.set(key, next);
+  }
+}
+
+function setCachedCommentCount(postId: string, count: number): void {
+  const id = String(postId);
+  const next = Math.max(0, Number(count) || 0);
+  for (const post of posts) {
+    if (String(post.id) !== id || !post.stats) continue;
+    post.stats.comments = next;
+    post.comments_count = next;
+  }
+}
+
 function rememberPostedComment(postId: string, comment: Comment): void {
   const key = resolveCommentsPostId(String(postId || comment.postId || ''));
   if (!key || !comment?.id) return;
@@ -1531,7 +1560,8 @@ export function mergeEngagementStats(
     views: Math.max(Number(a.views) || 0, Number(b.views) || 0),
     comments: Math.max(Number(a.comments) || 0, Number(b.comments) || 0),
     shares: Math.max(Number(a.shares) || 0, Number(b.shares) || 0),
-    reclips: Math.max(Number(a.reclips) || 0, Number(b.reclips) || 0),
+    // Prefer the incoming count so an unreclip can move the counter back down.
+    reclips: a.reclips != null ? Number(a.reclips) || 0 : Number(b.reclips) || 0,
   };
 }
 
@@ -3776,6 +3806,70 @@ export async function reclipPost(userId: string, originalPostId: string, userHan
   };
 }
 
+export async function unreclipPost(
+  userId: string,
+  originalPostId: string,
+  userHandle: string,
+): Promise<{ originalPost: Post }> {
+  const useLaravelAPI =
+    isLaravelApiEnabled() &&
+    !String(originalPostId).startsWith('mock-scenes-') &&
+    !isMockPostId(originalPostId);
+
+  if (useLaravelAPI) {
+    const response = await apiClient.unreclipPost(originalPostId);
+    const s = getState(userId);
+    delete s.reclips[originalPostId];
+    const originalRaw = response?.original_post ?? response?.originalPost ?? response;
+    const originalPost = transformLaravelPost(originalRaw);
+    const idx = posts.findIndex((x) => String(x.id) === String(originalPostId));
+    if (idx >= 0) {
+      posts[idx] = {
+        ...posts[idx],
+        stats: {
+          ...posts[idx].stats,
+          reclips: originalPost.stats?.reclips ?? Math.max(0, (posts[idx].stats?.reclips ?? 1) - 1),
+        },
+      };
+    }
+    posts = posts.filter(
+      (p) =>
+        !(
+          p.isReclipped &&
+          String(p.originalPostId) === String(originalPostId) &&
+          String(p.userHandle || '').toLowerCase() === String(userHandle || '').toLowerCase()
+        ),
+    );
+    savePostsToStorage(posts);
+    return { originalPost: decorateForUser(userId, { ...originalPost, userReclipped: false }) };
+  }
+
+  await delay(200);
+  const originalPost = posts.find((x) => String(x.id) === String(originalPostId));
+  if (!originalPost) {
+    throw new Error(`Original post with id ${originalPostId} not found`);
+  }
+  const norm = (h?: string) => String(h || '').trim().toLowerCase();
+  if (norm(originalPost.userHandle) === norm(userHandle)) {
+    throw new Error('Cannot reclip your own post');
+  }
+  const s = getState(userId);
+  if (s.reclips[originalPostId]) {
+    delete s.reclips[originalPostId];
+    originalPost.stats.reclips = Math.max(0, (originalPost.stats.reclips || 0) - 1);
+  }
+  posts = posts.filter(
+    (p) =>
+      !(
+        p.isReclipped &&
+        String(p.originalPostId) === String(originalPostId) &&
+        String(p.userHandle || '').toLowerCase() === String(userHandle || '').toLowerCase()
+      ),
+  );
+  savePostsToStorage(posts);
+  return { originalPost: decorateForUser(userId, originalPost) };
+}
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Comment API functions (without replies)
@@ -4629,8 +4723,54 @@ export async function setCommentModerationState(
   return false;
 }
 
+function findKnownCommentPostId(commentId: string): string | null {
+  const target = String(commentId || '').trim();
+  const local = comments.find((comment) => String(comment.id) === target);
+  if (local?.postId) return String(local.postId);
+  for (const comment of comments) {
+    const reply = (comment.replies || []).find((row) => String(row.id) === target);
+    if (reply?.postId) return String(reply.postId);
+  }
+  for (const rows of postedCommentsByPost.values()) {
+    for (const row of rows) {
+      if (String(row.id) === target && row.postId) return String(row.postId);
+      const reply = (row.replies || []).find((item) => String(item.id) === target);
+      if (reply?.postId) return String(reply.postId);
+    }
+  }
+  return null;
+}
+
 export async function deleteCommentById(commentId: string): Promise<boolean> {
-  return deleteHiddenComment(commentId);
+  const target = String(commentId || '').trim();
+  if (!target) return false;
+
+  const knownPostId = findKnownCommentPostId(target);
+  const live =
+    !target.startsWith('temp-') &&
+    (knownPostId ? shouldUseLivePostApi(knownPostId) : !isMockMode() && !isViteDevMode());
+
+  if (live) {
+    try {
+      const response = await apiClient.deleteComment(target);
+      forgetPostedComment(target);
+      const postId = String(response?.postId || response?.post_id || '').trim();
+      const commentsCount = Number(response?.commentsCount ?? response?.comments_count);
+      if (postId && Number.isFinite(commentsCount)) {
+        setCachedCommentCount(postId, commentsCount);
+      } else if (postId) {
+        bumpCachedCommentCount(postId, -1);
+      }
+      return response?.deleted !== false;
+    } catch (error) {
+      console.warn('deleteCommentById API failed:', error);
+      return false;
+    }
+  }
+
+  const ok = await deleteHiddenComment(target);
+  if (ok) forgetPostedComment(target);
+  return ok;
 }
 
 function collectFeedBroadcastRooms(input: {

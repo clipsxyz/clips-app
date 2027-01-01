@@ -1,12 +1,11 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import LinearGradient from 'react-native-linear-gradient';
 import { FEED_UI } from '../constants/feedUiTokens';
 import FeedLikeThumbsIcon from './FeedLikeThumbsIcon.native';
 import FeedMessageSquareIcon from './FeedMessageSquareIcon.native';
-import FeedRepeatIcon from './FeedRepeatIcon.native';
 import FeedBookmarkIcon from './FeedBookmarkIcon.native';
 import FeedLiveShareIcon from './FeedLiveShareIcon.native';
+import ReshareButton from './ReshareButton.native';
 import Icon from 'react-native-vector-icons/Ionicons';
 
 const ACTION_ICON = FEED_UI.icon.action;
@@ -188,51 +187,21 @@ export default function FeedEngagementRow({
                     ) : null}
 
                     {showReclip ? (
-                        <TouchableOpacity
+                        <ReshareButton
+                            variant="card"
+                            active={userReclipped}
+                            count={reclips}
                             onPress={onReclip}
-                            style={[styles.itemSplit, reclipDisabled && styles.itemDisabled]}
                             disabled={!onReclip || reclipDisabled}
-                            activeOpacity={0.7}
                             hitSlop={hitSlop}
+                            style={[styles.itemSplit, reclipDisabled && styles.itemDisabled]}
+                            countStyle={[countTextStyle, { color: reclipCountColor }]}
+                            iconSize={iconSize}
+                            innerIconSize={reclipInnerSize}
+                            strokeWidth={strokeWidth}
+                            idleColor={reclipIdleColor}
                             accessibilityLabel={`Reclip, ${reclips}`}
-                        >
-                            {userReclipped ? (
-                                <LinearGradient
-                                    colors={['#A78BFA', '#7C3AED', '#DB2777']}
-                                    start={{ x: 0, y: 0 }}
-                                    end={{ x: 1, y: 1 }}
-                                    style={styles.reclipGradientRing}
-                                >
-                                    <View
-                                        style={[
-                                            styles.reclipInner,
-                                            {
-                                                width: iconSize,
-                                                height: iconSize,
-                                                borderRadius: iconSize / 2,
-                                            },
-                                        ]}
-                                    >
-                                        <FeedRepeatIcon
-                                            size={reclipInnerSize}
-                                            color="#FFFFFF"
-                                            strokeWidth={strokeWidth}
-                                        />
-                                    </View>
-                                </LinearGradient>
-                            ) : (
-                                <FeedRepeatIcon
-                                    size={iconSize}
-                                    color={reclipIdleColor}
-                                    strokeWidth={strokeWidth}
-                                />
-                            )}
-                            {reclips > 0 ? (
-                                <Text style={[countTextStyle, { color: reclipCountColor }]}>
-                                    {reclips}
-                                </Text>
-                            ) : null}
-                        </TouchableOpacity>
+                        />
                     ) : null}
 
                     {showShare && onShare ? (
@@ -333,8 +302,12 @@ export default function FeedEngagementRow({
             ) : null}
 
             {showReclip ? (
-                <TouchableOpacity
+                <ReshareButton
+                    variant="card"
+                    active={userReclipped}
+                    count={reclips}
                     onPress={onReclip}
+                    disabled={!onReclip || reclipDisabled}
                     style={[
                         styles.item,
                         compact && styles.itemCompact,
@@ -342,34 +315,14 @@ export default function FeedEngagementRow({
                         distributed && styles.itemDistributed,
                         reclipDisabled && styles.itemDisabled,
                     ]}
-                    disabled={!onReclip || reclipDisabled}
-                    activeOpacity={0.7}
-                >
-                    {userReclipped ? (
-                        <LinearGradient
-                            colors={['#A78BFA', '#7C3AED', '#DB2777']}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={styles.reclipGradientRing}
-                        >
-                            <View
-                                style={[
-                                    styles.reclipInner,
-                                    pillChrome && { width: iconSize, height: iconSize, borderRadius: iconSize / 2 },
-                                ]}
-                            >
-                                <FeedRepeatIcon
-                                    size={reclipInnerSize}
-                                    color="#FFFFFF"
-                                    strokeWidth={strokeWidth}
-                                />
-                            </View>
-                        </LinearGradient>
-                    ) : (
-                        <FeedRepeatIcon size={iconSize} color={reclipIdleColor} strokeWidth={strokeWidth} />
-                    )}
-                    <Text style={[countTextStyle, { color: reclipCountColor }]}>{reclips}</Text>
-                </TouchableOpacity>
+                    countStyle={[countTextStyle, { color: reclipCountColor }]}
+                    iconSize={iconSize}
+                    innerIconSize={reclipInnerSize}
+                    strokeWidth={strokeWidth}
+                    idleColor={reclipIdleColor}
+                    showZeroCount
+                    accessibilityLabel={`Reclip, ${reclips}`}
+                />
             ) : null}
 
             {showSave ? (
@@ -524,17 +477,5 @@ const styles = StyleSheet.create({
     },
     itemDisabled: {
         opacity: 0.3,
-    },
-    reclipGradientRing: {
-        padding: 1.5,
-        borderRadius: 999,
-    },
-    reclipInner: {
-        width: ACTION_ICON,
-        height: ACTION_ICON,
-        borderRadius: ACTION_ICON / 2,
-        backgroundColor: '#000000',
-        alignItems: 'center',
-        justifyContent: 'center',
     },
 });

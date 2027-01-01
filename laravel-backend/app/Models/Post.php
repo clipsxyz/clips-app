@@ -227,6 +227,12 @@ class Post extends Model
         foreach (['likes', 'comments', 'shares', 'views', 'reclips'] as $metric) {
             $col = $metric.'_count';
             $rel = $metric.'_rel_count';
+            // Comment totals include replies. Prefer the live row count when it was
+            // loaded so a stale comments_count cannot outrank the actual thread.
+            if ($metric === 'comments' && array_key_exists($rel, $attrs)) {
+                $postData[$col] = (int) $attrs[$rel];
+                continue;
+            }
             $postData[$col] = max((int) ($attrs[$col] ?? $postData[$col] ?? 0), (int) ($attrs[$rel] ?? 0));
         }
 

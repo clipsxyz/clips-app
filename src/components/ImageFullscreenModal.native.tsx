@@ -39,6 +39,7 @@ import {
 import { getAvatarForHandle } from '../api/users';
 import Avatar from './Avatar.native';
 import FeedCaptionText from './FeedCaptionText.native';
+import ReshareButton from './ReshareButton.native';
 import { useAuth } from '../context/Auth';
 import { ox } from '../constants/nativeOpticalScale';
 import { getPostDisplayCaption } from '../utils/feedPostMeta';
@@ -519,8 +520,25 @@ export default function ImageFullscreenModal({
 
     const topFabTop = insets.top + 10;
     const likedColor = '#A78BFA';
-    const reclipColor = '#C084FC';
     const muteColor = '#8B98A5';
+    const viewerHandle = String(user?.handle || '')
+        .replace(/^@/, '')
+        .trim()
+        .toLowerCase();
+    const sourceHandle = String(
+        post.isReclipped && post.originalUserHandle ? post.originalUserHandle : post.userHandle || '',
+    )
+        .replace(/^@/, '')
+        .trim()
+        .toLowerCase();
+    const ownPostReclip =
+        Boolean(viewerHandle) &&
+        (viewerHandle ===
+            String(post.userHandle || '')
+                .replace(/^@/, '')
+                .trim()
+                .toLowerCase() ||
+            viewerHandle === sourceHandle);
 
     const chromeOverlay = showChrome ? (
         <View style={styles.chromeRoot} pointerEvents="box-none">
@@ -608,26 +626,17 @@ export default function ImageFullscreenModal({
                             <Icon name="chatbubble-outline" size={ox(17)} color={muteColor} />
                             <Text style={styles.engCount}>{compactCount(post.stats?.comments)}</Text>
                         </Pressable>
-                        <Pressable
-                            style={styles.engPill}
+                        <ReshareButton
+                            variant="fullscreen"
+                            active={post.userReclipped === true}
+                            count={post.stats?.reclips ?? 0}
                             onPress={() => void onReclip?.()}
+                            disabled={!onReclip || ownPostReclip}
                             hitSlop={6}
+                            style={styles.engPill}
+                            showZeroCount
                             accessibilityLabel="Reclip"
-                        >
-                            <Icon
-                                name="repeat"
-                                size={ox(17)}
-                                color={post.userReclipped ? reclipColor : muteColor}
-                            />
-                            <Text
-                                style={[
-                                    styles.engCount,
-                                    post.userReclipped ? { color: reclipColor } : null,
-                                ]}
-                            >
-                                {compactCount(post.stats?.reclips)}
-                            </Text>
-                        </Pressable>
+                        />
                         <Pressable
                             style={styles.engPill}
                             onPress={() => void handleLikePress()}

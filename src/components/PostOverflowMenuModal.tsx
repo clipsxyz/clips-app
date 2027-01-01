@@ -115,6 +115,11 @@ export default function PostOverflowMenuModal({
         post.userHandle.replace(/^@/, '').trim().toLowerCase() ===
             viewerHandle.replace(/^@/, '').trim().toLowerCase();
     const isReclip = !!post?.originalUserHandle;
+    const isOwnOriginal =
+        !!viewerHandle &&
+        !!post?.originalUserHandle &&
+        post.originalUserHandle.replace(/^@/, '').trim().toLowerCase() ===
+            viewerHandle.replace(/^@/, '').trim().toLowerCase();
     const reclipDisplay = post ? getReclipDisplay(post, viewerHandle) : null;
     const authorHandle = String(
         reclipDisplay?.profileHandle || post?.userHandle || '',
@@ -446,17 +451,17 @@ export default function PostOverflowMenuModal({
                             />
                         ) : null}
 
-                        {!isOwn && onReclip ? (
+                        {!isOwn && !isOwnOriginal && onReclip ? (
                             <Row
                                 icon="repeat-outline"
-                                label="Reclip"
+                                label={post.userReclipped ? 'Undo reclip' : 'Reclip'}
                                 onPress={() =>
                                     run(async () => {
                                         await onReclip();
                                         onClose();
                                     })
                                 }
-                                disabled={post.userHandle === viewerHandle || !!post.userReclipped}
+                                disabled={post.userHandle === viewerHandle}
                             />
                         ) : null}
 

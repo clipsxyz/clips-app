@@ -67,6 +67,7 @@ import {
     incrementViews,
     markPostsSeen,
     reclipPost,
+    unreclipPost,
     deletePost,
     setReclipState,
     addComment,
@@ -240,6 +241,7 @@ import { applyEditedPostFields, getPostDisplayCaption, getReclipDisplay } from '
 import FeedOverlayHost from '../components/FeedOverlayHost.native';
 import ShareToStoriesModal from '../components/ShareToStoriesModal.native';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
+import ReclipConfirmSheet from '../components/ReclipConfirmSheet.native';
 import DeletePostConfirmSheet from '../components/DeletePostConfirmSheet.native';
 import BoostSelectionModal from '../components/BoostSelectionModal.native';
 import { subscribeStoriesRefresh } from '../utils/storiesRefreshNative';
@@ -1471,6 +1473,14 @@ const FeedCard = React.memo(function FeedCard({
     const likeButtonRef = React.useRef<View>(null);
     const [learnMoreOpen, setLearnMoreOpen] = React.useState(false);
     const isMutualFollow = useMutualFollow(post, isCurrentUser);
+    const cannotReclipOwn = Boolean(
+        isCurrentUser ||
+            (viewerHandle &&
+                post.isReclipped &&
+                post.originalUserHandle &&
+                String(viewerHandle).replace(/^@/, '').trim().toLowerCase() ===
+                    String(post.originalUserHandle).replace(/^@/, '').trim().toLowerCase()),
+    );
     const videoMediaRef = React.useRef<FeedPostMediaHandle>(null);
     const postViewRecordedRef = React.useRef(false);
     const { width: windowWidth } = useWindowDimensions();
@@ -2018,8 +2028,8 @@ const FeedCard = React.memo(function FeedCard({
                         }}
                         onComment={onComment}
                         onShareToStories={() => onShareToStories?.()}
-                        onReclip={!isCurrentUser ? () => { void onReclip(); } : undefined}
-                        reclipDisabled={isCurrentUser}
+                        onReclip={!cannotReclipOwn ? () => { void onReclip(); } : undefined}
+                        reclipDisabled={cannotReclipOwn}
                         onSave={() => {
                             void onBookmark();
                         }}
@@ -2241,8 +2251,8 @@ const FeedCard = React.memo(function FeedCard({
                                 }}
                                 onComment={onComment}
                                 onShareToStories={() => onShareToStories?.()}
-                                onReclip={!isCurrentUser ? () => { void onReclip(); } : undefined}
-                                reclipDisabled={isCurrentUser}
+                                onReclip={!cannotReclipOwn ? () => { void onReclip(); } : undefined}
+                                reclipDisabled={cannotReclipOwn}
                                 onSave={() => {
                                     void onBookmark();
                                 }}
@@ -2376,6 +2386,7 @@ onBlock={onBlockUser}
         // Views bump alone must NOT remount the card — recordFeedView patches pages
         // while an MP4 is playing and that re-render/shuttered ExoPlayer in Following.
         a.stats.reclips === b.stats.reclips &&
+        a.userReclipped === b.userReclipped &&
         a.stats.shares === b.stats.shares &&
         a.mediaUrl === b.mediaUrl &&
         a.mediaType === b.mediaType &&
@@ -2750,12 +2761,12 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     const [shareToStoriesPost, setShareToStoriesPost] = useState<Post | null>(null);
     /** Which confirm card is still waiting. Cleared once the viewer shares or cancels. */
     const shareConfirmPostIdRef = useRef<string | null>(null);
-    const [reclipConfirmPost, setReclipConfirmPost] = useState<Post | null>(null);
     const [feedGazetteerAlert, setFeedGazetteerAlert] = useState<{
         title: string;
         message: string;
         icon?: 'alert' | 'success' | 'info';
     } | null>(null);
+    const [reclipConfirmPost, setReclipConfirmPost] = useState<Post | null>(null);
     const [unreadCount, setUnreadCount] = useState(0);
     const [hasInbox, setHasInbox] = useState(false);
     const insets = useSafeAreaInsets();
@@ -4916,6 +4927,95 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         [pinFeedScrollSoon],
     );
 
+    const applyReclipToggle = React.useCallback(
+        async (p: Post, nextActive: boolean) => {
+            if (!user) return;
+            const postId = String(p.id);
+            const prevReclips = p.stats.reclips;
+            const nextReclips = Math.max(0, prevReclips + (nextActive ? 1 : -1));
+
+            const applyReclip = (base: Post, userReclipped: boolean, reclips: number, extra?: Partial<Post>) => {
+                const next: Post = {
+                    ...base,
+                    ...extra,
+                    userReclipped,
+                    stats: {
+                        ...base.stats,
+                        ...(extra?.stats || {}),
+                        reclips,
+                    },
+                };
+                updatePost(postId, (prev) => ({
+                    ...prev,
+                    ...extra,
+                    userReclipped,
+                    stats: {
+                        ...prev.stats,
+                        ...(extra?.stats || {}),
+                        reclips,
+                    },
+                }));
+                upsertLocalPost(next);
+                lastEngagementByIdRef.current.set(postId, {
+                    stats: next.stats,
+                    userLiked: next.userLiked,
+                });
+                setImageFullscreenPost((prev) =>
+                    prev && String(prev.id) === postId ? { ...prev, ...next } : prev,
+                );
+                return next;
+            };
+
+            setReclipState(userId, p.id, nextActive);
+            applyReclip(p, nextActive, nextReclips);
+            try {
+                if (nextActive) {
+                    const result = await reclipPost(userId, p.id, user.handle);
+                    if (result.originalPost) {
+                        const settledReclips =
+                            typeof result.originalPost.stats?.reclips === 'number'
+                                ? result.originalPost.stats.reclips
+                                : nextReclips;
+                        applyReclip(p, true, settledReclips, {
+                            ...result.originalPost,
+                            stats: {
+                                ...p.stats,
+                                ...result.originalPost.stats,
+                                reclips: settledReclips,
+                            },
+                        });
+                    }
+                } else {
+                    const result = await unreclipPost(userId, p.id, user.handle);
+                    const settledReclips =
+                        typeof result.originalPost.stats?.reclips === 'number'
+                            ? result.originalPost.stats.reclips
+                            : nextReclips;
+                    applyReclip(p, false, settledReclips, {
+                        ...result.originalPost,
+                        stats: {
+                            ...p.stats,
+                            ...result.originalPost.stats,
+                            reclips: settledReclips,
+                        },
+                    });
+                }
+            } catch (err: any) {
+                console.warn(nextActive ? 'Reclip failed:' : 'Unreclip failed:', err);
+                setReclipState(userId, p.id, !nextActive);
+                applyReclip(p, !nextActive, prevReclips);
+                setFeedGazetteerAlert({
+                    title: nextActive ? 'Could not reclip' : 'Could not undo reclip',
+                    message: isAbortLikeError(err)
+                        ? 'The reclip did not finish. Check your connection and try again.'
+                        : err?.message || 'Please try again.',
+                    icon: 'alert',
+                });
+            }
+        },
+        [user, userId, updatePost],
+    );
+
     const tryReclipPost = React.useCallback(
         async (p: Post) => {
             const norm = (h?: string) => String(h || '').trim().toLowerCase();
@@ -4928,97 +5028,15 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                 });
                 return;
             }
-            if (p.userReclipped) {
-                setFeedGazetteerAlert({
-                    title: 'Already reclipped',
-                    message: 'You have already reclipped this post',
-                    icon: 'info',
-                });
+            if (!p.userReclipped) {
+                pinFeedScrollSoon();
+                setReclipConfirmPost(p);
                 return;
             }
-            setReclipConfirmPost(p);
+            await applyReclipToggle(p, false);
         },
-        [user],
+        [user, applyReclipToggle, pinFeedScrollSoon],
     );
-
-    const confirmReclipPost = React.useCallback(async () => {
-        const p = reclipConfirmPost;
-        setReclipConfirmPost(null);
-        if (!p || !user) return;
-        const postId = String(p.id);
-        const prevReclips = p.stats.reclips;
-        const newReclips = prevReclips + 1;
-
-        const applyReclip = (base: Post, userReclipped: boolean, reclips: number, extra?: Partial<Post>) => {
-            const next: Post = {
-                ...base,
-                ...extra,
-                userReclipped,
-                stats: {
-                    ...base.stats,
-                    ...(extra?.stats || {}),
-                    reclips,
-                },
-            };
-            updatePost(postId, (prev) => ({
-                ...prev,
-                ...extra,
-                userReclipped,
-                stats: {
-                    ...prev.stats,
-                    ...(extra?.stats || {}),
-                    reclips,
-                },
-            }));
-            upsertLocalPost(next);
-            // Fullscreen stills read from this state + the bridge — without this the pill
-            // stays inactive and the count lags until the viewer is closed/reopened.
-            setImageFullscreenPost((prev) =>
-                prev && String(prev.id) === postId ? { ...prev, ...next } : prev,
-            );
-            return next;
-        };
-
-        setReclipState(userId, p.id, true);
-        applyReclip(p, true, newReclips);
-        try {
-            const result = await reclipPost(userId, p.id, user.handle);
-            // In-place only: never refetch/prepend Following (or Discover) here — that
-            // replaces `pages` and snaps FlatList back to the Stories rail / top.
-            // The new reclip row shows on the next manual refresh or tab re-entry.
-            if (result.originalPost && String(result.originalPost.id) === postId) {
-                const settledReclips =
-                    typeof result.originalPost.stats?.reclips === 'number'
-                        ? result.originalPost.stats.reclips
-                        : newReclips;
-                applyReclip(p, true, settledReclips, {
-                    ...result.originalPost,
-                    stats: {
-                        ...p.stats,
-                        ...result.originalPost.stats,
-                        reclips: settledReclips,
-                    },
-                });
-            } else if (result.originalPost) {
-                const settledReclips =
-                    typeof result.originalPost.stats?.reclips === 'number'
-                        ? result.originalPost.stats.reclips
-                        : newReclips;
-                applyReclip(p, true, settledReclips);
-            }
-        } catch (err: any) {
-            console.warn('Reclip failed:', err);
-            setReclipState(userId, p.id, false);
-            applyReclip(p, false, prevReclips);
-            setFeedGazetteerAlert({
-                title: 'Could not reclip',
-                message: isAbortLikeError(err)
-                    ? 'The reclip did not finish. Check your connection and try again.'
-                    : err?.message || 'Please try again.',
-                icon: 'alert',
-            });
-        }
-    }, [reclipConfirmPost, user, userId, updatePost]);
 
     useEffect(() => {
         if (user?.national) {
@@ -7560,7 +7578,6 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             onReclip: async () => {
                 const p = imageFullscreenPostRef.current;
                 if (!p) return;
-                // Opens confirm sheet; confirmReclipPost applies optimistic fullscreen sync.
                 await tryReclipPost(p);
             },
             onShare: () => {
@@ -9040,21 +9057,6 @@ onVisitProfile={() =>
             ) : null}
 
             <GazetteerAlertSheet
-                visible={reclipConfirmPost != null}
-                tone="feed"
-                title="Reshare this to followers?"
-                message="This post will be shared to your followers in their Following feed."
-                icon="alert"
-                showCancelButton
-                confirmButtonText="OK"
-                cancelButtonText="Cancel"
-                onConfirm={() => {
-                    void confirmReclipPost();
-                }}
-                onDismiss={() => setReclipConfirmPost(null)}
-            />
-
-            <GazetteerAlertSheet
                 visible={feedGazetteerAlert != null}
                 title={feedGazetteerAlert?.title || ''}
                 message={feedGazetteerAlert?.message}
@@ -9062,6 +9064,20 @@ onVisitProfile={() =>
                 confirmButtonText="OK"
                 onConfirm={() => setFeedGazetteerAlert(null)}
                 onDismiss={() => setFeedGazetteerAlert(null)}
+            />
+
+            <ReclipConfirmSheet
+                visible={reclipConfirmPost != null}
+                onCancel={() => {
+                    setReclipConfirmPost(null);
+                    pinFeedScrollSoon();
+                }}
+                onConfirm={async () => {
+                    const pending = reclipConfirmPost;
+                    setReclipConfirmPost(null);
+                    pinFeedScrollSoon();
+                    if (pending) await applyReclipToggle(pending, true);
+                }}
             />
 
 

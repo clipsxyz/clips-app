@@ -305,6 +305,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\TrackLastActive::class])
         Route::post('/{id}/share', [PostController::class, 'share']);
         Route::post('/{id}/share-token/regenerate', [PostController::class, 'regenerateShareToken']);
         Route::post('/{id}/reclip', [PostController::class, 'reclip']);
+        Route::delete('/{id}/reclip', [PostController::class, 'unreclip']);
         Route::post('/{id}/report', [PostReportController::class, 'store']);
     });
 
@@ -335,6 +336,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\TrackLastActive::class])
         Route::post('/post/{postId}', [CommentController::class, 'store']);
         Route::post('/reply/{parentId}', [CommentController::class, 'reply']);
         Route::post('/{id}/like', [CommentController::class, 'toggleLike']);
+        Route::delete('/{id}', [CommentController::class, 'destroy']);
         Route::post('/{id}/report', [CommentReportController::class, 'store']);
     });
 

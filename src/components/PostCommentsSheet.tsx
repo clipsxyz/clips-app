@@ -948,7 +948,7 @@ export default function PostCommentsSheet({
                 }
                 setPost(loaded);
                 if (typeof fetchedPage.commentsCount === 'number') {
-                    const count = Math.max(fetchedPage.commentsCount, countRef.current);
+                    const count = Math.max(0, fetchedPage.commentsCount);
                     countRef.current = count;
                     setPost((prev) =>
                         prev
@@ -1282,9 +1282,22 @@ export default function PostCommentsSheet({
     const handleModerateComment = async (commentId: string, action: 'hide' | 'unhide' | 'delete') => {
         if (action !== 'delete' && !isPostOwner) return;
         if (action === 'delete') {
+            const parent = comments.find((comment) => String(comment.id) === String(commentId));
+            const replyParent = comments.find((comment) =>
+                (comment.replies || []).some((reply) => String(reply.id) === String(commentId)),
+            );
+            const removed = parent
+                ? 1 + Math.max(parent.replyCount || 0, parent.replies?.length || 0)
+                : replyParent
+                  ? 1
+                  : 1;
             const ok = await deleteCommentById(commentId);
-            if (!ok) return;
+            if (!ok) {
+                gazetteerAlert('Could not delete', 'This comment could not be deleted. Try again.');
+                return;
+            }
             hideReportedComment(commentId);
+            publishCommentCount(countRef.current - removed);
             return;
         }
         const nextState = action === 'hide' ? 'hidden_by_filter' : 'visible';

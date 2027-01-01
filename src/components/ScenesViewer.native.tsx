@@ -23,6 +23,7 @@ import Animated, {
     runOnJS,
     useAnimatedReaction,
     useAnimatedStyle,
+    useReducedMotion,
     useSharedValue,
     withTiming,
 } from 'react-native-reanimated';
@@ -41,11 +42,13 @@ import { getAvatarForHandle, setAvatarForHandle } from '../api/users';
 import Avatar from './Avatar.native';
 import VerifiedBadge from './VerifiedBadge.native';
 import FeedLikeThumbsIcon from './FeedLikeThumbsIcon.native';
+import FeedRepeatIcon from './FeedRepeatIcon.native';
 import SquircleActionItem, { formatRailCount } from './SquircleActionItem';
 import FeedShareModal from './FeedShareModal';
 import PostCommentsSheet from './PostCommentsSheet';
 import PostOverflowMenuModal from './PostOverflowMenuModal';
 import DeletePostConfirmSheet from './DeletePostConfirmSheet.native';
+import ReclipConfirmSheet from './ReclipConfirmSheet.native';
 import FeedDoubleTapLikeBurst, {
     FEED_LIKE_LOCATION_BURST_MS,
 } from './FeedDoubleTapLikeBurst.native';
@@ -74,6 +77,7 @@ import {
     toggleLike,
     toggleFollowForPost,
     reclipPost,
+    unreclipPost,
     setReclipState,
     deletePost,
 } from '../api/posts';
@@ -194,6 +198,9 @@ export default function ScenesViewer({
 
     const initialIndex = Math.max(0, posts.findIndex((p) => p.id === initialPostId));
     const [activeIndex, setActiveIndex] = useState(initialIndex);
+    const [reclipConfirmOpen, setReclipConfirmOpen] = useState(false);
+    const reducedMotion = useReducedMotion();
+    const reclipRotate = useSharedValue(0);
     const [muted, setMuted] = useState(() => initialMuted ?? getGlobalVideoMutedNativeSync());
     const [paused, setPaused] = useState(false);
     const [progress, setProgress] = useState(0);
@@ -735,12 +742,61 @@ export default function ScenesViewer({
             gazetteerAlert('Cannot reclip', "You can't reclip your own post.");
             return;
         }
-        if (activePost.userReclipped) return;
+        if (!activePost.userReclipped) {
+            setReclipConfirmOpen(true);
+            return;
+        }
+        if (!reducedMotion) {
+            reclipRotate.value = 0;
+            reclipRotate.value = withTiming(-180, { duration: 420 }, (finished) => {
+                if (finished) reclipRotate.value = 0;
+            });
+        } else {
+            reclipRotate.value = 0;
+        }
         const prevReclips = activePost.stats.reclips;
-        const nextReclips = prevReclips + 1;
-        const wasPaused = paused;
-        // Stop the MP4 from holding the API connection while the reclip POST runs.
-        setPaused(true);
+        const nextActive = false;
+        const nextReclips = Math.max(0, prevReclips - 1);
+        setReclipState(viewerUserId, activePost.id, nextActive);
+        patchPost(activePost.id, {
+            userReclipped: nextActive,
+            stats: { ...activePost.stats, reclips: nextReclips },
+        });
+        try {
+            const result = await unreclipPost(viewerUserId, activePost.id, viewerHandle);
+            patchPost(activePost.id, {
+                stats: {
+                    ...activePost.stats,
+                    reclips:
+                        typeof result.originalPost.stats?.reclips === 'number'
+                            ? result.originalPost.stats.reclips
+                            : nextReclips,
+                },
+                userReclipped: false,
+            });
+        } catch (err) {
+            console.warn('Unreclip failed in Scenes:', err);
+            setReclipState(viewerUserId, activePost.id, true);
+            reclipRotate.value = 0;
+            patchPost(activePost.id, {
+                userReclipped: true,
+                stats: { ...activePost.stats, reclips: prevReclips },
+            });
+            const message = isAbortLikeError(err)
+                ? 'The reclip did not finish. Check your connection and try again.'
+                : err instanceof Error && err.message
+                  ? err.message
+                  : 'Could not undo reclip. Try again.';
+            gazetteerAlert('Undo reclip failed', message);
+        }
+    }, [activePost, patchPost, reclipRotate, reducedMotion, viewerHandle, viewerUserId]);
+
+    const confirmScenesReclip = useCallback(async () => {
+        if (!activePost || !viewerHandle || !viewerUserId || viewerUserId === 'anon') return;
+        setReclipConfirmOpen(false);
+        reclipRotate.value = 0;
+        const prevReclips = activePost.stats.reclips;
+        const nextReclips = Math.max(0, prevReclips + 1);
         setReclipState(viewerUserId, activePost.id, true);
         patchPost(activePost.id, {
             userReclipped: true,
@@ -762,6 +818,7 @@ export default function ScenesViewer({
         } catch (err) {
             console.warn('Reclip failed in Scenes:', err);
             setReclipState(viewerUserId, activePost.id, false);
+            reclipRotate.value = 0;
             patchPost(activePost.id, {
                 userReclipped: false,
                 stats: { ...activePost.stats, reclips: prevReclips },
@@ -772,10 +829,16 @@ export default function ScenesViewer({
                   ? err.message
                   : 'Could not reclip this post. Try again.';
             gazetteerAlert('Reclip failed', message);
-        } finally {
-            setPaused(wasPaused);
         }
-    }, [activePost, patchPost, paused, viewerHandle, viewerUserId]);
+    }, [activePost, patchPost, reclipRotate, viewerHandle, viewerUserId]);
+
+    const reclipSpinStyle = useAnimatedStyle(() => ({
+        transform: [{ rotate: `${reclipRotate.value}deg` }],
+    }));
+
+    useEffect(() => {
+        reclipRotate.value = 0;
+    }, [activePost?.id, reclipRotate]);
 
     const isTextOnlyPost = useMemo(() => {
         if (!activePost) return false;
@@ -929,7 +992,12 @@ export default function ScenesViewer({
         id: viewerUserId,
         handle: viewerHandle,
     });
-    const canReclip = Boolean(viewerHandle && !isOwn && !activePost.userReclipped);
+    const isOwnOriginal =
+        !!viewerHandle &&
+        !!activePost.originalUserHandle &&
+        viewerHandle.replace(/^@/, '').trim().toLowerCase() ===
+            activePost.originalUserHandle.replace(/^@/, '').trim().toLowerCase();
+    const canReclip = Boolean(viewerHandle && !isOwn && !isOwnOriginal);
     const authorIsViewer =
         !!viewerHandle &&
         viewerHandle.replace(/^@/, '').trim().toLowerCase() ===
@@ -1057,17 +1125,20 @@ export default function ScenesViewer({
                     <Icon name="paper-plane" size={21} color="#0B0C0E" />
                 </SquircleActionItem>
                 <SquircleActionItem
-                    accessibilityLabel={activePost.userReclipped ? 'Already reclipped' : 'Reclip'}
+                    accessibilityLabel={activePost.userReclipped ? 'Undo reclip' : 'Reclip'}
                     label={formatRailCount(activePost.stats.reclips)}
                     reclipped={activePost.userReclipped === true}
-                    disabled={!viewerHandle || isOwn}
+                    disabled={!canReclip}
                     onPress={() => { void handleReclip(); }}
                 >
-                    <Icon
-                        name="repeat"
-                        size={21}
-                        color={activePost.userReclipped ? '#FFFFFF' : '#0B0C0E'}
-                    />
+                    <Animated.View style={reclipSpinStyle}>
+                        <FeedRepeatIcon
+                            size={21}
+                            color="#0B0C0E"
+                            strokeWidth={1.9}
+                            checked={activePost.userReclipped === true}
+                        />
+                    </Animated.View>
                 </SquircleActionItem>
             </View>
             ) : null}
@@ -1470,6 +1541,14 @@ export default function ScenesViewer({
                             if (next.length === 0) onClose();
                         },
                     });
+                }}
+            />
+
+            <ReclipConfirmSheet
+                visible={reclipConfirmOpen}
+                onCancel={() => setReclipConfirmOpen(false)}
+                onConfirm={() => {
+                    void confirmScenesReclip();
                 }}
             />
 

@@ -34,6 +34,7 @@ export const ENDPOINT_AUTH_EXPECTATIONS: EndpointAuthExpectation[] = [
     { method: 'POST', path: '/posts/{id}/view', auth: 'public', area: 'feed' },
     { method: 'POST', path: '/posts/{id}/share', auth: 'auth', area: 'feed' },
     { method: 'POST', path: '/posts/{id}/reclip', auth: 'auth', area: 'feed' },
+    { method: 'DELETE', path: '/posts/{id}/reclip', auth: 'auth', area: 'feed' },
 
     { method: 'GET', path: '/messages/conversations', auth: 'auth', area: 'messages' },
     { method: 'POST', path: '/messages/send', auth: 'auth', area: 'messages' },

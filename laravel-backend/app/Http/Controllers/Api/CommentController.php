@@ -131,11 +131,16 @@ class CommentController extends Controller
             return $commentData;
         });
 
-        // Same total the post footer uses: every comment row for this post id,
-        // including replies. The list above is only the top-level page.
-        $storedCount = (int) (Post::query()->whereKey($postId)->value('comments_count') ?? 0);
+        // Footer total is every comment row for this post, including replies.
+        // The list above is only the top-level page. Trust the live row count so a
+        // stale comments_count cannot show 2 when the sheet has 1 comment.
         $rowCount = (int) Comment::query()->where('post_id', $postId)->count();
-        $commentsCount = max($storedCount, $rowCount);
+        $storedCount = (int) (Post::query()->whereKey($postId)->value('comments_count') ?? 0);
+        if ($storedCount !== $rowCount) {
+            Post::query()->whereKey($postId)->update(['comments_count' => $rowCount]);
+            Post::bumpFeedCache();
+        }
+        $commentsCount = $rowCount;
 
         if ($transformedComments->isEmpty() && $commentsCount > 0 && ! $cursorState['created_at']) {
             \Log::info('comments.empty_page', [
@@ -341,6 +346,60 @@ class CommentController extends Controller
         });
 
         return response()->json($result);
+    }
+
+    /**
+     * Delete a comment or reply. The comment author and the post owner may delete.
+     * Removing a parent also removes its replies.
+     */
+    public function destroy(Request $request, string $id): JsonResponse
+    {
+        $validator = Validator::make(['id' => $id], [
+            'id' => 'required|uuid|exists:comments,id',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['errors' => $validator->errors()], 400);
+        }
+
+        $user = Auth::user();
+        if (! $user instanceof User) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        $comment = Comment::query()->findOrFail($id);
+        $post = Post::query()->find($comment->post_id);
+        $isAuthor = (string) $comment->user_id === (string) $user->id;
+        $isPostOwner = $post instanceof Post && (string) $post->user_id === (string) $user->id;
+        if (! $isAuthor && ! $isPostOwner) {
+            return response()->json(['error' => 'You cannot delete this comment.'], 403);
+        }
+
+        $postId = (string) $comment->post_id;
+        $parentId = $comment->parent_id ? (string) $comment->parent_id : null;
+
+        $commentsCount = DB::transaction(function () use ($comment, $postId, $parentId) {
+            if ($parentId) {
+                Comment::query()
+                    ->whereKey($parentId)
+                    ->where('replies_count', '>', 0)
+                    ->decrement('replies_count');
+            }
+
+            $comment->delete();
+
+            $rowCount = (int) Comment::query()->where('post_id', $postId)->count();
+            Post::query()->whereKey($postId)->update(['comments_count' => $rowCount]);
+            Post::bumpFeedCache();
+
+            return $rowCount;
+        });
+
+        return response()->json([
+            'deleted' => true,
+            'postId' => $postId,
+            'commentsCount' => $commentsCount,
+        ]);
     }
 
     private function decodeCommentCursor(?string $cursor): array

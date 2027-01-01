@@ -2411,6 +2411,53 @@ class PostController extends Controller
         return response()->json($payload, $created ? 201 : 200);
     }
 
+    public function unreclip(Request $request, string $id): JsonResponse
+    {
+        $validator = Validator::make(['id' => $id], [
+            'id' => 'required|uuid|exists:posts,id',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['error' => 'Invalid post', 'errors' => $validator->errors()], 400);
+        }
+
+        $user = Auth::user();
+        $tapped = Post::findOrFail($id);
+        $originalPost = $this->resolveReclipSource($tapped);
+
+        $viewerHandle = mb_strtolower(ltrim((string) $user->handle, '@'));
+        $authorHandle = mb_strtolower(ltrim((string) $originalPost->user_handle, '@'));
+        if ($viewerHandle !== '' && $viewerHandle === $authorHandle) {
+            return response()->json(['error' => 'Cannot reclip your own post'], 400);
+        }
+
+        DB::transaction(function () use ($user, $originalPost) {
+            $copy = Post::query()
+                ->where('user_id', $user->id)
+                ->where('original_post_id', $originalPost->id)
+                ->where('is_reclipped', true)
+                ->first();
+            $hadPivot = $user->reclips()->whereKey($originalPost->id)->exists();
+
+            if ($copy) {
+                $copy->delete();
+            }
+            if ($hadPivot) {
+                $user->reclips()->detach($originalPost->id);
+            }
+            if (($copy || $hadPivot) && (int) $originalPost->reclips_count > 0) {
+                $originalPost->decrement('reclips_count');
+            }
+            if ($copy || $hadPivot) {
+                Post::bumpFeedCache();
+            }
+        });
+
+        $originalPost->refresh();
+
+        return response()->json(self::toApiArray($originalPost, $user));
+    }
+
     private function resolveReclipSource(Post $post): Post
     {
         if (!$post->is_reclipped || !$post->original_post_id) {

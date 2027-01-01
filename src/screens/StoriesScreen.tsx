@@ -79,6 +79,7 @@ import {
 } from '../utils/sharePostToStories';
 import { emitStoriesRefresh } from '../utils/storiesRefreshNative';
 import GazetteerAlertSheet from '../components/GazetteerAlertSheet.native';
+import ReclipConfirmSheet from '../components/ReclipConfirmSheet.native';
 import {
     STORIES24_LOADING_HOLD_MS,
     STORIES24_SPLASH_EXIT_MS,
@@ -110,7 +111,7 @@ import {
     setGlobalVideoMutedNative,
     subscribeGlobalVideoMuted,
 } from '../utils/globalVideoMuteNative';
-import { getFollowedUsers, getPostById, getState, getFollowState, setFollowState, getAccountTypeForHandle, toggleLike, reclipPost } from '../api/posts';
+import { getFollowedUsers, getPostById, getState, getFollowState, setFollowState, getAccountTypeForHandle, toggleLike, reclipPost, unreclipPost, setReclipState } from '../api/posts';
 import { getAvatarForHandle } from '../api/users';
 import { followOrRequest } from '../utils/followOrRequest';
 import { emitFollowStatusChanged, useFollowState } from '../hooks/useFollowState';
@@ -329,6 +330,7 @@ export default function StoriesScreen({ route, navigation }: any) {
     /** Text-only @tag pop-out — hide edge next/prev taps so the second pill stays tappable. */
     const [textTagTooltipOpen, setTextTagTooltipOpen] = useState(false);
     const [imageFullscreenPost, setImageFullscreenPost] = useState<Post | null>(null);
+    const [reclipConfirmPost, setReclipConfirmPost] = useState<Post | null>(null);
     const [fullscreenCommentsPost, setFullscreenCommentsPost] = useState<Post | null>(null);
     const [fullscreenSharePost, setFullscreenSharePost] = useState<Post | null>(null);
     const [fullscreenSavePost, setFullscreenSavePost] = useState<Post | null>(null);
@@ -1599,6 +1601,58 @@ export default function StoriesScreen({ route, navigation }: any) {
         setTimeout(() => setFullscreenCommentsPost(post), 40);
     };
 
+    const applyFullscreenReclip = async (previousPost: Post, nextActive: boolean) => {
+        if (!user?.id || !user?.handle) return;
+        const prevReclips = previousPost.stats?.reclips ?? 0;
+        const nextReclips = Math.max(0, prevReclips + (nextActive ? 1 : -1));
+        setReclipState(user.id, previousPost.id, nextActive);
+        syncFullscreenPost({
+            ...previousPost,
+            userReclipped: nextActive,
+            stats: {
+                ...previousPost.stats,
+                reclips: nextReclips,
+            },
+        });
+        try {
+            if (nextActive) {
+                const result = await reclipPost(user.id, previousPost.id, user.handle);
+                if (result?.originalPost && String(result.originalPost.id) === String(previousPost.id)) {
+                    syncFullscreenPost({ ...result.originalPost, userReclipped: true });
+                } else if (result?.originalPost) {
+                    syncFullscreenPost({
+                        ...previousPost,
+                        userReclipped: true,
+                        stats: {
+                            ...previousPost.stats,
+                            reclips: result.originalPost.stats.reclips,
+                        },
+                    });
+                }
+            } else {
+                const result = await unreclipPost(user.id, previousPost.id, user.handle);
+                syncFullscreenPost({
+                    ...previousPost,
+                    ...result.originalPost,
+                    userReclipped: false,
+                    stats: {
+                        ...previousPost.stats,
+                        ...result.originalPost.stats,
+                        reclips:
+                            typeof result.originalPost.stats?.reclips === 'number'
+                                ? result.originalPost.stats.reclips
+                                : nextReclips,
+                    },
+                });
+            }
+        } catch (error) {
+            console.error('Fullscreen reclip failed:', error);
+            setReclipState(user.id, previousPost.id, !nextActive);
+            syncFullscreenPost(previousPost);
+            gazetteerAlert(nextActive ? 'Could not repost' : 'Could not undo repost', 'Please try again.');
+        }
+    };
+
     const handleFullscreenReclip = async () => {
         if (!imageFullscreenPost || !user?.id || !user?.handle) return;
         const norm = (h?: string) => String(h || '').trim().toLowerCase();
@@ -1610,38 +1664,11 @@ export default function StoriesScreen({ route, navigation }: any) {
             gazetteerAlert('Cannot reclip', 'You can’t reclip your own post.');
             return;
         }
-        if (imageFullscreenPost.userReclipped) {
-            gazetteerAlert('Already reclipped', 'You have already reclipped this post.');
+        if (!imageFullscreenPost.userReclipped) {
+            setReclipConfirmPost(imageFullscreenPost);
             return;
         }
-        try {
-            const result = await reclipPost(user.id, imageFullscreenPost.id, user.handle);
-            if (result?.originalPost && String(result.originalPost.id) === String(imageFullscreenPost.id)) {
-                syncFullscreenPost(result.originalPost);
-            } else if (result?.originalPost) {
-                syncFullscreenPost({
-                    ...imageFullscreenPost,
-                    userReclipped: true,
-                    stats: {
-                        ...imageFullscreenPost.stats,
-                        reclips: result.originalPost.stats.reclips,
-                    },
-                });
-            } else {
-                syncFullscreenPost({
-                    ...imageFullscreenPost,
-                    userReclipped: true,
-                    stats: {
-                        ...imageFullscreenPost.stats,
-                        reclips: (imageFullscreenPost.stats?.reclips ?? 0) + 1,
-                    },
-                });
-            }
-            gazetteerAlert('Reposted', 'Post added to your Following feed and profile.');
-        } catch (error) {
-            console.error('Fullscreen reclip failed:', error);
-            gazetteerAlert('Could not repost', 'Please try again.');
-        }
+        await applyFullscreenReclip(imageFullscreenPost, false);
     };
 
     const handleFullscreenShare = () => {
@@ -2829,6 +2856,16 @@ export default function StoriesScreen({ route, navigation }: any) {
                     }}
                 />
             ) : null}
+
+            <ReclipConfirmSheet
+                visible={reclipConfirmPost != null}
+                onCancel={() => setReclipConfirmPost(null)}
+                onConfirm={async () => {
+                    const pending = reclipConfirmPost;
+                    setReclipConfirmPost(null);
+                    if (pending) await applyFullscreenReclip(pending, true);
+                }}
+            />
 
             <GazetteerAlertSheet
                 visible={deleteConfirmStoryId != null}

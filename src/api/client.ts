@@ -1259,6 +1259,13 @@ export async function reclipPost(postId: string) {
     });
 }
 
+export async function unreclipPost(postId: string) {
+    return apiRequest(`/posts/${postId}/reclip`, {
+        method: 'DELETE',
+        timeoutMs: 20000,
+    });
+}
+
 // Render jobs API
 export async function getRenderJobStatus(jobId: string) {
     return apiRequest(`/render-jobs/${jobId}`);
@@ -1306,6 +1313,12 @@ export async function addReply(parentId: string, text: string) {
 export async function toggleCommentLike(commentId: string) {
     return apiRequest(`/comments/${commentId}/like`, {
         method: 'POST',
+    });
+}
+
+export async function deleteComment(commentId: string) {
+    return apiRequest(`/comments/${commentId}`, {
+        method: 'DELETE',
     });
 }
 
