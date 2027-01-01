@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Pressable as GesturePressable } from 'react-native-gesture-handler';
 import LinearGradient from 'react-native-linear-gradient';
-import Svg, { Path } from 'react-native-svg';
 import Icon from 'react-native-vector-icons/Ionicons';
 import type { Post } from '../types';
 import { useAuth } from '../context/Auth';
@@ -16,35 +15,12 @@ import { FEED_UI } from '../constants/feedUiTokens';
 import { hasPendingFollowRequest, isProfilePrivate } from '../api/privacy';
 import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
 import FeedFollowPill from './FeedFollowPill.native';
+import FollowPillIcon from './FollowPillIcon.native';
 import { hapticLight } from '../utils/hapticsNative';
 import { suppressFeedCardMediaTap } from '../utils/feedCardMediaTapGuardNative';
 
 /** Circular profile photo: 32×32, fully round. */
 const FEED_HEADER_AVATAR_SIZE = 32;
-
-/** Static viewfinder corner-bracket tick for the newsfeed header Following state. */
-const FollowingViewfinderIcon = React.memo(function FollowingViewfinderIcon() {
-    return (
-        <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
-            {/* Four rounded L-shaped viewfinder corner brackets */}
-            <Path
-                d="M 3 8.5 L 3 5.5 Q 3 3 5.5 3 L 8.5 3 M 15.5 3 L 18.5 3 Q 21 3 21 5.5 L 21 8.5 M 21 15.5 L 21 18.5 Q 21 21 18.5 21 L 15.5 21 M 8.5 21 L 5.5 21 Q 3 21 3 18.5 L 3 15.5"
-                stroke="rgba(255,255,255,0.92)"
-                strokeWidth={1.9}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-            />
-            {/* Centered crisp white checkmark */}
-            <Path
-                d="M 7.8 12.3 L 10.6 15.1 L 16.4 9.2"
-                stroke="#FFFFFF"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-            />
-        </Svg>
-    );
-});
 
 export type FeedPostHeaderProps = {
     post: Post;
@@ -53,7 +29,7 @@ export type FeedPostHeaderProps = {
     isOverlaid?: boolean;
     /** Top chrome for text-only feed (avatar + handle on transparent canvas). */
     variant?: 'default' | 'textOnlyChrome';
-    /** Newsfeed-only: inline white person-plus icon next to the Menu pill on one row. */
+    /** Newsfeed-only: white person-plus pill, swapping to a viewfinder tick when following. */
     inlineFollowIcon?: boolean;
     onFollow?: () => Promise<void>;
     onProfileMenuPress?: () => void;
@@ -118,10 +94,23 @@ export default function FeedPostHeader({
         hasPendingRequest: hasPendingRequestFromProps,
     });
     const viewerId = user?.id != null ? String(user.id) : undefined;
+    const [optimisticFollowing, setOptimisticFollowing] = useState<boolean | null>(null);
+    useEffect(() => {
+        setOptimisticFollowing(null);
+    }, [post.id, safeProfileHandle]);
+    useEffect(() => {
+        if (optimisticFollowing == null) return;
+        if (liveFollowing === optimisticFollowing) {
+            setOptimisticFollowing(null);
+            return;
+        }
+        const timer = setTimeout(() => setOptimisticFollowing(null), 4000);
+        return () => clearTimeout(timer);
+    }, [liveFollowing, optimisticFollowing]);
     // Live cache / post props are the follow graph. A leftover local Following
     // tick must not paint over a server Follow, or the Following feed looks empty
     // while every card still claims the viewer already follows that author.
-    const isFollowing = liveFollowing;
+    const isFollowing = optimisticFollowing ?? liveFollowing;
 
     const viewerMatchesAuthor =
         !!viewer &&
@@ -148,6 +137,9 @@ export default function FeedPostHeader({
           : 'Follow';
     const pressFollow = () => {
         if (!onFollow || followBusy) return;
+        if (!hasPendingRequest) {
+            setOptimisticFollowing(!isFollowing);
+        }
         setFollowBusy(true);
         void onFollow().finally(() => setFollowBusy(false));
     };
@@ -275,38 +267,46 @@ export default function FeedPostHeader({
             <View style={inlineFollowIcon ? styles.rightInline : styles.right}>
                 {!viewerMatchesAuthor && onFollow ? (
                     inlineFollowIcon ? (
-                        <GesturePressable
-                            onPressIn={() => {
-                                // Overlay Follow sits on the media tap layer; stamp before
-                                // the RNGH single-tap can open Scenes / the still viewer.
-                                suppressFeedCardMediaTap();
-                            }}
-                            onPress={() => {
-                                suppressFeedCardMediaTap();
-                                hapticLight();
-                                pressFollow();
-                            }}
-                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                            style={({ pressed }) => [
-                                styles.inlineFollowBtn,
-                                followBusy && styles.inlineFollowBtnBusy,
-                                pressed && styles.inlineFollowBtnPressed,
-                            ]}
-                            accessibilityRole="button"
-                            accessibilityLabel={followLabel}
-                            accessibilityState={{ busy: followBusy, selected: isFollowing }}
-                        >
-                            {isFollowing ? (
-                                <FollowingViewfinderIcon />
-                            ) : (
-                                <Icon
-                                    name={hasPendingRequest ? 'time-outline' : 'person-add-outline'}
-                                    size={hasPendingRequest ? 20 : 22}
-                                    color={hasPendingRequest ? 'rgba(255,255,255,0.75)' : '#FFFFFF'}
-                                    style={isOverlaid ? styles.inlineFollowIconShadow : undefined}
-                                />
-                            )}
-                        </GesturePressable>
+                        hasPendingRequest && !isFollowing ? (
+                            <GesturePressable
+                                onPressIn={() => {
+                                    // Overlay Follow sits on the media tap layer; stamp before
+                                    // the RNGH single-tap can open Scenes / the still viewer.
+                                    suppressFeedCardMediaTap();
+                                }}
+                                onPress={() => {
+                                    suppressFeedCardMediaTap();
+                                    hapticLight();
+                                    pressFollow();
+                                }}
+                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                style={[styles.inlineFollowPending, followBusy && styles.inlineFollowBtnBusy]}
+                                accessibilityRole="button"
+                                accessibilityLabel={followLabel}
+                                accessibilityState={{ busy: followBusy, selected: isFollowing }}
+                            >
+                                <Icon name="time-outline" size={20} color="#0B0C0E" />
+                            </GesturePressable>
+                        ) : (
+                            <FollowPillIcon
+                                key={isFollowing ? 'following' : 'follow'}
+                                following={isFollowing}
+                                onPressIn={() => {
+                                    // Overlay Follow sits on the media tap layer; stamp before
+                                    // the RNGH single-tap can open Scenes / the still viewer.
+                                    suppressFeedCardMediaTap();
+                                }}
+                                onPress={() => {
+                                    suppressFeedCardMediaTap();
+                                    hapticLight();
+                                    pressFollow();
+                                }}
+                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                style={followBusy ? styles.inlineFollowBtnBusy : undefined}
+                                accessibilityLabel={followLabel}
+                                accessibilityState={{ busy: followBusy, selected: isFollowing }}
+                            />
+                        )
                     ) : (
                         <FeedFollowPill
                             label={followLabel}
@@ -447,22 +447,16 @@ const styles = StyleSheet.create({
         gap: 10,
         flexShrink: 0,
     },
-    inlineFollowBtn: {
-        width: 24,
-        height: 24,
+    inlineFollowPending: {
+        width: 28,
+        height: 28,
+        borderRadius: 8,
+        backgroundColor: '#FFFFFF',
         alignItems: 'center',
         justifyContent: 'center',
     },
     inlineFollowBtnBusy: {
         opacity: 0.6,
-    },
-    inlineFollowBtnPressed: {
-        opacity: 0.75,
-    },
-    inlineFollowIconShadow: {
-        textShadowColor: 'rgba(0,0,0,0.45)',
-        textShadowOffset: { width: 0, height: 1 },
-        textShadowRadius: 3,
     },
     avatarWrap: {
         position: 'relative',
