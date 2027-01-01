@@ -8,12 +8,22 @@ const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 
 type Props = {
     visible: boolean;
+    title?: string;
+    message?: string;
+    confirmLabel?: string;
     onConfirm: () => void;
     onDismiss: () => void;
 };
 
-/** Confirm before a post is permanently deleted. Same sheet chrome as reclip. */
-export default function DeletePostConfirmSheet({ visible, onConfirm, onDismiss }: Props) {
+/** Confirm before a post or comment is permanently deleted. Same sheet chrome as reclip. */
+export default function DeletePostConfirmSheet({
+    visible,
+    title = 'Delete post?',
+    message = 'This cannot be undone.',
+    confirmLabel = 'Delete',
+    onConfirm,
+    onDismiss,
+}: Props) {
     const insets = useSafeAreaInsets();
 
     if (!visible) return null;
@@ -43,10 +53,10 @@ export default function DeletePostConfirmSheet({ visible, onConfirm, onDismiss }
                         <View style={styles.handleWrap}>
                             <View style={styles.handle} />
                         </View>
-                        <Text style={styles.title}>Delete post?</Text>
-                        <Text style={styles.message}>This cannot be undone.</Text>
+                        <Text style={styles.title}>{title}</Text>
+                        <Text style={styles.message}>{message}</Text>
                         <TouchableOpacity style={styles.confirmBtn} onPress={onConfirm}>
-                            <Text style={styles.confirmBtnText}>Delete</Text>
+                            <Text style={styles.confirmBtnText}>{confirmLabel}</Text>
                         </TouchableOpacity>
                         <TouchableOpacity style={styles.cancelBtn} onPress={onDismiss}>
                             <Text style={styles.cancelBtnText}>Cancel</Text>

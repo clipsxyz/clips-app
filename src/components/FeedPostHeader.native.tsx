@@ -6,7 +6,6 @@ import Svg, { Path } from 'react-native-svg';
 import Icon from 'react-native-vector-icons/Ionicons';
 import type { Post } from '../types';
 import { useAuth } from '../context/Auth';
-import { getFollowState, getState } from '../api/posts';
 import { getAvatarForHandle } from '../api/users';
 import { useFollowState } from '../hooks/useFollowState';
 import Avatar from './Avatar.native';
@@ -18,6 +17,7 @@ import { hasPendingFollowRequest, isProfilePrivate } from '../api/privacy';
 import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
 import FeedFollowPill from './FeedFollowPill.native';
 import { hapticLight } from '../utils/hapticsNative';
+import { suppressFeedCardMediaTap } from '../utils/feedCardMediaTapGuardNative';
 
 /** Circular profile photo: 32×32, fully round. */
 const FEED_HEADER_AVATAR_SIZE = 32;
@@ -118,11 +118,10 @@ export default function FeedPostHeader({
         hasPendingRequest: hasPendingRequestFromProps,
     });
     const viewerId = user?.id != null ? String(user.id) : undefined;
-    // The Following list reads the stored follow graph. A stale Follow broadcast
-    // must not win over that graph on the feed card.
-    const storedFollowing =
-        !!viewerId && getFollowState(getState(viewerId).follows, safeProfileHandle);
-    const isFollowing = liveFollowing || storedFollowing;
+    // Live cache / post props are the follow graph. A leftover local Following
+    // tick must not paint over a server Follow, or the Following feed looks empty
+    // while every card still claims the viewer already follows that author.
+    const isFollowing = liveFollowing;
 
     const viewerMatchesAuthor =
         !!viewer &&
@@ -276,15 +275,23 @@ export default function FeedPostHeader({
             <View style={inlineFollowIcon ? styles.rightInline : styles.right}>
                 {!viewerMatchesAuthor && onFollow ? (
                     inlineFollowIcon ? (
-                        <TouchableOpacity
+                        <GesturePressable
+                            onPressIn={() => {
+                                // Overlay Follow sits on the media tap layer; stamp before
+                                // the RNGH single-tap can open Scenes / the still viewer.
+                                suppressFeedCardMediaTap();
+                            }}
                             onPress={() => {
+                                suppressFeedCardMediaTap();
                                 hapticLight();
                                 pressFollow();
                             }}
-                            disabled={followBusy}
-                            activeOpacity={0.75}
                             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                            style={[styles.inlineFollowBtn, followBusy && styles.inlineFollowBtnBusy]}
+                            style={({ pressed }) => [
+                                styles.inlineFollowBtn,
+                                followBusy && styles.inlineFollowBtnBusy,
+                                pressed && styles.inlineFollowBtnPressed,
+                            ]}
                             accessibilityRole="button"
                             accessibilityLabel={followLabel}
                             accessibilityState={{ busy: followBusy, selected: isFollowing }}
@@ -299,7 +306,7 @@ export default function FeedPostHeader({
                                     style={isOverlaid ? styles.inlineFollowIconShadow : undefined}
                                 />
                             )}
-                        </TouchableOpacity>
+                        </GesturePressable>
                     ) : (
                         <FeedFollowPill
                             label={followLabel}
@@ -448,6 +455,9 @@ const styles = StyleSheet.create({
     },
     inlineFollowBtnBusy: {
         opacity: 0.6,
+    },
+    inlineFollowBtnPressed: {
+        opacity: 0.75,
     },
     inlineFollowIconShadow: {
         textShadowColor: 'rgba(0,0,0,0.45)',

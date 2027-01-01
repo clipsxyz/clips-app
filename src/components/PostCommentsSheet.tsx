@@ -37,6 +37,7 @@ import FeedCloseIcon from './FeedCloseIcon.native';
 import FeedLikeThumbsIcon from './FeedLikeThumbsIcon.native';
 import FeedMessageSquareIcon from './FeedMessageSquareIcon.native';
 import FeedSmileIcon from './FeedSmileIcon.native';
+import DeletePostConfirmSheet from './DeletePostConfirmSheet.native';
 import { resolveAvatarDimensions } from './avatarProps';
 import { getAvatarForHandle } from '../api/users';
 import { isVideoPost } from '../utils/effectiveTextPostStyleNative';
@@ -254,6 +255,7 @@ function CommentItem({
     onLikeReply,
     onStartReply,
     onModerateComment,
+    onRequestDelete,
     onHideComment,
     onCloseSheet,
     onMentionPress,
@@ -268,6 +270,7 @@ function CommentItem({
     onLikeReply: (parentCommentId: string, replyId: string) => Promise<void>;
     onStartReply: (commentId: string, handle: string) => void;
     onModerateComment: (commentId: string, action: 'hide' | 'unhide' | 'delete') => Promise<void>;
+    onRequestDelete: (commentId: string, isReply: boolean) => void;
     onHideComment: (commentId: string) => void;
     /** Dismiss comments before report so the report Modal is not trapped under this sheet. */
     onCloseSheet: () => void;
@@ -316,7 +319,7 @@ function CommentItem({
                 text: 'Delete',
                 style: 'destructive',
                 onPress: () => {
-                    void onModerateComment(target.id, 'delete');
+                    onRequestDelete(target.id, isReply);
                 },
             });
         }
@@ -772,6 +775,7 @@ export default function PostCommentsSheet({
     const [sortMode, setSortMode] = useState<'top' | 'newest'>('top');
     const [replyingTo, setReplyingTo] = useState<{ id: string; handle: string } | null>(null);
     const [submittingReply, setSubmittingReply] = useState(false);
+    const [deleteTarget, setDeleteTarget] = useState<{ id: string; isReply: boolean } | null>(null);
 
     useEffect(() => {
         if (!isOpen || isDetailInline) {
@@ -1344,13 +1348,32 @@ export default function PostCommentsSheet({
 
     const handleClose = () => {
         setReplyingTo(null);
+        setDeleteTarget(null);
         onAfterClose?.();
         onClose();
     };
 
     useEffect(() => {
-        if (!isOpen) setReplyingTo(null);
+        if (!isOpen) {
+            setReplyingTo(null);
+            setDeleteTarget(null);
+        }
     }, [isOpen]);
+
+    const deleteConfirmSheet = (
+        <DeletePostConfirmSheet
+            visible={deleteTarget != null}
+            title={deleteTarget?.isReply ? 'Delete reply?' : 'Delete comment?'}
+            message="This cannot be undone."
+            onDismiss={() => setDeleteTarget(null)}
+            onConfirm={() => {
+                const target = deleteTarget;
+                setDeleteTarget(null);
+                if (!target) return;
+                void handleModerateComment(target.id, 'delete');
+            }}
+        />
+    );
 
     const scrollReplyIntoView = useCallback(
         (commentId: string) => {
@@ -1415,6 +1438,7 @@ export default function PostCommentsSheet({
             onLikeReply={handleLikeReply}
             onStartReply={startReply}
             onModerateComment={handleModerateComment}
+            onRequestDelete={(commentId, isReply) => setDeleteTarget({ id: commentId, isReply })}
             onHideComment={hideReportedComment}
             onCloseSheet={handleClose}
             onMentionPress={onMentionPress}
@@ -1502,6 +1526,7 @@ export default function PostCommentsSheet({
     if (isDetailInline) {
         if (!isOpen) return null;
         return (
+            <>
             <View style={styles.detailInlineRoot}>
                 {sheetTitleBar}
                 {loading ? (
@@ -1563,6 +1588,8 @@ export default function PostCommentsSheet({
                     )}
                 </View>
             </View>
+            {deleteConfirmSheet}
+            </>
         );
     }
 
@@ -1741,7 +1768,12 @@ export default function PostCommentsSheet({
         // Android: rely on adjustResize / Modal resize only. KAV `height` was
         // fighting the soft keyboard and collapsing the list (blank sheet) or
         // bouncing focus (keyboard pop then drop).
-        return embedBody;
+        return (
+            <>
+                {embedBody}
+                {deleteConfirmSheet}
+            </>
+        );
     }
 
     return (
@@ -1757,6 +1789,7 @@ export default function PostCommentsSheet({
             <View style={styles.overlayRoot}>
                 <Pressable style={styles.overlayBackdrop} onPress={handleClose} accessibilityLabel="Dismiss comments" />
                 <View style={styles.overlaySheet}>{embedBody}</View>
+                {deleteConfirmSheet}
             </View>
         </Modal>
     );

@@ -149,6 +149,7 @@ import {
     type FeedAutoplayPref,
 } from '../utils/feedAutoplayPrefNative';
 import { setActiveFeedVideoPostId, forceActiveFeedVideoPostId, getActiveFeedVideoPostId, notifyActiveFeedVideoListeners, setFeedAudioFocusPostId, setFeedPreloadPostIds, setWarmFeedVideoPostId, subscribeActiveFeedVideo, subscribeFeedAudioFocusPostId } from '../utils/feedActiveVideoNative';
+import { feedCardMediaTapSuppressed } from '../utils/feedCardMediaTapGuardNative';
 import { setFeedVideoPrefetchCatalog } from '../utils/feedVideoBytePrefetchNative';
 import { setFeedScrollBusy } from '../utils/feedScrollBusyNative';
 import { peekFeedVideoHandoff, peekScenesReturnHandoff } from '../utils/feedScenesHandoffNative';
@@ -1432,6 +1433,7 @@ const FeedCard = React.memo(function FeedCard({
         setProfileMenuAnchor(null);
     }, []);
     const [headerHasStory, setHeaderHasStory] = React.useState(false);
+    const [overlayHeaderHeight, setOverlayHeaderHeight] = React.useState(56);
     const carouselSlideCount = (post.mediaItems || []).filter(
         (item) => item?.type === 'image' || item?.type === 'video',
     ).length;
@@ -1970,6 +1972,8 @@ const FeedCard = React.memo(function FeedCard({
     }, [carouselIndex, effectiveLiked, effectiveLikes, onOpenImageFullscreen, post]);
 
     const handleMediaSingleTap = React.useCallback(() => {
+        // Overlay Follow can leak into this handler on Android; ignore that tap.
+        if (feedCardMediaTapSuppressed()) return;
         // One tap → fullscreen (Scenes for video, still viewer for images). Mute is the icon.
         if (currentFeedSlideIsVideo(post, carouselIndex)) {
             handleOpenScenesPress();
@@ -2119,6 +2123,7 @@ const FeedCard = React.memo(function FeedCard({
                                 height={mediaFrameHeight}
                                 onDoubleLike={mediaGesturesEnabled ? handleMediaDoubleLike : undefined}
                                 onSingleTap={mediaGesturesEnabled ? handleMediaSingleTap : undefined}
+                                feedTapTopInset={overlayVideoHeader ? overlayHeaderHeight : 0}
                                 onMediaLoad={isClientUploading ? undefined : handleMediaLoadOnce}
                                 mode="feed"
                                 isActive={isVideoActive && !isClientUploading}
@@ -2133,6 +2138,12 @@ const FeedCard = React.memo(function FeedCard({
                                     style={styles.videoHeaderOverlay}
                                     pointerEvents="box-none"
                                     collapsable={false}
+                                    onLayout={(event) => {
+                                        const next = Math.round(event.nativeEvent.layout.height);
+                                        if (next > 0 && next !== overlayHeaderHeight) {
+                                            setOverlayHeaderHeight(next);
+                                        }
+                                    }}
                                 >
                                     <FeedPostHeader
                                         post={post}
@@ -3600,6 +3611,31 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     const scheduleActiveFeedVideoRef = useRef(scheduleActiveFeedVideo);
     scheduleActiveFeedVideoRef.current = scheduleActiveFeedVideo;
+
+    /**
+     * Same post id + paused={false} does not resume a natively frozen ExoPlayer.
+     * Drop the active id, then re-broadcast so the landing card remounts/plays.
+     */
+    const rearmVisibleFeedVideo = useCallback(
+        (postId: string | null) => {
+            if (!postId) return;
+            if (!isFeedFocusedRef.current || feedAutoplayOverlayBlocks()) return;
+            if (!feedAutoplayAllowedRef.current) return;
+            lastViewableVideoPostIdRef.current = postId;
+            activeVideoPostIdRef.current = null;
+            setActiveFeedVideoPostId(null);
+            setFeedAudioFocusPostId(null);
+            requestAnimationFrame(() => {
+                if (!isFeedFocusedRef.current || feedAutoplayOverlayBlocks()) return;
+                if (!feedAutoplayAllowedRef.current) return;
+                scheduleActiveFeedVideoRef.current(postId, true);
+                notifyActiveFeedVideoListeners();
+            });
+        },
+        [feedAutoplayOverlayBlocks],
+    );
+    const rearmVisibleFeedVideoRef = useRef(rearmVisibleFeedVideo);
+    rearmVisibleFeedVideoRef.current = rearmVisibleFeedVideo;
 
     const armCreatedFeedPostAutoplay = useCallback((post: Post) => {
         const id = String(post.id);
@@ -5097,8 +5133,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             ) {
                 lastViewableVideoPostIdRef.current = firstVideoPostId;
                 clearFeedVideoSettleTimer();
-                setFeedAudioFocusPostId(firstVideoPostId);
-                scheduleActiveFeedVideoRef.current(firstVideoPostId, true);
+                rearmVisibleFeedVideoRef.current(firstVideoPostId);
             }
             if (shouldTriggerRefresh) {
                 void refreshFeedRef.current({ source: 'home_retap', showSpinner: true });
@@ -5120,6 +5155,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         }
         const curY = feedScrollYRef.current;
         if (curY <= 2) {
+            const firstVideoPostId = openingPostVideoIdForColdStart(flatForRenderRef.current);
+            rearmVisibleFeedVideoRef.current(firstVideoPostId);
             void refreshFeedRef.current({ source: 'home_retap', showSpinner: true });
             return;
         }
@@ -5213,6 +5250,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                     finishHomeTabScrollToTop({ triggerRefresh: true });
                 }, SCROLL_TOP_FALLBACK_MS);
             } else {
+                const firstVideoPostIdAtTop = openingPostVideoIdForColdStart(flatForRenderRef.current);
+                rearmVisibleFeedVideoRef.current(firstVideoPostIdAtTop);
                 finishHomeTabScrollToTop({ triggerRefresh: true });
             }
             return;
@@ -6275,6 +6314,10 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             try {
                 reloadStoriesRailRef.current();
                 await reloadFeedFromStartRef.current({ quiet: true });
+                if (source === 'home_retap' && feedScrollYRef.current <= 48) {
+                    const firstVideoPostId = openingPostVideoIdForColdStart(flatForRenderRef.current);
+                    rearmVisibleFeedVideoRef.current(firstVideoPostId);
+                }
                 if (showSpinner) {
                     const remaining = REFRESH_MIN_VISIBLE_MS - (Date.now() - now);
                     if (remaining > 0) {

@@ -70,6 +70,7 @@ import {
     resolveMockFeedVideoUrl,
 } from '../constants/mockFeedVideos';
 import { FEED_CARD_MEDIA_SCRIM, FEED_CARD_MEDIA_TAP_LAYER } from './FeedPageLayout.native';
+import { feedCardMediaTapSuppressed } from '../utils/feedCardMediaTapGuardNative';
 import LinearGradient from 'react-native-linear-gradient';
 import FeedVideoCaptionOverlay from './FeedVideoCaptionOverlay.native';
 import FeedDoubleTapLikeBurst, {
@@ -448,6 +449,11 @@ type Props = {
     onDoubleLike?: (x?: number, y?: number) => void;
     /** Feed: single-tap opens fullscreen (Scenes for video, still viewer for images). */
     onSingleTap?: () => void;
+    /**
+     * Overlay MP4 header sits on the media. Start the tap layer below that chrome
+     * so Follow / Menu keep the touch instead of opening fullscreen.
+     */
+    feedTapTopInset?: number;
     stickers?: StickerOverlay[];
     onMediaLoad?: () => void;
     mode?: 'feed' | 'detail';
@@ -486,6 +492,7 @@ const FeedPostMedia = React.memo(
         onPress,
         onDoubleLike,
         onSingleTap,
+        feedTapTopInset = 0,
         stickers,
         onMediaLoad,
         mode = 'feed',
@@ -1680,6 +1687,7 @@ const FeedPostMedia = React.memo(
     const lastDoubleTapAtRef = useRef(0);
 
     const handleFullscreen = useCallback(() => {
+        if (feedCardMediaTapSuppressed()) return;
         if (Date.now() - lastDoubleTapAtRef.current < 500) return;
         if (onPress && !onDoubleLike && !onSingleTap) {
             onPress();
@@ -1692,10 +1700,9 @@ const FeedPostMedia = React.memo(
         (x: number, y: number) => {
             lastDoubleTapAtRef.current = Date.now();
             const rawX = Number.isFinite(x) ? x : width / 2;
-            const insetTop =
-                !hasCarousel && typeof FEED_CARD_MEDIA_TAP_LAYER.top === 'number'
-                    ? FEED_CARD_MEDIA_TAP_LAYER.top
-                    : 0;
+            const layerTop =
+                typeof FEED_CARD_MEDIA_TAP_LAYER.top === 'number' ? FEED_CARD_MEDIA_TAP_LAYER.top : 0;
+            const insetTop = !hasCarousel ? layerTop + Math.max(0, feedTapTopInset) : 0;
             const rawY = Number.isFinite(y) ? y + insetTop : height / 2;
             // Keep the big burst inside card bounds so overflow:hidden never clips the thumb.
             const padX = width > 160 ? 72 : 0;
@@ -1705,7 +1712,7 @@ const FeedPostMedia = React.memo(
             fireBurstAt(localX, localY);
             onDoubleLike?.(localX, localY);
         },
-        [fireBurstAt, hasCarousel, height, onDoubleLike, width],
+        [feedTapTopInset, fireBurstAt, hasCarousel, height, onDoubleLike, width],
     );
 
     const mediaTapGesture = useMemo(() => {
@@ -1778,7 +1785,10 @@ const FeedPostMedia = React.memo(
                     reliable native hit target for the detector (the 1% background keeps Android
                     from skipping it), but leaves the touch stream to the list scroll. */}
                 <View
-                    style={FEED_CARD_MEDIA_TAP_LAYER}
+                    style={[
+                        FEED_CARD_MEDIA_TAP_LAYER,
+                        feedTapTopInset > 0 ? { top: feedTapTopInset } : null,
+                    ]}
                     collapsable={false}
                     accessibilityRole="button"
                     accessibilityLabel="Tap for fullscreen, double tap to like"
@@ -2554,6 +2564,7 @@ const FeedPostMedia = React.memo(
             prev.carouselIndex === next.carouselIndex &&
             prev.onSingleTap === next.onSingleTap &&
             prev.onDoubleLike === next.onDoubleLike &&
+            prev.feedTapTopInset === next.feedTapTopInset &&
             mediaItemsEqual(a.mediaItems, b.mediaItems)
         );
     },

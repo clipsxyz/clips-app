@@ -194,6 +194,20 @@ describe('transformLaravelPost follow flags', () => {
     expect(getFollowState(getState('viewer-1').follows, 'UnfollowKeep@NY')).toBe(false);
   });
 
+  it('lets an explicit server Follow clear a stale local Following tick', () => {
+    getState('viewer-1').follows['StaleFollow@NY'] = true;
+    const live = transformLaravelPost({
+      ...base,
+      id: 'follow-p-stale-local',
+      user_handle: 'StaleFollow@NY',
+      is_following: false,
+      has_pending_follow: false,
+    });
+    const decorated = decorateForUser('viewer-1', live, { allowDowngrade: false });
+    expect(decorated.isFollowing).toBe(false);
+    expect(getFollowState(getState('viewer-1').follows, 'StaleFollow@NY')).toBe(false);
+  });
+
   it('stamps Following-feed authors as followed even if a card mapped Follow', () => {
     const unified = unifyLoadedFeedFollow(
       [

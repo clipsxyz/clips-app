@@ -25,7 +25,6 @@ import { UCL_TEXT_PRIMARY } from '../theme/gazetteerAmbientNative';
 import Avatar from './Avatar.native';
 import { getReclipDisplay } from '../utils/feedPostMeta';
 import { getAvatarForHandle } from '../api/users';
-import { getFollowState, getState } from '../api/posts';
 import { useFollowState } from '../hooks/useFollowState';
 import { hasPendingFollowRequest, isProfilePrivate } from '../api/privacy';
 
@@ -150,12 +149,7 @@ export default function PostOverflowMenuModal({
         isFollowing: isFollowingFromProps,
         hasPendingRequest: hasPendingRequestFromProps,
     });
-    const authViewerId = auth?.user?.id != null ? String(auth.user.id) : undefined;
-    const storedFollowing =
-        !!authViewerId &&
-        !!authorHandle &&
-        getFollowState(getState(authViewerId).follows, authorHandle);
-    const effectiveFollowing = liveFollowing || storedFollowing;
+    const effectiveFollowing = liveFollowing;
     const authorAvatar = post
         ? isReclip
             ? post.originalUserAvatarUrl || getAvatarForHandle(authorHandle)

@@ -1121,6 +1121,62 @@ function saveFollowsToStorage(userId: string, follows: Record<string, boolean>):
     .catch(() => {});
 }
 
+/**
+ * Replace the local follow graph with GET /users/{handle}/following.
+ * Cards, Stories, and the Following feed then agree with Passport / SQLite.
+ */
+export async function syncFollowsFromServer(userId: string, handle: string): Promise<void> {
+  const uid = typeof userId === 'string' ? userId : String(userId);
+  const owner = String(handle || '').trim();
+  if (!uid || !owner || !isLaravelApiEnabled()) return;
+  try {
+    const handles: string[] = [];
+    let cursor: string | number | null = 0;
+    for (let page = 0; page < 20; page += 1) {
+      const res = (await apiClient.fetchFollowing(owner, cursor, 50)) as {
+        items?: Array<{ handle?: string }>;
+        nextCursor?: string | number | null;
+      };
+      const items = Array.isArray(res?.items) ? res.items : [];
+      for (const item of items) {
+        const nextHandle = String(item?.handle || '').trim();
+        if (nextHandle) handles.push(nextHandle);
+      }
+      if (res?.nextCursor == null || res.nextCursor === '') break;
+      cursor = res.nextCursor;
+    }
+    const s = getState(uid);
+    const previous = { ...s.follows };
+    const next: Record<string, boolean> = {};
+    for (const followed of handles) {
+      setFollowStateKey(next, followed, true);
+    }
+    // A follow tap in the last 20s wins over this hydrate so the pill does not flicker.
+    for (const key of followChangedAt.keys()) {
+      const changedAt = followChangedAt.get(key) || 0;
+      if (Date.now() - changedAt >= 20000) continue;
+      setFollowStateKey(next, key, getFollowState(previous, key));
+    }
+    s.follows = next;
+    saveFollowsToStorage(uid, s.follows);
+    const seen = new Set<string>();
+    for (const followed of handles) {
+      const key = normFollowHandle(followed);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      emitFollowStatusChanged({ handle: followed, isFollowing: true, skipStoriesRefresh: true });
+    }
+    for (const [prevHandle, wasFollowing] of Object.entries(previous)) {
+      if (!wasFollowing) continue;
+      const key = normFollowHandle(prevHandle);
+      if (!key || seen.has(key)) continue;
+      emitFollowStatusChanged({ handle: prevHandle, isFollowing: false, skipStoriesRefresh: true });
+    }
+  } catch {
+    // Keep the hydrated local graph if the following list is unreachable.
+  }
+}
+
 /** RN: pull follows for a userId into the in-memory localStorage shim (call early on startup). */
 export async function hydrateFollowsStorage(userId: string): Promise<void> {
   const uid = typeof userId === 'string' ? userId : String(userId);
@@ -1182,8 +1238,12 @@ export function getState(userId: string): UserState {
   const uid = typeof userId === 'string' ? userId : String(userId);
   if (!userState[uid]) {
     let follows = loadFollowsFromStorage(uid);
-    // Merge follows from alternate keys so we don't lose them when userId changes (e.g. test-user → signed-up user)
-    if (uid !== 'anon') {
+    // Merge follows from alternate keys so we don't lose them when userId changes (e.g. test-user → signed-up user).
+    // Live Laravel accounts must not inherit leftover anon/test-user ticks: those stale
+    // Following labels made cards look followed while /posts?filter=Following stayed empty.
+    const liveLaravelAccount =
+      isLaravelApiEnabled() && uid !== 'anon' && uid !== 'test-user';
+    if (uid !== 'anon' && !liveLaravelAccount) {
       const anonFollows = loadFollowsFromStorage('anon');
       if (Object.keys(anonFollows).length > 0) {
         follows = { ...anonFollows, ...follows };
@@ -1479,7 +1539,6 @@ export function decorateForUser(
   // is_following flag, and decorateForUser after follow/unfollow must not write
   // that stale flag back over the tap — that made Unfollow look like a no-op.
   const recentLocalChange = changedAt > 0 && Date.now() - changedAt < 20000;
-  const allowDowngrade = options?.allowDowngrade !== false;
   let isFollowing = fromApi;
   if (!apiFollowKnown) {
     // Payload omitted the flag: keep a stored follow, otherwise keep the post prop.
@@ -1487,14 +1546,12 @@ export function decorateForUser(
   } else if (stalePayload || recentLocalChange) {
     isFollowing = fromLocal;
   } else if (key && fromApi !== fromLocal) {
-    if (!fromApi && fromLocal && !allowDowngrade) {
-      isFollowing = true;
-    } else {
-      setFollowStateKey(s.follows, p.userHandle, fromApi);
-      saveFollowsToStorage(userId, s.follows);
-      emitFollowStatusChanged({ handle: p.userHandle, isFollowing: fromApi });
-      isFollowing = fromApi;
-    }
+    // Explicit is_following:false is the server graph. Later pages used to keep a
+    // stale local Following tick, which left cards checked while Following was empty.
+    setFollowStateKey(s.follows, p.userHandle, fromApi);
+    saveFollowsToStorage(userId, s.follows);
+    emitFollowStatusChanged({ handle: p.userHandle, isFollowing: fromApi });
+    isFollowing = fromApi;
   }
   let originalAuthorIsFollowing = p.originalAuthorIsFollowing;
   if (p.isReclipped && p.originalUserHandle) {
@@ -3283,10 +3340,8 @@ export async function toggleFollowForPost(
   if (!handle) {
     throw new Error('Post not found');
   }
-  const s = getState(userId);
   const handleLower = handle.toLowerCase();
   const cachedFollow = getFollowStatusCache(handle);
-  const storedFollowing = getFollowState(s.follows, handle);
   const postFollowing =
     p && String(p.originalUserHandle || '').trim().toLowerCase() === handleLower
       ? p.originalAuthorIsFollowing === true
@@ -3294,14 +3349,12 @@ export async function toggleFollowForPost(
         ? p.isFollowing === true
         : false;
   // Match the feed pill: live cache, then the stored graph, then the post flag.
-  // An explicit local `false` left behind by a stale decorate must not turn an
-  // Unfollow tap into another Follow (the server toggle would unfollow+retry).
+  // A leftover stored Following must not turn a Follow tap into Unfollow when the
+  // live cache / server flag already says the viewer is not following this author.
   const liveFollowing = cachedFollow
     ? cachedFollow.isFollowing === true
-    : hasExplicitFollowState(s.follows, handle)
-      ? storedFollowing
-      : postFollowing;
-  const wasFollowing = liveFollowing || storedFollowing;
+    : postFollowing;
+  const wasFollowing = liveFollowing;
   const viewer = typeof viewerHandle === 'string' ? viewerHandle.trim() : '';
 
   // Private accounts: follow → request (not instant follow). Matches View Profile / Scenes.

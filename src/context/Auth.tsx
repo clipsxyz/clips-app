@@ -2,7 +2,7 @@ import React from 'react';
 import { isLaravelApiEnabled } from '../config/runtimeEnv';
 import { User } from '../types';
 import { setProfilePrivacy, initializePrivateMockUser, isProfilePrivate, hydratePrivacyStorage } from '../api/privacy';
-import { hydrateFollowsStorage, clearUserState, getState } from '../api/posts';
+import { hydrateFollowsStorage, syncFollowsFromServer, clearUserState, getState } from '../api/posts';
 import { clearFollowStatusCache, setFollowStatusViewer } from '../hooks/useFollowState';
 import { connectSocket, disconnectSocket } from '../services/socketio';
 import { db } from '../utils/db';
@@ -428,6 +428,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       // Warm cache from hydrated storage (hydrateFollowsStorage also merges if cache already exists).
       getState(u.id);
+      try {
+        await syncFollowsFromServer(u.id, u.handle);
+      } catch {
+        // Keep local follows if the following list is unreachable.
+      }
       // Live API trusts /auth/me for the photo. Restoring a local blob here brought
       // back another account's face after Gavin's avatar_url was wiped.
       if (!u.avatarUrl && !isLaravelApiEnabled()) {
