@@ -1,21 +1,19 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import {
     Modal,
     View,
     Text,
     TouchableOpacity,
     StyleSheet,
-    useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
 import ProfilePostNotifyBell from './ProfilePostNotifyBell.native';
-import PassportSheetCanvas from './PassportSheetCanvas.native';
-import {
-    UCL_CANVAS_NAVY,
-    UCL_TEXT_PRIMARY,
-} from '../theme/gazetteerAmbientNative';
 import type { ProfilePostNotifyLevel } from '../utils/profilePostNotifyPrefs';
+
+const DISCOVER_CANVAS_COLORS = ['#000000', '#060609', '#140D2E', '#1E1344'] as const;
+const DISCOVER_CANVAS_LOCATIONS = [0, 0.65, 0.84, 1] as const;
 
 export type ProfilePostNotifySheetMode = 'menu' | 'confirm';
 
@@ -43,14 +41,7 @@ export default function ProfilePostNotifySheet({
     onChooseNone,
 }: Props) {
     const insets = useSafeAreaInsets();
-    const { width } = useWindowDimensions();
     const who = displayName.trim() || 'this user';
-    const accent = UCL_TEXT_PRIMARY;
-    const sheetLayout = useMemo(() => {
-        const sheetWidth = Math.min(width - 32, 400);
-        const marginHorizontal = Math.max(16, Math.floor((width - sheetWidth) / 2));
-        return { sheetWidth, marginHorizontal };
-    }, [width]);
 
     if (!visible) return null;
 
@@ -64,18 +55,14 @@ export default function ProfilePostNotifySheet({
         >
             <View style={styles.overlay}>
                 <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
-                <View
-                    style={[
-                        styles.sheet,
-                        {
-                            marginHorizontal: sheetLayout.marginHorizontal,
-                            width: sheetLayout.sheetWidth,
-                            alignSelf: 'center',
-                            paddingBottom: Math.max(insets.bottom, 16),
-                        },
-                    ]}
-                >
-                    <PassportSheetCanvas tone="ucl" contentStyle={styles.sheetInner}>
+                <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+                    <LinearGradient
+                        colors={[...DISCOVER_CANVAS_COLORS]}
+                        locations={[...DISCOVER_CANVAS_LOCATIONS]}
+                        start={{ x: 0.5, y: 0 }}
+                        end={{ x: 0.5, y: 1 }}
+                        style={styles.sheetInner}
+                    >
                         <View style={styles.handleWrap}>
                             <View style={styles.handle} />
                         </View>
@@ -94,7 +81,7 @@ export default function ProfilePostNotifySheet({
                                     <Icon
                                         name="notifications"
                                         size={20}
-                                        color={activeLevel === 'all' ? accent : '#FFFFFF'}
+                                        color="#FFFFFF"
                                     />
                                     <Text
                                         style={[
@@ -105,7 +92,7 @@ export default function ProfilePostNotifySheet({
                                         All posts
                                     </Text>
                                     {activeLevel === 'all' ? (
-                                        <Icon name="checkmark" size={18} color={accent} />
+                                        <Icon name="checkmark" size={18} color="#FFFFFF" />
                                     ) : null}
                                 </TouchableOpacity>
 
@@ -116,7 +103,7 @@ export default function ProfilePostNotifySheet({
                                     <Icon
                                         name="notifications-outline"
                                         size={20}
-                                        color={activeLevel === 'off' ? accent : UCL_TEXT_PRIMARY}
+                                        color="#FFFFFF"
                                     />
                                     <Text
                                         style={[
@@ -127,7 +114,7 @@ export default function ProfilePostNotifySheet({
                                         None
                                     </Text>
                                     {activeLevel === 'off' ? (
-                                        <Icon name="checkmark" size={18} color={accent} />
+                                        <Icon name="checkmark" size={18} color="#FFFFFF" />
                                     ) : null}
                                 </TouchableOpacity>
 
@@ -138,7 +125,7 @@ export default function ProfilePostNotifySheet({
                         ) : (
                             <>
                                 <View style={styles.confirmIconWrap}>
-                                    <ProfilePostNotifyBell active size={28} activeColor={accent} />
+                                    <ProfilePostNotifyBell active size={28} activeColor="#FFFFFF" />
                                 </View>
                                 <Text style={styles.title}>Notifications on</Text>
                                 <Text style={styles.confirmMessage}>
@@ -149,7 +136,7 @@ export default function ProfilePostNotifySheet({
                                 </TouchableOpacity>
                             </>
                         )}
-                    </PassportSheetCanvas>
+                    </LinearGradient>
                 </View>
             </View>
         </Modal>
@@ -166,24 +153,26 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0,0,0,0.72)',
     },
     sheet: {
-        borderTopLeftRadius: 24,
-        borderTopRightRadius: 24,
+        width: '100%',
+        alignSelf: 'stretch',
+        borderTopLeftRadius: 16,
+        borderTopRightRadius: 16,
         overflow: 'hidden',
-        backgroundColor: UCL_CANVAS_NAVY,
-        borderWidth: 1,
-        borderBottomWidth: 0,
-        borderColor: 'rgba(255,255,255,0.08)',
+        backgroundColor: '#000000',
     },
     sheetInner: {
-        paddingHorizontal: 20,
-        paddingTop: 4,
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        backgroundColor: 'transparent',
     },
     handleWrap: {
         alignItems: 'center',
-        paddingBottom: 8,
+        justifyContent: 'center',
+        minHeight: 28,
+        marginBottom: 10,
     },
     handle: {
-        width: 40,
+        width: 36,
         height: 4,
         borderRadius: 2,
         backgroundColor: 'rgba(255,255,255,0.28)',
@@ -193,20 +182,20 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         letterSpacing: 0.6,
         textTransform: 'uppercase',
-        color: UCL_TEXT_PRIMARY,
+        color: '#FFFFFF',
         textAlign: 'center',
         marginBottom: 12,
     },
     title: {
         fontSize: 18,
-        fontWeight: '600',
-        color: UCL_TEXT_PRIMARY,
+        fontWeight: '700',
+        color: '#FFFFFF',
         textAlign: 'center',
         marginBottom: 6,
     },
     subtitle: {
         fontSize: 14,
-        color: '#E2E8F0',
+        color: 'rgba(255,255,255,0.78)',
         textAlign: 'center',
         marginBottom: 16,
         lineHeight: 20,
@@ -220,31 +209,35 @@ const styles = StyleSheet.create({
         borderRadius: 12,
         marginBottom: 8,
         borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.1)',
-        backgroundColor: 'rgba(0,0,0,0.28)',
+        borderColor: 'rgba(255,255,255,0.22)',
+        backgroundColor: 'rgba(0,0,0,0.32)',
     },
     optionRowActive: {
-        borderColor: 'rgba(255,255,255,0.28)',
-        backgroundColor: 'rgba(255,255,255,0.08)',
+        borderColor: 'rgba(255,255,255,0.55)',
+        backgroundColor: 'rgba(255,255,255,0.10)',
     },
     optionText: {
         flex: 1,
         fontSize: 15,
         fontWeight: '600',
-        color: '#E2E8F0',
+        color: '#FFFFFF',
     },
     optionTextActive: {
         color: '#FFFFFF',
     },
     cancelBtn: {
-        marginTop: 8,
-        paddingVertical: 12,
+        marginTop: 4,
+        minHeight: 46,
+        borderRadius: 999,
+        backgroundColor: '#2C2C2E',
         alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 4,
     },
     cancelText: {
-        fontSize: 15,
-        fontWeight: '600',
-        color: UCL_TEXT_PRIMARY,
+        fontSize: 16,
+        fontWeight: '700',
+        color: '#FFFFFF',
     },
     confirmIconWrap: {
         alignItems: 'center',
@@ -253,7 +246,7 @@ const styles = StyleSheet.create({
     },
     confirmMessage: {
         fontSize: 15,
-        color: '#E2E8F0',
+        color: 'rgba(255,255,255,0.78)',
         textAlign: 'center',
         lineHeight: 22,
         marginBottom: 20,
@@ -263,14 +256,16 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
     },
     confirmBtn: {
+        minHeight: 46,
         borderRadius: 999,
         backgroundColor: '#FFFFFF',
-        paddingVertical: 14,
         alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 4,
     },
     confirmBtnText: {
-        fontSize: 15,
+        fontSize: 16,
         fontWeight: '700',
-        color: '#111827',
+        color: '#0B0B0E',
     },
 });
