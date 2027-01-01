@@ -2433,12 +2433,7 @@ const FeedPostMedia = React.memo(
             {renderFeedTapOverlay()}
             {showFeedTwoPlayOverlay ? (
                 <View style={styles.twoPlayOverlay} pointerEvents="box-none">
-                    <LinearGradient
-                        colors={['#22C55E', '#FFD400', '#FF4D9A']}
-                        start={{ x: 0, y: 0.5 }}
-                        end={{ x: 1, y: 0.5 }}
-                        style={styles.twoPlayCardEdge}
-                    >
+                    <View style={styles.twoPlayCardEdge}>
                     <View style={styles.twoPlayCard}>
                         <View style={styles.twoPlayStamp}>
                             <Avatar
@@ -2478,7 +2473,7 @@ const FeedPostMedia = React.memo(
                             <Text style={styles.twoPlayReplayText}>Replay Clip</Text>
                         </Pressable>
                     </View>
-                    </LinearGradient>
+                    </View>
                 </View>
             ) : null}
             {mode === 'feed' && !immediateVideoSurface && !showFeedTwoPlayOverlay ? (
@@ -2661,6 +2656,7 @@ const styles = StyleSheet.create({
         width: 255,
         borderRadius: 22,
         padding: 1.5,
+        backgroundColor: '#FFFFFF',
     },
     twoPlayCard: {
         borderRadius: 20.5,
