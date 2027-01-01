@@ -1730,6 +1730,7 @@ const result = await followOrRequest({
                 message={`${decodedHandle || 'This user'} hasn't added places traveled or favourite places yet.`}
                 icon="alert"
                 confirmButtonText="Done"
+                tone="feed"
                 onConfirm={() => setShowNoPlacesAlert(false)}
                 onDismiss={() => setShowNoPlacesAlert(false)}
             />
