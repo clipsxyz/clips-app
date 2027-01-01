@@ -34,7 +34,6 @@ import {
     getFeedOverlayBlocksPlayback,
     subscribeFeedOverlayBlocksPlayback,
 } from '../utils/feedOverlayStoreNative';
-import { getFeedScrollPauseTarget, subscribeFeedScrollPauseTarget } from '../utils/feedScrollBusyNative';
 import { consumeFeedVideoHandoff, setFeedVideoHandoff } from '../utils/feedScenesHandoffNative';
 import { setGlobalVideoMutedNative } from '../utils/globalVideoMuteNative';
 import { androidListSafeVideoProps, hasValidVideoFrame } from '../utils/androidSafeVideoNative';
@@ -251,30 +250,6 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
     onError,
     onEnd,
 }: FeedNativeVideoProps) {
-    /**
-     * Feed drag gate. It lives HERE rather than in `FeedPostMedia` because it only feeds
-     * `paused`; subscribing in the parent made every mounted card re-render (carousel
-     * memos, scrims, overlays, tap layer) on the exact frame the finger starts moving — a
-     * dropped frame that read as a micro-pause at drag start.
-     *
-     * The gate is scoped, not global: the store publishes the post id of the one card the
-     * feed is currently playing, so this subscriber is the ONLY one that sees a change.
-     * Every other mounted leaf is handed a foreign id and keeps `false`, which is a
-     * same-value setState React bails out of — no render, no native prop write.
-     *
-     * Kept out of `isViewable` on purpose — that flag also drives `slideMountVideo`, so
-     * folding scroll state into it would tear the TextureView down every gesture.
-     */
-    const [scrollPaused, setScrollPaused] = useState<boolean>(
-        () => mode === 'feed' && getFeedScrollPauseTarget() === postId,
-    );
-    useEffect(() => {
-        if (mode !== 'feed') return undefined;
-        return subscribeFeedScrollPauseTarget((targetPostId) => {
-            setScrollPaused(targetPostId !== null && targetPostId === postId);
-        });
-    }, [mode, postId]);
-
     // Synchronously silence ExoPlayer the instant feed ownership drops (e.g. scrolling
     // onto a text-only post), without waiting for React reconciliation or unmount cleanup.
     useEffect(() => {
@@ -317,7 +292,7 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
                           | null)
                     : null;
             if (!nativePlayer) return false;
-            const heldPaused = paused || (mode === 'feed' && scrollPaused);
+            const heldPaused = paused;
             const silent = muted || !soundOn || heldPaused;
             try {
                 nativePlayer.setVolume?.(silent ? 0 : 1);
@@ -344,19 +319,9 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
             cancelAnimationFrame(raf);
             clearTimeout(retry);
         };
-    }, [mode, muted, paused, scrollPaused, soundOn, videoRef]);
+    }, [mode, muted, paused, soundOn, videoRef]);
 
-    /**
-     * The hold is applied in the same tick as the list event — no animation-frame deferral.
-     *
-     * The gate can only trip once the list has already travelled past the touch slop, so by
-     * then the native pan has long since won its frame and there is nothing left to yield.
-     * Deferring the hold bought nothing there, but it made the RELEASE late: the resume was
-     * queued behind a frame that a saturated UI thread can block for ~200ms (measured), so
-     * a short drag left the player held for a full second after the finger had lifted.
-     * Both directions are synchronous now; the scoped subscription keeps the work to a
-     * single leaf, which is what made that affordable.
-     */
+    /** Dragging the list must not pause this leaf. Ownership / viewability still can. */
     const videoStyle = hasValidVideoFrame(frameWidth ?? 0, frameHeight ?? 0)
         ? {
               position: 'absolute' as const,
@@ -375,7 +340,7 @@ const FeedNativeVideo = React.memo(function FeedNativeVideo({
             style={videoStyle}
             resizeMode={resizeMode}
             controls={false}
-            paused={paused || (mode === 'feed' && scrollPaused)}
+            paused={paused}
             muted={muted}
             volume={muted || !soundOn ? 0 : 1}
             repeat={repeat}

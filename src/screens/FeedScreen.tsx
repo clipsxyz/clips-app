@@ -8755,30 +8755,9 @@ onVisitProfile={() =>
                         return;
                     }
                     feedScrollDragMovedRef.current = true;
-                    // Cut previous MP4 audio on the exact scroll frame a text-only / still
-                    // post takes over the viewport center instead of waiting for momentum end.
-                    const playingId = activeVideoPostIdRef.current;
-                    if (playingId) {
-                        const rows = flatForRenderRef.current;
-                        if (
-                            shouldSilenceFeedVideoForViewport(
-                                rows,
-                                getFeedListPrefixLayout(
-                                    rows,
-                                    feedListCardWidthRef.current,
-                                    feedListPaddingTopRef.current + feedListHeaderHeightRef.current,
-                                ),
-                                playingId,
-                                y,
-                                feedViewportHeightRef.current,
-                            )
-                        ) {
-                            lastViewableVideoPostIdRef.current = null;
-                            activeVideoPostIdRef.current = null;
-                            setActiveFeedVideoPostId(null);
-                            setFeedAudioFocusPostId(null);
-                        }
-                    }
+                    // Do not clear activeFeedVideoPostId / audio focus on this 6pt path.
+                    // A micro-drag must keep the playing card as owner until viewability
+                    // or settle proves it actually left the viewport / center.
                     markFeedScrolling();
                 }}
                 scrollEventThrottle={16}
