@@ -31,6 +31,7 @@ import {
     splitEditorialTextCardCopy,
 } from '../utils/editorialTextCard';
 import { isCuratedPost } from '../utils/feedPostMeta';
+import { openPlaceSheet, placeTargetFromPost } from '../utils/placeSheetSessionNative';
 
 const DOUBLE_TAP_MS = 300;
 const BODY_COLOR = '#F1F5F9';
@@ -233,13 +234,20 @@ export default function FeedTextOnlyCard({ post, onDoubleLike }: Props) {
                         <Avatar src={authorAvatar} name={authorName} size={33} hideBorder />
                     </View>
                     {meta ? (
-                        <Text
-                            style={[styles.footerMeta, { color: metaColor }]}
-                            numberOfLines={1}
-                            ellipsizeMode="tail"
+                        <Pressable
+                            onPress={() => {
+                                const target = placeTargetFromPost(post);
+                                if (target) openPlaceSheet(target);
+                            }}
                         >
-                            {meta}
-                        </Text>
+                            <Text
+                                style={[styles.footerMeta, { color: metaColor }]}
+                                numberOfLines={1}
+                                ellipsizeMode="tail"
+                            >
+                                {meta}
+                            </Text>
+                        </Pressable>
                     ) : null}
                 </View>
                 {learnMore ? <View style={styles.footerCta}>{learnMore}</View> : null}

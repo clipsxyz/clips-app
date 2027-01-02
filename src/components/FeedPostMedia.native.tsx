@@ -36,6 +36,7 @@ import {
 } from '../utils/feedOverlayStoreNative';
 import { consumeFeedVideoHandoff, setFeedVideoHandoff } from '../utils/feedScenesHandoffNative';
 import { setGlobalVideoMutedNative } from '../utils/globalVideoMuteNative';
+import { openPlaceSheet, placeTargetFromPost } from '../utils/placeSheetSessionNative';
 import { androidListSafeVideoProps, hasValidVideoFrame } from '../utils/androidSafeVideoNative';
 import { withFeedVideoCache } from '../utils/feedVideoSourceNative';
 import {
@@ -2439,7 +2440,15 @@ const FeedPostMedia = React.memo(
                     <View pointerEvents="none" style={[styles.twoPlayVfCorner, styles.twoPlayVfBL]} />
                     <View pointerEvents="none" style={[styles.twoPlayVfCorner, styles.twoPlayVfBR]} />
                     <View style={styles.twoPlayCard}>
-                        <View style={styles.twoPlayStamp}>
+                        <Pressable
+                            style={styles.twoPlayStamp}
+                            onPress={() => {
+                                const target = placeTargetFromPost(post);
+                                if (target) openPlaceSheet(target);
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Open ${clipPassportPlace(post)}`}
+                        >
                             <Avatar
                                 src={clipAuthorAvatar(post)}
                                 name={
@@ -2455,7 +2464,7 @@ const FeedPostMedia = React.memo(
                             <Text style={styles.twoPlayStampText} numberOfLines={1}>
                                 {clipPassportPlace(post)}
                             </Text>
-                        </View>
+                        </Pressable>
                         <Pressable
                             style={styles.twoPlayFullScreen}
                             onPress={() => onSingleTap?.()}

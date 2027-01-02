@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, AppState, Easing, StyleSheet, Text, View } from 'react-native';
+import { Animated, AppState, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from 'react-native-vector-icons/Ionicons';
@@ -14,6 +14,7 @@ import {
 } from '../utils/feedPostNewsTicker';
 import { subscribeFeedPostOnScreen } from '../utils/carouselResumeNative';
 import { getFeedScrollBusy, subscribeFeedScrollBusy } from '../utils/feedScrollBusyNative';
+import { openPlaceSheet, placeTargetFromPost } from '../utils/placeSheetSessionNative';
 
 const TICKER_HEIGHT = 28;
 const ICON_SIZE = 9;
@@ -164,8 +165,12 @@ export default function FeedPostNewsTicker({
     });
 
     return (
-        <View
+        <Pressable
             style={styles.scrim}
+            onPress={() => {
+                const target = placeTargetFromPost(post);
+                if (target) openPlaceSheet(target);
+            }}
             onLayout={(e) => {
                 const w = Math.round(e.nativeEvent.layout.width);
                 if (w > 0) setContainerWidth((prev) => (prev === w ? prev : w));
@@ -215,7 +220,7 @@ export default function FeedPostNewsTicker({
                     />
                 </>
             ) : null}
-        </View>
+        </Pressable>
     );
 }
 

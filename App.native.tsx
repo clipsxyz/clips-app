@@ -46,6 +46,7 @@ import ViewProfileScreen from './src/screens/ViewProfileScreen';
 import CreateScreen from './src/screens/CreateScreen';
 import InstantCreateScreen from './src/screens/InstantCreateScreen';
 import ReportPostSheetHost from './src/components/ReportPostSheet.native';
+import PlaceSheetHost from './src/components/PlaceSheetHost.native';
 import { GAZETTEER_ABYSS } from './src/theme/gazetteerAmbientNative';
 import {
   DISCOVER_REENTRY_FLOW_ROUTES,
@@ -486,6 +487,7 @@ function App(): React.JSX.Element {
         <BoostActivatedModal />
         <GazetteerAlertHost />
         <ReportPostSheetHost />
+        <PlaceSheetHost />
         <View style={styles.appRoot}>
         <NavigationContainer
           ref={navigationRef}

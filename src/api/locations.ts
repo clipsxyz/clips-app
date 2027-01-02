@@ -96,10 +96,22 @@ export type GeocodedLocation = {
 
 export type SignupLocationLevel = 'country' | 'region' | 'local';
 
+export type PlaceSearchViewport = {
+    north?: number;
+    south?: number;
+    east?: number;
+    west?: number;
+    lat?: number;
+    lng?: number;
+    /** Screen or geo viewport token when numeric bounds are unavailable. */
+    key?: string;
+};
+
 export type SearchLocationsOptions = {
     level?: SignupLocationLevel;
     country?: string;
     region?: string;
+    viewport?: PlaceSearchViewport | null;
 };
 
 const PLACE_SEARCH_SESSION_TTL_MS = 5 * 60 * 1000;
@@ -108,6 +120,24 @@ const geocodeSessionCache = new Map<string, { at: number; data: GeocodedLocation
 
 function normalizePlaceQuery(query: string): string {
     return query.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function roundViewportCoord(value: number | undefined): string {
+    return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(3) : '';
+}
+
+function placeSearchViewportKey(viewport?: PlaceSearchViewport | null): string {
+    if (!viewport) return '';
+    const keyed = String(viewport.key || '').trim().toLowerCase();
+    if (keyed) return keyed;
+    return [
+        roundViewportCoord(viewport.north),
+        roundViewportCoord(viewport.south),
+        roundViewportCoord(viewport.east),
+        roundViewportCoord(viewport.west),
+        roundViewportCoord(viewport.lat),
+        roundViewportCoord(viewport.lng),
+    ].join(',');
 }
 
 function placeSearchSessionKey(
@@ -123,7 +153,23 @@ function placeSearchSessionKey(
         scope?.level || '',
         (scope?.country || '').trim().toLowerCase(),
         (scope?.region || '').trim().toLowerCase(),
+        placeSearchViewportKey(scope?.viewport),
     ].join('|');
+}
+
+/** Immediate session hit for Discover typeahead — skip debounce when the query repeats. */
+export function peekSearchLocationsCache(
+    query: string,
+    limit = 20,
+    mode: 'all' | 'location' | 'venue' | 'landmark' = 'all',
+    scope?: SearchLocationsOptions,
+): LocationSuggestion[] | null {
+    const sessionKey = placeSearchSessionKey(query, limit, mode, scope);
+    const sessionHit = placeSearchSessionCache.get(sessionKey);
+    if (!sessionHit || Date.now() - sessionHit.at >= PLACE_SEARCH_SESSION_TTL_MS) {
+        return null;
+    }
+    return sessionHit.data;
 }
 
 /** Mirrors laravel `storage/app/data/locations.json` + popular Discover seeds for offline RN. */
@@ -231,6 +277,27 @@ export async function searchLocations(
     if (scope?.level) params.level = scope.level;
     if (scope?.country?.trim()) params.country = scope.country.trim();
     if (scope?.region?.trim()) params.region = scope.region.trim();
+    const viewport = scope?.viewport;
+    if (viewport) {
+        if (typeof viewport.lat === 'number' && Number.isFinite(viewport.lat)) {
+            params.lat = String(viewport.lat);
+        }
+        if (typeof viewport.lng === 'number' && Number.isFinite(viewport.lng)) {
+            params.lng = String(viewport.lng);
+        }
+        if (typeof viewport.north === 'number' && Number.isFinite(viewport.north)) {
+            params.north = String(viewport.north);
+        }
+        if (typeof viewport.south === 'number' && Number.isFinite(viewport.south)) {
+            params.south = String(viewport.south);
+        }
+        if (typeof viewport.east === 'number' && Number.isFinite(viewport.east)) {
+            params.east = String(viewport.east);
+        }
+        if (typeof viewport.west === 'number' && Number.isFinite(viewport.west)) {
+            params.west = String(viewport.west);
+        }
+    }
 
     // Google Autocomplete via Laravel often needs >1.5s on device + adb reverse.
     const timeoutMs = 8000;

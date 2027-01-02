@@ -39,6 +39,7 @@ import {
 } from '../../utils/linkPreview';
 import { storyLinkBrandForUrl } from '../../utils/storyLinkBrand';
 import { isPastedLinkStory, storyPastedLinkUrl } from '../../utils/storyPastedLink';
+import { openPlaceSheet, placeTargetFromLabel } from '../../utils/placeSheetSessionNative';
 
 type Props = {
     story: Story;
@@ -162,12 +163,20 @@ export default function StoryViewerMedia({
                     {placeLabel || taggedHandles.length > 0 ? (
                         <View style={styles.textOnlyMetaRow} pointerEvents="box-none">
                             {placeLabel ? (
-                                <View style={styles.textOnlyMetaPill}>
+                                <Pressable
+                                    style={styles.textOnlyMetaPill}
+                                    onPress={() => {
+                                        const target = placeTargetFromLabel(placeLabel, {
+                                            subtitle: placeLabel,
+                                        });
+                                        if (target) openPlaceSheet(target);
+                                    }}
+                                >
                                     <Icon name="location-sharp" size={13} color="#FFFFFF" />
                                     <Text style={styles.textOnlyMetaPillText} numberOfLines={1}>
                                         {placeLabel}
                                     </Text>
-                                </View>
+                                </Pressable>
                             ) : null}
                             {taggedHandles.map((handle) => (
                                 <StoryTaggedUserPill

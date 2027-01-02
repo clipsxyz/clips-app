@@ -38,6 +38,7 @@ import StoryViewerMedia from '../components/stories/StoryViewerMedia.native';
 import { profileShareHandleFromText } from '../utils/profileShareStory';
 import { isPastedLinkStory } from '../utils/storyPastedLink';
 import StorySharedPostViewer from '../components/stories/StorySharedPostViewer.native';
+import { openPlaceSheet, placeTargetFromLabel } from '../utils/placeSheetSessionNative';
 import StoryProfileCard from '../components/stories/StoryProfileCard.native';
 import GazetteerMenuSheet from '../components/GazetteerMenuSheet.native';
 import StoryDeliveryFx, {
@@ -2485,9 +2486,12 @@ export default function StoriesScreen({ route, navigation }: any) {
                                 if (seenLocations.has(key)) return null;
                                 seenLocations.add(key);
                                 return (
-                                    <View
+                                    <Pressable
                                         key={`${currentStory.id}-loc-${overlay.id}`}
-                                        pointerEvents="none"
+                                        onPress={() => {
+                                            const target = placeTargetFromLabel(caption);
+                                            if (target) openPlaceSheet(target);
+                                        }}
                                         style={[
                                             styles.storyTextSticker,
                                             {
@@ -2509,7 +2513,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                                                 {caption}
                                             </Text>
                                         </View>
-                                    </View>
+                                    </Pressable>
                                 );
                             }
                             // Media Shorts store the caption on story.text AND as a sticker.
@@ -2570,9 +2574,12 @@ export default function StoriesScreen({ route, navigation }: any) {
                         });
                         const locationFallback =
                             !textOnlyCurrentSlide && locationLabel && !hasLocationSticker ? (
-                                <View
+                                <Pressable
                                     key={`${currentStory.id}-loc-fallback`}
-                                    pointerEvents="none"
+                                    onPress={() => {
+                                        const target = placeTargetFromLabel(locationLabel);
+                                        if (target) openPlaceSheet(target);
+                                    }}
                                     style={[
                                         styles.storyTextSticker,
                                         {
@@ -2588,7 +2595,7 @@ export default function StoriesScreen({ route, navigation }: any) {
                                             {locationLabel}
                                         </Text>
                                     </View>
-                                </View>
+                                </Pressable>
                             ) : null;
                         return (
                             <>

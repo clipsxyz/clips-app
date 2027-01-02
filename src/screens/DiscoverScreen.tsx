@@ -50,14 +50,15 @@ import { withFeedVideoCache } from '../utils/feedVideoSourceNative';
 import { androidListSafeVideoProps } from '../utils/androidSafeVideoNative';
 import type { Post } from '../types';
 import {
-    PLACE_SEARCH_DEBOUNCE_MS,
     PLACE_SEARCH_MIN_CHARS,
+    peekSearchLocationsCache,
     placePhotoProxyUrl,
     searchLocations,
     searchLocalGazetteer,
     type LocationSuggestion,
+    type SearchLocationsOptions,
 } from '../api/locations';
-import { getPlaceFeedPickerOptions, resolvePlaceFeedSelection, type PlaceFeedSelection } from '../utils/pickPlaceFeedScope';
+import { resolvePlaceFeedSelection } from '../utils/pickPlaceFeedScope';
 import PlaceFeedScopePickerModal from '../components/PlaceFeedScopePickerModal.native';
 import Avatar from '../components/Avatar.native';
 import CreatePencilCircleIcon from '../components/CreatePencilCircleIcon.native';
@@ -66,8 +67,8 @@ import {
     UCL_TEXT_PLACEHOLDER,
 } from '../theme/gazetteerAmbientNative';
 import { navigateMainTab, navigatePassport } from '../navigation/mainTabs';
-import { clearPendingLocationFeed, writePendingLocationFeed } from '../utils/pendingLocationNative';
-import { recordVisitedFeedPlaceNative } from '../utils/visitedFeedPlacesNative';
+import { clearPendingLocationFeed } from '../utils/pendingLocationNative';
+import { openExploreMap, openPlaceSheet } from '../utils/placeSheetSessionNative';
 import { ox } from '../constants/nativeOpticalScale';
 import { connectSocket, joinLocationFeed, leaveLocationFeed } from '../services/socketio';
 import {
@@ -106,6 +107,8 @@ function discoverPlacePhotoUri(locationQuery: string | null | undefined): string
     return placePhotoProxyUrl({ q });
 }
 
+const DISCOVER_PLACE_SEARCH_DEBOUNCE_MS = 300;
+
 function DiscoverPlaceThumb({
     photoUri,
     icon,
@@ -118,6 +121,7 @@ function DiscoverPlaceThumb({
     const [failed, setFailed] = useState(false);
     const [loaded, setLoaded] = useState(false);
     const uri = String(photoUri || '').trim() || null;
+    const fallbackIcon = icon || 'location-outline';
 
     useEffect(() => {
         setFailed(false);
@@ -127,27 +131,25 @@ function DiscoverPlaceThumb({
     const showPhoto = Boolean(uri) && !failed;
 
     return (
-        <View style={styles.placeThumb}>
+        <View style={[styles.placeThumb, { backgroundColor: `${tint}33` }]}>
             <LinearGradient
-                colors={['rgba(255,255,255,0.10)', 'rgba(255,255,255,0.02)', `${tint}55`]}
+                colors={[`${tint}66`, 'rgba(255,255,255,0.06)', `${tint}44`]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={StyleSheet.absoluteFill}
             />
+            <View style={styles.placeThumbFallback} pointerEvents="none">
+                <Icon name={fallbackIcon} size={ox(22)} color="#FFFFFF" />
+            </View>
             {showPhoto ? (
                 <Image
                     key={uri as string}
                     source={{ uri: uri as string, cache: 'force-cache' }}
-                    style={styles.placeThumbImage}
+                    style={[styles.placeThumbImage, loaded ? styles.placeThumbImageReady : null]}
                     resizeMode="cover"
                     onLoad={() => setLoaded(true)}
                     onError={() => setFailed(true)}
                 />
-            ) : null}
-            {!showPhoto || !loaded ? (
-                <View style={styles.placeThumbFallback} pointerEvents="none">
-                    <Icon name={icon} size={ox(22)} color="#FFFFFF" />
-                </View>
             ) : null}
         </View>
     );
@@ -605,7 +607,23 @@ export default function DiscoverScreen({ navigation }: any) {
     const [liveDropCount, setLiveDropCount] = useState(0);
     const [selectedTreeKey, setSelectedTreeKey] = useState<string | null>(null);
     const inputRef = useRef<TextInput>(null);
-    const { height: layoutHeight } = useWindowDimensions();
+    const { height: layoutHeight, width: layoutWidth } = useWindowDimensions();
+    const sheetLayoutHeightSv = useSharedValue(layoutHeight);
+    const placeSearchScope = useMemo<SearchLocationsOptions>(
+        () => ({
+            country: user?.national,
+            region: user?.regional,
+            viewport: {
+                key: [
+                    String(user?.local || '').trim().toLowerCase(),
+                    String(user?.regional || '').trim().toLowerCase(),
+                    String(user?.national || '').trim().toLowerCase(),
+                    `${Math.round(layoutWidth)}x${Math.round(layoutHeight)}`,
+                ].join('|'),
+            },
+        }),
+        [layoutHeight, layoutWidth, user?.local, user?.national, user?.regional],
+    );
 
     const popularResults = useMemo(
         () => POPULAR.filter((name) => name.toLowerCase().includes(query.toLowerCase())),
@@ -770,9 +788,21 @@ export default function DiscoverScreen({ navigation }: any) {
     }, [scopePicker]);
 
     useEffect(() => {
+        if (!keyboardOpen) {
+            sheetLayoutHeightSv.value = layoutHeight;
+        }
+    }, [keyboardOpen, layoutHeight, sheetLayoutHeightSv]);
+
+    useEffect(() => {
         const q = query.trim();
         if (q.length < PLACE_SEARCH_MIN_CHARS) {
             setSuggestions([]);
+            setLoading(false);
+            return;
+        }
+        const cached = peekSearchLocationsCache(q, 20, 'all', placeSearchScope);
+        if (cached && cached.length > 0) {
+            setSuggestions(cached);
             setLoading(false);
             return;
         }
@@ -781,7 +811,7 @@ export default function DiscoverScreen({ navigation }: any) {
         const ctrl = new AbortController();
         const id = setTimeout(async () => {
             try {
-                const res = await searchLocations(q, 20, 'all', ctrl.signal);
+                const res = await searchLocations(q, 20, 'all', ctrl.signal, placeSearchScope);
                 if (ctrl.signal.aborted) return;
                 if (res.length > 0) setSuggestions(res);
                 else setSuggestions(searchLocalGazetteer(q, 20, 'all'));
@@ -792,12 +822,12 @@ export default function DiscoverScreen({ navigation }: any) {
             } finally {
                 if (!ctrl.signal.aborted) setLoading(false);
             }
-        }, PLACE_SEARCH_DEBOUNCE_MS);
+        }, DISCOVER_PLACE_SEARCH_DEBOUNCE_MS);
         return () => {
             clearTimeout(id);
             ctrl.abort();
         };
-    }, [query]);
+    }, [placeSearchScope, query]);
 
     useEffect(() => {
         if (!user?.handle) return;
@@ -824,41 +854,6 @@ export default function DiscoverScreen({ navigation }: any) {
         };
     }, [user?.handle, user?.local, user?.regional, user?.national]);
 
-    const openFeedSelection = (selection: PlaceFeedSelection) => {
-        const filterType =
-            selection.filterType === 'venue' || selection.filterType === 'landmark'
-                ? selection.filterType
-                : 'location';
-        void recordVisitedFeedPlaceNative(selection.filter, selection.label);
-        if (typeof writePendingLocationFeed === 'function') {
-            void writePendingLocationFeed({
-                filter: selection.filter,
-                label: selection.label,
-                scope: selection.scope,
-                placeId: selection.placeId || null,
-                filterType,
-                parentFilter: selection.parentFilter || null,
-            });
-        } else {
-            console.warn('writePendingLocationFeed is not defined');
-        }
-        // Discover is a root stack screen — "Home" lives under MainTabs → Feed.
-        // Explicitly null out resetHomeFeedAt so a prior Home-tab reset doesn't
-        // win the param merge and wipe this Discover/Local location.
-        navigateMainTab(navigation, 'Home', {
-            screen: 'Feed',
-            params: {
-                location: selection.filter,
-                locationLabel: selection.label,
-                locationScope: selection.scope,
-                filterType,
-                placeId: selection.placeId || undefined,
-                parentFilter: selection.parentFilter || undefined,
-                resetHomeFeedAt: null,
-            },
-        });
-    };
-
     const dismissSuggestionList = () => {
         setHideSuggestions(true);
         setActiveIndex(-1);
@@ -866,27 +861,53 @@ export default function DiscoverScreen({ navigation }: any) {
         Keyboard.dismiss();
     };
 
+    const openDiscoverPlaceSheet = (
+        name: string,
+        extras?: {
+            placeId?: string | null;
+            latitude?: number | null;
+            longitude?: number | null;
+            filterType?: 'location' | 'venue' | 'landmark';
+            parentFilter?: string | null;
+            region?: string | null;
+            subtitle?: string | null;
+            feedFilter?: string | null;
+        },
+    ) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        setSearchModalOpen(false);
+        openPlaceSheet({
+            name: trimmed,
+            placeId: extras?.placeId,
+            latitude: extras?.latitude,
+            longitude: extras?.longitude,
+            filterType: extras?.filterType || 'location',
+            parentFilter: extras?.parentFilter,
+            region: extras?.region,
+            subtitle: extras?.subtitle,
+            feedFilter: extras?.feedFilter,
+        });
+    };
+
     const onSuggestionSelected = (suggestion: LocationSuggestion) => {
         dismissSuggestionList();
-        if (getPlaceFeedPickerOptions(suggestion)) {
-            setScopePicker(suggestion);
-            return;
-        }
-        openFeedSelection(resolvePlaceFeedSelection(suggestion));
+        const resolved = resolvePlaceFeedSelection(suggestion);
+        openDiscoverPlaceSheet(resolved.label || suggestion.name, {
+            placeId: suggestion.place_id,
+            latitude: suggestion.latitude,
+            longitude: suggestion.longitude,
+            filterType: resolved.filterType,
+            parentFilter: resolved.parentFilter,
+            region: suggestion.regional || suggestion.national || null,
+            subtitle: suggestion.display_name || suggestion.name,
+            feedFilter: resolved.filterType === 'location' ? resolved.filter : resolved.filterType === 'venue' ? `venue:${resolved.filter}` : `landmark:${resolved.filter}`,
+        });
     };
 
     const selectPopularCity = (name: string) => {
         dismissSuggestionList();
-        openFeedSelection(
-            resolvePlaceFeedSelection({
-                name,
-                type: 'location',
-                country: name,
-                national: name,
-                local: name,
-                regional: name,
-            }),
-        );
+        openDiscoverPlaceSheet(name, { region: name, subtitle: name });
     };
 
     const clearSearch = () => {
@@ -1085,7 +1106,7 @@ export default function DiscoverScreen({ navigation }: any) {
         const top = interpolate(
             whereExpandProgress.value,
             [0, 1],
-            [Math.max(layoutHeight * 0.22, 160), 0],
+            [Math.max(sheetLayoutHeightSv.value * 0.22, 160), 0],
             Extrapolation.CLAMP,
         );
         return {
@@ -1161,8 +1182,10 @@ export default function DiscoverScreen({ navigation }: any) {
                         photoUri:
                             pill.key === 'nearby' ? null : discoverPlacePhotoUri(locationName),
                         onPress: () => {
-                            openScopedFeed(pill.scope, pill.place);
-                            setSearchModalOpen(false);
+                            openDiscoverPlaceSheet(pill.place || pill.label, {
+                                subtitle: pill.label,
+                                region: pill.place,
+                            });
                             clearSearch();
                         },
                     };
@@ -1360,10 +1383,15 @@ export default function DiscoverScreen({ navigation }: any) {
                                     strongLabelScrim={isNationalCard}
                                     onPress={() => {
                                         if (isNationalCard) {
-                                            openScopedFeed('national', nationalPlace);
+                                            openDiscoverPlaceSheet(nationalPlace, {
+                                                subtitle: nationalPlace,
+                                                region: nationalPlace,
+                                            });
                                             return;
                                         }
-                                        selectPopularCity(destination.city);
+                                        openDiscoverPlaceSheet(destination.city, {
+                                            subtitle: destination.city,
+                                        });
                                     }}
                                 />
                             );
@@ -1562,6 +1590,7 @@ export default function DiscoverScreen({ navigation }: any) {
                                     <View style={styles.dragHandle} />
                                 </View>
 
+                                <View style={styles.searchModalHeaderSlot}>
                                 {!whereExpanded ? (
                                     <View style={styles.searchModalHeader}>
                                         <View style={styles.searchModalTitleBlock}>
@@ -1570,9 +1599,22 @@ export default function DiscoverScreen({ navigation }: any) {
                                                 Browse live feeds or search a place
                                             </Text>
                                         </View>
-                                        <TouchableOpacity onPress={closeSearchModal} accessibilityLabel="Close">
-                                            <Icon name="close" size={ox(22)} color="#FFFFFF" />
-                                        </TouchableOpacity>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: ox(8) }}>
+                                            <TouchableOpacity
+                                                onPress={() => {
+                                                    closeSearchModal();
+                                                    openExploreMap({
+                                                        centerName: nearbyPlace || regionalPlace || nationalPlace,
+                                                    });
+                                                }}
+                                                accessibilityLabel="Map"
+                                            >
+                                                <Icon name="map-outline" size={ox(22)} color="#FFFFFF" />
+                                            </TouchableOpacity>
+                                            <TouchableOpacity onPress={closeSearchModal} accessibilityLabel="Close">
+                                                <Icon name="close" size={ox(22)} color="#FFFFFF" />
+                                            </TouchableOpacity>
+                                        </View>
                                     </View>
                                 ) : null}
 
@@ -1584,6 +1626,18 @@ export default function DiscoverScreen({ navigation }: any) {
                                             accessibilityLabel="Back"
                                         >
                                             <Icon name="arrow-back" size={ox(22)} color="#FFFFFF" />
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            onPress={() => {
+                                                closeSearchModal();
+                                                openExploreMap({
+                                                    centerName: nearbyPlace || regionalPlace || nationalPlace,
+                                                });
+                                            }}
+                                            style={styles.expandedBackBtn}
+                                            accessibilityLabel="Map"
+                                        >
+                                            <Icon name="map-outline" size={ox(22)} color="#FFFFFF" />
                                         </TouchableOpacity>
                                         <View style={[styles.searchModalField, styles.expandedSearchField]}>
                                             <TextInput
@@ -1646,6 +1700,7 @@ export default function DiscoverScreen({ navigation }: any) {
                                         </Pressable>
                                     </View>
                                 )}
+                                </View>
                             </View>
                         </GestureDetector>
 
@@ -1662,9 +1717,7 @@ export default function DiscoverScreen({ navigation }: any) {
                                     },
                                     whereExpanded && keyboardHeight > 0 && Platform.OS === 'android'
                                         ? {
-                                              paddingBottom:
-                                                  Math.max(insets.bottom, 24) +
-                                                  Math.min(keyboardHeight, ox(24)),
+                                              paddingBottom: Math.max(insets.bottom, 24),
                                           }
                                         : null,
                                 ]}
@@ -1843,8 +1896,14 @@ export default function DiscoverScreen({ navigation }: any) {
                 }}
                 onSelectScope={(scope) => {
                     if (!scopePicker) return;
-                    openFeedSelection(resolvePlaceFeedSelection(scopePicker, scope));
+                    const resolved = resolvePlaceFeedSelection(scopePicker, scope);
                     setScopePicker(null);
+                    openDiscoverPlaceSheet(resolved.label || resolved.filter, {
+                        placeId: resolved.placeId,
+                        filterType: resolved.filterType,
+                        parentFilter: resolved.parentFilter,
+                        feedFilter: resolved.filter,
+                    });
                 }}
             />
         </>
@@ -2248,6 +2307,10 @@ const styles = StyleSheet.create({
         color: UCL_TEXT_PLACEHOLDER,
         fontWeight: '500',
     },
+    searchModalHeaderSlot: {
+        minHeight: ox(64),
+        justifyContent: 'center',
+    },
     searchModalHeader: {
         flexDirection: 'row',
         alignItems: 'flex-start',
@@ -2366,6 +2429,10 @@ const styles = StyleSheet.create({
         ...StyleSheet.absoluteFillObject,
         width: '100%',
         height: '100%',
+        opacity: 0,
+    },
+    placeThumbImageReady: {
+        opacity: 1,
     },
     placeThumbFallback: {
         ...StyleSheet.absoluteFillObject,
