@@ -107,7 +107,7 @@ const styles = StyleSheet.create({
         borderRadius: 63,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#03091B',
+        backgroundColor: 'transparent',
     },
     name: {
         marginTop: 20,

@@ -4,7 +4,6 @@ import Svg, { Circle, Defs, LinearGradient, Stop } from 'react-native-svg';
 import {
     SHORTS_INDICATOR_RING_COLORS,
     STORY_RING_GAP,
-    STORY_RING_GAP_COLOR,
     STORY_RING_SEEN_COLOR,
     STORY_RING_SEEN_WIDTH,
     STORY_RING_WIDTH,
@@ -22,7 +21,7 @@ type Props = {
     ring?: StoryRingState;
     /** Legacy: gradient ring when true. Ignored when `ring` is set. */
     showRing?: boolean;
-    /** Dark gap behind the photo. Defaults to black so the ring never kisses the image. */
+    /** Gap behind the photo. Defaults to transparent so the surface behind the ring shows through. */
     gapColor?: string;
 };
 
@@ -39,7 +38,7 @@ export default function ProfileStoryRing({
     name,
     ring,
     showRing,
-    gapColor = STORY_RING_GAP_COLOR,
+    gapColor = 'transparent',
 }: Props) {
     const state: StoryRingState = ring ?? (showRing ? 'unseen' : 'none');
     const show = state !== 'none';
@@ -52,7 +51,7 @@ export default function ProfileStoryRing({
     const radius = (size - strokeWidth) / 2;
     const center = size / 2;
     const stroke = state === 'seen' ? STORY_RING_SEEN_COLOR : `url(#${gradientId})`;
-    // Fill up to the ring's inner edge so the dark gap stays solid on every surface.
+    // Fill up to the ring's inner edge only when a caller asks for a solid gap.
     const gapRadius = Math.max(photoSize / 2, size / 2 - strokeWidth);
 
     return (
@@ -78,7 +77,9 @@ export default function ProfileStoryRing({
                         </LinearGradient>
                     </Defs>
                 ) : null}
-                <Circle cx={center} cy={center} r={gapRadius} fill={gapColor} />
+                {gapColor && gapColor !== 'transparent' ? (
+                    <Circle cx={center} cy={center} r={gapRadius} fill={gapColor} />
+                ) : null}
                 <Circle
                     cx={center}
                     cy={center}
@@ -97,5 +98,6 @@ const styles = StyleSheet.create({
     wrap: {
         alignItems: 'center',
         justifyContent: 'center',
+        backgroundColor: 'transparent',
     },
 });

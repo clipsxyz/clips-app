@@ -18,6 +18,8 @@ type Props = {
     /** Receives whether this author has active Shorts (opens player vs profile). */
     onPress?: (hasStory: boolean) => void;
     onHasStoryChange?: (hasStory: boolean) => void;
+    /** Gap between the ring and the photo. Defaults to transparent. */
+    gapColor?: string;
 };
 
 /**
@@ -35,6 +37,7 @@ export default function StoryRingAvatar({
     probe = true,
     onPress,
     onHasStoryChange,
+    gapColor,
 }: Props) {
     const ring = useStoryRingState(handle, {
         viewerId,
@@ -52,7 +55,9 @@ export default function StoryRingAvatar({
           : 'none';
     const hasStory = probe ? ring.hasStory : state !== 'none';
 
-    const body = <ProfileStoryRing src={src} name={name} size={size} ring={state} />;
+    const body = (
+        <ProfileStoryRing src={src} name={name} size={size} ring={state} gapColor={gapColor} />
+    );
 
     if (!onPress) return body;
 

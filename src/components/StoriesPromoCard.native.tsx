@@ -146,7 +146,7 @@ function AvatarStack({
                         hasStory
                         borderWidth={AVATAR_RING_BORDER}
                         ringGap={AVATAR_RING_GAP}
-                        gapColor="#000000"
+                        gapColor="transparent"
                         ringColor="#FFFFFF"
                         hideBorder={false}
                     />

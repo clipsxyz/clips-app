@@ -69,7 +69,6 @@ import { markStoryAsViewedLocal, markStoryViewed } from '../api/stories';
 import { getStoryViewedVersion, subscribeStoryViewed } from '../utils/storyViewedStore';
 import {
     STORY_RING_GAP,
-    STORY_RING_GAP_COLOR,
     STORY_RING_WIDTH,
 } from '../utils/storyRingNative';
 
@@ -522,7 +521,7 @@ function StoryCard({
                     src={avatarSrc}
                     name={avatarName}
                     ring={hasViewed ? 'seen' : 'unseen'}
-                    gapColor={STORY_RING_GAP_COLOR}
+                    gapColor="transparent"
                 />
                 <View style={[styles.cardCopy, !caption ? styles.cardCopyHandleOnly : null]}>
                     <Text style={styles.cardLabel} numberOfLines={2} ellipsizeMode="tail">
