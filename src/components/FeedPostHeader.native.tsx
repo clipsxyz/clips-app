@@ -16,6 +16,7 @@ import { hasPendingFollowRequest, isProfilePrivate } from '../api/privacy';
 import { resolveVerifiedAccountType } from '../utils/verifiedBadge';
 import FeedFollowPill from './FeedFollowPill.native';
 import FollowPillIcon from './FollowPillIcon.native';
+import FollowConfirmSheet from './FollowConfirmSheet.native';
 import { hapticLight } from '../utils/hapticsNative';
 import { suppressFeedCardMediaTap } from '../utils/feedCardMediaTapGuardNative';
 
@@ -59,6 +60,7 @@ export default function FeedPostHeader({
 }: FeedPostHeaderProps) {
     const { user } = useAuth();
     const [followBusy, setFollowBusy] = useState(false);
+    const [followConfirmOpen, setFollowConfirmOpen] = useState(false);
     const [reclipMorePostId, setReclipMorePostId] = useState<string | null>(null);
 
     const { isReclip, displayHandle, profileHandle, reclipperHandle, authorFollowing } = getReclipDisplay(post, viewerHandle ?? user?.handle);
@@ -143,6 +145,14 @@ export default function FeedPostHeader({
         setFollowBusy(true);
         void onFollow().finally(() => setFollowBusy(false));
     };
+    const requestFollowFromPill = () => {
+        if (!onFollow || followBusy) return;
+        if (inlineFollowIcon && !isFollowing && !hasPendingRequest) {
+            setFollowConfirmOpen(true);
+            return;
+        }
+        pressFollow();
+    };
     const avatarBlock = showAvatar ? (
         <View
             style={[styles.avatarWrap, { width: FEED_HEADER_AVATAR_SIZE, height: FEED_HEADER_AVATAR_SIZE }]}
@@ -155,6 +165,7 @@ export default function FeedPostHeader({
                     name={safeHandle.replace(/^@/, '').split('@')[0] || 'User'}
                     size={FEED_HEADER_AVATAR_SIZE}
                     viewerId={viewerId}
+                    gapColor="transparent"
                     onHasStoryChange={onHasStoryChange}
                     onPress={(unseen) => {
                         if (onAvatarPress) {
@@ -303,7 +314,7 @@ export default function FeedPostHeader({
                                 onPress={() => {
                                     suppressFeedCardMediaTap();
                                     hapticLight();
-                                    pressFollow();
+                                    requestFollowFromPill();
                                 }}
                                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                                 accessibilityLabel={followLabel}
@@ -345,32 +356,50 @@ export default function FeedPostHeader({
         </View>
     );
 
+    const followSheet = (
+        <FollowConfirmSheet
+            visible={followConfirmOpen}
+            handle={safeProfileHandle}
+            onCancel={() => setFollowConfirmOpen(false)}
+            onConfirm={() => {
+                setFollowConfirmOpen(false);
+                pressFollow();
+            }}
+        />
+    );
+
     if (variant === 'textOnlyChrome') {
         return (
-            <View ref={menuAnchorRef} collapsable={false} style={styles.textOnlyChromeWrap}>
-                {chrome}
-            </View>
+            <>
+                <View ref={menuAnchorRef} collapsable={false} style={styles.textOnlyChromeWrap}>
+                    {chrome}
+                </View>
+                {followSheet}
+            </>
         );
     }
 
     return (
-        <View
-            ref={menuAnchorRef}
-            collapsable={false}
-            style={[styles.wrap, isOverlaid && styles.wrapOverlaid]}
-            pointerEvents="box-none"
-        >
-            {isOverlaid ? (
-                <LinearGradient
-                    colors={['rgba(0,0,0,0.62)', 'rgba(0,0,0,0.28)', 'transparent']}
-                    start={{ x: 0.5, y: 0 }}
-                    end={{ x: 0.5, y: 1 }}
-                    style={styles.overlayScrim}
-                    pointerEvents="none"
-                />
-            ) : null}
-            <View style={styles.content}>{chrome}</View>
-        </View>
+        <>
+            <View
+                ref={menuAnchorRef}
+                collapsable={false}
+                style={[styles.wrap, isOverlaid && styles.wrapOverlaid]}
+                pointerEvents="box-none"
+            >
+                {isOverlaid ? (
+                    <LinearGradient
+                        colors={['rgba(0,0,0,0.62)', 'rgba(0,0,0,0.28)', 'transparent']}
+                        start={{ x: 0.5, y: 0 }}
+                        end={{ x: 0.5, y: 1 }}
+                        style={styles.overlayScrim}
+                        pointerEvents="none"
+                    />
+                ) : null}
+                <View style={styles.content}>{chrome}</View>
+            </View>
+            {followSheet}
+        </>
     );
 }
 
