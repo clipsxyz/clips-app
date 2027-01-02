@@ -1113,8 +1113,6 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
 
     useImperativeHandle(ref, () => ({ openFirstStory: openFirstStoryFromRail }), [openFirstStoryFromRail]);
 
-    if (items.length === 0 || (displayCards.length === 0 && !hasOwnActiveShorts)) return null;
-
     const handleStoryCardPress = (item: Stories24RailItem, _rect: CardRect) => {
         markRailItemSeen(item);
         onOpenStory(item, railHandles);

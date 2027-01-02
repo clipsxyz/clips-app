@@ -6706,15 +6706,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
 
     const showSuggestedFollowerCard = Boolean(suggestedFollowerSuggestion);
 
-    const showStories24Rail = React.useMemo(
-        () =>
-            stories24Items.some(
-                (item) =>
-                    !isStories24AddYoursHandle(item.handle) &&
-                    Boolean(item.storyId || (item.storyIds && item.storyIds.length > 0)),
-            ),
-        [stories24Items],
-    );
+    // Keep the Shorts rail on the newsfeed even when nobody has uploaded.
+    const showStories24Rail = true;
 
     React.useEffect(() => {
         const pending = pendingStories24CollapseRef.current;
