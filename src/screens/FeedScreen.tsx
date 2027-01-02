@@ -2751,6 +2751,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
     /** Keeps the place-scan radar up for PLACE_SCAN_MIN_MS after each place open. */
     const [placeScanHold, setPlaceScanHold] = useState(false);
     const placeScanTokenRef = useRef(0);
+    /** Bumps when Home re-tap or pull-to-refresh should replay the Your Shorts caption. */
+    const [shortsCaptionMotionKey, setShortsCaptionMotionKey] = useState(0);
     const [imageFullscreenPost, setImageFullscreenPost] = useState<Post | null>(null);
     const [imageFullscreenStartIndex, setImageFullscreenStartIndex] = useState(0);
     /**
@@ -6299,6 +6301,9 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
             lastRefreshAtRef.current = now;
             beginCarouselVisit();
             setRefreshSource(source);
+            if (source === 'home_retap' || source === 'pull') {
+                setShortsCaptionMotionKey((k) => k + 1);
+            }
             if (showSpinner) {
                 setRefreshing(true);
             }
@@ -7014,7 +7019,7 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
      * dimension noise as a full extraData change. Keep this to cheap flags that
      * are not in `data`: pending local uploads, pull-to-refresh, and focus.
      */
-    const feedExtraData = `${pendingUploadTick}-${Number(refreshing)}-${Number(isFeedFocused)}-${storyViewedVersion}`;
+    const feedExtraData = `${pendingUploadTick}-${Number(refreshing)}-${Number(isFeedFocused)}-${storyViewedVersion}-${shortsCaptionMotionKey}-${Number(placeScanHold)}-${Number(initialLoading)}`;
 
     flatForRenderRef.current = flatForRender;
 
@@ -7682,6 +7687,46 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
         }
     }, [imageFullscreenPost]);
 
+    // Any location-scoped feed (home local/regional/national, venue, landmark, city
+    // search) — not Following. Scan runs on every feedFetchFilter change.
+    const isLocationFeedScope = useMemo(() => {
+        const f = String(feedFetchFilter || '')
+            .trim()
+            .toLowerCase();
+        if (!f || f === 'discover' || f === 'following') return false;
+        return true;
+    }, [feedFetchFilter]);
+
+    // Always let the radar finish a short run — fast place feeds used to flash and vanish.
+    useEffect(() => {
+        if (!isLocationFeedScope) {
+            placeScanTokenRef.current += 1;
+            setPlaceScanHold(false);
+            return;
+        }
+        const token = ++placeScanTokenRef.current;
+        setPlaceScanHold(true);
+        const timer = setTimeout(() => {
+            if (placeScanTokenRef.current === token) {
+                setPlaceScanHold(false);
+            }
+        }, PLACE_SCAN_MIN_MS);
+        return () => clearTimeout(timer);
+    }, [isLocationFeedScope, feedFetchFilter]);
+
+    // Hold until the min radar run finishes AND the first page has settled —
+    // posts stay hidden for the whole run, then appear together when it ends.
+    const showPlaceScanningLoader =
+        isLocationFeedScope &&
+        !error &&
+        (placeScanHold || (initialLoading && feedPostCount === 0));
+    const showFeedSkeleton =
+        initialLoading && !error && feedPostCount === 0 && !showPlaceScanningLoader;
+    // Keep the list empty while scanning so cards cannot paint under / before the radar.
+    const placeScanListData = showPlaceScanningLoader ? [] : flatForRender || [];
+    const placeScanLabel =
+        customLocationLabel || customLocation || active || feedFetchFilter || 'this place';
+
     // Memoize renderItem to prevent recreation on every render
     const renderItem = React.useCallback(
         ({ item, index }: { item: FeedListRow; index: number }) => {
@@ -7800,6 +7845,8 @@ function FeedScreen({ navigation, route }: { navigation?: any; route?: any }) {
                         onScrollCardIntoView={scrollStories24RailIntoView}
                         collapsePayload={stories24CollapsePayload}
                         onCollapseHandled={() => setStories24CollapsePayload(null)}
+                        captionMotionHold={showPlaceScanningLoader}
+                        captionMotionKey={shortsCaptionMotionKey}
                     />,
                 );
             }
@@ -8395,6 +8442,8 @@ onVisitProfile={() =>
             openStoryFromRail,
             scrollStories24RailIntoView,
             stories24CollapsePayload,
+            showPlaceScanningLoader,
+            shortsCaptionMotionKey,
             patchFollowForHandle,
             showFeedLikeBurst,
             syncFullscreenPost,
@@ -8402,46 +8451,6 @@ onVisitProfile={() =>
             openCommentsForPost,
         ]
     );
-
-    // Any location-scoped feed (home local/regional/national, venue, landmark, city
-    // search) — not Following. Scan runs on every feedFetchFilter change.
-    const isLocationFeedScope = useMemo(() => {
-        const f = String(feedFetchFilter || '')
-            .trim()
-            .toLowerCase();
-        if (!f || f === 'discover' || f === 'following') return false;
-        return true;
-    }, [feedFetchFilter]);
-
-    // Always let the radar finish a short run — fast place feeds used to flash and vanish.
-    useEffect(() => {
-        if (!isLocationFeedScope) {
-            placeScanTokenRef.current += 1;
-            setPlaceScanHold(false);
-            return;
-        }
-        const token = ++placeScanTokenRef.current;
-        setPlaceScanHold(true);
-        const timer = setTimeout(() => {
-            if (placeScanTokenRef.current === token) {
-                setPlaceScanHold(false);
-            }
-        }, PLACE_SCAN_MIN_MS);
-        return () => clearTimeout(timer);
-    }, [isLocationFeedScope, feedFetchFilter]);
-
-    // Hold until the min radar run finishes AND the first page has settled —
-    // posts stay hidden for the whole run, then appear together when it ends.
-    const showPlaceScanningLoader =
-        isLocationFeedScope &&
-        !error &&
-        (placeScanHold || (initialLoading && feedPostCount === 0));
-    const showFeedSkeleton =
-        initialLoading && !error && feedPostCount === 0 && !showPlaceScanningLoader;
-    // Keep the list empty while scanning so cards cannot paint under / before the radar.
-    const placeScanListData = showPlaceScanningLoader ? [] : flatForRender || [];
-    const placeScanLabel =
-        customLocationLabel || customLocation || active || feedFetchFilter || 'this place';
 
     return (
         <View style={styles.container}>

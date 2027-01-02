@@ -2,25 +2,25 @@ import React, {
     forwardRef,
     useCallback,
     useEffect,
-    useId,
     useImperativeHandle,
+    useId,
     useMemo,
     useRef,
     useState,
     useSyncExternalStore,
 } from 'react';
 import {
-    AccessibilityInfo,
     View,
     Text,
+    Image,
     ScrollView,
     TouchableOpacity,
+    Pressable,
     StyleSheet,
     Modal,
     AppState,
     useWindowDimensions,
 } from 'react-native';
-import { useIsFocused } from '@react-navigation/native';
 import Animated, {
     Easing,
     cancelAnimation,
@@ -28,13 +28,12 @@ import Animated, {
     runOnJS,
     useAnimatedProps,
     useAnimatedStyle,
+    useReducedMotion,
     useSharedValue,
-    withRepeat,
-    withSequence,
+    withSpring,
     withTiming,
 } from 'react-native-reanimated';
 import Svg, { Defs, Path, Text as SvgText, TextPath } from 'react-native-svg';
-import { getFeedScrollBusy, subscribeFeedScrollBusy } from '../utils/feedScrollBusyNative';
 import CachedImage from './CachedImage.native';
 import StorySafeVideo from './stories/StorySafeVideo.native';
 import LinearGradient from 'react-native-linear-gradient';
@@ -73,56 +72,56 @@ import {
     STORY_RING_GAP_COLOR,
     STORY_RING_WIDTH,
 } from '../utils/storyRingNative';
+
+const AnimatedTextPath = Animated.createAnimatedComponent(TextPath);
+
 /** Horizontal story chip: avatar left, caption or handle on the right. */
 const CARD_H = 78;
 const CARD_RADIUS = 12;
 const CARD_HAIRLINE_BORDER = 'rgba(255,255,255,0.12)';
 const CARD_AVATAR_PHOTO = 36;
 const CARD_AVATAR_RING = CARD_AVATAR_PHOTO + (STORY_RING_WIDTH + STORY_RING_GAP) * 2;
-/** Own Shorts squircle card — Instagram Instants style, aligned to rail height. */
-const OWN_SHORTS_CHIP = CARD_H;
-const OWN_SHORTS_SQUIRCLE_RADIUS = 22;
-const OWN_SHORTS_SLOT_W = OWN_SHORTS_CHIP + 2;
-const OWN_SHORTS_ORBIT_INSET = 11.5;
-const OWN_SHORTS_ORBIT_RADIUS = 14;
-const OWN_SHORTS_ORBIT_MS = 10000;
-const OWN_SHORTS_ORBIT_TEXT = 'YOUR SHORTS  •  YOUR SHORTS  •  ';
-const OWN_SHORTS_BADGE_COLORS = ['#9333EA', '#DB2777'] as const;
-const OWN_SHORTS_SURFACE = '#1C1C22';
-const OWN_SHORTS_BORDER_WHITE = '#FFFFFF';
-
-const AnimatedTextPath = Animated.createAnimatedComponent(TextPath);
+/** Own Shorts Instants tile — borderless rounded square with one curved caption. */
+const OWN_SHORTS_TILE = 78;
+const OWN_SHORTS_TILE_RADIUS = 22;
+const OWN_SHORTS_SLOT_W = OWN_SHORTS_TILE + 2;
+const OWN_SHORTS_SLOT_H = CARD_H;
+const OWN_SHORTS_CURVE_INSET = 13;
+const OWN_SHORTS_CURVE_RADIUS = 14;
+const OWN_SHORTS_CURVE_TEXT = 'YOUR SHORTS';
+const OWN_SHORTS_SURFACE = '#2C2C30';
+const OWN_SHORTS_PRESS_SCALE = 0.94;
+const OWN_SHORTS_PRESS_MS = 70;
+const OWN_SHORTS_SETTLE_SPRING = { damping: 16, stiffness: 280, mass: 0.6 };
+const OWN_SHORTS_MARK = 50;
+const OWN_SHORTS_BADGE = 18;
+/** Wait for the location-feed scanning splash (and its fade) before the caption travels. */
+const OWN_SHORTS_CAPTION_DELAY_MS = 480;
+const OWN_SHORTS_CAPTION_MOVE_MS = 1800;
+const OWN_SHORTS_CAPTION_START_OFFSET = 72;
 
 /**
- * Two-lap clockwise rounded-square path inset inside the squircle so animating
- * `startOffset` from 0% -> 50% loops seamlessly with zero jump or edge clipping.
+ * One Instants caption curve in the top-left quadrant: up the left edge,
+ * around the top-left corner, then across the top with inset from the border.
  */
-function buildInnerSquircleOrbitPath(
-    size: number,
-    inset: number,
-    radius: number,
-): string {
-    const x0 = inset;
-    const y0 = inset;
-    const x1 = size - inset;
-    const y1 = size - inset;
-    const r = Math.min(radius, (x1 - x0) / 2);
-    const lap =
-        `L ${(x1 - r).toFixed(2)} ${y0.toFixed(2)} ` +
-        `A ${r} ${r} 0 0 1 ${x1.toFixed(2)} ${(y0 + r).toFixed(2)} ` +
-        `L ${x1.toFixed(2)} ${(y1 - r).toFixed(2)} ` +
-        `A ${r} ${r} 0 0 1 ${(x1 - r).toFixed(2)} ${y1.toFixed(2)} ` +
-        `L ${(x0 + r).toFixed(2)} ${y1.toFixed(2)} ` +
-        `A ${r} ${r} 0 0 1 ${x0.toFixed(2)} ${(y1 - r).toFixed(2)} ` +
-        `L ${x0.toFixed(2)} ${(y0 + r).toFixed(2)} ` +
-        `A ${r} ${r} 0 0 1 ${(x0 + r).toFixed(2)} ${y0.toFixed(2)}`;
-    return `M ${(x0 + r).toFixed(2)} ${y0.toFixed(2)} ${lap} ${lap}`;
+function buildInstantsCaptionPath(size: number, inset: number, radius: number): string {
+    const left = inset;
+    const top = inset;
+    const right = size * 0.72;
+    const bottom = size * 0.62;
+    const r = Math.min(radius, (right - left) / 2, (bottom - top) / 2);
+    return (
+        `M ${left.toFixed(2)} ${bottom.toFixed(2)} ` +
+        `L ${left.toFixed(2)} ${(top + r).toFixed(2)} ` +
+        `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${(left + r).toFixed(2)} ${top.toFixed(2)} ` +
+        `L ${right.toFixed(2)} ${top.toFixed(2)}`
+    );
 }
 
-const OWN_SHORTS_ORBIT_PATH_D = buildInnerSquircleOrbitPath(
-    OWN_SHORTS_CHIP,
-    OWN_SHORTS_ORBIT_INSET,
-    OWN_SHORTS_ORBIT_RADIUS,
+const OWN_SHORTS_CURVE_PATH_D = buildInstantsCaptionPath(
+    OWN_SHORTS_TILE,
+    OWN_SHORTS_CURVE_INSET,
+    OWN_SHORTS_CURVE_RADIUS,
 );
 /** Placeholders written when a story has no caption. Show the handle instead. */
 const RAIL_CAPTION_PLACEHOLDERS = new Set(['shared a post', 'new story', 'add yours']);
@@ -173,6 +172,10 @@ type Props = {
     onScrollCardIntoView?: () => Promise<void>;
     collapsePayload?: Stories24RailReturnPayload | null;
     onCollapseHandled?: () => void;
+    /** True while the location-feed scanning splash is covering the newsfeed. */
+    captionMotionHold?: boolean;
+    /** Bumps on Home re-tap / pull-to-refresh so the caption can travel again. */
+    captionMotionKey?: number;
 };
 
 function displayRailHandle(handle: string): string {
@@ -198,35 +201,47 @@ function railStill(uri?: string): string | undefined {
     return resolvePublicMediaUrl(raw) || raw;
 }
 
-/** Inner-perimeter orbiting "YOUR SHORTS" SVG label, paused on scroll/blur/offscreen. */
-function OwnShortsInnerOrbitText({ canAnimate }: { canAnimate: boolean }) {
-    const reactId = useId().replace(/:/g, '');
-    const pathId = `own-shorts-squircle-orbit-${reactId}`;
-    const orbit = useSharedValue(0);
+/** Instants caption: one curve from the left edge around the top-left corner. */
+function OwnShortsCurvedCaption({
+    hold = false,
+    replayKey = 0,
+}: {
+    hold?: boolean;
+    replayKey?: number;
+}) {
+    const pathId = `own-shorts-instants-caption-${useId().replace(/:/g, '')}`;
+    const reducedMotion = useReducedMotion();
+    const progress = useSharedValue(reducedMotion ? 1 : 0);
 
     useEffect(() => {
-        if (!canAnimate) {
-            cancelAnimation(orbit);
+        cancelAnimation(progress);
+        if (reducedMotion) {
+            progress.value = 1;
             return;
         }
-        const cur = orbit.value % 1;
-        const remainingMs = Math.max(16, Math.round((1 - cur) * OWN_SHORTS_ORBIT_MS));
-        orbit.value = withSequence(
-            withTiming(1, { duration: remainingMs, easing: Easing.linear }),
-            withTiming(0, { duration: 0 }),
-            withRepeat(
-                withTiming(1, { duration: OWN_SHORTS_ORBIT_MS, easing: Easing.linear }),
-                -1,
-                false,
-            ),
-        );
+        if (hold) {
+            progress.value = 0;
+            return;
+        }
+        progress.value = 0;
+        const timer = setTimeout(() => {
+            progress.value = withTiming(1, {
+                duration: OWN_SHORTS_CAPTION_MOVE_MS,
+                easing: Easing.out(Easing.cubic),
+            });
+        }, OWN_SHORTS_CAPTION_DELAY_MS);
         return () => {
-            cancelAnimation(orbit);
+            clearTimeout(timer);
+            cancelAnimation(progress);
         };
-    }, [canAnimate, orbit]);
+    }, [hold, progress, reducedMotion, replayKey]);
 
     const animatedProps = useAnimatedProps(() => ({
-        startOffset: `${interpolate(orbit.value, [0, 1], [0, 50])}%`,
+        startOffset: `${interpolate(
+            progress.value,
+            [0, 1],
+            [OWN_SHORTS_CAPTION_START_OFFSET, 0],
+        )}%`,
     }));
 
     return (
@@ -237,21 +252,21 @@ function OwnShortsInnerOrbitText({ canAnimate }: { canAnimate: boolean }) {
             importantForAccessibility="no-hide-descendants"
         >
             <Svg
-                width={OWN_SHORTS_CHIP}
-                height={OWN_SHORTS_CHIP}
-                viewBox={`0 0 ${OWN_SHORTS_CHIP} ${OWN_SHORTS_CHIP}`}
+                width={OWN_SHORTS_TILE}
+                height={OWN_SHORTS_TILE}
+                viewBox={`0 0 ${OWN_SHORTS_TILE} ${OWN_SHORTS_TILE}`}
             >
                 <Defs>
-                    <Path id={pathId} d={OWN_SHORTS_ORBIT_PATH_D} />
+                    <Path id={pathId} d={OWN_SHORTS_CURVE_PATH_D} />
                 </Defs>
                 <SvgText
-                    fill="rgba(255,255,255,0.75)"
+                    fill="#E5E5E7"
                     fontSize={8.5}
-                    fontWeight="700"
-                    letterSpacing={1.4}
+                    fontWeight="600"
+                    letterSpacing={0.7}
                 >
                     <AnimatedTextPath href={`#${pathId}`} animatedProps={animatedProps}>
-                        {OWN_SHORTS_ORBIT_TEXT}
+                        {OWN_SHORTS_CURVE_TEXT}
                     </AnimatedTextPath>
                 </SvgText>
             </Svg>
@@ -259,85 +274,36 @@ function OwnShortsInnerOrbitText({ canAnimate }: { canAnimate: boolean }) {
     );
 }
 
-/** Profile-header Shorts chip: dark squircle with inner orbiting text + sparkles icon. */
+/** Feed-rail Your Shorts tile: Instagram Instants rounded square with curved moving caption. */
 function OwnShortsRailChip({
-    hasActiveShorts,
     morphHidden = false,
     registerCardRef,
     refHandle,
     onPress,
+    captionMotionHold = false,
+    captionMotionKey = 0,
 }: {
     hasActiveShorts: boolean;
     morphHidden?: boolean;
     registerCardRef: (handle: string, node: View | null) => void;
     refHandle: string;
     onPress: (rect: CardRect) => void;
+    captionMotionHold?: boolean;
+    captionMotionKey?: number;
 }) {
     const chipRef = useRef<View>(null);
-    const { height: windowH } = useWindowDimensions();
-    const screenFocused = useIsFocused();
-    const [appActive, setAppActive] = useState(AppState.currentState === 'active');
-    const [feedScrolling, setFeedScrolling] = useState(() => getFeedScrollBusy());
-    const [inViewport, setInViewport] = useState(true);
-    const [reduceMotion, setReduceMotion] = useState(false);
-
-    useEffect(() => {
-        const sub = AppState.addEventListener('change', (next) => {
-            setAppActive(next === 'active');
-        });
-        return () => sub.remove();
-    }, []);
-
-    useEffect(() => {
-        return subscribeFeedScrollBusy((busy) => {
-            setFeedScrolling(busy);
-        });
-    }, []);
-
-    useEffect(() => {
-        let cancelled = false;
-        AccessibilityInfo.isReduceMotionEnabled()
-            .then((enabled) => {
-                if (!cancelled) setReduceMotion(Boolean(enabled));
-            })
-            .catch(() => {});
-        const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (enabled) => {
-            setReduceMotion(Boolean(enabled));
-        });
-        return () => {
-            cancelled = true;
-            sub?.remove?.();
-        };
-    }, []);
-
-    // Re-check viewport visibility once scroll settles so off-screen rails stay idle.
-    useEffect(() => {
-        if (!screenFocused || !appActive || feedScrolling) return;
-        let cancelled = false;
-        const node = chipRef.current;
-        if (!node) return;
-        node.measureInWindow((_x, y, _w, h) => {
-            if (cancelled) return;
-            if (h <= 0) {
-                setInViewport(true);
-                return;
-            }
-            setInViewport(y + h > 0 && y < windowH);
-        });
-        return () => {
-            cancelled = true;
-        };
-    }, [screenFocused, appActive, feedScrolling, windowH]);
-
-    const canAnimateOrbit =
-        screenFocused && appActive && !feedScrolling && inViewport && !reduceMotion && !morphHidden;
+    const reducedMotion = useReducedMotion();
+    const scale = useSharedValue(1);
+    const pressStyle = useAnimatedStyle(() => ({
+        transform: [{ scale: scale.value }],
+    }));
 
     const measureAndPress = () => {
         const fallback: CardRect = {
             x: 0,
             y: 0,
-            width: OWN_SHORTS_CHIP,
-            height: OWN_SHORTS_CHIP,
+            width: OWN_SHORTS_SLOT_W,
+            height: OWN_SHORTS_SLOT_H,
         };
         const node = chipRef.current;
         if (!node) {
@@ -360,6 +326,27 @@ function OwnShortsRailChip({
         setTimeout(() => settle(fallback), 64);
     };
 
+    const handlePressIn = () => {
+        cancelAnimation(scale);
+        if (reducedMotion) {
+            scale.value = 1;
+            return;
+        }
+        scale.value = withTiming(OWN_SHORTS_PRESS_SCALE, {
+            duration: OWN_SHORTS_PRESS_MS,
+            easing: Easing.out(Easing.quad),
+        });
+    };
+
+    const handlePressOut = () => {
+        cancelAnimation(scale);
+        if (reducedMotion) {
+            scale.value = 1;
+            return;
+        }
+        scale.value = withSpring(1, OWN_SHORTS_SETTLE_SPRING);
+    };
+
     const setChipRef = (node: View | null) => {
         (chipRef as React.MutableRefObject<View | null>).current = node;
         registerCardRef(refHandle, node);
@@ -371,29 +358,32 @@ function OwnShortsRailChip({
             collapsable={false}
             style={[styles.ownShortsSlot, morphHidden ? styles.cardMorphHidden : null]}
         >
-            <TouchableOpacity
+            <Pressable
                 onPress={measureAndPress}
-                activeOpacity={0.86}
+                onPressIn={handlePressIn}
+                onPressOut={handlePressOut}
                 accessibilityRole="button"
                 accessibilityLabel="Your Shorts"
                 style={styles.ownShortsBtn}
             >
-                <View style={styles.ownShortsSquircleWrap}>
-                    <View style={hasActiveShorts ? styles.ownShortsRing : styles.ownShortsGlass}>
-                        <Icon name="sparkles-outline" size={22} color="#FFFFFF" />
+                <Animated.View style={[styles.ownShortsInner, pressStyle]}>
+                    <View style={styles.ownShortsTile}>
+                        <OwnShortsCurvedCaption
+                            hold={captionMotionHold}
+                            replayKey={captionMotionKey}
+                        />
+                        <Image
+                            source={require('../assets/gazetteer-app-mark.png')}
+                            style={styles.ownShortsMark}
+                            resizeMode="contain"
+                            accessibilityIgnoresInvertColors
+                        />
+                        <View style={styles.ownShortsBadge} pointerEvents="none">
+                            <Icon name="add" size={13} color="#111114" />
+                        </View>
                     </View>
-                    <OwnShortsInnerOrbitText canAnimate={canAnimateOrbit} />
-                    <LinearGradient
-                        colors={[...OWN_SHORTS_BADGE_COLORS]}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 1 }}
-                        style={styles.ownShortsBadge}
-                        pointerEvents="none"
-                    >
-                        <Icon name="add" size={12} color="#FFFFFF" />
-                    </LinearGradient>
-                </View>
-            </TouchableOpacity>
+                </Animated.View>
+            </Pressable>
         </View>
     );
 }
@@ -869,6 +859,8 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
         onScrollCardIntoView,
         collapsePayload,
         onCollapseHandled,
+        captionMotionHold = false,
+        captionMotionKey = 0,
     },
     ref,
 ) {
@@ -1128,8 +1120,8 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
         const rect = ownShortsPressRectRef.current || {
             x: 0,
             y: 0,
-            width: OWN_SHORTS_CHIP,
-            height: OWN_SHORTS_CHIP,
+            width: OWN_SHORTS_SLOT_W,
+            height: OWN_SHORTS_SLOT_H,
         };
         handleStoryCardPress(ownStoryItem, rect);
     };
@@ -1200,6 +1192,8 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                         registerCardRef={registerCardRef}
                         refHandle={ownShortsRefHandle}
                         onPress={handleOwnShortsPress}
+                        captionMotionHold={captionMotionHold}
+                        captionMotionKey={captionMotionKey}
                     />
                     {!loading ? (
                         <FollowedShortsEmptyCard
@@ -1226,6 +1220,8 @@ const Stories24FeedRail = forwardRef<Stories24FeedRailHandle, Props>(function St
                         registerCardRef={registerCardRef}
                         refHandle={ownShortsRefHandle}
                         onPress={handleOwnShortsPress}
+                        captionMotionHold={captionMotionHold}
+                        captionMotionKey={captionMotionKey}
                     />
                     {displayCards.map(({ item }, index) => {
                     const handleKey = normalizeStories24Handle(item.handle);
@@ -1332,67 +1328,59 @@ const styles = StyleSheet.create({
     },
     ownShortsSlot: {
         width: OWN_SHORTS_SLOT_W,
-        height: CARD_H,
+        height: OWN_SHORTS_SLOT_H,
         alignItems: 'center',
         justifyContent: 'center',
         overflow: 'visible',
     },
     ownShortsBtn: {
         width: OWN_SHORTS_SLOT_W,
-        height: CARD_H,
+        height: OWN_SHORTS_SLOT_H,
         alignItems: 'center',
         justifyContent: 'center',
         overflow: 'visible',
     },
-    ownShortsSquircleWrap: {
-        width: OWN_SHORTS_CHIP,
-        height: OWN_SHORTS_CHIP,
+    ownShortsInner: {
+        width: OWN_SHORTS_TILE,
+        height: OWN_SHORTS_TILE,
         alignItems: 'center',
         justifyContent: 'center',
         overflow: 'visible',
+    },
+    ownShortsTile: {
+        width: OWN_SHORTS_TILE,
+        height: OWN_SHORTS_TILE,
+        borderRadius: OWN_SHORTS_TILE_RADIUS,
+        backgroundColor: OWN_SHORTS_SURFACE,
+        overflow: 'visible',
+    },
+    ownShortsMark: {
+        position: 'absolute',
+        left: (OWN_SHORTS_TILE - OWN_SHORTS_MARK) / 2,
+        top: (OWN_SHORTS_TILE - OWN_SHORTS_MARK) / 2,
+        width: OWN_SHORTS_MARK,
+        height: OWN_SHORTS_MARK,
+        zIndex: 0,
+    },
+    ownShortsBadge: {
+        position: 'absolute',
+        right: -3,
+        bottom: -3,
+        width: OWN_SHORTS_BADGE,
+        height: OWN_SHORTS_BADGE,
+        borderRadius: OWN_SHORTS_BADGE / 2,
+        backgroundColor: '#FFFFFF',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 3,
     },
     ownShortsOrbitWrap: {
         position: 'absolute',
         top: 0,
         left: 0,
-        width: OWN_SHORTS_CHIP,
-        height: OWN_SHORTS_CHIP,
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1,
-    },
-    ownShortsRing: {
-        width: OWN_SHORTS_CHIP,
-        height: OWN_SHORTS_CHIP,
-        borderRadius: OWN_SHORTS_SQUIRCLE_RADIUS,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: OWN_SHORTS_SURFACE,
-        borderWidth: 1.5,
-        borderColor: OWN_SHORTS_BORDER_WHITE,
-    },
-    ownShortsGlass: {
-        width: OWN_SHORTS_CHIP,
-        height: OWN_SHORTS_CHIP,
-        borderRadius: OWN_SHORTS_SQUIRCLE_RADIUS,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: OWN_SHORTS_SURFACE,
-        borderWidth: 1.5,
-        borderColor: OWN_SHORTS_BORDER_WHITE,
-    },
-    ownShortsBadge: {
-        position: 'absolute',
-        top: -4,
-        right: -4,
-        width: 20,
-        height: 20,
-        borderRadius: 10,
-        borderWidth: 2,
-        borderColor: '#07070A',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 3,
+        width: OWN_SHORTS_TILE,
+        height: OWN_SHORTS_TILE,
+        zIndex: 2,
     },
     cardWithRank: {
         height: CARD_H,
@@ -1411,10 +1399,8 @@ const styles = StyleSheet.create({
     },
     emptyFollowedCard: {
         height: CARD_H,
-        borderRadius: 14,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(255, 255, 255, 0.12)',
-        backgroundColor: 'rgba(255, 255, 255, 0.04)',
+        borderRadius: OWN_SHORTS_TILE_RADIUS,
+        backgroundColor: OWN_SHORTS_SURFACE,
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 13,
